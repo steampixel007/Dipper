@@ -192,6 +192,7 @@ type State struct {
 	Page                            string
 	Year                            string
 	Season                          string
+	SeasonDirection                 int
 	Day                             int
 	Search                          string
 	FollowSearch                    string
@@ -220,6 +221,7 @@ type State struct {
 	Editing                         bool
 	Keyword, AnyDraft               string
 	WordOpen, ShowAliases           bool
+	ShowViewRuleEditor              bool
 	WordAnchor                      string
 	UndoFilters, RedoFilters        []FilterEdit
 	UndoSaved                       *Subscription
@@ -269,6 +271,9 @@ type State struct {
 	OpenURL                    func(string)
 	PlayFile                   func(string) error
 	CopyText                   func(string)
+	copiedTarget               string
+	copiedUntil                time.Time
+	focusSearch                bool
 	Quit                       func()
 	Platform                   string
 	ClosePrompt, RememberClose bool
@@ -819,6 +824,7 @@ func (s *State) changeSeason(delta int) {
 	if !available {
 		return
 	}
+	s.SeasonDirection = delta
 	s.Year = strconv.Itoa(year)
 	s.Season = seasons[seasonIndex]
 	s.refreshCatalog()

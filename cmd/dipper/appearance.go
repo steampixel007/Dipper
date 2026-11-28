@@ -21,65 +21,93 @@ var appearanceText = struct {
 }
 
 type colorPalette struct {
-	canvas, chrome, surface, sunken ui.Color
-	ink, muted                      ui.Color
-	accent, accentHover             ui.Color
-	accentPressed, accentWash       ui.Color
-	accentInk, accentText           ui.Color
-	warningInk, warningWash         ui.Color
-	errorInk, errorWash             ui.Color
-	line, outline, hoverLine        ui.Color
-	scrim, brandWash                ui.Color
+	canvas, chrome, dialogSurface, surface, surfaceHover, sunken ui.Color
+	ink, muted, subtle                                           ui.Color
+	accent, accentHover                                          ui.Color
+	accentPressed, accentWash                                    ui.Color
+	accentInk, accentText                                        ui.Color
+	warningInk, warningWash                                      ui.Color
+	errorInk, errorWash                                          ui.Color
+	line, outline, hoverLine                                     ui.Color
+	segThumb, topHighlight                                       ui.Color
+	glassBg, glassBorder, glassInk                               ui.Color
+	scrim, brandWash                                             ui.Color
+	popoverShadow, surfaceShadow                                 ui.Color
+	cardShadow, cardShadowHover                                  ui.Color
 }
 
 var lightPalette = colorPalette{
-	canvas:        ui.Hex("#FFFFFF"),
-	chrome:        ui.Hex("#F5F5F7"),
-	surface:       ui.Hex("#FFFFFF"),
-	sunken:        ui.Hex("#EFEFF2"),
-	ink:           ui.Hex("#181818"),
-	muted:         ui.Hex("#6A6A6A"),
-	accent:        ui.Hex("#0071E3"),
-	accentHover:   ui.Hex("#0064CC"),
-	accentPressed: ui.Hex("#0055B3"),
-	accentWash:    ui.Hex("#E8F2FC"),
-	// accentInk uses the darker accentHover stop so accent text on accentWash
-	// and chrome exceeds 5.0:1 contrast while staying within the single blue.
-	accentInk:   ui.Hex("#0064CC"),
-	accentText:  ui.Hex("#FFFFFF"),
-	warningInk:  ui.Hex("#9A6018"),
-	warningWash: ui.Hex("#FBF4EA"),
-	errorInk:    ui.Hex("#B93232"),
-	errorWash:   ui.Hex("#FBF0F0"),
-	line:        ui.RGBA(24, 24, 24, .08),
-	outline:     ui.RGBA(24, 24, 24, .16),
-	hoverLine:   ui.RGBA(24, 24, 24, .30),
-	scrim:       ui.RGBA(0, 0, 0, .32),
-	brandWash:   ui.Hex("#EFEFF2"),
+	// Monochrome Chinese ink palette: warm Xuan paper neutrals with Wu-Mo (ink black) accent.
+	canvas:          ui.Hex("#f7f5f0"),
+	chrome:          ui.Hex("#efece5"),
+	dialogSurface:   ui.Hex("#f7f5f0"),
+	surface:         ui.Hex("#faf8f4"),
+	surfaceHover:    ui.Hex("#f3f0e9"),
+	sunken:          ui.Hex("#e7e3da"),
+	ink:             ui.Hex("#23201c"),
+	muted:           ui.Hex("#615b52"),
+	subtle:          ui.Hex("#7a7368"),
+	accent:          ui.Hex("#23201c"),
+	accentHover:     ui.Hex("#38332d"),
+	accentPressed:   ui.Hex("#141210"),
+	accentWash:      ui.Hex("#e5e1d8"),
+	accentInk:       ui.Hex("#23201c"),
+	accentText:      ui.Hex("#fcfbf8"),
+	warningInk:      ui.Hex("#6e5a20"),
+	warningWash:     ui.Hex("#f4efe0"),
+	errorInk:        ui.Hex("#8e2936"),
+	errorWash:       ui.Hex("#f5e8ea"),
+	line:            ui.RGBA(35, 32, 28, .08),
+	outline:         ui.RGBA(35, 32, 28, .16),
+	hoverLine:       ui.RGBA(35, 32, 28, .28),
+	segThumb:        ui.Hex("#fcfbf8"),
+	topHighlight:    ui.RGBA(255, 252, 245, .85),
+	glassBg:         ui.RGBA(24, 22, 19, .64),
+	glassBorder:     ui.RGBA(255, 250, 240, .24),
+	glassInk:        ui.Hex("#fcfbf8"),
+	scrim:           ui.RGBA(24, 22, 19, .34),
+	brandWash:       ui.Hex("#efece5"),
+	popoverShadow:   ui.RGBA(35, 32, 28, .14),
+	surfaceShadow:   ui.RGBA(35, 32, 28, .05),
+	cardShadow:      ui.RGBA(35, 32, 28, .10),
+	cardShadowHover: ui.RGBA(35, 32, 28, .20),
 }
 
 var darkPalette = colorPalette{
-	canvas:        ui.Hex("#121212"),
-	chrome:        ui.Hex("#1C1C1E"),
-	surface:       ui.Hex("#1E1E20"),
-	sunken:        ui.Hex("#262629"),
-	ink:           ui.Hex("#F5F5F5"),
-	muted:         ui.Hex("#9A9A9A"),
-	accent:        ui.Hex("#2997FF"),
-	accentHover:   ui.Hex("#47A7FF"),
-	accentPressed: ui.Hex("#1482EB"),
-	accentWash:    ui.Hex("#172A3E"),
-	accentInk:     ui.Hex("#2997FF"),
-	accentText:    ui.Hex("#0B1219"),
-	warningInk:    ui.Hex("#E5B567"),
-	warningWash:   ui.Hex("#30281B"),
-	errorInk:      ui.Hex("#F28B82"),
-	errorWash:     ui.Hex("#332020"),
-	line:          ui.RGBA(245, 245, 245, .08),
-	outline:       ui.RGBA(245, 245, 245, .18),
-	hoverLine:     ui.RGBA(245, 245, 245, .32),
-	scrim:         ui.RGBA(0, 0, 0, .60),
-	brandWash:     ui.Hex("#262629"),
+	// Monochrome Chinese ink palette: warm pine-soot neutrals with Ya-Bai (warm ivory) accent.
+	canvas:          ui.Hex("#141311"),
+	chrome:          ui.Hex("#1a1816"),
+	dialogSurface:   ui.Hex("#1c1a17"),
+	surface:         ui.Hex("#22201d"),
+	surfaceHover:    ui.Hex("#2b2824"),
+	sunken:          ui.Hex("#0f0e0c"),
+	ink:             ui.Hex("#f2efe9"),
+	muted:           ui.Hex("#beb7ac"),
+	subtle:          ui.Hex("#8d867b"),
+	accent:          ui.Hex("#efece6"),
+	accentHover:     ui.Hex("#faf8f4"),
+	accentPressed:   ui.Hex("#dcd6cc"),
+	accentWash:      ui.Hex("#2c2925"),
+	accentInk:       ui.Hex("#f2efe9"),
+	accentText:      ui.Hex("#161513"),
+	warningInk:      ui.Hex("#d8c382"),
+	warningWash:     ui.Hex("#2e291c"),
+	errorInk:        ui.Hex("#eba3ad"),
+	errorWash:       ui.Hex("#321f23"),
+	line:            ui.RGBA(248, 242, 232, .07),
+	outline:         ui.RGBA(248, 242, 232, .13),
+	hoverLine:       ui.RGBA(248, 242, 232, .26),
+	segThumb:        ui.Hex("#2e2b27"),
+	topHighlight:    ui.RGBA(255, 248, 236, .07),
+	glassBg:         ui.RGBA(20, 19, 17, .62),
+	glassBorder:     ui.RGBA(255, 248, 236, .16),
+	glassInk:        ui.Hex("#f5f2ec"),
+	scrim:           ui.RGBA(10, 9, 8, .64),
+	brandWash:       ui.Hex("#efece5"),
+	popoverShadow:   ui.RGBA(0, 0, 0, .54),
+	surfaceShadow:   ui.RGBA(0, 0, 0, .24),
+	cardShadow:      ui.RGBA(0, 0, 0, .44),
+	cardShadowHover: ui.RGBA(0, 0, 0, .64),
 }
 
 func colors(c *ui.Context) *colorPalette {
@@ -121,7 +149,7 @@ func spectrumTheme(dark bool) *ui.Theme {
 	}
 	t.Background = p.canvas
 	t.Surface = p.surface
-	t.SurfaceHover = p.chrome
+	t.SurfaceHover = p.surfaceHover
 	t.SurfacePressed = p.sunken
 	t.Text = p.ink
 	t.TextMuted = p.muted
@@ -134,7 +162,14 @@ func spectrumTheme(dark bool) *ui.Theme {
 	t.Success = p.ink
 	t.Warning = p.warningInk
 	t.Danger = p.errorInk
-	t.Selection = p.accent.Alpha(.25)
+	t.Selection = p.accent.Alpha(.28)
+	if dark {
+		t.Inverse = p.surfaceHover
+		t.InverseText = p.ink
+	} else {
+		t.Inverse = ui.Hex("#23201c")
+		t.InverseText = ui.Hex("#f7f5f0")
+	}
 	t.Font = uiFontFamily
 	t.FontSize = float32(textControl)
 	t.Radius = radiusSmall
@@ -160,29 +195,213 @@ func (s *State) setAppearance(value string) {
 }
 
 func (s *State) appearanceSettings(c *ui.Context) {
-	ui.Text(c, appearanceText.title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(colors(c).ink).LineHeight(1.5)
+	pal := colors(c)
+	ui.Text(c, appearanceText.title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 	selected := normalizeAppearance(s.Appearance)
-	ui.RadioGroup(c, func() {
-		ui.Row(c).Wrap().Gap(24).Children(func() {
-			for _, choice := range []struct{ value, label string }{
-				{appearanceLight, appearanceText.light}, {appearanceDark, appearanceText.dark}, {appearanceSystem, appearanceText.system},
-			} {
-				ui.Radio(c.Key("appearance-"+choice.value), &selected, choice.value, choice.label).OnChange(func() { s.setAppearance(selected) }).Disabled(s.Busy)
+	ui.Row(c).Wrap().Gap(12).Children(func() {
+		for _, choice := range []struct{ value, label string }{
+			{appearanceLight, appearanceText.light},
+			{appearanceDark, appearanceText.dark},
+			{appearanceSystem, appearanceText.system},
+		} {
+			ch := choice
+			active := selected == ch.value
+			card := ui.ButtonBase(c.Key("appearance-"+ch.value)).
+				Label(ch.label).
+				Column().Gap(8).Padding(12).Radius(radiusControl).
+				MinWidth(max(132, textSize(c, textBody)*8)).
+				Background(pal.canvas).Border(1, pal.outline).
+				Cursor(ui.CursorPointer).Disabled(s.Busy)
+			if active {
+				card.Background(pal.accentWash).Border(2, pal.accent)
+			} else if card.Hovered() {
+				card.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
 			}
-		})
+			tactile(card).Children(func() {
+				appearanceSwatch(c, ch.value)
+				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+					label := ui.Text(c, ch.label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
+					if active {
+						label.FontWeight(600).TextColor(pal.accentInk)
+					}
+				})
+			}).OnClick(func() { s.setAppearance(ch.value) })
+		}
 	})
 }
 
-var spectrumEase = ui.CubicBezier(0, 0, .4, 1)
-var feedbackMotion = ui.Animation{Duration: 130 * time.Millisecond, Ease: spectrumEase}
-var contentMotion = ui.Animation{Duration: 160 * time.Millisecond, Ease: spectrumEase}
-var hoverTransition = ui.ElementTransition{Colors: true, Duration: 130 * time.Millisecond, Ease: spectrumEase}
-var revealTransition = ui.ElementTransition{Duration: 130 * time.Millisecond, Ease: spectrumEase, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
-var pageTransition = ui.ElementTransition{Duration: 160 * time.Millisecond, Ease: spectrumEase, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
-var popupTransition = ui.ElementTransition{Duration: 140 * time.Millisecond, Ease: spectrumEase, Enter: &ui.Motion{Y: 4}, Exit: &ui.Motion{Y: 4}}
-var fadeTransition = ui.ElementTransition{Duration: 160 * time.Millisecond, Ease: spectrumEase, Colors: true, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
-var rowTransition = ui.ElementTransition{Duration: 130 * time.Millisecond, Ease: spectrumEase, Colors: true}
+func appearanceSwatch(c *ui.Context, mode string) {
+	pal := colors(c)
+	previewHalf := func(p *colorPalette) {
+		ui.Row(c).Grow(1).FillHeight().Background(p.canvas).Children(func() {
+			ui.Column(c).Width(24).FillHeight().Background(p.chrome).Padding(6, 4).Gap(4).Children(func() {
+				ui.Box(c).Height(5).Radius(2).Background(p.accentWash).Border(1, p.outline)
+				ui.Box(c).Height(4).Radius(2).Background(p.line)
+				ui.Box(c).Height(4).Radius(2).Background(p.line)
+			})
+			ui.Column(c).Grow(1).FillHeight().Padding(6).Gap(5).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+					ui.Box(c).Width(28).Height(4).Radius(2).Background(p.ink).Opacity(0.55)
+					ui.Spacer(c)
+					ui.Box(c).Width(14).Height(5).Radius(2).Background(p.accent)
+				})
+				ui.Row(c).Grow(1).Gap(4).Children(func() {
+					ui.Box(c).Grow(1).FillHeight().Radius(4).Background(p.surface).Border(1, p.outline)
+					ui.Box(c).Grow(1).FillHeight().Radius(4).Background(p.sunken).Border(1, p.line)
+					ui.Box(c).Grow(1).FillHeight().Radius(4).Background(p.surface).Border(1, p.outline)
+				})
+			})
+		})
+	}
+	ui.Row(c).FillWidth().Height(54).Radius(radiusSmall).Clip().Border(1, pal.outline).Children(func() {
+		switch mode {
+		case appearanceLight:
+			previewHalf(&lightPalette)
+		case appearanceDark:
+			previewHalf(&darkPalette)
+		default:
+			previewHalf(&lightPalette)
+			previewHalf(&darkPalette)
+		}
+	})
+}
+
+// Motion tokens follow MyGo v0.9.0's velocity-preserving springs and Oklab color
+// interpolation while honoring ReduceMotion / ReduceEffects.
+var (
+	spectrumEase  = ui.CubicBezier(0, 0, .4, 1)
+	tactileMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0},
+		Oklab:  true,
+	}
+	indicatorMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08},
+		Oklab:  true,
+	}
+	panelMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
+	contentMotion = ui.Animation{
+		Duration:  180 * time.Millisecond,
+		Ease:      ui.EaseOut,
+		Oklab:     true,
+		NonMotion: true,
+	}
+	hoverTransition = ui.ElementTransition{
+		Colors:    true,
+		Shadows:   true,
+		Animation: &tactileMotion,
+	}
+	revealTransition = ui.ElementTransition{
+		Duration: 130 * time.Millisecond,
+		Ease:     spectrumEase,
+		Enter:    &ui.Motion{},
+		Exit:     &ui.Motion{},
+	}
+	pageTransition = ui.ElementTransition{
+		Duration:     200 * time.Millisecond,
+		ExitDuration: 130 * time.Millisecond,
+		Ease:         ui.EaseOut,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
+	}
+	popupTransition = ui.ElementTransition{
+		Animation:    &panelMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 4, Scale: 0.97},
+		Exit:         &ui.Motion{Y: 2, Scale: 0.98},
+	}
+	dialogTransition = ui.ElementTransition{
+		Animation:    &panelMotion,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 8, Scale: 0.96},
+		Exit:         &ui.Motion{Y: 4, Scale: 0.98},
+	}
+	fadeTransition = ui.ElementTransition{
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Colors:   true,
+		Enter:    &ui.Motion{},
+		Exit:     &ui.Motion{},
+	}
+	rowTransition = ui.ElementTransition{
+		Animation: &panelMotion,
+		Position:  true,
+		Colors:    true,
+		Enter:     &ui.Motion{Y: 4},
+		Exit:      &ui.Motion{},
+	}
+	posterOverlayTransition = ui.ElementTransition{
+		Animation:    &tactileMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{Y: 4},
+	}
+)
+
+type (
+	sidebarNavMatch      struct{}
+	seasonThumbMatch     struct{}
+	dayUnderlineMatch    struct{}
+	downloadFilterMatch  struct{}
+	versionLangMatch     struct{}
+	versionPriorityMatch struct{}
+	proxyModeMatch       struct{}
+	posterHeroMatch      struct{ animeID string }
+)
 
 func tactile(e ui.Element) ui.Element {
-	return e.Transition(hoverTransition)
+	e.Transition(hoverTransition)
+	pose := ui.Pose{}
+	if e.Pressed() {
+		pose.Scale = .975
+	}
+	return e.AnimatePose(pose, tactileMotion)
+}
+
+func glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
+	pal := colors(c)
+	activeIndex := selected
+	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
+	parts.Track.Label(label).Wrap().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
+		for index, text := range labels {
+			idx := index
+			active := activeIndex == idx
+			seg := parts.Segment(idx).Label(text).Padding(compactPaddingY, 12).Radius(radiusSmall).Center().Shrink(0).
+				FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted).Disabled(disabled)
+			if active {
+				seg.TextColor(pal.ink).FontWeight(600)
+			} else if seg.Hovered() {
+				seg.TextColor(pal.ink)
+			}
+			tactile(seg).Children(func() {
+				if active {
+					thumb := ui.Box(c.Key(fmt.Sprintf("%s-thumb-%d", key, idx))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+						ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
+						Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
+						Transition(ui.ElementTransition{Animation: &indicatorMotion, Match: match})
+					if c.Theme().Dark {
+						thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
+					}
+				}
+				ui.Text(c, text).SingleLine()
+			})
+			if active {
+				seg.OnClick(func() {
+					if !disabled {
+						choose(idx)
+					}
+				})
+			}
+		}
+	}).OnChange(func() {
+		if !disabled {
+			choose(selected)
+		}
+	})
 }

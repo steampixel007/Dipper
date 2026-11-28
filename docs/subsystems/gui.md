@@ -27,7 +27,7 @@ components, and interaction conventions are specified in
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
 | `covers.go`, `cover_disk.go` | Cover demand, decoding, and memory and disk caches |
 | `appearance.go` | Light/dark neutral palettes, accent tokens, control theme, and motion curves |
-| `typography.go` | Type scale (`>=14 DIP`), 4 DIP grid geometry, radius scale (`8–40 DIP`), button/dialog helpers |
+| `typography.go` | Type scale (`>=14 DIP`, `22 DIP` page title), 4 DIP grid geometry, radius scale (`8–24 DIP`), button/dialog/scroll-edge helpers |
 | `fonts.go` | Embedded Geist font weights (`400`, `500`, `600`, `700`) registered with CJK fallback |
 | `icons.go` | Embedded Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke, `24×24` alignment box) |
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
@@ -41,29 +41,47 @@ components, and interaction conventions are specified in
 
 ## Visual system
 
-`appearance.go` owns both palettes and motion; `typography.go` owns type sizes
-and control geometry; `fonts.go` registers embedded Geist static weights (`400`,
-`500`, `600`, `700`) with platform CJK fallback; `icons.go` renders Reicon
-outline icons (`18×18` glyph, `1.5 DIP` stroke, centered in a transparent
-`24×24` box). `view.go` composes them without introducing another color system.
-Pure neutral light (`#FFFFFF` / `#F5F5F7` / `#EFEFF2`) and dark (`#121212` /
-`#1C1C1E` / `#1E1E20`) surfaces carry >=90% of the screen, with a single blue
-accent (`#0071E3` light / `#2997FF` dark) reserved for <=10% of the area.
-Healthy or completed states use neutral typography without green badges. Flat
-layout eliminates nested cards, bordered settings sections, boxed download rows,
-decorative dividers, shadows, and explanatory subtitles or helper prose.
+`appearance.go` owns both palettes (warm Xuan Paper Light and Pine-Soot Dark)
+and motion tokens; `typography.go` owns type sizes and control geometry;
+`fonts.go` registers embedded Geist static weights (`400`, `500`, `600`, `700`)
+with platform CJK fallback; `icons.go` renders Reicon outline icons (`18×18`
+glyph, `1.5 DIP` stroke, centered in a transparent `24×24` box). `view.go`
+composes them without introducing another color system. Warm neutral light
+(`#F7F5F0` / `#EFECE5` / `#FCFBF8`) and dark (`#141311` / `#1A1816` / `#22201D`)
+surfaces carry >=90% of the screen, paired with a monochrome ink/ivory accent
+(Wu-Mo `#23201C` in light, Ya-Bai `#EFECE6` in dark) so anime posters supply
+the color, while muted antique gold and restrained crimson appear only for
+failures or destructive confirmation. Healthy or completed states use neutral
+typography without green badges. Flat layout eliminates nested cards, bordered
+settings sections, boxed download rows, decorative dividers, and explanatory
+subtitles or helper prose.
+
+Poster status pills and hover actions use `plugins/glass` tinted Liquid Glass
+over the artwork, and the dark-mode episode library hero renders a subtle cached
+blurred ambient cover backdrop (`.Cache()`) while light paper surfaces and
+browse detail panels stay uniform `surface`. A `glass.ScrollEdge`
+softly fades scrolled content into the top bar and sticky footers, and floating
+dark dialogs carry warm top edge highlights (`InsetShadow`).
 
 The sidebar occupies 224 DIP. The top bar occupies a fixed 64 DIP slot with an
-opaque canvas background and no divider. Page content is clipped below it;
-`uiScrollTo` relies on that slot. Browse filters sit directly on the page, with
-weekdays below. Poster radii share the 12 DIP cover token with no drop shadow or
-hover lift. Component radii step across the 8–40 DIP scale (`8, 12, 16, 24, 32,
-40`) by size and hierarchy, and all spacing stays on the 4 DIP grid at 1.5×
+opaque canvas background and no divider, showing a compact title on sub-pages
+or once a top-level page scrolls. Page content is clipped below it; `uiScrollTo`
+relies on that slot. Browse filters sit directly on the page, with weekdays
+below. Poster radii share the 12 DIP cover token and deepen their shadow on
+hover. Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
+by size and hierarchy, and all spacing stays on the 4 DIP grid at 1.5×
 spaciousness. Navigation counts share the label row at normal text size and move
-below the label when text is enlarged. `visual_system_test.go` and
-`design_system_test.go` verify registered Geist weights, Reicon icon box geometry,
-neutral chrome, flat unboxed layout, accent area budget, selected navigation,
-count alignment, and clickable navigation at normal and doubled text size.
+below the label when text is enlarged; bottom sidebar utilities left-align with
+icons to match the main navigation rail, and the top bar omits a duplicate help
+button. Sticky dialog, detail, and drawer footers use a bottom `glass.ScrollEdge`
+fade above their divider. Settings appearance uses visual theme
+preview cards. `visual_system_test.go`, `design_system_test.go`, and
+`ui_polish_test.go` verify registered Geist weights, Reicon icon box geometry,
+warm neutral chrome, flat unboxed layout, accent area budget, dark monochrome
+ivory primary accent, selected navigation, count alignment, visual theme preview
+cards, single-row split browse toolbar, clickable group chips and collapsible
+download group titles, shared-folder deduplication, keyboard shortcuts, and
+clickable navigation at normal and doubled text size.
 
 Browse and follow tiles use the column width and each loaded image's original
 ratio to determine poster height. This keeps the complete artwork visible
@@ -75,9 +93,15 @@ for portrait, landscape and square covers in both grids and themes.
 page grid and disk cache so a cropped thumbnail cannot hide behind synthetic
 bitmaps.
 
-Feedback uses a 130 ms easing curve; content uses 160 ms without spring bounce,
-poster hover lift, or button press scale. Pages fade without translation.
-Popovers move at most 2 DIP over 140 ms, and rows use a 160 ms transition.
+Interactions combine MyGo v0.9.0's velocity-preserving springs and Oklab color
+interpolation with controls-on-intent (`intent.go`) and cascading menus
+(`cascading_menu.go`): critically-damped 220 ms springs for tactile
+press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
+`Match` indicators (sidebar selection pill, season thumb, weekday underline,
+download filter pill, and version/proxy segmented thumbs) and follow-to-library
+Hero poster flights, directional `ChildExit` season
+switches with title `Morph`, rotating download-group disclosure chevrons, and
+`ContentTransition{Numeric: true}` for live speeds and counts.
 Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
 while reserving layout space (`Opacity` 0->1 over 130 ms, remaining keyboard
 Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling near the
@@ -87,10 +111,10 @@ cascading menus (`cascading_menu.go`, used in the episode library hero's `···
 menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP extended
 safe triangle from the pointer to the open submenu's nearest edges, plus full
 keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`).
-`State.ReduceEffects` or the system reduce-motion preference removes transitions
-while preserving focus, borders, contrast, and menu open/close timers.
-`intent_reveal_test.go` and `cascading_menu_test.go` verify controls-on-intent
-and cascading submenu behavior.
+`State.ReduceEffects` or the system reduce-motion preference removes spatial
+motion and transitions while preserving focus, borders, contrast, and menu
+open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify
+controls-on-intent and cascading submenu behavior.
 
 ## State and the update loop
 

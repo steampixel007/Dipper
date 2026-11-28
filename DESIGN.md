@@ -10,11 +10,16 @@ the renders linked at the end are the baseline, not the target.
 
 ## Principles
 
-1. **Quiet.** The interface follows Apple's own web style: neutral surfaces, one
-   accent, large type for what matters, space for the rest. Poster artwork is
-   the only source of color.
+1. **Quiet.** The artwork supplies the color. The application supplies a calm,
+   tactile frame: warm paper-and-inkstone neutrals (Xuan Paper Light and
+   Pine-Soot Dark) paired with a monochrome ink/ivory accent (Wu-Mo in light,
+   Ya-Bai in dark), large type for what matters, and space for the rest.
 2. **Flat.** Content sits on the page. A boundary is made with space and
-   alignment, not with a box.
+   alignment, not with a box. Liquid Glass overlays are used only where artwork
+   or scrolling content sits behind them (poster status pills, poster hover
+   actions, and the top/bottom scroll edges); a subtle cached blurred cover
+   backdrop appears only behind the dark-mode episode library hero so light
+   paper surfaces and modal dialogs stay uniform.
 3. **Silent.** The interface does not describe itself. Controls are named by
    their label; nothing explains them.
 4. **On intent.** A secondary action appears when the user shows interest in
@@ -69,19 +74,22 @@ surface in both themes.
 
 | Token | Light | Dark | Use |
 | --- | --- | --- | --- |
-| `canvas` | `#FFFFFF` | `#121212` | Window and page |
-| `chrome` | `#F5F5F7` | `#1C1C1E` | Navigation rail, hover fill |
-| `surface` | `#FFFFFF` | `#1E1E20` | Dialogs, menus, inputs, selected segment |
-| `sunken` | `#EFEFF2` | `#262629` | Segmented well, cover placeholder |
-| `ink` | `#181818` | `#F5F5F5` | Titles, body, controls |
-| `muted` | `#6A6A6A` | `#9A9A9A` | Metadata, inactive controls |
-| `accent` | `#0071E3` | `#2997FF` | Primary action, selection, focus, live data |
-| `accentHover` | `#0064CC` | `#47A7FF` | Primary hover |
-| `accentPressed` | `#0055B3` | `#1482EB` | Primary press |
-| `accentWash` | `#E8F2FC` | `#172A3E` | Selected navigation and filter |
-| `accentText` | `#FFFFFF` | `#0B1219` | Text on `accent` |
-| `warningInk` / `warningWash` | `#9A6018` / `#FBF4EA` | `#E5B567` / `#30281B` | Failed check or download, attention |
-| `errorInk` / `errorWash` | `#B93232` / `#FBF0F0` | `#F28B82` / `#332020` | Blocking error, deletion |
+| `canvas` | `#F7F5F0` | `#141311` | Window and page ground (warm Xuan paper / pine-soot) |
+| `chrome` | `#EFECE5` | `#1A1816` | Opaque warm navigation rail and hover fill |
+| `dialogSurface` | `#F7F5F0` | `#1C1A17` | Modal dialogs and browse detail drawer (same paper tone as canvas) |
+| `surface` | `#FAF8F4` | `#22201D` | Menus, inputs, secondary buttons, selected segment |
+| `surfaceHover` | `#F3F0E9` | `#2B2824` | Interactive surface hover |
+| `sunken` | `#E7E3DA` | `#0F0E0C` | Segmented well, progress wells and cover placeholders |
+| `ink` | `#23201C` | `#F2EFE9` | Titles, body, controls |
+| `muted` | `#615B52` | `#BEB7AC` | Metadata, inactive controls |
+| `accent` | `#23201C` | `#EFECE6` | Primary button fill (Wu-Mo ink / Ya-Bai ivory) |
+| `accentHover` | `#38332D` | `#FAF8F4` | Primary hover |
+| `accentPressed` | `#141210` | `#DCD6CC` | Primary press |
+| `accentWash` | `#E5E1D8` | `#2C2925` | Selected navigation, filters and inclusion |
+| `accentInk` | `#23201C` | `#F2EFE9` | Links, active navigation ink and focus |
+| `accentText` | `#FCFBF8` | `#161513` | Text on `accent` |
+| `warningInk` / `warningWash` | `#6E5A20` / `#F4EFE0` | `#D8C382` / `#2E291C` | Muted antique-gold failed check or download notices |
+| `errorInk` / `errorWash` | `#8E2936` / `#F5E8EA` | `#EBA3AD` / `#321F23` | Restrained crimson blocking errors and deletion |
 
 `line`, `outline` and `hoverLine` are neutral alpha hairlines: `ink` at 8%, 16%
 and 30% in light; at 8%, 18% and 32% in dark. They outline inputs and secondary
@@ -113,13 +121,13 @@ a native face per platform. Every role scales with the MyGo text scale.
 
 | Role | Size | Weight | Color | Use |
 | --- | --- | --- | --- | --- |
-| Title | 18 | 700 | `ink` | Page and anime titles |
+| Title | 22 | 700 | `ink` | Page and anime titles |
 | Section | 18 | 600 | `ink` | Section and dialog headings |
 | Body | 16 | 500 emphasis, 400 content | `ink` | Poster titles, row titles, content |
 | Control | 14 | 500 | `ink` | Buttons, navigation, status labels |
 | Meta | 14 | 400 | `muted` | Sizes, times, group names, speeds |
 
-Nothing is smaller than 14. Line height is 1.35 for 18 and 1.5 for 14 and 16.
+Nothing is smaller than 14. Line height is 1.3 for 22, 1.35 for 18 and 1.5 for 14 and 16.
 Large text is never solved by shrinking it.
 
 ## Geometry
@@ -150,16 +158,14 @@ is 1320 × 860. The grid's outer edges align with the page title.
 
 ### Radius
 
-Radius follows component size and level, from 8 to 40.
+Radius follows component size and level, from 8 to 24.
 
 | Radius | Components |
 | --- | --- |
 | 8 | Inputs, inline and compact buttons, segment items, menu items, pills |
 | 12 | Buttons, navigation items, posters, segmented well |
 | 16 | Menus, popovers, select panels |
-| 24 | Browse side drawer, confirmation dialogs |
-| 32 | Standard large dialogs |
-| 40 | The largest sheets |
+| 24 | Browse side drawer, confirmation dialogs, large dialogs and sheets |
 
 ### Icons
 
@@ -184,8 +190,8 @@ Settings and the guide.
 | Secondary | `surface`, 1 DIP `outline`, `ink` label |
 | Quiet | No fill; `chrome` on hover |
 | Input | `surface`, 1 DIP `outline`, `accent` focus ring |
-| Segmented | `sunken` well, 4 padding, `surface` selected segment |
-| Text tab | `muted`; `ink` with a 2 DIP `accent` underline when selected |
+| Segmented | `sunken` well, 4 padding, gliding `segThumb` selected segment |
+| Text tab | `muted`; `ink` with a gliding 2 DIP `accent` underline when selected |
 
 A page has one primary button. Disabled and busy controls stay recognizable and
 cannot start work twice. Focus stays visible without hover.
@@ -244,11 +250,23 @@ leaves it. Reduced motion removes the transitions and keeps the timers.
 
 ### Motion
 
-Motion explains an interaction and stops. Hover, color and reveal take 130 ms;
-a popover 140 ms with at most 4 DIP of travel; a page change 160 ms as a fade.
-No spring, overshoot, poster zoom or decorative loop. `State.ReduceEffects` and
-the system reduce-motion preference remove motion and keep focus, contrast,
-reveals and menu timers.
+Motion explains spatial continuity and settles promptly using MyGo's
+velocity-preserving springs and Oklab color interpolation. Do not animate
+decoration.
+
+- Color, hover, shadow and button press use a 220 ms critically-damped spring
+  (`Bounce: 0`, `Oklab: true`) with subtle press scale (`0.975`).
+- Shared-element indicators (season thumb, weekday underline, download filter
+  pill) glide with a 280 ms spring (`Bounce: 0.08`) via `Match` + `Fly`;
+  follow-to-library poster flights use a 280 ms spring (`Bounce: 0.04`).
+- Poster hover lifts `-4 DIP` with deepened shadow; glass CTA slides `6 DIP`.
+- Page switches fade with `6 DIP` settle; season steps use directional
+  `±20 DIP` `ChildExit` and title `Morph`; popovers and dialogs spring in and
+  exit promptly; live speeds and counts use `ContentTransition{Numeric: true}`.
+- Controls-on-intent opacity reveals over 130 ms without shifting layout.
+
+`State.ReduceEffects` and the system reduce-motion preference remove spatial
+motion while keeping focus, contrast, reveals and menu timers.
 
 ### Behavior that stays
 

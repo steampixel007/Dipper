@@ -46,7 +46,15 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		})
 	}
 	ui.Row(c).Padding(16, pageInsetX(c), 24).Gap(24).AlignItems(ui.Start).Children(func() {
-		s.featuredCover(c, anime, 96, 132)
+		ui.Box(c.Key("library-hero-cover-"+sub.AnimeID)).Radius(coverRadius).
+			Shadow(0, 10, 24, -4, pal.cardShadowHover).
+			Transition(ui.ElementTransition{
+				Animation: &panelMotion,
+				Match:     posterHeroMatch{animeID: sub.AnimeID},
+				Fly:       true,
+			}).Children(func() {
+			s.featuredCover(c, anime, 96, 132)
+		})
 		if embedded {
 			ui.Column(c).Grow(1).MinWidth(0).Children(heroContent)
 		} else {
