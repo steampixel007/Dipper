@@ -555,8 +555,9 @@ selection and reports an inline error. It preserves the other UI preferences.
 `appearance.go` owns both palettes, the control theme, and the native window
 background expression. `view` reads the host's effective appearance before
 setting its custom theme. Every page and dialog resolves colors from its own
-context, including accent foregrounds and status washes. The fixed black-and-white
-bird stays on a pale brand tile. Startup applies the saved native theme before
+context, including accent foregrounds and status washes. The warm Xuan-parchment
+rounded app tile with its Wu-Mo and warm-white dipper sits directly on both
+light and dark navigation rails. Startup applies the saved native theme before
 creating the window; system mode uses MyGo's normal appearance notifications.
 Tray icons continue to follow the taskbar appearance independently.
 
@@ -626,9 +627,11 @@ fixed contain frame.
 
 ## Brand marks
 
-The bird logo shows in four places: the window and sidebar use the circular app
-badge (`assets/dipper-icon.png`); the tray uses two transparent cuts; and the
-cover fallback uses the transparent mark (`assets/dipper.svg`). The PNGs are
+The bird logo shows in four places: the window and sidebar use the rounded-square
+Xuan-parchment app tile (`assets/dipper-icon.png`) carrying the Wu-Mo and
+warm-white dipper over a calm warm-stone stream; the tray uses two transparent
+single-ink cuts with knocked-out inset bib and eye; and the cover fallback uses
+the transparent warm-stone symbol (`assets/dipper.svg`) directly on `sunken`. The PNGs are
 embedded from `cmd/dipper/assets/`; `main.go` sets the window icon and follows
 the taskbar's appearance between the tray cuts. The Windows executable also
 carries the tile icon as a resource (`dipper_windows_*.syso`, made by

@@ -1,17 +1,15 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 256">
   <title>Dipper horizontal lockup</title>
-  <!-- Lockup spec: symbol height ≈ 1.6 × cap height, gap ≈ 0.6 × cap height.
-       The wordmark stays Segoe UI Semibold — it is the shipped brand type
-       (DESIGN.md "brand" token) — so the master keeps live text and each
-       platform renders it with the font stack from DESIGN.md. -->
-  <g transform="translate(16,30) scale(0.62)">
-    <circle cx="106" cy="98" r="40" fill="#071018"/>
-    <path fill="#071018" d="M130 110 C158 110 182 132 182 160 C182 188 158 210 130 210 C102 210 78 188 78 160 C78 132 102 110 130 110 Z"/>
-    <path fill="#071018" d="M74 104 L44 114 L78 122 C76.5 116 75 110 74 104 Z"/>
-    <path fill="#071018" d="M167 149 L211 111 A9 9 0 0 1 223 123 L186 166 C180 163 172 157 167 149 Z"/>
-    <path fill="#ffffff" d="M86 120 Q109 131 135 116 C147 122 152 135 151 147 C150 160 144 170 135 175 C124 180 111 178 101 174 C92 170 87 162 85 153 C83 143 84 130 86 120 Z"/>
-    <circle cx="104" cy="94" r="8" fill="#ffffff"/>
-    <path d="M60 222 C76 213 92 213 108 222 C124 231 140 231 156 222 C172 213 188 213 204 222" stroke="#2f6bff" stroke-width="15" stroke-linecap="round" fill="none"/>
+  <!-- Lockup spec: Xuan-parchment app tile paired with Geist SemiBold wordmark
+       matching DESIGN.md warm monochrome tokens. -->
+  <g transform="translate(16 32) scale(0.75)">
+    <rect x="1.25" y="1.25" width="253.5" height="253.5" rx="58.75" fill="#e7e3da" stroke="#23201c" stroke-opacity="0.11" stroke-width="2.5"/>
+    <g transform="translate(126 114) scale(0.99) translate(-124 -118)">
+      <path fill="#23201c" d="M212 82 Q194 89 183 91 C180 99 184 112 184 130 C184 164 156 188 122 188 C92 188 74 168 71 144 Q54 126 37 105 C32 98 39 89 47 93 Q64 104 81 114 C92 98 108 86 114 74 C120 52 142 46 160 49 C174 52 182 62 184 73 Q198 76 212 82 Z"/>
+      <path fill="#fcfbf8" d="M183 91 C180 99 184 112 184 130 C184 164 156 188 140 186 C122 174 117 146 125 120 C132 100 154 92 183 91 Z"/>
+      <circle cx="157" cy="73" r="7.2" fill="#fcfbf8"/>
+    </g>
+    <path d="M52 212 C94 203 134 220 178 212 Q192 209 204 205" stroke="#a39b8f" stroke-width="10" stroke-linecap="round" fill="none"/>
   </g>
-  <text x="196" y="152" font-family="Segoe UI, Microsoft YaHei UI" font-size="92" font-weight="600" letter-spacing="2" fill="#000000">Dipper</text>
+  <text x="240" y="158" font-family="Geist, Segoe UI, Microsoft YaHei UI" font-size="92" font-weight="600" letter-spacing="-1" fill="#23201c">Dipper</text>
 </svg>

@@ -31,7 +31,7 @@ type colorPalette struct {
 	line, outline, hoverLine                                     ui.Color
 	segThumb, topHighlight                                       ui.Color
 	glassBg, glassBorder, glassInk                               ui.Color
-	scrim, brandWash                                             ui.Color
+	scrim                                                        ui.Color
 	popoverShadow, surfaceShadow                                 ui.Color
 	cardShadow, cardShadowHover                                  ui.Color
 }
@@ -66,7 +66,6 @@ var lightPalette = colorPalette{
 	glassBorder:     ui.RGBA(255, 250, 240, .24),
 	glassInk:        ui.Hex("#fcfbf8"),
 	scrim:           ui.RGBA(24, 22, 19, .34),
-	brandWash:       ui.Hex("#efece5"),
 	popoverShadow:   ui.RGBA(35, 32, 28, .14),
 	surfaceShadow:   ui.RGBA(35, 32, 28, .05),
 	cardShadow:      ui.RGBA(35, 32, 28, .10),
@@ -103,7 +102,6 @@ var darkPalette = colorPalette{
 	glassBorder:     ui.RGBA(255, 248, 236, .16),
 	glassInk:        ui.Hex("#f5f2ec"),
 	scrim:           ui.RGBA(10, 9, 8, .64),
-	brandWash:       ui.Hex("#efece5"),
 	popoverShadow:   ui.RGBA(0, 0, 0, .54),
 	surfaceShadow:   ui.RGBA(0, 0, 0, .24),
 	cardShadow:      ui.RGBA(0, 0, 0, .44),

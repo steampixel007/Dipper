@@ -1473,15 +1473,14 @@ func TestUIRenderScreensOffline(t *testing.T) {
 	}
 }
 
-func countBrandInk(tt *ui.Tester, x0, y0, x1, y1 int) int {
+func countPixels(tt *ui.Tester, x0, y0, x1, y1 int, match func(r, g, b int) bool) int {
 	img := tt.Image()
 	b := img.Bounds()
 	n := 0
 	for y := max(y0, b.Min.Y); y < min(y1, b.Max.Y); y++ {
 		for x := max(x0, b.Min.X); x < min(x1, b.Max.X); x++ {
 			cr, cg, cb, _ := img.At(x, y).RGBA()
-			r, g, bl := int(cr>>8), int(cg>>8), int(cb>>8)
-			if max(r, g, bl) < 60 {
+			if match(int(cr>>8), int(cg>>8), int(cb>>8)) {
 				n++
 			}
 		}
@@ -1489,10 +1488,14 @@ func countBrandInk(tt *ui.Tester, x0, y0, x1, y1 int) int {
 	return n
 }
 
+func isWarmStoneMark(r, g, b int) bool {
+	return r >= 120 && r <= 124 && g >= 113 && g <= 117 && b >= 102 && b <= 106
+}
+
 // The bird mark replaced the letter-D placeholders: no bare "D" text node
-// remains, the sidebar chip is the bird on a wash rather than a solid ink
-// square, drawn large enough to read next to the wordmark, and a cover-less
-// card shows the bird, not a blue letter.
+// remains, the sidebar chip shows the ink bird on a Xuan-paper tile rather than
+// a solid ink square, drawn large enough to read next to the wordmark, and a
+// cover-less card shows the transparent stone bird mark rather than a letter.
 func TestUIBrandMarkReplacesLetterPlaceholders(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Catalog[0].Cover = ""
@@ -1504,15 +1507,18 @@ func TestUIBrandMarkReplacesLetterPlaceholders(t *testing.T) {
 	if !ok {
 		t.Fatal("wordmark missing")
 	}
-	if chip := countBrandInk(tt, int(word.X)-50, int(word.Y)-10, int(word.X)-10, int(word.Y+word.H)+10); chip < 100 || chip > 500 {
-		t.Errorf("sidebar chip dark pixels = %d; want the bird at reading scale on a wash, not a solid square (100-500)", chip)
+	chip := countPixels(tt, int(word.X)-56, int(word.Y)-12, int(word.X)-10, int(word.Y+word.H)+12, func(r, g, b int) bool {
+		return max(r, g, b) < 60
+	})
+	if chip < 150 || chip > 700 {
+		t.Errorf("sidebar chip ink pixels = %d; want the bird at reading scale on a tile, not a solid square (150-700)", chip)
 	}
 	title, ok := tt.Find("星海旅记")
 	if !ok {
 		t.Fatal("cover-less card title missing")
 	}
-	if n := countBrandInk(tt, int(title.X)-20, int(title.Y)-210, int(title.X)+140, int(title.Y)-8); n < 30 {
-		t.Errorf("cover fallback ink pixels = %d; want the bird mark, not a blue letter (>=30)", n)
+	if n := countPixels(tt, int(title.X)-20, int(title.Y)-210, int(title.X)+140, int(title.Y)-8, isWarmStoneMark); n < 300 {
+		t.Errorf("cover fallback mark pixels = %d; want the bird mark (>=300)", n)
 	}
 }
 
@@ -1536,8 +1542,8 @@ func TestUICoverInFlightShowsLoadingIndicator(t *testing.T) {
 	if !ok {
 		t.Fatal("card title missing")
 	}
-	if n := countBrandInk(tt, int(title.X)-20, int(title.Y)-210, int(title.X)+140, int(title.Y)-8); n != 0 {
-		t.Errorf("bird fallback painted over a loading cover (%d ink pixels)", n)
+	if n := countPixels(tt, int(title.X)-20, int(title.Y)-210, int(title.X)+140, int(title.Y)-8, isWarmStoneMark); n != 0 {
+		t.Errorf("bird fallback painted over a loading cover (%d mark pixels)", n)
 	}
 }
 

@@ -11,10 +11,29 @@ import (
 	"testing"
 )
 
-func TestAppIconHasSolidWhiteEye(t *testing.T) {
+func TestAppIconMatchesWarmMonochromePalette(t *testing.T) {
 	icon := decodeIconPNG(t, brandIconPNG)
-	if got := color.NRGBAModel.Convert(icon.At(99, 78)); got != (color.NRGBA{R: 255, G: 255, B: 255, A: 255}) {
-		t.Errorf("the app icon eye must be solid white, got %v", got)
+	if corner := color.NRGBAModel.Convert(icon.At(0, 0)).(color.NRGBA); corner.A != 0 {
+		t.Errorf("app icon corner must be transparent for the rounded tile, got %v", corner)
+	}
+	wantTile := color.NRGBA{R: lightPalette.sunken.R, G: lightPalette.sunken.G, B: lightPalette.sunken.B, A: 255}
+	if got := color.NRGBAModel.Convert(icon.At(40, 40)).(color.NRGBA); got != wantTile {
+		t.Errorf("app icon tile fill = %v, want lightPalette.sunken %v", got, wantTile)
+	}
+	wantInk := color.NRGBA{R: lightPalette.ink.R, G: lightPalette.ink.G, B: lightPalette.ink.B, A: 255}
+	if got := color.NRGBAModel.Convert(icon.At(112, 116)).(color.NRGBA); got != wantInk {
+		t.Errorf("app icon bird body = %v, want lightPalette.ink %v", got, wantInk)
+	}
+	wantWhite := color.NRGBA{R: lightPalette.accentText.R, G: lightPalette.accentText.G, B: lightPalette.accentText.B, A: 255}
+	if got := color.NRGBAModel.Convert(icon.At(160, 132)).(color.NRGBA); got != wantWhite {
+		t.Errorf("app icon bib = %v, want lightPalette.accentText %v", got, wantWhite)
+	}
+	if got := color.NRGBAModel.Convert(icon.At(159, 69)).(color.NRGBA); got != wantWhite {
+		t.Errorf("app icon eye = %v, want solid lightPalette.accentText %v", got, wantWhite)
+	}
+	wantStream := color.NRGBA{R: 0xa3, G: 0x9b, B: 0x8f, A: 255}
+	if got := color.NRGBAModel.Convert(icon.At(128, 212)).(color.NRGBA); got != wantStream {
+		t.Errorf("app icon stream = %v, want warm stone %v", got, wantStream)
 	}
 }
 
@@ -32,6 +51,18 @@ func TestTrayIconFollowsTaskbarAppearance(t *testing.T) {
 	}
 	if l := meanGray(dark); l < 128 {
 		t.Errorf("the dark cut must be light ink, mean gray %d", l)
+	}
+	for name, cut := range map[string]image.Image{"light": light, "dark": dark} {
+		for _, pt := range []image.Point{{13, 17}, {17, 9}} {
+			if body := color.NRGBAModel.Convert(cut.At(pt.X, pt.Y)).(color.NRGBA); body.A != 255 {
+				t.Errorf("the %s tray cut body at %v must be opaque, got %v", name, pt, body)
+			}
+		}
+		for label, pt := range map[string]image.Point{"eye": {21, 9}, "bib": {20, 19}} {
+			if hole := color.NRGBAModel.Convert(cut.At(pt.X, pt.Y)).(color.NRGBA); hole.A != 0 {
+				t.Errorf("the %s tray cut %s at %v must be transparent for template rendering, got %v", name, label, pt, hole)
+			}
+		}
 	}
 	var shown [][]byte
 	isDark := true
@@ -103,13 +134,16 @@ func TestWindowsSysoEmbedsAppIcon(t *testing.T) {
 		}
 		icons := walkSysoResources(t, b[rawAt:rawAt+rawSize], tc.path)
 		for _, size := range []int{16, 24, 32, 48, 64, 128, 256} {
-			cfg, ok := icons[uint16(size)]
+			entry, ok := icons[uint16(size)]
 			if !ok {
 				t.Errorf("%s has no %dx%d icon image", tc.path, size, size)
 				continue
 			}
-			if cfg.Width != size || cfg.Height != size {
-				t.Errorf("%s icon for %dpx is %dx%d", tc.path, size, cfg.Width, cfg.Height)
+			if entry.cfg.Width != size || entry.cfg.Height != size {
+				t.Errorf("%s icon for %dpx is %dx%d", tc.path, size, entry.cfg.Width, entry.cfg.Height)
+			}
+			if size == 256 && !bytes.Equal(entry.data, brandIconPNG) {
+				t.Errorf("%s 256px resource drifted from cmd/dipper/assets/dipper-icon.png", tc.path)
 			}
 		}
 	}
@@ -152,11 +186,16 @@ func sysoSubdir(t *testing.T, raw []byte, at uint32, i int, path, name string) u
 	return off &^ 0x80000000
 }
 
+type sysoIconEntry struct {
+	cfg  image.Config
+	data []byte
+}
+
 // walkSysoResources follows the .rsrc tree Windows reads - root, type, id,
 // language, data entry - and returns the RT_ICON images it reaches, keyed by
 // width. A PNG the tree cannot reach is invisible to Windows, so the walk
 // must find every icon; scanning for PNG signatures would pass a corrupt tree.
-func walkSysoResources(t *testing.T, raw []byte, path string) map[uint16]image.Config {
+func walkSysoResources(t *testing.T, raw []byte, path string) map[uint16]sysoIconEntry {
 	t.Helper()
 	const rtIcon, rtGroupIcon = uint32(3), uint32(14)
 	roots := sysoDir(t, raw, path, "root", 0, true)
@@ -173,7 +212,7 @@ func walkSysoResources(t *testing.T, raw []byte, path string) map[uint16]image.C
 	if iconDirAt == 0 || groupDirAt == 0 {
 		t.Fatalf("%s root entries %v lack RT_ICON or RT_GROUP_ICON", path, roots)
 	}
-	icons := make(map[uint16]image.Config)
+	icons := make(map[uint16]sysoIconEntry)
 	iconIDs := sysoDir(t, raw, path, "RT_ICON", iconDirAt, true)
 	for i, id := range iconIDs {
 		idAt := sysoSubdir(t, raw, iconDirAt, i, path, "RT_ICON")
@@ -181,8 +220,8 @@ func walkSysoResources(t *testing.T, raw []byte, path string) map[uint16]image.C
 		if len(langs) != 1 || langs[0] != 0x0409 {
 			t.Fatalf("%s RT_ICON %d languages: %v", path, id, langs)
 		}
-		cfg := sysoPNGAt(t, raw, idAt, path, fmt.Sprintf("RT_ICON %d", id))
-		icons[uint16(cfg.Width)] = cfg
+		entry := sysoPNGAt(t, raw, idAt, path, fmt.Sprintf("RT_ICON %d", id))
+		icons[uint16(entry.cfg.Width)] = entry
 	}
 	groupIDs := sysoDir(t, raw, path, "RT_GROUP_ICON", groupDirAt, true)
 	if len(groupIDs) != 1 {
@@ -217,12 +256,12 @@ func sysoDataAt(t *testing.T, raw []byte, idAt uint32, path, name string) []byte
 	return raw[int(rva) : int(rva)+int(size)]
 }
 
-func sysoPNGAt(t *testing.T, raw []byte, idAt uint32, path, name string) image.Config {
+func sysoPNGAt(t *testing.T, raw []byte, idAt uint32, path, name string) sysoIconEntry {
 	t.Helper()
 	data := sysoDataAt(t, raw, idAt, path, name)
 	cfg, err := png.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		t.Fatalf("%s %s is not a PNG: %v", path, name, err)
 	}
-	return cfg
+	return sysoIconEntry{cfg: cfg, data: data}
 }
