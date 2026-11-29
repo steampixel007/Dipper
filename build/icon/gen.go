@@ -1,6 +1,7 @@
-// Icon generator. Everything Dipper shows is drawn from one bird: a chubby
-// dipper crouched over a single rushing wave, white bib flush against its
-// front edge.
+// Icon generator. Everything Dipper shows is drawn from one bird: a chubby,
+// upright right-facing white-throated dipper (Wu-Mo ink plumage, warm white
+// throat bib, jaunty upturned tail) poised over a calm warm-stone mountain
+// stream on a warm Xuan-parchment rounded tile.
 // The same geometry lives in the SVG masters beside this file; change the bird
 // once, in both places, and regenerate. No dependencies, CGO-free.
 //
@@ -29,8 +30,7 @@ type pt struct{ x, y float64 }
 // affine maps master-grid coordinates: screen = (a*x + c*y + e, b*x + d*y + f).
 type affine struct{ a, b, c, d, e, f float64 }
 
-func xfID() affine                      { return affine{1, 0, 0, 1, 0, 0} }
-func xfTranslate(tx, ty float64) affine { return affine{1, 0, 0, 1, tx, ty} }
+func xfID() affine { return affine{1, 0, 0, 1, 0, 0} }
 func xfScaleAt(s, cx, cy, tx, ty float64) affine {
 	return affine{s, 0, 0, s, tx - cx*s, ty - cy*s}
 }
@@ -50,6 +50,24 @@ func clamp(v, lo, hi float64) float64 { return math.Max(lo, math.Min(hi, v)) }
 
 // Shape coverage tests. Anti-aliasing comes from supersampling, so each test
 // is a hard inside/outside.
+
+func roundedRect(x, y, w, h, r float64) func(pt) bool {
+	return func(p pt) bool {
+		if p.x < x || p.x > x+w || p.y < y || p.y > y+h {
+			return false
+		}
+		cx := clamp(p.x, x+r, x+w-r)
+		cy := clamp(p.y, y+r, y+h-r)
+		dx, dy := p.x-cx, p.y-cy
+		return dx*dx+dy*dy <= r*r
+	}
+}
+
+func roundedRectBorder(x, y, w, h, r, thickness float64) func(pt) bool {
+	outer := roundedRect(x, y, w, h, r)
+	inner := roundedRect(x+thickness, y+thickness, w-2*thickness, h-2*thickness, math.Max(0, r-thickness))
+	return func(p pt) bool { return outer(p) && !inner(p) }
+}
 
 func ellipse(cx, cy, rx, ry float64) func(pt) bool {
 	return func(p pt) bool {
@@ -71,20 +89,34 @@ func poly(pts []pt) func(pt) bool {
 	}
 }
 
-func capsule(a, b pt, r float64) func(pt) bool {
+func polylineStroke(pts []pt, r float64) func(pt) bool {
+	r2 := r * r
 	return func(p pt) bool {
-		ax, ay := p.x-a.x, p.y-a.y
-		bx, by := b.x-a.x, b.y-a.y
-		t := clamp((ax*bx+ay*by)/(bx*bx+by*by), 0, 1)
-		dx, dy := ax-bx*t, ay-by*t
-		return dx*dx+dy*dy <= r*r
+		for i := 1; i < len(pts); i++ {
+			a, b := pts[i-1], pts[i]
+			ax, ay := p.x-a.x, p.y-a.y
+			bx, by := b.x-a.x, b.y-a.y
+			denom := bx*bx + by*by
+			var d2 float64
+			if denom == 0 {
+				d2 = ax*ax + ay*ay
+			} else {
+				t := clamp((ax*bx+ay*by)/denom, 0, 1)
+				dx, dy := ax-bx*t, ay-by*t
+				d2 = dx*dx + dy*dy
+			}
+			if d2 <= r2 {
+				return true
+			}
+		}
+		return false
 	}
 }
 
 // Curve flattening, endpoints excluded so segments chain without duplicates.
 
 func quad(p0, p1, p2 pt, n int) []pt {
-	var out []pt
+	out := make([]pt, 0, n)
 	for i := 1; i <= n; i++ {
 		t := float64(i) / float64(n)
 		u := 1 - t
@@ -97,7 +129,7 @@ func quad(p0, p1, p2 pt, n int) []pt {
 }
 
 func cubic(p0, p1, p2, p3 pt, n int) []pt {
-	var out []pt
+	out := make([]pt, 0, n)
 	for i := 1; i <= n; i++ {
 		t := float64(i) / float64(n)
 		u := 1 - t
@@ -109,82 +141,74 @@ func cubic(p0, p1, p2, p3 pt, n int) []pt {
 	return out
 }
 
-// arcPts samples the SVG-style arc a→b (small arc, positive sweep).
-func arcPts(a, b pt, r float64, n int) []pt {
-	mx, my := (a.x+b.x)/2, (a.y+b.y)/2
-	dx, dy := b.x-a.x, b.y-a.y
-	half := math.Hypot(dx, dy) / 2
-	h := math.Sqrt(math.Max(0, r*r-half*half))
-	ux, uy := -dy/(2*half), dx/(2*half)
-	best := pt{mx + ux*h, my + uy*h}
-	bestSweep := math.MaxFloat64
-	for _, s := range []float64{1, -1} {
-		c := pt{mx + ux*h*s, my + uy*h*s}
-		sweep := math.Mod(math.Atan2(b.y-c.y, b.x-c.x)-math.Atan2(a.y-c.y, a.x-c.x), 2*math.Pi)
-		if sweep < 0 {
-			sweep += 2 * math.Pi
-		}
-		if sweep < bestSweep {
-			bestSweep, best = sweep, c
-		}
+// The bird, on the 256 master grid. Coordinates mirror the SVG masters:
+// a plump, upright right-facing white-throated dipper with a closed silhouette,
+// broad white throat bib, and jaunty upturned tail.
+func bodyPts(smallBill bool) []pt {
+	billTip, billTop, billBot := pt{212, 82}, pt{184, 73}, pt{183, 91}
+	if smallBill {
+		billTip, billTop, billBot = pt{218, 82}, pt{184, 70}, pt{182, 94}
 	}
-	var out []pt
-	for i := 1; i <= n; i++ {
-		t := float64(i) / float64(n)
-		ang := math.Atan2(a.y-best.y, a.x-best.x) + bestSweep*t
-		out = append(out, pt{best.x + r*math.Cos(ang), best.y + r*math.Sin(ang)})
-	}
-	return out
+	var p []pt
+	p = append(p, billTip)
+	p = append(p, quad(billTip, pt{194, billBot.y - 2}, billBot, 10)...)
+	p = append(p, cubic(billBot, pt{180, 99}, pt{184, 112}, pt{184, 130}, 16)...)
+	p = append(p, cubic(pt{184, 130}, pt{184, 164}, pt{156, 188}, pt{122, 188}, 24)...)
+	p = append(p, cubic(pt{122, 188}, pt{92, 188}, pt{74, 168}, pt{71, 144}, 20)...)
+	p = append(p, quad(pt{71, 144}, pt{54, 126}, pt{37, 105}, 14)...)
+	p = append(p, cubic(pt{37, 105}, pt{32, 98}, pt{39, 89}, pt{47, 93}, 10)...)
+	p = append(p, quad(pt{47, 93}, pt{64, 104}, pt{81, 114}, 12)...)
+	p = append(p, cubic(pt{81, 114}, pt{92, 98}, pt{108, 86}, pt{114, 74}, 16)...)
+	p = append(p, cubic(pt{114, 74}, pt{120, 52}, pt{142, 46}, pt{160, 49}, 20)...)
+	p = append(p, cubic(pt{160, 49}, pt{174, 52}, pt{182, 62}, billTop, 14)...)
+	p = append(p, quad(billTop, pt{198, billTop.y + 3}, billTip, 10)...)
+	return p
 }
 
-// The bird, on the 256 master grid. Coordinates mirror the SVG masters.
-
+// Broad white-throated dipper bib flush along the plump front chest.
 func bibPts() []pt {
 	var p []pt
-	p = append(p, pt{86, 120})
-	p = append(p, quad(pt{86, 120}, pt{109, 131}, pt{135, 116}, 12)...)
-	p = append(p, cubic(pt{135, 116}, pt{147, 122}, pt{152, 135}, pt{151, 147}, 12)...)
-	p = append(p, cubic(pt{151, 147}, pt{150, 160}, pt{144, 170}, pt{135, 175}, 12)...)
-	p = append(p, cubic(pt{135, 175}, pt{124, 180}, pt{111, 178}, pt{101, 174}, 12)...)
-	p = append(p, cubic(pt{101, 174}, pt{92, 170}, pt{87, 162}, pt{85, 153}, 12)...)
-	p = append(p, cubic(pt{85, 153}, pt{83, 143}, pt{84, 130}, pt{86, 120}, 12)...)
+	p = append(p, pt{183, 91})
+	p = append(p, cubic(pt{183, 91}, pt{180, 99}, pt{184, 112}, pt{184, 130}, 16)...)
+	p = append(p, cubic(pt{184, 130}, pt{184, 164}, pt{156, 188}, pt{140, 186}, 20)...)
+	p = append(p, cubic(pt{140, 186}, pt{122, 174}, pt{117, 146}, pt{125, 120}, 20)...)
+	p = append(p, cubic(pt{125, 120}, pt{132, 100}, pt{154, 92}, pt{183, 91}, 18)...)
 	return p
 }
 
-func tailPts() []pt {
-	p := []pt{{167, 149}, {211, 111}}
-	p = append(p, arcPts(pt{211, 111}, pt{223, 123}, 9, 8)...)
-	p = append(p, pt{186, 166})
-	p = append(p, cubic(pt{186, 166}, pt{180, 163}, pt{172, 157}, pt{167, 149}, 10)...)
+// Inset bib cutout for single-ink tray cuts so the outer breast stays closed
+// even at 16px and under macOS template-image rendering.
+func bibInsetPts() []pt {
+	var p []pt
+	p = append(p, pt{171, 103})
+	p = append(p, cubic(pt{171, 103}, pt{174, 120}, pt{172, 152}, pt{144, 173}, 20)...)
+	p = append(p, cubic(pt{144, 173}, pt{131, 164}, pt{128, 144}, pt{134, 124}, 18)...)
+	p = append(p, cubic(pt{134, 124}, pt{139, 109}, pt{153, 103}, pt{171, 103}, 16)...)
 	return p
-}
-
-func billPts(small bool) []pt {
-	if small {
-		p := []pt{{76, 100}, {40, 112}, {80, 124}}
-		return append(p, cubic(pt{80, 124}, pt{78.5, 116}, pt{77, 108}, pt{76, 100}, 6)...)
-	}
-	p := []pt{{74, 104}, {44, 114}, {78, 122}}
-	return append(p, cubic(pt{78, 122}, pt{76.5, 116}, pt{75, 110}, pt{74, 104}, 6)...)
 }
 
 func waterPts() []pt {
-	p := []pt{{60, 222}}
-	p = append(p, cubic(pt{60, 222}, pt{76, 213}, pt{92, 213}, pt{108, 222}, 16)...)
-	p = append(p, cubic(pt{108, 222}, pt{124, 231}, pt{140, 231}, pt{156, 222}, 16)...)
-	p = append(p, cubic(pt{156, 222}, pt{172, 213}, pt{188, 213}, pt{204, 222}, 16)...)
+	var p []pt
+	p = append(p, pt{52, 212})
+	p = append(p, cubic(pt{52, 212}, pt{94, 203}, pt{134, 220}, pt{178, 212}, 26)...)
+	p = append(p, quad(pt{178, 212}, pt{192, 209}, pt{204, 205}, 12)...)
 	return p
 }
 
+// Palette anchored on DESIGN.md / cmd/dipper/appearance.go warm monochrome tokens.
 var (
-	colInk   = hexColor(0x07, 0x10, 0x18)
-	colPaper = [4]float64{1, 1, 1, 1}
-	colBlue  = hexColor(0x2f, 0x6b, 0xff)
-	colBadge = hexColor(0xcf, 0xe2, 0xff)
+	colWuMo      = hexColor(0x23, 0x20, 0x1c, 1)    // light.ink / light.accent (Wu-Mo ink)
+	colYaBai     = hexColor(0xf2, 0xef, 0xe9, 1)    // dark.ink (Ya-Bai warm ivory)
+	colXuanWhite = hexColor(0xfc, 0xfb, 0xf8, 1)    // light.accentText (pure warm white bib)
+	colXuanSand  = hexColor(0xe7, 0xe3, 0xda, 1)    // light.sunken (warm Xuan parchment tile)
+	colStream    = hexColor(0xa3, 0x9b, 0x8f, 1)    // quiet warm stone mountain stream
+	colTileRim   = hexColor(0x23, 0x20, 0x1c, 0.11) // subtle warm hairline edge
+	colCoverBody = hexColor(0x7a, 0x73, 0x68, 1)    // light.subtle (cover fallback plumage)
+	colCoverBib  = hexColor(0xb8, 0xb1, 0xa5, 1)    // muted stone bib for cover fallback
 )
 
-func hexColor(r, g, b uint8) [4]float64 {
-	return [4]float64{float64(r) / 255, float64(g) / 255, float64(b) / 255, 1}
+func hexColor(r, g, b uint8, a float64) [4]float64 {
+	return [4]float64{float64(r) / 255, float64(g) / 255, float64(b) / 255, a}
 }
 
 type op struct {
@@ -194,50 +218,31 @@ type op struct {
 	xf    affine
 }
 
-func birdOps(x affine, smallBill, dark bool) []op {
-	body := colInk
-	detail := colPaper
-	if dark {
-		body, detail = colPaper, [4]float64{0, 0, 0, 0}
-	}
-	ops := []op{
-		{ellipse(106, 98, 40, 40), body, false, x},
-		{ellipse(130, 160, 52, 50), body, false, x},
-		{poly(billPts(smallBill)), body, false, x},
-		{poly(tailPts()), body, false, x},
-	}
-	if dark {
-		ops = append(ops,
-			op{poly(bibPts()), [4]float64{}, true, x},
-			op{ellipse(104, 94, 8, 8), [4]float64{}, true, x})
-	} else {
-		ops = append(ops,
-			op{poly(bibPts()), detail, false, x},
-			op{ellipse(104, 94, 8, 8), detail, false, x})
-	}
-	return ops
-}
-
-func waterOps(x affine) []op {
-	p := waterPts()
-	ops := make([]op, 0, len(p)-1)
-	for i := 1; i < len(p); i++ {
-		ops = append(ops, op{capsule(p[i-1], p[i], 7.5), colBlue, false, x})
-	}
-	return ops
-}
-
 func appFullOps() []op {
-	ops := []op{{ellipse(128, 128, 128, 128), colBadge, false, xfID()}}
-	x := xfScaleAt(1.14, 131.5, 134, 128, 122)
-	ops = append(ops, birdOps(x, false, false)...)
-	return append(ops, waterOps(xfID())...)
+	body := poly(bodyPts(false))
+	bib := poly(bibPts())
+	x := xfScaleAt(0.99, 124, 118, 126, 114)
+	return []op{
+		{roundedRect(0, 0, 256, 256, 60), colXuanSand, false, xfID()},
+		{roundedRectBorder(0, 0, 256, 256, 60, 2.5), colTileRim, false, xfID()},
+		{body, colWuMo, false, x},
+		{func(p pt) bool { return body(p) && bib(p) }, colXuanWhite, false, x},
+		{ellipse(157, 73, 7.2, 7.2), colXuanWhite, false, x},
+		{polylineStroke(waterPts(), 5.0), colStream, false, xfID()},
+	}
 }
 
 func appSmallOps() []op {
-	ops := []op{{ellipse(128, 128, 128, 128), colBadge, false, xfID()}}
-	x := xfScaleAt(1.22, 131.5, 134, 128, 128)
-	return append(ops, birdOps(x, true, false)...)
+	body := poly(bodyPts(true))
+	bib := poly(bibPts())
+	x := xfScaleAt(1.15, 124, 118, 126, 127)
+	return []op{
+		{roundedRect(0, 0, 256, 256, 60), colXuanSand, false, xfID()},
+		{roundedRectBorder(0, 0, 256, 256, 60, 3.5), colTileRim, false, xfID()},
+		{body, colWuMo, false, x},
+		{func(p pt) bool { return body(p) && bib(p) }, colXuanWhite, false, x},
+		{ellipse(157, 73, 8.2, 8.2), colXuanWhite, false, x},
+	}
 }
 
 func appOpsFor(size int) []op {
@@ -248,14 +253,28 @@ func appOpsFor(size int) []op {
 }
 
 func symbolOps() []op {
-	x := xfTranslate(-5, -26)
-	ops := birdOps(x, false, false)
-	return append(ops, waterOps(x)...)
+	body := poly(bodyPts(false))
+	bib := poly(bibPts())
+	x := xfScaleAt(0.96, 124, 118, 126, 114)
+	return []op{
+		{body, colCoverBody, false, x},
+		{func(p pt) bool { return body(p) && bib(p) }, colCoverBib, false, x},
+		{ellipse(157, 73, 7.2, 7.2), colCoverBib, false, x},
+		{polylineStroke(waterPts(), 5.0), colCoverBody, false, xfID()},
+	}
 }
 
 func trayOps(dark bool) []op {
-	x := xfScaleAt(1.02, 131.5, 134, 128, 128)
-	return birdOps(x, true, dark)
+	col := colWuMo
+	if dark {
+		col = colYaBai
+	}
+	x := xfScaleAt(1.22, 124, 118, 127, 128)
+	return []op{
+		{poly(bodyPts(true)), col, false, x},
+		{poly(bibInsetPts()), [4]float64{}, true, x},
+		{ellipse(157, 73, 9.0, 9.0), [4]float64{}, true, x},
+	}
 }
 
 // render rasterizes the ops into a size×size image with 4× supersampling
@@ -347,7 +366,7 @@ func saveICO(path string, sizes []int, ops func(int) []op) error {
 		pngs = append(pngs, b.Bytes())
 	}
 	var buf bytes.Buffer
-	for _, v := range []uint16{0, 2, uint16(len(pngs))} {
+	for _, v := range []uint16{0, 1, uint16(len(pngs))} {
 		if err := binary.Write(&buf, binary.LittleEndian, v); err != nil {
 			return err
 		}

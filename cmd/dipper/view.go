@@ -19,8 +19,8 @@ import (
 //go:embed assets/*.jpg
 var assets embed.FS
 
-// The bird mark is a copy of build/icon/dipper-small.svg; regenerate the PNG
-// copies with build/icon/gen.go (see README) and keep them in step.
+// The cover fallback mark is a copy of build/icon/dipper.svg; regenerate the
+// PNG copies with build/icon/gen.go (see docs/development.md) and keep them in step.
 //
 //go:embed assets/dipper.svg
 var brandSVG []byte
@@ -262,9 +262,9 @@ func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radi
 			}
 		})
 	} else {
-		size := min(w, h) * 0.62
+		size := min(w, h) * 0.54
 		ui.Box(c).Size(w, h).Radius(radius).Clip().Background(pal.sunken).Center().Children(func() {
-			ui.Image(c, brandLogo).Size(size, size).Background(pal.brandWash).Radius(radiusSmall)
+			ui.Image(c, brandLogo).Size(size, size)
 		})
 	}
 }

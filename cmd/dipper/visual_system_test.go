@@ -73,7 +73,7 @@ func TestUISidebarUsesAppBadge(t *testing.T) {
 			tester := ui.NewTester(state.view, 1040, 720)
 			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 			pixel := color.NRGBAModel.Convert(tester.Image().At(30, 30)).(color.NRGBA)
-			want := color.NRGBA{R: 207, G: 226, B: 255, A: 255}
+			want := color.NRGBA{R: lightPalette.sunken.R, G: lightPalette.sunken.G, B: lightPalette.sunken.B, A: 255}
 			if pixel != want {
 				t.Errorf("sidebar badge fill=%v, want %v from the app icon", pixel, want)
 			}
@@ -198,5 +198,30 @@ func TestUISettingsAppearanceUsesVisualPreviewCards(t *testing.T) {
 		if bounds.H < 60 {
 			t.Errorf("appearance choice %q height=%.1f, want preview card at least 60 DIP tall", label, bounds.H)
 		}
+	}
+}
+
+func TestUICoverFallbackRendersTransparentlyOnSunken(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		dark bool
+		bg   ui.Color
+	}{
+		{"light", false, lightPalette.sunken},
+		{"dark", true, darkPalette.sunken},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tester := ui.NewTester(func(c *ui.Context) {
+				installTheme(c, tc.dark)
+				drawCover(c, nil, false, false, 160, 220, coverRadius)
+			}, 160, 220)
+			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			frame := tester.Image()
+			got := color.NRGBAModel.Convert(frame.At(42, 72)).(color.NRGBA)
+			want := color.NRGBA{R: tc.bg.R, G: tc.bg.G, B: tc.bg.B, A: 255}
+			if got != want {
+				t.Errorf("cover fallback corner inside logo box = %v, want sunken %v", got, want)
+			}
+		})
 	}
 }

@@ -100,10 +100,16 @@ a text label. A healthy or finished state is plain `ink` or `muted` text, never
 a green mark. Weight and brightness carry emphasis: titles are bold and `ink`;
 body and metadata are lighter in weight and `muted`.
 
-High contrast strengthens outlines and focus rings. The app icon is the
-circular pale-blue badge carrying the ink bird; tray marks stay transparent.
-Brand masters under `build/icon` and the embedded copies under
-`cmd/dipper/assets` stay synchronized.
+High contrast strengthens outlines and focus rings. The app icon is a
+rounded-square warm Xuan-parchment tile (`#E7E3DA` with an 11% Wu-Mo hairline
+edge) carrying a right-facing white-throated dipper (`#23201C` Wu-Mo ink
+plumage, `#FCFBF8` warm-white throat bib and eye) poised over a calm warm-stone
+stream (`#A39B8F`). Tray marks stay transparent single-ink cuts (`#23201C` for
+light bars, `#F2EFE9` for dark bars) with a closed outer breast and knocked-out
+inset bib and eye so they read cleanly on Windows taskbars and macOS template
+menu bars. The cover fallback renders the transparent warm-stone symbol
+(`assets/dipper.svg`) directly on `sunken`. Brand masters under `build/icon` and
+the embedded copies under `cmd/dipper/assets` stay synchronized.
 
 ## Whitespace
 
