@@ -78,6 +78,10 @@ func buttonHeight(c *ui.Context) float32 {
 	return max(float32(44), textSize(c, textControl)*1.5+20)
 }
 
+func rowActionHeight(c *ui.Context) float32 {
+	return max(float32(40), textSize(c, textControl)*1.5+16)
+}
+
 func dialogContentWithFooter(c *ui.Context, panel ui.Element, key string, width, radius float32, content, footer func()) {
 	pal := colors(c)
 	windowWidth, windowHeight := c.Size()

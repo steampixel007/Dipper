@@ -138,6 +138,9 @@ func TestUIDarkPrimaryButtonUsesWarmIvoryMonochromeAccent(t *testing.T) {
 	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
 
 	playBounds := requireLayoutBound(t, tester, "播放 "+state.Downloads[2].ID, 1320, 860)
+	tester.Move(playBounds.X+playBounds.W/2, playBounds.Y+playBounds.H/2)
+	tester.Frame()
+
 	frame := tester.Image()
 	sample := color.NRGBAModel.Convert(frame.At(int(playBounds.X+6), int(playBounds.Y+6))).(color.NRGBA)
 	want := color.NRGBA{R: darkPalette.accent.R, G: darkPalette.accent.G, B: darkPalette.accent.B, A: 255}

@@ -60,7 +60,28 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		} else {
 			ui.Scroll(c.Key("library-hero")).Grow(1).MinWidth(0).MaxHeight(height * .4).Children(heroContent)
 		}
-		more := iconButton(c, "library-menu", "更多操作", "more", nil)
+		folder := sub.Folder
+		var more ui.Element
+		ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
+			folderDisabled := s.Busy || folder == "" || s.OpenFolder == nil
+			folderBtn := ui.ButtonBase(c.Key("library-open-folder-"+sub.ID)).
+				Label("打开文件夹").Tooltip("打开番剧文件夹").
+				MinHeight(rowActionHeight(c)).Padding(8, 12, 8, 8).Gap(4).
+				AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
+				TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(folderDisabled)
+			if !folderDisabled && folderBtn.Hovered() {
+				folderBtn.Background(pal.chrome).TextColor(pal.ink)
+			}
+			tactile(folderBtn).Children(func() {
+				icon(c, "folder")
+				ui.Text(c, "打开文件夹").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+			}).OnClick(func() {
+				if s.OpenFolder != nil {
+					s.OpenFolder(folder)
+				}
+			})
+			more = iconButton(c, "library-menu", "更多操作", "more", nil)
+		})
 		if more.Clicked() {
 			s.LibraryMenuOpen = !s.LibraryMenuOpen
 		}
@@ -68,7 +89,6 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		if sub.Paused {
 			pauseLabel = "恢复追番"
 		}
-		folder := sub.Folder
 		fileItems := []cascadingMenuItem{
 			{
 				Key:      "folder",

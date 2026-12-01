@@ -389,15 +389,19 @@ poster is the large target and the tile carries no separate play shortcut:
 watching goes through the library's episode list.
 
 The episode library (`episodes` page) is a follow's watch view with a compact header
-(poster, title, follow status, completed-download count, and the failure row
-when the last check failed) above the episode list, so the follow is
-recognizable before the rows. It lists that anime's downloads sorted by
-episode number. A divider separates each row, and the episode number, transfer
-state, and release title wrap beside the actions. Completed transfers show a
-primary 播放 button, a folder icon with a tooltip, and a 更多 menu for file
-selection and removal. Failed, paused, and stopped transfers offer recovery
-in the same action area. Releases without a parsed episode number sort last,
-labeled 未识别集数. The library is reached
+(poster, title, follow status, completed-download count, a direct 打开文件夹
+action beside the ··· management menu, and the failure row when the last check
+failed) above the episode list, so the follow is recognizable before the rows.
+It lists that anime's downloads sorted by episode number. A divider separates
+each row, and the episode number, transfer state, and release title wrap beside
+the actions. Completed transfers share a uniform soft-tinted 播放 button at rest
+that elevates to the primary accent when the play button itself is hovered,
+pressed, or keyboard-focused, paired with an intent-revealed 管理 menu (matching
+in height and corner radius) offering 查看文件, 在文件夹中显示 (revealing that
+episode's file in the OS file manager, falling back to its folder), and a
+separated danger-styled 删除或重新下载 item. Failed, paused, and stopped
+transfers offer recovery in the same action area. Releases without a parsed
+episode number sort last, labeled 未识别集数. The library is reached
 from the follow tile and stays per-run state: it follows one subscription ID,
 and rule editing or release picking stay on the resource view reached through
 查看资源.
