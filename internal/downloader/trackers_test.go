@@ -470,7 +470,11 @@ func TestDisabledTrackerStaysOutAcrossRefreshAndRestart(t *testing.T) {
 func TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress(t *testing.T) {
 	fixture := newFixture(t, 128<<10)
 	var metadata bytes.Buffer
-	requested := make(chan string, 16)
+	type announceHit struct {
+		path   string
+		peerID string
+	}
+	requested := make(chan announceHit, 32)
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		if request.URL.Path == "/torrent" {
 			writer.Write(metadata.Bytes())
@@ -478,7 +482,7 @@ func TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress(t *testing.T) {
 		}
 		if request.URL.Query().Get("event") != "stopped" {
 			select {
-			case requested <- request.URL.Path:
+			case requested <- announceHit{path: request.URL.Path, peerID: request.URL.Query().Get("peer_id")}:
 			default:
 			}
 		}
@@ -507,14 +511,14 @@ func TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress(t *testing.T) {
 		engine.SetNetworkAvailable(true)
 		return engine
 	}
-	waitFor := func(path string) {
+	waitFor := func(path, peerID string) {
 		t.Helper()
 		timeout := time.NewTimer(5 * time.Second)
 		defer timeout.Stop()
 		for {
 			select {
 			case got := <-requested:
-				if got == path {
+				if got.path == path && (peerID == "" || got.peerID == peerID) {
 					return
 				}
 			case <-timeout.C:
@@ -523,11 +527,13 @@ func TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress(t *testing.T) {
 		}
 	}
 	engine := open()
+	firstID := engine.client.PeerID()
+	firstPeerID := string(firstID[:])
 	task := Task{ID: "url", TorrentURL: server.URL + "/torrent", Folder: filepath.Join(root, "data")}
 	if err := engine.Ensure(task); err != nil {
 		t.Fatal(err)
 	}
-	waitFor("/extra")
+	waitFor("/extra", firstPeerID)
 	config.DisabledTrackers = append(config.DisabledTrackers, extra)
 	engine.SetTrackerSettings(config.ExtraTrackers, config.DisabledTrackers)
 	if err := engine.Close(); err != nil {
@@ -537,30 +543,128 @@ func TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress(t *testing.T) {
 		<-requested
 	}
 	reopened := open()
+	reopenedID := reopened.client.PeerID()
+	reopenedPeerID := string(reopenedID[:])
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
 	for expectOwn := true; expectOwn; {
 		select {
 		case got := <-requested:
-			if got == "/extra" {
+			if got.peerID != reopenedPeerID {
+				continue
+			}
+			if got.path == "/extra" {
 				t.Fatal("restarted torrent announced to the disabled address")
 			}
-			expectOwn = got != "/own"
+			expectOwn = got.path != "/own"
 		case <-timeout.C:
 			t.Fatal("no HTTP announce to the torrent's own address")
 		}
 	}
 	grace := time.NewTimer(500 * time.Millisecond)
 	defer grace.Stop()
-	select {
-	case got := <-requested:
-		if got == "/extra" {
-			t.Fatal("restarted torrent announced to the disabled address")
+	for {
+		select {
+		case got := <-requested:
+			if got.peerID != reopenedPeerID {
+				continue
+			}
+			if got.path == "/extra" {
+				t.Fatal("restarted torrent announced to the disabled address")
+			}
+		case <-grace.C:
+			reopened.SetTrackerSettings(config.ExtraTrackers, nil)
+			waitFor("/extra", reopenedPeerID)
+			return
 		}
-	case <-grace.C:
 	}
-	reopened.SetTrackerSettings(config.ExtraTrackers, nil)
-	waitFor("/extra")
+}
+
+func TestCloseStopsSubsequentHTTPTrackerAnnounces(t *testing.T) {
+	fixture := newFixture(t, 128<<10)
+	var metadata bytes.Buffer
+	extraStarted := make(chan struct{}, 1)
+	ownStarted := make(chan struct{}, 1)
+	releaseOwn := make(chan struct{})
+	closed := make(chan struct{})
+	postClose := make(chan string, 16)
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		if request.URL.Path == "/torrent" {
+			writer.Write(metadata.Bytes())
+			return
+		}
+		select {
+		case <-closed:
+			select {
+			case postClose <- request.URL.Path + "?event=" + request.URL.Query().Get("event"):
+			default:
+			}
+		default:
+		}
+		if request.URL.Path == "/extra" && request.URL.Query().Get("event") == "started" {
+			select {
+			case extraStarted <- struct{}{}:
+			default:
+			}
+		}
+		if request.URL.Path == "/own" && request.URL.Query().Get("event") == "started" {
+			select {
+			case ownStarted <- struct{}{}:
+			default:
+			}
+			<-releaseOwn
+		}
+		writer.Write([]byte("d8:intervali60e5:peers0:e"))
+	}))
+	ownReleased := false
+	release := func() {
+		if !ownReleased {
+			ownReleased = true
+			close(releaseOwn)
+		}
+	}
+	defer func() {
+		release()
+		server.Close()
+	}()
+	own, extra := server.URL+"/own", server.URL+"/extra"
+	fixture.mi.AnnounceList = [][]string{{own}}
+	if err := fixture.mi.Write(&metadata); err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	engine, err := newEngine(Config{
+		DataDir: filepath.Join(root, "state"), ExtraTrackers: []string{extra},
+	}, func(client *torrent.ClientConfig) {
+		localConfig(client)
+		client.DisableTrackers = false
+		client.HTTPProxy = nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.SetNetworkAvailable(true)
+	task := Task{ID: "url", TorrentURL: server.URL + "/torrent", Folder: filepath.Join(root, "data")}
+	if err := engine.Ensure(task); err != nil {
+		t.Fatal(err)
+	}
+	for _, ready := range []chan struct{}{extraStarted, ownStarted} {
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+			t.Fatal("timed out waiting for initial HTTP tracker announces")
+		}
+	}
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(closed)
+	release()
+	select {
+	case got := <-postClose:
+		t.Fatalf("closed engine sent HTTP tracker announce: %s", got)
+	case <-time.After(300 * time.Millisecond):
+	}
 }
 
 func TestEngineMergesRemoteTrackersIntoTorrentAndMetadata(t *testing.T) {
