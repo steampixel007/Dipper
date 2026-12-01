@@ -253,6 +253,18 @@ func newEngine(config Config, configure func(*torrent.ClientConfig)) (_ *Engine,
 	if configure != nil {
 		configure(cfg)
 	}
+	// anacrolix/torrent's tracker announcer does not stop on Client.Close and can
+	// keep dispatching announces for a dropped torrent until it is garbage-collected.
+	baseDirector := cfg.HttpRequestDirector
+	cfg.HttpRequestDirector = func(req *http.Request) error {
+		if err := e.ctx.Err(); err != nil {
+			return err
+		}
+		if baseDirector != nil {
+			return baseDirector(req)
+		}
+		return nil
+	}
 	e.client, err = torrent.NewClient(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("start BitTorrent client: %w", err)
