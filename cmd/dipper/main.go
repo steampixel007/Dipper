@@ -293,6 +293,9 @@ func main() {
 				s.Notice = "无法打开文件夹：" + err.Error()
 			}
 		}
+		s.RevealFile = func(path string) {
+			mygo.Shell.ShowItemInFolder(path)
+		}
 		s.OpenURL = func(raw string) {
 			target, ok := validExternalURL(raw)
 			if !ok {

@@ -268,6 +268,7 @@ type State struct {
 	ApplyAppearance            func(string)
 	PickFolder                 func()
 	OpenFolder                 func(string)
+	RevealFile                 func(string)
 	OpenURL                    func(string)
 	PlayFile                   func(string) error
 	CopyText                   func(string)

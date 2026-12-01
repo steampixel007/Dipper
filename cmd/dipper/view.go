@@ -2120,18 +2120,11 @@ func (s *State) library(c *ui.Context) {
 			s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResources(sub.ID) })
 			return
 		}
-		primaryCompletedAssigned := false
 		for position, index := range indices {
 			if position > 0 {
 				ui.Divider(c).Background(pal.line)
 			}
-			d := s.Downloads[index]
-			primaryPlay := false
-			if d.Progress >= 1 && !d.Failed && !primaryCompletedAssigned {
-				primaryPlay = true
-				primaryCompletedAssigned = true
-			}
-			s.libraryEpisodeRow(c, index, epViewport, primaryPlay)
+			s.libraryEpisodeRow(c, index, epViewport)
 		}
 	}
 	if textScale(c) > 1 {
@@ -2161,14 +2154,14 @@ func (s *State) library(c *ui.Context) {
 
 type episodeMenuOpenKey struct{}
 
-func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, primaryPlay bool) {
+func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 	download := s.Downloads[index]
 	pal := colors(c)
-	row := ui.Row(c.Key("episode-"+download.ID)).AlignItems(ui.Center).Gap(16).Padding(16, 12).Radius(radiusControl).Transition(rowTransition)
-	if row.Hovered() {
+	row := ui.Row(c.Key("episode-"+download.ID)).AlignItems(ui.Center).Gap(12).Padding(16, 12).Radius(radiusControl).Transition(rowTransition)
+	menuOpen := ui.Local(row, episodeMenuOpenKey{}, func() bool { return false })
+	if row.Hovered() || *menuOpen {
 		row.Background(pal.chrome)
 	}
-	menuOpen := ui.Local(row, episodeMenuOpenKey{}, func() bool { return false })
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
@@ -2208,26 +2201,38 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, pr
 				ui.Text(c, download.Error).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
 			}
 		})
+		actionHeight := rowActionHeight(c)
 		switch {
 		case download.Failed:
 			secondary(c, "retry-episode-"+download.ID, "重试", func() { s.retryDownload(index) }).
-				Label("重试 " + download.ID).Shrink(0).Disabled(s.Busy)
+				Label("重试 "+download.ID).MinHeight(actionHeight).MinWidth(88).Padding(8, 16).Shrink(0).Disabled(s.Busy)
 		case download.Progress < 1 && (download.Paused || download.Stopped):
 			secondary(c, "resume-episode-"+download.ID, "继续", func() { s.pauseDownload(index) }).
-				Label("继续 " + download.ID).Shrink(0).Disabled(s.Busy)
+				Label("继续 "+download.ID).MinHeight(actionHeight).MinWidth(88).Padding(8, 16).Shrink(0).Disabled(s.Busy)
 		case download.Progress >= 1:
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				intentGroupIn(c, row, viewport, *menuOpen, func() {
-					iconButton(c, "open-episode-folder-"+download.ID, "打开文件夹", "folder", func() {
-						if s.OpenFolder != nil {
-							s.OpenFolder(download.Folder)
-						}
-					}).Label("打开文件夹 " + download.ID).Disabled(s.Busy || s.OpenFolder == nil || download.Folder == "")
-					ui.PopoverMenuButton(c.Key("episode-menu-"+download.ID), "更多", func(menu *ui.Menu) {
+					revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
+					moreBtn := ui.ButtonBase(c.Key("episode-menu-"+download.ID)).
+						Label("剧集操作 "+download.ID).Tooltip("查看文件、在文件夹中显示、删除或重新下载").
+						MinHeight(actionHeight).Padding(8, 12, 8, 8).Gap(4).
+						AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
+						TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
+					if !s.Busy && (*menuOpen || moreBtn.Hovered()) {
+						moreBtn.Background(pal.accentWash).TextColor(pal.ink)
+					}
+					tactile(moreBtn).Children(func() {
+						icon(c, "more")
+						ui.Text(c, "管理").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+					}).PopoverMenuButton(func(menu *ui.Menu) {
 						if menu.Item("查看文件").Disabled(s.Busy).Chosen() {
 							s.openFiles(index)
 						}
-						if menu.Item("删除或重新下载").Disabled(s.Busy).Chosen() {
+						if menu.Item("在文件夹中显示").Disabled(revealDisabled).Chosen() {
+							s.revealDownload(index)
+						}
+						menu.Separator()
+						if menu.Item("删除或重新下载").Danger().Disabled(s.Busy).Chosen() {
 							s.RemovePrompt, s.RemoveID = true, download.ID
 						}
 					}, ui.PopoverMenuButtonOptions{
@@ -2235,26 +2240,29 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, pr
 						Self:  ui.AnchorTopEnd,
 						Open:  menuOpen,
 						Panel: menuPanelStyle(c),
-					}).Label("剧集操作 " + download.ID).FontSize(textSize(c, textControl)).MinHeight(40).Disabled(s.Busy)
+					})
 				})
-				if primaryPlay {
-					primary(c, "play-episode-"+download.ID, "播放", func() { s.playDownload(index) }).
-						Label("播放 " + download.ID).MinWidth(76).Disabled(s.Busy)
-				} else {
-					playBtn := ui.ButtonBase(c.Key("play-episode-"+download.ID)).
-						Label("播放 "+download.ID).
-						MinHeight(buttonHeight(c)).MinWidth(76).Padding(controlPaddingY, 16).Gap(6).
-						AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
-						Background(pal.surface).Border(1, pal.outline).TextColor(pal.ink).
-						Cursor(ui.CursorPointer).Disabled(s.Busy)
-					if playBtn.Hovered() {
-						playBtn.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+
+				playBtn := ui.ButtonBase(c.Key("play-episode-"+download.ID)).
+					Label("播放 "+download.ID).
+					MinHeight(actionHeight).MinWidth(88).Padding(8, 16, 8, 12).Gap(4).
+					AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
+					Background(pal.accentWash).TextColor(pal.ink).
+					Cursor(ui.CursorPointer).Disabled(s.Busy)
+				if !s.Busy {
+					switch {
+					case playBtn.Pressed():
+						playBtn.Background(pal.accentPressed).TextColor(pal.accentText)
+					case playBtn.Hovered():
+						playBtn.Background(pal.accent).TextColor(pal.accentText)
+					case playBtn.FocusVisible():
+						playBtn.Background(pal.accent).TextColor(pal.accentText)
 					}
-					tactile(playBtn).Children(func() {
-						icon(c, "play")
-						ui.Text(c, "播放").FontSize(textSize(c, textControl)).FontWeight(500)
-					}).OnClick(func() { s.playDownload(index) })
 				}
+				tactile(playBtn).Children(func() {
+					icon(c, "play")
+					ui.Text(c, "播放").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+				}).OnClick(func() { s.playDownload(index) })
 			})
 		}
 	})

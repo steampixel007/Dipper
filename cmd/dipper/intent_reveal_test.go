@@ -46,33 +46,33 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 
 		completed := s.Downloads[2]
 		playRect := requireLayoutBound(t, tt, "播放 "+completed.ID, 1320, 860)
-		folderRect := requireLayoutBound(t, tt, "打开文件夹 "+completed.ID, 1320, 860)
+		manageRect := requireLayoutBound(t, tt, "剧集操作 "+completed.ID, 1320, 860)
 		titleRect := requireLayoutBound(t, tt, completed.Title, 1320, 860)
 
-		// At rest: primary play action is visible, secondary folder button is visually transparent.
+		// At rest: primary play action is visible, secondary manage button is visually transparent.
 		if pixels := countNonBackgroundPixels(tt.Image(), playRect, lightPalette.canvas); pixels < 20 {
 			t.Fatalf("primary play button is hidden at rest: %d non-bg pixels", pixels)
 		}
-		if pixels := countNonBackgroundPixels(tt.Image(), folderRect, lightPalette.canvas); pixels != 0 {
-			t.Fatalf("secondary folder action is visible at rest: %d non-bg pixels", pixels)
+		if pixels := countNonBackgroundPixels(tt.Image(), manageRect, lightPalette.canvas); pixels != 0 {
+			t.Fatalf("secondary manage action is visible at rest: %d non-bg pixels", pixels)
 		}
 
 		// Hovering the row reveals secondary action over 130 ms without moving layout bounds.
 		tt.Move(titleRect.X+20, titleRect.Y+titleRect.H/2)
 		tt.Advance(150 * time.Millisecond)
-		folderAfterHover := requireLayoutBound(t, tt, "打开文件夹 "+completed.ID, 1320, 860)
-		if folderAfterHover != folderRect {
-			t.Fatalf("intent reveal moved layout: before=%+v after=%+v", folderRect, folderAfterHover)
+		manageAfterHover := requireLayoutBound(t, tt, "剧集操作 "+completed.ID, 1320, 860)
+		if manageAfterHover != manageRect {
+			t.Fatalf("intent reveal moved layout: before=%+v after=%+v", manageRect, manageAfterHover)
 		}
-		if pixels := countNonBackgroundPixels(tt.Image(), folderAfterHover, lightPalette.chrome); pixels < 10 {
-			t.Fatalf("secondary folder action did not reveal on hover: %d non-bg pixels", pixels)
+		if pixels := countNonBackgroundPixels(tt.Image(), manageAfterHover, lightPalette.chrome); pixels < 10 {
+			t.Fatalf("secondary manage action did not reveal on hover: %d non-bg pixels", pixels)
 		}
 
 		// Moving pointer away hides it again.
 		tt.Move(10, 10)
 		tt.Advance(180 * time.Millisecond)
-		if pixels := countNonBackgroundPixels(tt.Image(), folderRect, lightPalette.canvas); pixels != 0 {
-			t.Fatalf("secondary folder action stayed visible after hover left: %d non-bg pixels", pixels)
+		if pixels := countNonBackgroundPixels(tt.Image(), manageRect, lightPalette.canvas); pixels != 0 {
+			t.Fatalf("secondary manage action stayed visible after hover left: %d non-bg pixels", pixels)
 		}
 
 		// Tabbing keyboard focus into the row reveals secondary controls too.
@@ -80,7 +80,7 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 		for step := 0; step < 60; step++ {
 			tt.Key(0, ui.KeyTab)
 			tt.Advance(150 * time.Millisecond)
-			if tt.Focused("打开文件夹 "+completed.ID) || tt.Focused("播放 "+completed.ID) {
+			if tt.Focused("剧集操作 "+completed.ID) || tt.Focused("播放 "+completed.ID) {
 				foundFocus = true
 				break
 			}
@@ -88,8 +88,8 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 		if !foundFocus {
 			t.Fatal("could not reach episode row controls via Tab")
 		}
-		if pixels := countNonBackgroundPixels(tt.Image(), folderRect, lightPalette.canvas); pixels < 10 {
-			t.Fatalf("secondary folder action did not reveal on keyboard focus within row: %d non-bg pixels", pixels)
+		if pixels := countNonBackgroundPixels(tt.Image(), manageRect, lightPalette.canvas); pixels < 10 {
+			t.Fatalf("secondary manage action did not reveal on keyboard focus within row: %d non-bg pixels", pixels)
 		}
 	})
 

@@ -781,6 +781,52 @@ func (s *State) playDownload(index int) {
 		return errors.New("未找到可播放的文件")
 	}, "已打开播放器")
 }
+
+func (s *State) revealDownload(index int) {
+	if s.Busy || index < 0 || index >= len(s.Downloads) {
+		return
+	}
+	d := s.Downloads[index]
+	if s.Engine == nil || s.RevealFile == nil {
+		if s.OpenFolder != nil && d.Folder != "" {
+			s.OpenFolder(d.Folder)
+		}
+		return
+	}
+	s.Busy, s.SaveError = true, ""
+	go func() {
+		target := ""
+		if files, err := s.Engine.PlayableFiles(d.ID); err == nil {
+			for _, path := range files {
+				if isPlayableMedia(path) {
+					target = path
+					break
+				}
+			}
+		}
+		if target == "" {
+			if files, err := s.Engine.DownloadFiles(d.ID); err == nil {
+				for _, f := range files {
+					if f.Path != "" {
+						target = f.Path
+						break
+					}
+				}
+			}
+		}
+		s.Update(func() {
+			s.Busy = false
+			switch {
+			case target != "" && s.RevealFile != nil:
+				s.RevealFile(target)
+			case d.Folder != "" && s.OpenFolder != nil:
+				s.OpenFolder(d.Folder)
+			default:
+				s.SaveError = "未找到可定位的文件或文件夹"
+			}
+		})
+	}()
+}
 func (s *State) openFiles(index int) {
 	if s.Engine == nil || index < 0 || index >= len(s.Downloads) {
 		return

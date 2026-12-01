@@ -283,6 +283,8 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 	s.PlayFile = func(path string) error { played <- path; return nil }
 	opened := ""
 	s.OpenFolder = func(folder string) { opened = folder }
+	revealed := ""
+	s.RevealFile = func(file string) { revealed = file }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
 	tt := ui.NewTester(s.view, 1320, 860)
@@ -297,9 +299,17 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 		t.Fatal("completed row did not invoke playback")
 	}
 	tt.Frame()
-	uiClick(t, tt, "打开文件夹 "+download.ID)
-	if opened != download.Folder {
-		t.Fatalf("completed row opened folder %q, want %q", opened, download.Folder)
+	uiClick(t, tt, "打开文件夹")
+	if opened != s.Subscriptions[0].Folder {
+		t.Fatalf("hero folder button opened %q, want %q", opened, s.Subscriptions[0].Folder)
+	}
+	uiClick(t, tt, "剧集操作 "+download.ID)
+	if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
+		t.Fatal(err)
+	}
+	uxAwaitRecovery(t, s, updates)
+	if revealed != path {
+		t.Fatalf("completed row revealed %q, want %q", revealed, path)
 	}
 	if tt.HasText("继续 "+download.ID) || tt.HasText("重试 "+download.ID) {
 		t.Fatal("completed episode offers recovery instead of playback")
