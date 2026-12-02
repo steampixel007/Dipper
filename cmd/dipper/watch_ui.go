@@ -484,10 +484,21 @@ func (s *State) markAllWatched(animeID string) {
 	if s.Busy {
 		return
 	}
+	var followed map[string]bool
+	if animeID == "" {
+		followed = make(map[string]bool, len(s.Subscriptions))
+		for _, sub := range s.Subscriptions {
+			followed[sub.AnimeID] = true
+		}
+	}
 	var hashes []string
 	var matchedIndices []int
 	for idx, d := range s.Downloads {
-		if animeID != "" && d.AnimeID != animeID {
+		if animeID != "" {
+			if d.AnimeID != animeID {
+				continue
+			}
+		} else if !followed[d.AnimeID] {
 			continue
 		}
 		if d.isCompleted() && !d.Watched {

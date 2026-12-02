@@ -54,7 +54,7 @@ func (s *State) observeDownloadCompletions(downloads []Download) {
 	}
 	if !s.completionInitialized {
 		for _, d := range downloads {
-			s.knownCompletion[d.ID] = d.isCompleted()
+			s.knownCompletion[d.ID] = d.Progress >= 1 || !d.CompletedAt.IsZero()
 		}
 		s.completionInitialized = true
 		return
@@ -62,11 +62,18 @@ func (s *State) observeDownloadCompletions(downloads []Download) {
 
 	var newlyCompleted []Download
 	for _, d := range downloads {
-		done := d.isCompleted()
 		wasDone := s.knownCompletion[d.ID]
-		s.knownCompletion[d.ID] = done
-		if done && !wasDone {
-			newlyCompleted = append(newlyCompleted, d)
+		switch {
+		case d.Progress >= 1 && !d.Failed:
+			s.knownCompletion[d.ID] = true
+			if !wasDone {
+				newlyCompleted = append(newlyCompleted, d)
+			}
+		case d.Progress < 1 && !d.Failed:
+			// Only reset completion history when a task genuinely restarts
+			// downloading, never on a transient error (e.g. checkpointErr)
+			// attached to an already-completed download.
+			s.knownCompletion[d.ID] = false
 		}
 	}
 	if len(newlyCompleted) == 0 {

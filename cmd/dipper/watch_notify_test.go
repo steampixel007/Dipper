@@ -440,3 +440,68 @@ func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
 		t.Fatalf("launched after marking watched = %+v, want ResumeSec=0", launched)
 	}
 }
+
+func TestTransientDownloadErrorDoesNotReannounceCompletedEpisodes(t *testing.T) {
+	s := newState(t.TempDir())
+	s.notifyDebounce = 0
+	s.KnownAnime["a1"] = Anime{ID: "a1", Title: "星海旅记"}
+	sub := core.Subscription{
+		ID:    "sub-1",
+		Anime: core.Anime{ID: "a1", Title: "星海旅记"},
+		Group: core.Group{ID: "g1", Name: "字幕组"},
+	}
+	const h1 = "4444444444444444444444444444444444444444"
+	baseState := core.State{
+		Subscriptions: []core.Subscription{sub},
+		Tasks: []core.TaskRecord{
+			{Task: core.DownloadTask{Hash: h1, AnimeID: "a1", Resource: core.Resource{Title: "星海旅记 - 01.mkv"}}},
+		},
+	}
+
+	var sent []downloadNotice
+	s.SendNotification = func(n downloadNotice) { sent = append(sent, n) }
+
+	// Baseline: already complete at startup.
+	s.project(baseState, []downloader.Snapshot{{ID: h1, Progress: 1, Complete: true}})
+	if len(sent) != 0 {
+		t.Fatalf("startup fired notifications: %+v", sent)
+	}
+
+	// Transient checkpoint error attaches Error to completed snapshot.
+	s.project(baseState, []downloader.Snapshot{{ID: h1, Progress: 1, Complete: true, Error: "checkpoint write failed"}})
+	// Transient error clears on the next sample: must NOT re-announce h1.
+	s.project(baseState, []downloader.Snapshot{{ID: h1, Progress: 1, Complete: true}})
+	if len(sent) != 0 {
+		t.Fatalf("transient error recovery re-announced existing completed episode: %+v", sent)
+	}
+
+	// Genuine redownload drops progress below 1 and then finishes: MUST announce.
+	s.project(baseState, []downloader.Snapshot{{ID: h1, Progress: 0.25}})
+	s.project(baseState, []downloader.Snapshot{{ID: h1, Progress: 1, Complete: true}})
+	if len(sent) != 1 {
+		t.Fatalf("genuine redownload completion notices = %d, want 1", len(sent))
+	}
+}
+
+func TestFollowsMarkAllWatchedSkipsUnsubscribedDownloads(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.Subscriptions = []Subscription{
+		{ID: "sub-1", AnimeID: "render-1", GroupName: "追番组", Completed: 1},
+	}
+	s.Downloads = []Download{
+		{ID: "followed-ep", AnimeID: "render-1", Episode: "01", Progress: 1},
+		{ID: "unfollowed-ep", AnimeID: "render-2", Episode: "01", Progress: 1},
+	}
+	s.recomputeWatchSummaries()
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	uiClick(t, tt, "全部标为已看")
+
+	if !s.Downloads[0].Watched {
+		t.Fatal("followed anime episode was not marked watched")
+	}
+	if s.Downloads[1].Watched {
+		t.Fatal("unsubscribed anime download was unexpectedly marked watched by My Follows batch action")
+	}
+}
