@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
+	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
 	"github.com/steampixel007/Dipper/internal/update"
@@ -67,7 +68,10 @@ type Subscription struct {
 	Queued                 bool
 	Progress               float64
 	// Completed counts this anime's downloads that finished without failing.
-	Completed int
+	Completed          int
+	Unwatched          int
+	LastWatchedEpisode string
+	LastCompletedAt    time.Time
 }
 type Download struct {
 	Error                               string
@@ -82,6 +86,11 @@ type Download struct {
 	Paused, Failed, Stopped, Queued                       bool
 	SeedSeconds                                           int
 	UploadedMB                                            float64
+	Watched                                               bool
+	WatchPosSec                                           float64
+	WatchDurSec                                           float64
+	LastPlayedAt                                          time.Time
+	CompletedAt                                           time.Time
 }
 
 // DownloadFilter narrows the downloads page to one transfer state; the value
@@ -134,6 +143,10 @@ type Saved struct {
 	SoftwareCheckedAt         time.Time
 	SavedVersionLanguage      core.SubtitleLanguage
 	SavedVersionPriority      versionPriority
+	PlayerMode                string
+	PlayerPath                string
+	NotifyDownloadComplete    bool
+	NotifySilent              bool
 }
 type downloadEngine interface {
 	Snapshot() []downloader.Snapshot
@@ -196,6 +209,7 @@ type State struct {
 	Day                             int
 	Search                          string
 	FollowSearch                    string
+	FollowOnlyUnwatched             bool
 	AnimeID                         string
 	Group                           int
 	ChoosingGroup                   bool
@@ -271,6 +285,19 @@ type State struct {
 	RevealFile                 func(string)
 	OpenURL                    func(string)
 	PlayFile                   func(string) error
+	DetectPlayer               func(mode, customPath string) player.Detected
+	LaunchPlayer               func(target player.Detected, opts player.LaunchOptions) (*player.Session, error)
+	PickPlayerPath             func()
+	PlayerManager              *player.Manager
+	WatchByFile                map[string]core.WatchRecord
+	playerPathDraft            string
+	playerNotice               string
+	playerError                bool
+	knownCompletion            map[string]bool
+	completionInitialized      bool
+	notifyDebounce             time.Duration
+	notifyBatches              map[string]*notifyBatch
+	SendNotification           func(downloadNotice)
 	CopyText                   func(string)
 	copiedTarget               string
 	copiedUntil                time.Time

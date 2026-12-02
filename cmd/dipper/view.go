@@ -433,7 +433,7 @@ func (s *State) sidebar(c *ui.Context) {
 						failed++
 					}
 				}
-				sidebarCount(c, following, len(s.Subscriptions), failed)
+				sidebarFollowingCount(c, following, len(s.Subscriptions), failed, s.totalUnwatchedEpisodes())
 				downloads := navItem("downloads", "下载")
 				count, failed := 0, 0
 				for _, download := range s.Downloads {
@@ -457,6 +457,29 @@ func (s *State) sidebar(c *ui.Context) {
 				tactile(helpBtn)
 			})
 		}).Fill().Padding(0).Background(pal.chrome).OnChange(func() { navigate(selected) })
+	})
+}
+
+func sidebarFollowingCount(c *ui.Context, item ui.Element, count, failed, unwatched int) {
+	if failed > 0 || unwatched == 0 {
+		sidebarCount(c, item, count, failed)
+		return
+	}
+	pal := colors(c)
+	label := fmt.Sprintf("%d 未看", unwatched)
+	item.Children(func() {
+		render := func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).AccessHidden(true)
+				ui.Badge(c, label).FontSize(textSize(c, textMeta)).FontWeight(600).TextColor(pal.accentInk).Background(ui.Transparent)
+			})
+		}
+		if textScale(c) > 1 {
+			item.Wrap()
+			ui.Row(c).FillWidth().PaddingStart(24).Children(render)
+			return
+		}
+		render()
 	})
 }
 
@@ -1884,8 +1907,9 @@ func (s *State) following(c *ui.Context) {
 	if textScale(c) > 1.5 {
 		topPad = 24
 	}
-	ui.Column(c).Grow(1).MinHeight(0).Padding(topPad, insetX, 0).Gap(20).Children(func() {
+	renderToolbar := func() {
 		pageTitle(c, "我的追番")
+		unwatchedTotal := s.totalUnwatchedEpisodes()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := ui.SearchField(c.Key("follow-search"), &s.FollowSearch).Label("搜索追番").Placeholder("搜索已追番剧").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.FollowScroll = ui.ScrollState{}
@@ -1894,9 +1918,45 @@ func (s *State) following(c *ui.Context) {
 				sf.Focus()
 				s.focusSearch = false
 			}
+			filterLabels := []string{watchText.filterAll, watchText.filterUnwatched}
+			if unwatchedTotal > 0 {
+				filterLabels[1] = fmt.Sprintf("%s %d", watchText.filterUnwatched, unwatchedTotal)
+			}
+			filterIdx := 0
+			if s.FollowOnlyUnwatched {
+				filterIdx = 1
+			}
+			ui.Row(c.Key("follow-filter")).AlignItems(ui.Center).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Children(func() {
+				for idx, label := range filterLabels {
+					chosen := idx == filterIdx
+					target := idx == 1
+					btn := ui.ButtonBase(c.Key(fmt.Sprintf("follow-filter-%d", idx))).Label(label).
+						MinHeight(36).Padding(6, 12).Radius(radiusSmall).AlignItems(ui.Center).Justify(ui.Center).
+						Cursor(ui.CursorPointer)
+					if chosen {
+						btn.Background(pal.surface).TextColor(pal.ink)
+					} else {
+						btn.TextColor(pal.muted)
+						if btn.Hovered() {
+							btn.TextColor(pal.ink)
+						}
+					}
+					btn.Children(func() {
+						ui.Text(c, label).FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+					}).OnClick(func() {
+						if s.FollowOnlyUnwatched != target {
+							s.FollowOnlyUnwatched = target
+							s.FollowScroll = ui.ScrollState{}
+						}
+					})
+				}
+			})
 			ui.Spacer(c)
 			if len(s.retryableChecks()) > 0 {
 				quiet(c, "retry-failed-checks", "重试检查", s.retryFailedChecks).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
+			}
+			if unwatchedTotal > 0 {
+				quiet(c, "mark-all-follows-watched", watchText.markAllWatched, func() { s.markAllWatched("") }).Disabled(s.Busy)
 			}
 			secondary(c, "find-more", "添加追番", func() { s.enterPage("browse") })
 		})
@@ -1908,36 +1968,101 @@ func (s *State) following(c *ui.Context) {
 				}
 			})
 		}
+	}
+	var subs []Subscription
+	for _, sub := range s.Subscriptions {
+		if !s.follows(sub) {
+			continue
+		}
+		if s.FollowOnlyUnwatched && s.subUnwatched(sub) == 0 {
+			continue
+		}
+		subs = append(subs, sub)
+	}
+	slices.SortStableFunc(subs, func(a, b Subscription) int {
+		switch {
+		case a.CheckFailed && !b.CheckFailed:
+			return -1
+		case !a.CheckFailed && b.CheckFailed:
+			return 1
+		}
+		ua, ub := s.subUnwatched(a), s.subUnwatched(b)
+		switch {
+		case ua > 0 && ub == 0:
+			return -1
+		case ua == 0 && ub > 0:
+			return 1
+		case ua > 0 && ub > 0:
+			if !a.LastCompletedAt.Equal(b.LastCompletedAt) {
+				if a.LastCompletedAt.After(b.LastCompletedAt) {
+					return -1
+				}
+				return 1
+			}
+		}
+		return 0
+	})
+	width, _ := c.Size()
+	cols, cardWidth := gridColumnsForInner(width - sidebarWidth - insetX*2)
+	renderGrid := func() {
 		if len(s.Subscriptions) == 0 {
 			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
 			return
 		}
-		var subs []Subscription
-		for _, sub := range s.Subscriptions {
-			if s.follows(sub) {
-				subs = append(subs, sub)
-			}
-		}
-		slices.SortStableFunc(subs, func(a, b Subscription) int {
-			switch {
-			case a.CheckFailed && !b.CheckFailed:
-				return -1
-			case !a.CheckFailed && b.CheckFailed:
-				return 1
-			default:
-				return 0
-			}
-		})
 		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
 		if len(subs) == 0 {
+			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
+				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
+					s.FollowOnlyUnwatched = false
+					s.FollowScroll = ui.ScrollState{}
+				})
+				return
+			}
 			s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
 				s.FollowSearch = ""
+				s.FollowOnlyUnwatched = false
 				s.FollowScroll = ui.ScrollState{}
 			})
 			return
 		}
-		width, _ := c.Size()
-		cols, cardWidth := gridColumnsForInner(width - sidebarWidth - insetX*2)
+		ui.Grid(c).Columns(cols).GapX(posterGapX).GapY(posterGapY).Children(func() {
+			for _, sub := range subs {
+				item := sub
+				s.followTile(c, item, cardWidth)
+			}
+		})
+	}
+	if textScale(c) > 1 {
+		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 32).Children(func() {
+			ui.Column(c).Gap(20).Children(func() {
+				renderToolbar()
+				renderGrid()
+			})
+		})
+		return
+	}
+	ui.Column(c).Grow(1).MinHeight(0).Padding(topPad, insetX, 0).Gap(20).Children(func() {
+		renderToolbar()
+		if len(s.Subscriptions) == 0 {
+			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
+			return
+		}
+		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
+		if len(subs) == 0 {
+			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
+				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
+					s.FollowOnlyUnwatched = false
+					s.FollowScroll = ui.ScrollState{}
+				})
+				return
+			}
+			s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
+				s.FollowSearch = ""
+				s.FollowOnlyUnwatched = false
+				s.FollowScroll = ui.ScrollState{}
+			})
+			return
+		}
 		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).Children(func() {
 			ui.Grid(c).Columns(cols).GapX(posterGapX).GapY(posterGapY).Children(func() {
 				for _, sub := range subs {
@@ -1995,9 +2120,13 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 		}
 		frame.Children(func() {
 			s.posterCover(c, tile, a, width)
+			unwatched := s.subUnwatched(sub)
 			ui.Column(c).Absolute().Top(8).Left(8).Right(8).Gap(4).AlignItems(ui.Start).Children(func() {
 				if sub.CheckFailed {
 					posterGlassPill(c, "检查失败", darkPalette.warningInk, true)
+				}
+				if unwatched > 0 {
+					posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true)
 				}
 				if sub.Paused {
 					posterGlassPill(c, "已暂停", pal.muted, true)
@@ -2039,7 +2168,13 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 			}
 			caption(c, group)
 		})
-		if sub.NewCount > 0 || sub.Completed > 0 {
+		completed := s.subCompleted(sub)
+		unwatched := s.subUnwatched(sub)
+		lastWatched := s.lastWatchedEpisode(sub.AnimeID)
+		if lastWatched == "" {
+			lastWatched = sub.LastWatchedEpisode
+		}
+		if sub.NewCount > 0 || completed > 0 {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
 					compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
@@ -2047,8 +2182,13 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 						s.OnlyNew = true
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
 				}
-				if sub.Completed > 0 {
-					caption(c, fmt.Sprintf("已完成 %d 个下载", sub.Completed))
+				if completed > 0 {
+					caption(c, fmt.Sprintf("已完成 %d 个下载", completed))
+					if unwatched == 0 {
+						caption(c, watchText.caughtUp)
+					} else if lastWatched != "" {
+						caption(c, "看到"+episodeLabel(lastWatched))
+					}
 				}
 			})
 		}
@@ -2165,12 +2305,31 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-				ui.Text(c, episodeLabel(download.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+				if download.isCompleted() && !download.Watched {
+					ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).AccessHidden(true)
+				}
+				epColor := pal.ink
+				if download.isCompleted() && download.Watched {
+					epColor = pal.muted
+				}
+				ui.Text(c, episodeLabel(download.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(epColor)
 				switch {
 				case download.Failed:
 					statusPill(c, "失败", pal.warningInk, pal.warningWash)
 				case download.Progress >= 1:
 					caption(c, "已完成")
+					switch {
+					case download.Watched:
+						caption(c, watchText.watchedTag)
+					case download.hasResumePoint():
+						posText := "看到 " + formatPlaybackClock(download.WatchPosSec)
+						if download.WatchDurSec > 0 {
+							posText += " / " + formatPlaybackClock(download.WatchDurSec)
+						}
+						caption(c, posText)
+					default:
+						caption(c, watchText.unwatchedTag)
+					}
 				case download.Stopped:
 					caption(c, "已停止")
 				case download.Paused:
@@ -2190,6 +2349,11 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 				}
 			})
 			caption(c, download.Title)
+			if download.hasResumePoint() && download.watchFraction() > 0 {
+				ui.Box(c.Key("ep-watch-progress-" + download.ID)).MaxWidth(480).Height(3).Children(func() {
+					ui.Progress(c, download.watchFraction()).Height(3).Radius(2).TextColor(pal.accent).Background(pal.sunken)
+				})
+			}
 			if download.Progress < 1 && !download.Failed && !download.Stopped && !download.Paused && !download.Queued {
 				bar := ui.Box(c.Key("ep-progress-" + download.ID)).MaxWidth(480).Height(5)
 				val := bar.Animate("value", float32(download.Progress), 320*time.Millisecond)
@@ -2225,6 +2389,24 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 						icon(c, "more")
 						ui.Text(c, "管理").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
 					}).PopoverMenuButton(func(menu *ui.Menu) {
+						if download.hasResumePoint() {
+							if menu.Item(watchText.playFromStart).Disabled(s.Busy).Chosen() {
+								s.playDownloadFromStart(index)
+							}
+						}
+						if download.Watched {
+							if menu.Item(watchText.markUnwatched).Disabled(s.Busy).Chosen() {
+								s.setEpisodeWatched(index, false)
+							}
+						} else {
+							if menu.Item(watchText.markWatched).Disabled(s.Busy).Chosen() {
+								s.setEpisodeWatched(index, true)
+							}
+						}
+						if menu.Item(watchText.markWatchedUpTo).Disabled(s.Busy).Chosen() {
+							s.markWatchedUpTo(download.AnimeID, download.ID)
+						}
+						menu.Separator()
 						if menu.Item("查看文件").Disabled(s.Busy).Chosen() {
 							s.openFiles(index)
 						}
@@ -2243,12 +2425,21 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 					})
 				})
 
+				playText := watchText.play
+				if download.hasResumePoint() {
+					playText = watchText.continuePlay
+				} else if download.Watched {
+					playText = watchText.replay
+				}
 				playBtn := ui.ButtonBase(c.Key("play-episode-"+download.ID)).
 					Label("播放 "+download.ID).
 					MinHeight(actionHeight).MinWidth(88).Padding(8, 16, 8, 12).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
 					Background(pal.accentWash).TextColor(pal.ink).
 					Cursor(ui.CursorPointer).Disabled(s.Busy)
+				if download.Watched {
+					playBtn.TextColor(pal.muted)
+				}
 				if !s.Busy {
 					switch {
 					case playBtn.Pressed():
@@ -2261,7 +2452,7 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 				}
 				tactile(playBtn).Children(func() {
 					icon(c, "play")
-					ui.Text(c, "播放").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+					ui.Text(c, playText).FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
 				}).OnClick(func() { s.playDownload(index) })
 			})
 		}
@@ -2981,6 +3172,8 @@ func (s *State) settings(c *ui.Context) {
 				heading(c, "网络与代理")
 				s.proxySettings(c)
 			})
+			s.playerSettings(c)
+			s.notificationSettings(c)
 			s.windowSettings(c)
 			s.softwareUpdateSettings(c)
 		})
@@ -3026,7 +3219,15 @@ func (s *State) filesDialog(c *ui.Context) {
 							ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 								ui.Text(c, name).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 								caption(c, dir)
-								caption(c, exactByteText(f.Size))
+								meta := exactByteText(f.Size)
+								if rec, ok := s.WatchByFile[watchFileLookupKey(d.ID, watchRelativeFileKey(d.Folder, f.Path))]; ok {
+									if rec.Watched {
+										meta += " · " + watchText.watchedTag
+									} else if rec.PositionSec >= 5 {
+										meta += " · 看到 " + formatPlaybackClock(rec.PositionSec)
+									}
+								}
+								caption(c, meta)
 							})
 							copied := s.copiedTarget == f.Path && !s.copiedUntil.IsZero() && c.Now().Before(s.copiedUntil)
 							if copied {
@@ -3041,7 +3242,7 @@ func (s *State) filesDialog(c *ui.Context) {
 								copyBtn.TextColor(pal.accentInk)
 							}
 							if isPlayableMedia(f.Path) {
-								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFile(f.Path) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk)
+								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFileFromDialog(d.ID, d.Folder, f.Path, false) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk)
 							}
 						})
 					}

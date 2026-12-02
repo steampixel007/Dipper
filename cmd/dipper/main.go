@@ -18,6 +18,7 @@ import (
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/instance"
+	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/proxy"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
@@ -329,6 +330,44 @@ func main() {
 				})
 			}()
 		}
+		s.PickPlayerPath = func() {
+			defaultDir := ""
+			if s.PlayerPath != "" {
+				defaultDir = filepath.Dir(s.PlayerPath)
+			}
+			go func() {
+				paths, e := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: win, Title: "选择 mpv / IINA 播放器", DefaultPath: defaultDir})
+				s.Update(func() {
+					if e != nil {
+						s.SaveError = e.Error()
+					} else if len(paths) > 0 {
+						s.playerPathDraft = paths[0]
+						s.savePlayerPath()
+					}
+				})
+			}()
+		}
+		s.SendNotification = func(n downloadNotice) {
+			if !mygo.NotificationsSupported() {
+				return
+			}
+			notif := mygo.NewNotification(mygo.NotificationOptions{
+				Title:  n.Title,
+				Body:   n.Body,
+				Silent: n.Silent,
+				Image:  n.CoverBytes,
+			})
+			notif.OnClick(func() {
+				s.Update(func() {
+					s.handleNotificationClick(n.AnimeID, n.SubscriptionID)
+				})
+			})
+			go func() {
+				if err := notif.Show(); err != nil {
+					slog.Warn("desktop notification failed", "error", err)
+				}
+			}()
+		}
 		trays := &trayController{platform: s.Platform, create: func() (desktopTray, error) {
 			tray, err := mygo.NewTray(mygo.TrayOptions{ID: "dipper.main", Icon: brandTrayPNG, IconIsTemplate: s.Platform == "darwin", ToolTip: "Dipper · 自动追番", Menu: mygo.NewMenu([]*mygo.MenuItem{
 				{Label: trayMenuLabel(s.Platform, "打开 Dipper"), Click: func(*mygo.MenuItem, *mygo.Window) { showMain() }},
@@ -347,7 +386,11 @@ func main() {
 		}}
 		s.CheckTray = trays.ensure
 		s.TrayAvailable = trays.ensure()
-		mygo.App.OnWillQuit(func(*mygo.QuitEvent) { trays.destroy() })
+		mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
+			s.flushActivePlayers()
+			s.cancelNotifyTimers()
+			trays.destroy()
+		})
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if !quitting {
 				e.PreventDefault()
@@ -411,6 +454,8 @@ func newAppState(ctx context.Context, dir string, src *source.Client, kernel *co
 	s.Source = src
 	s.Core = kernel
 	s.Engine = engine
+	s.DetectPlayer = player.Detect
+	s.PlayerManager = player.NewManager()
 	return s
 }
 
