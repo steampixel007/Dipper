@@ -1,7 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"io"
+	"net"
 	"path/filepath"
 	"testing"
 	"time"
@@ -306,5 +309,134 @@ func TestPlayerAndNotificationPreferencesPersist(t *testing.T) {
 	}
 	if len(snap.Watch) != 1 || snap.Watch[0].PositionSec != 420 {
 		t.Fatalf("persisted watch = %+v, want pos=420", snap.Watch)
+	}
+}
+
+func TestShutdownFlushesActivePlayerBeforeCancellingCore(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "core.db")
+	kernel, err := core.Open(dbPath, core.Options{
+		DownloadRoot:     filepath.Join(dir, "dl"),
+		DisableScheduler: true,
+	})
+	if err != nil {
+		t.Fatalf("core.Open: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	s := newState(dir)
+	s.Ctx = ctx
+	s.Core = kernel
+	s.Engine = &playTestEngine{}
+	s.PlayerManager = player.NewManager()
+
+	const hash = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	client, server := net.Pipe()
+	defer server.Close()
+
+	firstWritten := make(chan struct{}, 1)
+	sess := s.PlayerManager.TrackConn(ctx, client, func(p player.Progress) {
+		s.recordWatchProgress(hash, "", p.PositionSec, p.DurationSec, p.Watched)
+		if p.PositionSec == 100 {
+			select {
+			case firstWritten <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	reader := bufio.NewReader(server)
+	for i := 0; i < 4; i++ {
+		if _, err := reader.ReadString('\n'); err != nil {
+			t.Fatalf("read observe cmd %d: %v", i, err)
+		}
+	}
+	_, _ = io.WriteString(server, `{"event":"property-change","name":"duration","data":1440}`+"\n")
+	_, _ = io.WriteString(server, `{"event":"property-change","name":"time-pos","data":100}`+"\n")
+	select {
+	case <-firstWritten:
+	case <-time.After(3 * time.Second):
+		t.Fatal("initial throttled write did not occur")
+	}
+
+	// Send an updated position inside the 5-second throttle window (unflushed in memory).
+	_, _ = io.WriteString(server, `{"event":"property-change","name":"time-pos","data":625}`+"\n")
+	// Send a benign dummy property so the previous line has been fully processed by trackIPC.
+	_, _ = io.WriteString(server, `{"event":"property-change","name":"pause","data":false}`+"\n")
+
+	// Shutdown must flush 625s BEFORE cancelling ctx and closing core.
+	shutdownApp(s, cancel, kernel, nil)
+	select {
+	case <-sess.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("session did not exit after shutdown")
+	}
+
+	reopened, err := core.Open(dbPath, core.Options{
+		DownloadRoot:     filepath.Join(dir, "dl"),
+		DisableScheduler: true,
+	})
+	if err != nil {
+		t.Fatalf("reopen core: %v", err)
+	}
+	defer reopened.Close()
+
+	snap, err := reopened.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	if len(snap.Watch) != 1 || snap.Watch[0].PositionSec != 625 {
+		t.Fatalf("persisted watch after shutdown = %+v, want final flushed pos=625", snap.Watch)
+	}
+}
+
+func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	folder := s.Subscriptions[0].Folder
+	videoPath := filepath.Join(folder, "ep01.mkv")
+	subPath := filepath.Join(folder, "ep01.ass")
+	s.Engine = &playTestEngine{files: []string{videoPath}}
+	s.DetectPlayer = func(string, string) player.Detected {
+		return player.Detected{Kind: player.KindMPV, Path: "/usr/bin/mpv", Auto: true}
+	}
+	var launched []player.LaunchOptions
+	s.LaunchPlayer = func(_ player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+		launched = append(launched, opts)
+		return nil, nil
+	}
+
+	const hash = "cccccccccccccccccccccccccccccccccccccccc"
+	s.Downloads = []Download{
+		{ID: hash, AnimeID: s.AnimeID, Episode: "01", Title: "星海旅记 - 01.mkv", Folder: folder, Progress: 1, WatchPosSec: 512, WatchDurSec: 1440},
+	}
+	s.WatchByFile = map[string]core.WatchRecord{
+		watchFileLookupKey(hash, ""):         {TaskHash: hash, PositionSec: 512, DurationSec: 1440},
+		watchFileLookupKey(hash, "ep01.mkv"): {TaskHash: hash, FileKey: "ep01.mkv", PositionSec: 90, DurationSec: 1440},
+	}
+	s.FilesOpen = true
+	s.FilesID = hash
+	s.Files = []downloader.DownloadedFile{
+		{Path: videoPath, Size: 500_000_000},
+		{Path: subPath, Size: 50_000},
+	}
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	uiRequireText(t, tt, "看到 8:32")
+
+	// Playing via "播放此文件" must resume at the task-level 512s position, not 0 or stale 90s.
+	uiClick(t, tt, "播放此文件 "+videoPath)
+	if len(launched) != 1 || launched[0].ResumeSec != 512 {
+		t.Fatalf("launched from files dialog = %+v, want ResumeSec=512", launched)
+	}
+
+	// Marking the episode watched from the episode row supersedes any older file-level record.
+	s.setEpisodeWatched(0, true)
+	tt.Frame()
+	uiRequireText(t, tt, "已看")
+	uiClick(t, tt, "播放此文件 "+videoPath)
+	if len(launched) != 2 || launched[1].ResumeSec != 0 {
+		t.Fatalf("launched after marking watched = %+v, want ResumeSec=0", launched)
 	}
 }

@@ -245,6 +245,26 @@ func randomSessionID() string {
 	return hex.EncodeToString(b[:])
 }
 
+// TrackConn attaches an already-connected IPC stream to the manager so callers
+// and tests can observe live progress and flush it on shutdown without spawning
+// an external binary.
+func (m *Manager) TrackConn(ctx context.Context, conn io.ReadWriteCloser, onProgress func(Progress)) *Session {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sess := newSession(onProgress)
+	m.register(sess)
+	go func() {
+		defer close(sess.done)
+		defer m.unregister(sess)
+		_ = trackIPC(ctx, conn, sess, trackConfig{
+			FlushInterval: FlushInterval,
+			OnProgress:    onProgress,
+		})
+	}()
+	return sess
+}
+
 // Launch starts the detected external player for opts.FilePath and attaches a
 // background IPC tracker to report playback progress.
 func (m *Manager) Launch(ctx context.Context, target Detected, opts LaunchOptions) (*Session, error) {

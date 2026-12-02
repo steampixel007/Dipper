@@ -179,11 +179,8 @@ func (s *State) recordWatchProgress(taskHash, fileKey string, pos, dur float64, 
 			ctx = context.Background()
 		}
 		_ = s.Core.RecordWatchProgress(ctx, hash, key, pos, dur, watched)
-		if key != "" {
-			// Mirror primary single-file progress to task-level when no other file exists.
-			if s.isSinglePlayableTask(hash) {
-				_ = s.Core.RecordWatchProgress(ctx, hash, "", pos, dur, watched)
-			}
+		if key != "" && s.isSinglePlayableTask(hash) {
+			_ = s.Core.RecordWatchProgress(ctx, hash, "", pos, dur, watched)
 		}
 		s.refreshState()
 		return
@@ -196,6 +193,49 @@ func (s *State) recordWatchProgress(taskHash, fileKey string, pos, dur float64, 
 		}
 		s.recomputeWatchSummaries()
 	})
+}
+
+func (s *State) singlePlayableForTask(taskHash string) bool {
+	if s.FilesOpen && strings.EqualFold(s.FilesID, taskHash) && len(s.Files) > 0 {
+		count := 0
+		for _, f := range s.Files {
+			if isPlayableMedia(f.Path) {
+				count++
+			}
+		}
+		return count <= 1
+	}
+	if s.Engine != nil {
+		return s.isSinglePlayableTask(taskHash)
+	}
+	return true
+}
+
+func (s *State) watchRecordForFile(taskHash, folder, path string, singlePlayable bool) (core.WatchRecord, bool) {
+	relKey := watchRelativeFileKey(folder, path)
+	if singlePlayable {
+		if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, "")]; ok {
+			return rec, true
+		}
+		for _, d := range s.Downloads {
+			if strings.EqualFold(d.ID, taskHash) && (d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0) {
+				return core.WatchRecord{
+					TaskHash:     strings.ToLower(strings.TrimSpace(taskHash)),
+					PositionSec:  d.WatchPosSec,
+					DurationSec:  d.WatchDurSec,
+					Watched:      d.Watched,
+					LastPlayedAt: d.LastPlayedAt,
+					CompletedAt:  d.CompletedAt,
+				}, true
+			}
+		}
+		if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, relKey)]; ok {
+			return rec, true
+		}
+		return core.WatchRecord{}, false
+	}
+	rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, relKey)]
+	return rec, ok
 }
 
 func (s *State) isSinglePlayableTask(hash string) bool {
@@ -345,12 +385,16 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 }
 
 func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool) {
-	fileKey := watchRelativeFileKey(folder, path)
+	single := s.singlePlayableForTask(taskHash)
+	writeKey := watchRelativeFileKey(folder, path)
+	if single {
+		writeKey = ""
+	}
 	target := s.detectPlayer()
 	if target.Kind != player.KindNone {
 		resumeSec := 0.0
 		if !fromStart {
-			if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, fileKey)]; ok && !rec.Watched && rec.PositionSec >= player.MinResumeSec {
+			if rec, ok := s.watchRecordForFile(taskHash, folder, path, single); ok && !rec.Watched && rec.PositionSec >= player.MinResumeSec {
 				resumeSec = rec.PositionSec
 			}
 		}
@@ -358,7 +402,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 			FilePath:  path,
 			ResumeSec: resumeSec,
 			OnProgress: func(p player.Progress) {
-				s.recordWatchProgress(taskHash, fileKey, p.PositionSec, p.DurationSec, p.Watched)
+				s.recordWatchProgress(taskHash, writeKey, p.PositionSec, p.DurationSec, p.Watched)
 			},
 		}); err != nil && s.FilesError == "" {
 			s.FilesError = err.Error()
@@ -375,7 +419,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 		return
 	}
 	if taskHash != "" {
-		go s.recordWatchProgress(taskHash, fileKey, 0, 0, true)
+		go s.recordWatchProgress(taskHash, writeKey, 0, 0, true)
 	}
 }
 

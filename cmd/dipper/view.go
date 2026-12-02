@@ -3204,6 +3204,13 @@ func (s *State) filesDialog(c *ui.Context) {
 			case len(s.Files) == 0:
 				caption(c, "没有找到文件，可能已被移动或删除。")
 			default:
+				playableCount := 0
+				for _, f := range s.Files {
+					if isPlayableMedia(f.Path) {
+						playableCount++
+					}
+				}
+				singlePlayable := playableCount <= 1
 				ui.Column(c).Gap(0).Children(func() {
 					for pos, f := range s.Files {
 						if pos > 0 {
@@ -3220,11 +3227,13 @@ func (s *State) filesDialog(c *ui.Context) {
 								ui.Text(c, name).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 								caption(c, dir)
 								meta := exactByteText(f.Size)
-								if rec, ok := s.WatchByFile[watchFileLookupKey(d.ID, watchRelativeFileKey(d.Folder, f.Path))]; ok {
-									if rec.Watched {
-										meta += " · " + watchText.watchedTag
-									} else if rec.PositionSec >= 5 {
-										meta += " · 看到 " + formatPlaybackClock(rec.PositionSec)
+								if isPlayableMedia(f.Path) {
+									if rec, ok := s.watchRecordForFile(d.ID, d.Folder, f.Path, singlePlayable); ok {
+										if rec.Watched {
+											meta += " · " + watchText.watchedTag
+										} else if rec.PositionSec >= 5 {
+											meta += " · 看到 " + formatPlaybackClock(rec.PositionSec)
+										}
 									}
 								}
 								caption(c, meta)

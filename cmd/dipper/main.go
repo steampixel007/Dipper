@@ -198,13 +198,7 @@ func main() {
 			return
 		}
 		quitting = true
-		cancel()
-		if err := kernel.Close(); err != nil {
-			slog.Error("core shutdown", "error", err)
-		}
-		if err := engine.Close(); err != nil {
-			slog.Error("engine shutdown", "error", err)
-		}
+		shutdownApp(s, cancel, kernel, engine)
 		slog.Info("stopped", "version", version)
 	})
 	mygo.App.WhenReady(func() {
@@ -387,8 +381,6 @@ func main() {
 		s.CheckTray = trays.ensure
 		s.TrayAvailable = trays.ensure()
 		mygo.App.OnWillQuit(func(*mygo.QuitEvent) {
-			s.flushActivePlayers()
-			s.cancelNotifyTimers()
 			trays.destroy()
 		})
 		win.OnClose(func(e *mygo.CloseEvent) {
@@ -445,6 +437,26 @@ func main() {
 	})
 	if err = mygo.App.Run(); err != nil {
 		failStartup(err)
+	}
+}
+
+func shutdownApp(s *State, cancel context.CancelFunc, kernel *core.Core, engine *downloader.Engine) {
+	if s != nil {
+		s.flushActivePlayers()
+		s.cancelNotifyTimers()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if kernel != nil {
+		if err := kernel.Close(); err != nil {
+			slog.Error("core shutdown", "error", err)
+		}
+	}
+	if engine != nil {
+		if err := engine.Close(); err != nil {
+			slog.Error("engine shutdown", "error", err)
+		}
 	}
 }
 
