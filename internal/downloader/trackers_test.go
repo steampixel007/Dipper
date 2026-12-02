@@ -643,6 +643,7 @@ func TestCloseStopsSubsequentHTTPTrackerAnnounces(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = engine.Close() }()
 	engine.SetNetworkAvailable(true)
 	task := Task{ID: "url", TorrentURL: server.URL + "/torrent", Folder: filepath.Join(root, "data")}
 	if err := engine.Ensure(task); err != nil {
