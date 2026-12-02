@@ -170,16 +170,17 @@ func (s *State) flushActivePlayers() {
 	}
 }
 
-func (s *State) recordWatchProgress(taskHash, fileKey string, pos, dur float64, watched bool) {
+func (s *State) recordWatchProgress(taskHash, folder, fileKey string, pos, dur float64, watched bool) {
 	hash := strings.ToLower(strings.TrimSpace(taskHash))
 	key := strings.TrimSpace(filepath.ToSlash(fileKey))
+	mirrorTask := key != "" && s.shouldMirrorToTask(hash, folder, key)
 	if s.Core != nil {
 		ctx := s.Ctx
 		if ctx == nil {
 			ctx = context.Background()
 		}
 		_ = s.Core.RecordWatchProgress(ctx, hash, key, pos, dur, watched)
-		if key != "" && s.isSinglePlayableTask(hash) {
+		if mirrorTask {
 			_ = s.Core.RecordWatchProgress(ctx, hash, "", pos, dur, watched)
 		}
 		s.refreshState()
@@ -188,11 +189,42 @@ func (s *State) recordWatchProgress(taskHash, fileKey string, pos, dur float64, 
 	s.Update(func() {
 		now := time.Now()
 		s.applyInMemoryWatch(hash, key, pos, dur, watched, now)
-		if key != "" && s.isSinglePlayableTask(hash) {
+		if mirrorTask {
 			s.applyInMemoryWatch(hash, "", pos, dur, watched, now)
 		}
 		s.recomputeWatchSummaries()
 	})
+}
+
+func (s *State) shouldMirrorToTask(hash, folder, fileKey string) bool {
+	if s.Engine == nil {
+		return false
+	}
+	files, err := s.Engine.PlayableFiles(hash)
+	if err != nil {
+		return false
+	}
+	var playable []string
+	for _, f := range files {
+		if isPlayableMedia(f) {
+			playable = append(playable, f)
+		}
+	}
+	if len(playable) <= 1 {
+		return true
+	}
+	return watchRelativeFileKey(folder, playable[0]) == fileKey
+}
+
+func (s *State) watchSnapshotForTask(taskHash string) map[string]core.WatchRecord {
+	prefix := strings.ToLower(strings.TrimSpace(taskHash)) + "|"
+	snap := make(map[string]core.WatchRecord)
+	for k, rec := range s.WatchByFile {
+		if strings.HasPrefix(k, prefix) {
+			snap[strings.TrimPrefix(k, prefix)] = rec
+		}
+	}
+	return snap
 }
 
 func (s *State) singlePlayableForTask(taskHash string) bool {
@@ -335,40 +367,51 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 		return
 	}
 	d := s.Downloads[index]
-	resumeSec := 0.0
-	if !fromStart && d.hasResumePoint() {
-		resumeSec = d.WatchPosSec
-	}
+	watchSnap := s.watchSnapshotForTask(d.ID)
 	target := s.detectPlayer()
 	notice := watchText.openedDefault
 	if target.Kind != player.KindNone {
-		if resumeSec > 0 {
-			notice = fmt.Sprintf(watchText.resumedMPV, formatPlaybackClock(player.ResumeStart(resumeSec)))
-		} else {
-			notice = watchText.openedMPV
-		}
+		notice = watchText.openedMPV
 	}
 	s.runAction(func() error {
 		files, err := s.Engine.PlayableFiles(d.ID)
 		if err != nil {
 			return err
 		}
-		var videoPath string
+		var playable []string
 		for _, path := range files {
 			if isPlayableMedia(path) {
-				videoPath = path
-				break
+				playable = append(playable, path)
 			}
 		}
-		if videoPath == "" {
+		if len(playable) == 0 {
 			return errors.New("未找到可播放的文件")
+		}
+		videoPath := playable[0]
+		writeKey := ""
+		if len(playable) > 1 {
+			writeKey = watchRelativeFileKey(d.Folder, videoPath)
+		}
+		resumeSec := 0.0
+		if !fromStart {
+			if writeKey != "" {
+				if rec, ok := watchSnap[writeKey]; ok {
+					if !rec.Watched && rec.PositionSec >= player.MinResumeSec {
+						resumeSec = rec.PositionSec
+					}
+				} else if d.hasResumePoint() {
+					resumeSec = d.WatchPosSec
+				}
+			} else if d.hasResumePoint() {
+				resumeSec = d.WatchPosSec
+			}
 		}
 		if target.Kind != player.KindNone {
 			_, err := s.launchExternalPlayer(target, player.LaunchOptions{
 				FilePath:  videoPath,
 				ResumeSec: resumeSec,
 				OnProgress: func(p player.Progress) {
-					s.recordWatchProgress(d.ID, "", p.PositionSec, p.DurationSec, p.Watched)
+					s.recordWatchProgress(d.ID, d.Folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
 				},
 			})
 			return err
@@ -379,7 +422,7 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 		if err := s.PlayFile(videoPath); err != nil {
 			return err
 		}
-		s.recordWatchProgress(d.ID, "", 0, d.WatchDurSec, true)
+		s.recordWatchProgress(d.ID, d.Folder, writeKey, 0, d.WatchDurSec, true)
 		return nil
 	}, notice)
 }
@@ -402,7 +445,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 			FilePath:  path,
 			ResumeSec: resumeSec,
 			OnProgress: func(p player.Progress) {
-				s.recordWatchProgress(taskHash, writeKey, p.PositionSec, p.DurationSec, p.Watched)
+				s.recordWatchProgress(taskHash, folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
 			},
 		}); err != nil && s.FilesError == "" {
 			s.FilesError = err.Error()
@@ -419,7 +462,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 		return
 	}
 	if taskHash != "" {
-		go s.recordWatchProgress(taskHash, writeKey, 0, 0, true)
+		go s.recordWatchProgress(taskHash, folder, writeKey, 0, 0, true)
 	}
 }
 

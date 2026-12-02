@@ -302,7 +302,7 @@ func TestPlayerAndNotificationPreferencesPersist(t *testing.T) {
 	reloaded.Ctx = context.Background()
 	reloaded.Engine = &playTestEngine{}
 	const hash = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	reloaded.recordWatchProgress(hash, "", 420, 1440, false)
+	reloaded.recordWatchProgress(hash, "", "", 420, 1440, false)
 	snap, err := kernel.Snapshot()
 	if err != nil {
 		t.Fatalf("Snapshot: %v", err)
@@ -336,7 +336,7 @@ func TestShutdownFlushesActivePlayerBeforeCancellingCore(t *testing.T) {
 
 	firstWritten := make(chan struct{}, 1)
 	sess := s.PlayerManager.TrackConn(ctx, client, func(p player.Progress) {
-		s.recordWatchProgress(hash, "", p.PositionSec, p.DurationSec, p.Watched)
+		s.recordWatchProgress(hash, "", "", p.PositionSec, p.DurationSec, p.Watched)
 		if p.PositionSec == 100 {
 			select {
 			case firstWritten <- struct{}{}:
@@ -503,5 +503,102 @@ func TestFollowsMarkAllWatchedSkipsUnsubscribedDownloads(t *testing.T) {
 	}
 	if s.Downloads[1].Watched {
 		t.Fatal("unsubscribed anime download was unexpectedly marked watched by My Follows batch action")
+	}
+}
+
+func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	folder := s.Subscriptions[0].Folder
+	ep1 := filepath.Join(folder, "ep01.mkv")
+	ep2 := filepath.Join(folder, "ep02.mkv")
+	s.Engine = &playTestEngine{files: []string{ep1, ep2}}
+	s.DetectPlayer = func(string, string) player.Detected {
+		return player.Detected{Kind: player.KindMPV, Path: "/usr/bin/mpv", Auto: true}
+	}
+	var launched []player.LaunchOptions
+	s.LaunchPlayer = func(_ player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+		launched = append(launched, opts)
+		return nil, nil
+	}
+	updates := make(chan func(), 8)
+	s.Update = func(fn func()) { updates <- fn }
+
+	const hash = "dddddddddddddddddddddddddddddddddddddddd"
+	s.Downloads = []Download{
+		{ID: hash, AnimeID: s.AnimeID, Episode: "01", Title: "星海旅记 合集", Folder: folder, Progress: 1},
+	}
+
+	// 1. Play from episode row -> saves progress at 320s for ep01.mkv AND mirrors to task summary.
+	s.playDownload(0)
+	drain := func() {
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case fn := <-updates:
+				fn()
+				if !s.Busy {
+					return
+				}
+			case <-deadline.C:
+				t.Fatal("timed out waiting for playback action")
+			}
+		}
+	}
+	drain()
+	if len(launched) != 1 || launched[0].FilePath != ep1 {
+		t.Fatalf("row launch = %+v, want ep1", launched)
+	}
+	launched[0].OnProgress(player.Progress{PositionSec: 320, DurationSec: 1440})
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing UI update after row progress")
+	}
+
+	// 2. Open files dialog: ep01.mkv must show 5:20 and resume at 320s, while ep02.mkv starts at 0.
+	s.FilesOpen = true
+	s.FilesID = hash
+	s.Files = []downloader.DownloadedFile{
+		{Path: ep1, Size: 500_000_000},
+		{Path: ep2, Size: 500_000_000},
+	}
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	uiRequireText(t, tt, "看到 5:20")
+
+	uiClick(t, tt, "播放此文件 "+ep1)
+	if len(launched) != 2 || launched[1].ResumeSec != 320 {
+		t.Fatalf("files dialog ep1 launch = %+v, want ResumeSec=320", launched)
+	}
+
+	// 3. Advance ep01.mkv to 640s from files dialog -> episode row must resume at 640s next time.
+	launched[1].OnProgress(player.Progress{PositionSec: 640, DurationSec: 1440})
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing UI update after files dialog ep1 progress")
+	}
+
+	// Playing ep02.mkv at 150s must stay isolated and NOT overwrite ep01.mkv or the episode row.
+	uiClick(t, tt, "播放此文件 "+ep2)
+	if len(launched) != 3 || launched[2].ResumeSec != 0 {
+		t.Fatalf("files dialog ep2 launch = %+v, want ResumeSec=0", launched)
+	}
+	launched[2].OnProgress(player.Progress{PositionSec: 150, DurationSec: 1440})
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing UI update after files dialog ep2 progress")
+	}
+
+	s.playDownload(0)
+	drain()
+	if len(launched) != 4 || launched[3].ResumeSec != 640 {
+		t.Fatalf("row resume after files dialog updates = %+v, want ResumeSec=640", launched)
 	}
 }
