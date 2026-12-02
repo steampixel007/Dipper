@@ -32,7 +32,9 @@ components, and interaction conventions are specified in
 | `icons.go` | Embedded Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke, `24×24` alignment box) |
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
-| `library_hero.go` | Episode library hero header and its cascading `···` menu |
+| `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
+| `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, watched marking, and the playback settings section |
+| `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
 | `proxy_ui.go` | The settings-page proxy section and connection test controls |
 | `window_ui.go` | Close/quit choices, remembered preferences, and the window/background settings section |
 | `tray.go` | Tray registration checks, recreation after a lost registration, and cleanup |
@@ -316,10 +318,30 @@ Both source routes return the autumn 2013 catalog and an empty response for
 the advertised spring 2012 entry. Selecting 2013 opens autumn. The toolbar
 and source-error recovery actions disable arrows that would leave this range.
 The following page searches saved follows by anime title, subtitle group, or a
-word the saved rule requires. The count line reports how many follow tiles
-match, the SearchField has a built-in clear button, and an empty result
-offers a separate clear action. Cards whose last RSS check failed
-float above the saved order so a silent failure cannot hide at the bottom.
+word the saved rule requires, and offers a `全部 / 待看` segmented filter plus a
+batch `全部标为已看` action when unwatched completed episodes exist. The count
+line reports how many follow tiles match, the SearchField has a built-in clear
+button, and an empty result offers a separate clear action. Cards whose last
+RSS check failed float above the saved order, followed by follows with
+unwatched completed episodes ordered by most recent completion time. At
+enlarged text scales (`> 100%`), the toolbar scrolls with the poster grid so
+every card remains reachable. Poster tiles carry a `未看 N 集` glass pill when
+unwatched completed downloads exist and show `已追平` or `看到第 N 集` beside
+the completed count. The `我的追番` navigation entry shows failed checks first,
+then unwatched episode counts when healthy, and falls back to the follow count
+when all completed episodes are watched.
+
+The episode library header displays a primary `继续观看 第 N 集 · mm:ss` or
+`观看 第 N 集` action beside `全部标为已看` while unwatched episodes remain, and
+shows `已追平` once caught up. Completed rows mark unwatched episodes with a
+neutral dot (and a slim resume bar when mid-episode), dim watched rows, and
+offer `从头播放`, `标为已看 / 标为未看`, and `标记至此已看` in the `管理`
+menu. Settings adds `播放与续播` (`auto`, `mpv`, `system` plus optional custom
+binary path) and `更新提醒` (desktop completion notifications with per-anime
+3-second batching and silent toggle, persisted in `preferences.json`).
+Startup-completed downloads seed the baseline without firing notifications;
+clicking a live completion notification restores the window and opens that
+anime's episode library.
 Card actions resolve the subscription by its stable ID, never by its position in
 the filtered list, so a narrowed search cannot pause, edit, or open the
 resources of a follow the card does not show.

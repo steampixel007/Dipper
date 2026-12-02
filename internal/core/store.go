@@ -134,6 +134,7 @@ func Open(path string, opts Options) (*Core, error) {
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 		CREATE TABLE IF NOT EXISTS core_state (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS core_tasks (hash TEXT PRIMARY KEY, body BLOB NOT NULL);
+		CREATE TABLE IF NOT EXISTS core_watch (task_hash TEXT NOT NULL, file_key TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(task_hash, file_key));
 		PRAGMA user_version=1;`)
 	if err == nil {
 		initial := diskState{Settings: Settings{DownloadRoot: root, UploadLimitBytes: 1024 * 1024}, Anime: map[string]AnimeRecord{}, Subscriptions: map[string]Subscription{}}
@@ -290,6 +291,10 @@ func (c *Core) Snapshot() (State, error) {
 		}
 		var err error
 		out.Tasks, err = readTasks(context.Background(), tx)
+		if err != nil {
+			return err
+		}
+		out.Watch, err = readWatchRecords(context.Background(), tx)
 		return err
 	}()
 	sort.Slice(out.Anime, func(i, j int) bool { return out.Anime[i].Anime.ID < out.Anime[j].Anime.ID })

@@ -17,6 +17,7 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 | --- | --- |
 | `types.go` | `Anime`, `Group`, `Resource`, `Rule`, `Item`, `Subscription`, `TaskRecord`, `Options`, and the sentinel errors |
 | `store.go` | `Core`, SQLite open and schema, the in-memory `diskState`, transactions, directory naming |
+| `watch.go` | Per-task and per-file watch progress (`core_watch`), batch watched marking, and completion timestamps |
 | `engine.go` | `CreateSubscription`, `Check`, `DownloadExisting`, `UpdateRule`, `SetPaused`, `RemoveSubscription`, `RemoveTask`, `DeleteTask`, `ResetTask`, `RetryPending`, the scheduler and `flush` |
 | `rules.go` | `Normalize`, `NormalizeRule`, `Match`, `ParseEpisode`, `SuggestWords` |
 | `release_version.go` | Normalized version fields and explanations for literal release-title terms |
@@ -27,11 +28,13 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 
 ## State
 
-One SQLite file holds everything. Two tables:
+One SQLite file holds everything. Three tables:
 
 - `core_state` — a single row, `id=1`, whose `body` is the whole `diskState`
   marshalled as JSON: settings, anime, subscriptions.
 - `core_tasks` — one row per BT info hash, the delivery outbox.
+- `core_watch` — one row per `(task_hash, file_key)` storing playback position,
+  duration, watched state, and first completion time (`WatchRecord`).
 
 The database opens with `journal_mode=WAL`, `synchronous=FULL`, a 5000 ms
 `busy_timeout`, and `SetMaxOpenConns(1)`. **The single connection is load-bearing**:
@@ -196,6 +199,10 @@ SetSettings(settings) error
 Subscriptions() ([]Subscription, error)
 ListTasks() ([]TaskRecord, error)
 Anime() ([]AnimeRecord, error)
+RecordWatchProgress(ctx, taskHash, fileKey, positionSec, durationSec, watched) error
+SetWatched(ctx, taskHash, fileKey, watched) error
+SetWatchedBatch(ctx, taskHashes, watched) error
+RecordTaskCompleted(ctx, taskHashes) error
 Start() error
 Close() error
 ```

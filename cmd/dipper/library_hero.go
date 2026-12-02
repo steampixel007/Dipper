@@ -35,8 +35,28 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 						s.OnlyNew = true
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
 				}
-				caption(c, fmt.Sprintf("已完成 %d 个下载", s.completedDownloads(sub.AnimeID)))
+				completedCount := s.completedDownloads(sub.AnimeID)
+				unwatchedCount := s.unwatchedDownloads(sub.AnimeID)
+				caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount))
+				if completedCount > 0 {
+					if unwatchedCount > 0 {
+						statusPill(c, fmt.Sprintf("未看 %d 集", unwatchedCount), pal.accentInk, pal.accentWash)
+					} else {
+						caption(c, watchText.caughtUp)
+					}
+				}
 			})
+			if nextIdx, nextEp, ok := s.nextEpisodeToWatch(sub.AnimeID); ok {
+				epTitle := episodeLabel(nextEp.Episode)
+				btnLabel := fmt.Sprintf(watchText.watchEpisode, epTitle)
+				if nextEp.hasResumePoint() {
+					btnLabel = fmt.Sprintf(watchText.continueEpisodeAt, epTitle, formatPlaybackClock(nextEp.WatchPosSec))
+				}
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+					primary(c, "library-continue-"+sub.ID, btnLabel, func() { s.playDownload(nextIdx) }).Disabled(s.Busy)
+					quiet(c, "library-mark-all-watched-"+sub.ID, watchText.markAllWatched, func() { s.markAllWatched(sub.AnimeID) }).Disabled(s.Busy)
+				})
+			}
 			if sub.CheckFailed {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(radiusControl).Background(pal.warningWash).Children(func() {
 					ui.Text(c, "检查更新失败："+sourceLastErrorMessage(sub.LastError)).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5).Grow(1).MinWidth(0)

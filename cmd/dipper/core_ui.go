@@ -14,6 +14,7 @@ import (
 
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
+	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/proxy"
 	"github.com/steampixel007/Dipper/internal/source"
 )
@@ -56,13 +57,17 @@ type preferences struct {
 	CloseBehavior string
 	// SourceOrigin persists the ASCII origin, not the Chinese label, so
 	// rewording the route label does not reset the user's choice.
-	SourceOrigin         string
-	SoftwareAuto         *bool
-	SoftwareAutoDownload bool
-	SoftwarePending      *softwarePending
-	SoftwareCheckedAt    time.Time
-	VersionLanguage      string
-	VersionPriority      string
+	SourceOrigin           string
+	SoftwareAuto           *bool
+	SoftwareAutoDownload   bool
+	SoftwarePending        *softwarePending
+	SoftwareCheckedAt      time.Time
+	VersionLanguage        string
+	VersionPriority        string
+	PlayerMode             string
+	PlayerPath             string
+	NotifyDownloadComplete *bool
+	NotifySilent           bool
 }
 
 func versionLanguagePref(language core.SubtitleLanguage) string {
@@ -283,6 +288,14 @@ func (s *State) loadPreferences() error {
 	s.SavedVersionPriority = parseVersionPriorityPref(pref.VersionPriority)
 	s.VersionLanguage = s.SavedVersionLanguage
 	s.VersionPriority = s.SavedVersionPriority
+	s.PlayerMode = player.NormalizeMode(pref.PlayerMode)
+	s.PlayerPath = strings.TrimSpace(pref.PlayerPath)
+	s.playerPathDraft = s.PlayerPath
+	s.NotifyDownloadComplete = true
+	if pref.NotifyDownloadComplete != nil {
+		s.NotifyDownloadComplete = *pref.NotifyDownloadComplete
+	}
+	s.NotifySilent = pref.NotifySilent
 	return nil
 }
 
@@ -309,18 +322,23 @@ func (s *State) save() {
 
 func (s *State) savePreferences() error {
 	automatic := s.SoftwareAuto
+	notifyComplete := s.NotifyDownloadComplete
 	b, _ := json.Marshal(preferences{
-		IntroHidden:          s.IntroHidden,
-		ReduceEffects:        s.ReduceEffects,
-		Appearance:           normalizeAppearance(s.Appearance),
-		CloseBehavior:        s.CloseBehavior,
-		SourceOrigin:         s.sourceOrigin(s.SourceRoute),
-		SoftwareAuto:         &automatic,
-		SoftwareAutoDownload: s.SoftwareAutoDownload,
-		SoftwarePending:      s.SoftwarePending,
-		SoftwareCheckedAt:    s.SoftwareCheckedAt,
-		VersionLanguage:      versionLanguagePref(s.SavedVersionLanguage),
-		VersionPriority:      versionPriorityPref(s.SavedVersionPriority),
+		IntroHidden:            s.IntroHidden,
+		ReduceEffects:          s.ReduceEffects,
+		Appearance:             normalizeAppearance(s.Appearance),
+		CloseBehavior:          s.CloseBehavior,
+		SourceOrigin:           s.sourceOrigin(s.SourceRoute),
+		SoftwareAuto:           &automatic,
+		SoftwareAutoDownload:   s.SoftwareAutoDownload,
+		SoftwarePending:        s.SoftwarePending,
+		SoftwareCheckedAt:      s.SoftwareCheckedAt,
+		VersionLanguage:        versionLanguagePref(s.SavedVersionLanguage),
+		VersionPriority:        versionPriorityPref(s.SavedVersionPriority),
+		PlayerMode:             player.NormalizeMode(s.PlayerMode),
+		PlayerPath:             strings.TrimSpace(s.PlayerPath),
+		NotifyDownloadComplete: &notifyComplete,
+		NotifySilent:           s.NotifySilent,
 	})
 	path := filepath.Join(s.ConfigDir, "preferences.json")
 	err := os.WriteFile(path+".tmp", b, 0644)
@@ -411,11 +429,26 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 	for _, snap := range snapshots {
 		byID[snap.ID] = snap
 	}
+	s.WatchByFile = make(map[string]core.WatchRecord, len(state.Watch))
+	watchByTask := make(map[string]core.WatchRecord, len(state.Watch))
+	for _, w := range state.Watch {
+		s.WatchByFile[watchFileLookupKey(w.TaskHash, w.FileKey)] = w
+		if w.FileKey == "" {
+			watchByTask[strings.ToLower(w.TaskHash)] = w
+		}
+	}
 	s.Downloads = nil
 	for _, record := range state.Tasks {
 		task := record.Task
 		r := task.Resource
 		d := Download{ID: task.Hash, AnimeID: task.AnimeID, ResourceID: r.ID, Title: r.Title, Episode: core.ParseEpisode(r.Title), Folder: task.Directory, Bytes: r.Size, MB: legacySizeMB(r.Size), Error: record.LastError, Failed: record.LastError != ""}
+		if w, ok := watchByTask[strings.ToLower(task.Hash)]; ok {
+			d.Watched = w.Watched
+			d.WatchPosSec = w.PositionSec
+			d.WatchDurSec = w.DurationSec
+			d.LastPlayedAt = w.LastPlayedAt
+			d.CompletedAt = w.CompletedAt
+		}
 		if snap, ok := byID[task.Hash]; ok {
 			d.Progress = snap.Progress
 			d.Queued = snap.Status == downloader.StatusQueued
@@ -485,6 +518,8 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			v.Progress = sum / count
 		}
 	}
+	s.recomputeWatchSummaries()
+	s.observeDownloadCompletions(s.Downloads)
 }
 
 func (s *State) refreshState() {
@@ -763,25 +798,6 @@ func (s *State) runAction(action func() error, message string) {
 		})
 	}()
 }
-func (s *State) playDownload(index int) {
-	if s.Engine == nil || index < 0 || index >= len(s.Downloads) {
-		return
-	}
-	d := s.Downloads[index]
-	s.runAction(func() error {
-		files, err := s.Engine.PlayableFiles(d.ID)
-		if err != nil {
-			return err
-		}
-		for _, path := range files {
-			if isPlayableMedia(path) {
-				return s.PlayFile(path)
-			}
-		}
-		return errors.New("未找到可播放的文件")
-	}, "已打开播放器")
-}
-
 func (s *State) revealDownload(index int) {
 	if s.Busy || index < 0 || index >= len(s.Downloads) {
 		return

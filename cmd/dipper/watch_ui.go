@@ -1,0 +1,862 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/player"
+)
+
+var watchText = struct {
+	sectionTitle        string
+	modeLabel           string
+	modeAuto            string
+	modeMPV             string
+	modeSystem          string
+	pathLabel           string
+	pathPlaceholder     string
+	choosePlayer        string
+	savePath            string
+	clearPath           string
+	pathSaved           string
+	pathInvalid         string
+	detectedAuto        string
+	detectedCustom      string
+	detectedNone        string
+	systemActive        string
+	unwatchedTag        string
+	watchedTag          string
+	caughtUp            string
+	watchEpisode        string
+	continueEpisode     string
+	continueEpisodeAt   string
+	play                string
+	continuePlay        string
+	replay              string
+	playFromStart       string
+	markWatched         string
+	markUnwatched       string
+	markWatchedUpTo     string
+	markAllWatched      string
+	filterAll           string
+	filterUnwatched     string
+	unwatchedEmpty      string
+	unwatchedEmptyClear string
+	openedMPV           string
+	resumedMPV          string
+	openedDefault       string
+	markedWatched       string
+	markedUnwatched     string
+	markedAllWatched    string
+}{
+	sectionTitle:        "播放与续播",
+	modeLabel:           "播放方式",
+	modeAuto:            "自动（优先 mpv）",
+	modeMPV:             "指定 mpv / IINA",
+	modeSystem:          "系统默认播放器",
+	pathLabel:           "播放器路径（可选）",
+	pathPlaceholder:     "留空则自动查找本机 mpv / IINA",
+	choosePlayer:        "选择程序",
+	savePath:            "保存路径",
+	clearPath:           "清除",
+	pathSaved:           "播放器设置已保存。",
+	pathInvalid:         "未在该路径找到可用的播放器程序，请重新选择或切回系统默认播放器。",
+	detectedAuto:        "已自动检测到 %s（%s），支持秒级续播与看完自动标已看。",
+	detectedCustom:      "将使用 %s（%s），支持秒级续播与看完自动标已看。",
+	detectedNone:        "未检测到本机 mpv / IINA，将使用系统默认播放器（按集记录已看进度）。",
+	systemActive:        "当前使用系统默认播放器，点击播放将自动按集记录已看状态。",
+	unwatchedTag:        "未看",
+	watchedTag:          "已看",
+	caughtUp:            "已追平",
+	watchEpisode:        "观看 %s",
+	continueEpisode:     "继续观看 %s",
+	continueEpisodeAt:   "继续观看 %s · %s",
+	play:                "播放",
+	continuePlay:        "继续播放",
+	replay:              "重播",
+	playFromStart:       "从头播放",
+	markWatched:         "标为已看",
+	markUnwatched:       "标为未看",
+	markWatchedUpTo:     "标记至此已看",
+	markAllWatched:      "全部标为已看",
+	filterAll:           "全部",
+	filterUnwatched:     "待看",
+	unwatchedEmpty:      "所有已下载剧集都已追平",
+	unwatchedEmptyClear: "查看全部追番",
+	openedMPV:           "已用播放器打开（支持自动记录播放位置）",
+	resumedMPV:          "已从 %s 继续播放",
+	openedDefault:       "已打开播放器",
+	markedWatched:       "已标为已看",
+	markedUnwatched:     "已标为未看",
+	markedAllWatched:    "已全部标为已看",
+}
+
+func watchFileLookupKey(taskHash, fileKey string) string {
+	return strings.ToLower(strings.TrimSpace(taskHash)) + "|" + strings.TrimSpace(filepath.ToSlash(fileKey))
+}
+
+func watchRelativeFileKey(folder, fullPath string) string {
+	if folder != "" && fullPath != "" {
+		if rel, err := filepath.Rel(folder, fullPath); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.Base(fullPath)
+}
+
+func formatPlaybackClock(seconds float64) string {
+	if math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds <= 0 {
+		return "0:00"
+	}
+	total := int(math.Round(seconds))
+	hours := total / 3600
+	minutes := (total % 3600) / 60
+	secs := total % 60
+	if hours > 0 {
+		return fmt.Sprintf("%d:%02d:%02d", hours, minutes, secs)
+	}
+	return fmt.Sprintf("%d:%02d", minutes, secs)
+}
+
+func (d Download) isCompleted() bool {
+	return d.Progress >= 1 && !d.Failed
+}
+
+func (d Download) hasResumePoint() bool {
+	return d.isCompleted() && !d.Watched && d.WatchPosSec >= player.MinResumeSec
+}
+
+func (d Download) watchFraction() float64 {
+	if d.WatchDurSec <= 0 || d.WatchPosSec <= 0 {
+		return 0
+	}
+	f := d.WatchPosSec / d.WatchDurSec
+	if f < 0 {
+		return 0
+	}
+	if f > 1 {
+		return 1
+	}
+	return f
+}
+
+func (s *State) detectPlayer() player.Detected {
+	if s.DetectPlayer == nil {
+		return player.Detected{}
+	}
+	return s.DetectPlayer(s.PlayerMode, s.PlayerPath)
+}
+
+func (s *State) launchExternalPlayer(target player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+	if s.LaunchPlayer != nil {
+		return s.LaunchPlayer(target, opts)
+	}
+	if s.PlayerManager == nil {
+		s.PlayerManager = player.NewManager()
+	}
+	return s.PlayerManager.Launch(s.Ctx, target, opts)
+}
+
+func (s *State) flushActivePlayers() {
+	if s.PlayerManager != nil {
+		s.PlayerManager.FlushAll()
+	}
+}
+
+func (s *State) recordWatchProgress(taskHash, folder, fileKey string, pos, dur float64, watched bool) {
+	hash := strings.ToLower(strings.TrimSpace(taskHash))
+	key := strings.TrimSpace(filepath.ToSlash(fileKey))
+	mirrorTask := key != "" && s.shouldMirrorToTask(hash, folder, key)
+	if s.Core != nil {
+		ctx := s.Ctx
+		if ctx == nil {
+			ctx = context.Background()
+		}
+		_ = s.Core.RecordWatchProgress(ctx, hash, key, pos, dur, watched)
+		if mirrorTask {
+			_ = s.Core.RecordWatchProgress(ctx, hash, "", pos, dur, watched)
+		}
+		s.refreshState()
+		return
+	}
+	s.Update(func() {
+		now := time.Now()
+		s.applyInMemoryWatch(hash, key, pos, dur, watched, now)
+		if mirrorTask {
+			s.applyInMemoryWatch(hash, "", pos, dur, watched, now)
+		}
+		s.recomputeWatchSummaries()
+	})
+}
+
+func (s *State) primaryFileKey(hash, folder string) string {
+	if s.Engine == nil {
+		return ""
+	}
+	files, err := s.Engine.PlayableFiles(hash)
+	if err != nil {
+		return ""
+	}
+	var playable []string
+	for _, f := range files {
+		if isPlayableMedia(f) {
+			playable = append(playable, f)
+		}
+	}
+	if len(playable) <= 1 {
+		return ""
+	}
+	return watchRelativeFileKey(folder, playable[0])
+}
+
+func (s *State) shouldMirrorToTask(hash, folder, fileKey string) bool {
+	if s.Engine == nil {
+		return false
+	}
+	files, err := s.Engine.PlayableFiles(hash)
+	if err != nil {
+		return false
+	}
+	var playable []string
+	for _, f := range files {
+		if isPlayableMedia(f) {
+			playable = append(playable, f)
+		}
+	}
+	if len(playable) <= 1 {
+		return true
+	}
+	return watchRelativeFileKey(folder, playable[0]) == fileKey
+}
+
+func (s *State) watchSnapshotForTask(taskHash string) map[string]core.WatchRecord {
+	prefix := strings.ToLower(strings.TrimSpace(taskHash)) + "|"
+	snap := make(map[string]core.WatchRecord)
+	for k, rec := range s.WatchByFile {
+		if strings.HasPrefix(k, prefix) {
+			snap[strings.TrimPrefix(k, prefix)] = rec
+		}
+	}
+	return snap
+}
+
+func (s *State) singlePlayableForTask(taskHash string) bool {
+	if s.FilesOpen && strings.EqualFold(s.FilesID, taskHash) && len(s.Files) > 0 {
+		count := 0
+		for _, f := range s.Files {
+			if isPlayableMedia(f.Path) {
+				count++
+			}
+		}
+		return count <= 1
+	}
+	if s.Engine != nil {
+		return s.isSinglePlayableTask(taskHash)
+	}
+	return true
+}
+
+func (s *State) watchRecordForFile(taskHash, folder, path string, singlePlayable bool) (core.WatchRecord, bool) {
+	relKey := watchRelativeFileKey(folder, path)
+	if singlePlayable {
+		if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, "")]; ok {
+			return rec, true
+		}
+		for _, d := range s.Downloads {
+			if strings.EqualFold(d.ID, taskHash) && (d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0) {
+				return core.WatchRecord{
+					TaskHash:     strings.ToLower(strings.TrimSpace(taskHash)),
+					PositionSec:  d.WatchPosSec,
+					DurationSec:  d.WatchDurSec,
+					Watched:      d.Watched,
+					LastPlayedAt: d.LastPlayedAt,
+					CompletedAt:  d.CompletedAt,
+				}, true
+			}
+		}
+		if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, relKey)]; ok {
+			return rec, true
+		}
+		return core.WatchRecord{}, false
+	}
+	rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, relKey)]
+	return rec, ok
+}
+
+func (s *State) isSinglePlayableTask(hash string) bool {
+	if s.Engine == nil {
+		return false
+	}
+	files, err := s.Engine.PlayableFiles(hash)
+	if err != nil {
+		return false
+	}
+	count := 0
+	for _, f := range files {
+		if isPlayableMedia(f) {
+			count++
+		}
+	}
+	return count <= 1
+}
+
+func (s *State) applyInMemoryWatch(hash, fileKey string, pos, dur float64, watched bool, now time.Time) {
+	if s.WatchByFile == nil {
+		s.WatchByFile = map[string]core.WatchRecord{}
+	}
+	lookup := watchFileLookupKey(hash, fileKey)
+	rec := s.WatchByFile[lookup]
+	rec.TaskHash = hash
+	rec.FileKey = fileKey
+	rec.LastPlayedAt = now
+	if dur > 0 {
+		rec.DurationSec = dur
+	}
+	if watched {
+		rec.Watched = true
+		rec.WatchedAt = now
+		rec.PositionSec = 0
+	} else if !rec.Watched {
+		rec.PositionSec = pos
+	}
+	s.WatchByFile[lookup] = rec
+	if fileKey == "" {
+		for i := range s.Downloads {
+			if strings.EqualFold(s.Downloads[i].ID, hash) {
+				s.Downloads[i].Watched = rec.Watched
+				s.Downloads[i].WatchPosSec = rec.PositionSec
+				s.Downloads[i].WatchDurSec = rec.DurationSec
+				s.Downloads[i].LastPlayedAt = rec.LastPlayedAt
+			}
+		}
+	}
+}
+
+func (s *State) recomputeWatchSummaries() {
+	unwatchedByAnime := map[string]int{}
+	lastCompletedByAnime := map[string]time.Time{}
+	lastWatchedEpByAnime := map[string]string{}
+	lastWatchedNumByAnime := map[string]float64{}
+	for _, d := range s.Downloads {
+		if !d.isCompleted() {
+			continue
+		}
+		if d.Watched {
+			if d.Episode != "" {
+				if num, ok := episodeNumber(d.Episode); ok {
+					if lastWatchedEpByAnime[d.AnimeID] == "" || num > lastWatchedNumByAnime[d.AnimeID] {
+						lastWatchedNumByAnime[d.AnimeID] = num
+						lastWatchedEpByAnime[d.AnimeID] = d.Episode
+					}
+				} else if lastWatchedEpByAnime[d.AnimeID] == "" {
+					lastWatchedEpByAnime[d.AnimeID] = d.Episode
+				}
+			}
+			continue
+		}
+		unwatchedByAnime[d.AnimeID]++
+		if d.CompletedAt.After(lastCompletedByAnime[d.AnimeID]) {
+			lastCompletedByAnime[d.AnimeID] = d.CompletedAt
+		}
+	}
+	for i := range s.Subscriptions {
+		sub := &s.Subscriptions[i]
+		sub.Unwatched = unwatchedByAnime[sub.AnimeID]
+		sub.LastCompletedAt = lastCompletedByAnime[sub.AnimeID]
+		sub.LastWatchedEpisode = lastWatchedEpByAnime[sub.AnimeID]
+	}
+}
+
+func (s *State) playDownload(index int) {
+	s.playDownloadWithOptions(index, false)
+}
+
+func (s *State) playDownloadFromStart(index int) {
+	s.playDownloadWithOptions(index, true)
+}
+
+func (s *State) playDownloadWithOptions(index int, fromStart bool) {
+	if s.Engine == nil || index < 0 || index >= len(s.Downloads) {
+		return
+	}
+	d := s.Downloads[index]
+	watchSnap := s.watchSnapshotForTask(d.ID)
+	target := s.detectPlayer()
+	notice := watchText.openedDefault
+	if target.Kind != player.KindNone {
+		notice = watchText.openedMPV
+	}
+	s.runAction(func() error {
+		files, err := s.Engine.PlayableFiles(d.ID)
+		if err != nil {
+			return err
+		}
+		var playable []string
+		for _, path := range files {
+			if isPlayableMedia(path) {
+				playable = append(playable, path)
+			}
+		}
+		if len(playable) == 0 {
+			return errors.New("未找到可播放的文件")
+		}
+		videoPath := playable[0]
+		writeKey := ""
+		if len(playable) > 1 {
+			writeKey = watchRelativeFileKey(d.Folder, videoPath)
+		}
+		resumeSec := 0.0
+		if !fromStart && !d.Watched {
+			if writeKey != "" {
+				if rec, ok := watchSnap[writeKey]; ok {
+					if !rec.Watched && rec.PositionSec >= player.MinResumeSec {
+						resumeSec = rec.PositionSec
+					}
+				} else if d.hasResumePoint() {
+					resumeSec = d.WatchPosSec
+				}
+			} else if d.hasResumePoint() {
+				resumeSec = d.WatchPosSec
+			}
+		}
+		if target.Kind != player.KindNone {
+			_, err := s.launchExternalPlayer(target, player.LaunchOptions{
+				FilePath:  videoPath,
+				ResumeSec: resumeSec,
+				OnProgress: func(p player.Progress) {
+					s.recordWatchProgress(d.ID, d.Folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
+				},
+			})
+			return err
+		}
+		if s.PlayFile == nil {
+			return errors.New("未配置播放器")
+		}
+		if err := s.PlayFile(videoPath); err != nil {
+			return err
+		}
+		s.recordWatchProgress(d.ID, d.Folder, writeKey, 0, d.WatchDurSec, true)
+		return nil
+	}, notice)
+}
+
+func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool) {
+	single := s.singlePlayableForTask(taskHash)
+	writeKey := watchRelativeFileKey(folder, path)
+	if single {
+		writeKey = ""
+	}
+	target := s.detectPlayer()
+	if target.Kind != player.KindNone {
+		resumeSec := 0.0
+		if !fromStart {
+			if rec, ok := s.watchRecordForFile(taskHash, folder, path, single); ok && !rec.Watched && rec.PositionSec >= player.MinResumeSec {
+				resumeSec = rec.PositionSec
+			}
+		}
+		if _, err := s.launchExternalPlayer(target, player.LaunchOptions{
+			FilePath:  path,
+			ResumeSec: resumeSec,
+			OnProgress: func(p player.Progress) {
+				s.recordWatchProgress(taskHash, folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
+			},
+		}); err != nil && s.FilesError == "" {
+			s.FilesError = err.Error()
+		}
+		return
+	}
+	if s.PlayFile == nil {
+		return
+	}
+	if err := s.PlayFile(path); err != nil {
+		if s.FilesError == "" {
+			s.FilesError = err.Error()
+		}
+		return
+	}
+	if taskHash != "" {
+		go s.recordWatchProgress(taskHash, folder, writeKey, 0, 0, true)
+	}
+}
+
+func (s *State) setEpisodeWatched(index int, watched bool) {
+	if s.Busy || index < 0 || index >= len(s.Downloads) {
+		return
+	}
+	d := s.Downloads[index]
+	notice := watchText.markedWatched
+	if !watched {
+		notice = watchText.markedUnwatched
+	}
+	if s.Core == nil {
+		primaryKey := s.primaryFileKey(d.ID, d.Folder)
+		s.applyInMemoryWatchedTarget(index, d.ID, "", watched)
+		if primaryKey != "" {
+			s.applyInMemoryWatchedTarget(index, d.ID, primaryKey, watched)
+		}
+		s.recomputeWatchSummaries()
+		s.Notice = notice
+		return
+	}
+	s.runAction(func() error {
+		targets := []core.WatchTarget{{TaskHash: d.ID}}
+		if primaryKey := s.primaryFileKey(d.ID, d.Folder); primaryKey != "" {
+			targets = append(targets, core.WatchTarget{TaskHash: d.ID, FileKey: primaryKey})
+		}
+		if err := s.Core.SetWatchedTargets(s.Ctx, targets, watched); err != nil {
+			return err
+		}
+		s.refreshState()
+		return nil
+	}, notice)
+}
+
+func (s *State) applyInMemoryWatchedTarget(index int, hash, fileKey string, watched bool) {
+	if s.WatchByFile == nil {
+		s.WatchByFile = map[string]core.WatchRecord{}
+	}
+	lookup := watchFileLookupKey(hash, fileKey)
+	rec := s.WatchByFile[lookup]
+	rec.TaskHash = strings.ToLower(strings.TrimSpace(hash))
+	rec.FileKey = strings.TrimSpace(filepath.ToSlash(fileKey))
+	rec.Watched = watched
+	rec.PositionSec = 0
+	if watched {
+		now := time.Now()
+		rec.WatchedAt = now
+		rec.LastPlayedAt = now
+	} else {
+		rec.WatchedAt = time.Time{}
+	}
+	s.WatchByFile[lookup] = rec
+	if fileKey == "" && index >= 0 && index < len(s.Downloads) {
+		s.Downloads[index].Watched = watched
+		s.Downloads[index].WatchPosSec = 0
+		if watched {
+			s.Downloads[index].LastPlayedAt = rec.LastPlayedAt
+		}
+	}
+}
+
+func (s *State) markWatchedUpTo(animeID, targetID string) {
+	if s.Busy {
+		return
+	}
+	indices := s.libraryEpisodes(animeID)
+	var hashes []string
+	var matchedIndices []int
+	for _, idx := range indices {
+		d := s.Downloads[idx]
+		if d.isCompleted() {
+			hashes = append(hashes, d.ID)
+			matchedIndices = append(matchedIndices, idx)
+		}
+		if d.ID == targetID {
+			break
+		}
+	}
+	s.applyWatchedBatch(hashes, matchedIndices, watchText.markedWatched)
+}
+
+func (s *State) markAllWatched(animeID string) {
+	if s.Busy {
+		return
+	}
+	var followed map[string]bool
+	if animeID == "" {
+		followed = make(map[string]bool, len(s.Subscriptions))
+		for _, sub := range s.Subscriptions {
+			followed[sub.AnimeID] = true
+		}
+	}
+	var hashes []string
+	var matchedIndices []int
+	for idx, d := range s.Downloads {
+		if animeID != "" {
+			if d.AnimeID != animeID {
+				continue
+			}
+		} else if !followed[d.AnimeID] {
+			continue
+		}
+		if d.isCompleted() && !d.Watched {
+			hashes = append(hashes, d.ID)
+			matchedIndices = append(matchedIndices, idx)
+		}
+	}
+	s.applyWatchedBatch(hashes, matchedIndices, watchText.markedAllWatched)
+}
+
+func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string) {
+	if len(hashes) == 0 {
+		return
+	}
+	type batchItem struct {
+		index  int
+		hash   string
+		folder string
+	}
+	items := make([]batchItem, 0, len(indices))
+	for _, idx := range indices {
+		if idx >= 0 && idx < len(s.Downloads) {
+			items = append(items, batchItem{index: idx, hash: s.Downloads[idx].ID, folder: s.Downloads[idx].Folder})
+		}
+	}
+	if s.Core == nil {
+		for _, item := range items {
+			primaryKey := s.primaryFileKey(item.hash, item.folder)
+			s.applyInMemoryWatchedTarget(item.index, item.hash, "", true)
+			if primaryKey != "" {
+				s.applyInMemoryWatchedTarget(item.index, item.hash, primaryKey, true)
+			}
+		}
+		s.recomputeWatchSummaries()
+		s.Notice = notice
+		return
+	}
+	s.runAction(func() error {
+		targets := make([]core.WatchTarget, 0, len(items)*2)
+		for _, item := range items {
+			targets = append(targets, core.WatchTarget{TaskHash: item.hash})
+			if primaryKey := s.primaryFileKey(item.hash, item.folder); primaryKey != "" {
+				targets = append(targets, core.WatchTarget{TaskHash: item.hash, FileKey: primaryKey})
+			}
+		}
+		if err := s.Core.SetWatchedTargets(s.Ctx, targets, true); err != nil {
+			return err
+		}
+		s.refreshState()
+		return nil
+	}, notice)
+}
+
+func (s *State) nextEpisodeToWatch(animeID string) (int, Download, bool) {
+	indices := s.libraryEpisodes(animeID)
+	// First prefer an unwatched completed episode that already has a resume position,
+	// picking the most recently played one.
+	bestResumeIdx := -1
+	var bestResumeTime time.Time
+	for _, idx := range indices {
+		d := s.Downloads[idx]
+		if !d.hasResumePoint() {
+			continue
+		}
+		if bestResumeIdx < 0 || d.LastPlayedAt.After(bestResumeTime) {
+			bestResumeIdx = idx
+			bestResumeTime = d.LastPlayedAt
+		}
+	}
+	if bestResumeIdx >= 0 {
+		return bestResumeIdx, s.Downloads[bestResumeIdx], true
+	}
+	// Otherwise pick the earliest unwatched completed episode in episode order.
+	for _, idx := range indices {
+		d := s.Downloads[idx]
+		if d.isCompleted() && !d.Watched {
+			return idx, d, true
+		}
+	}
+	return -1, Download{}, false
+}
+
+func (s *State) unwatchedDownloads(animeID string) int {
+	n := 0
+	for _, d := range s.Downloads {
+		if d.AnimeID == animeID && d.isCompleted() && !d.Watched {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *State) lastWatchedEpisode(animeID string) string {
+	bestNum := -1.0
+	best := ""
+	for _, d := range s.Downloads {
+		if d.AnimeID != animeID || !d.isCompleted() || !d.Watched || d.Episode == "" {
+			continue
+		}
+		if num, ok := episodeNumber(d.Episode); ok {
+			if best == "" || num > bestNum {
+				bestNum = num
+				best = d.Episode
+			}
+		} else if best == "" {
+			best = d.Episode
+		}
+	}
+	return best
+}
+
+func (s *State) totalUnwatchedEpisodes() int {
+	seen := map[string]bool{}
+	total := 0
+	for _, sub := range s.Subscriptions {
+		if seen[sub.AnimeID] {
+			continue
+		}
+		seen[sub.AnimeID] = true
+		n := s.unwatchedDownloads(sub.AnimeID)
+		if n == 0 && sub.Unwatched > 0 {
+			n = sub.Unwatched
+		}
+		total += n
+	}
+	return total
+}
+
+func (s *State) subUnwatched(sub Subscription) int {
+	n := s.unwatchedDownloads(sub.AnimeID)
+	if n > 0 {
+		return n
+	}
+	// If downloads are present for this anime, trust the live slice.
+	for _, d := range s.Downloads {
+		if d.AnimeID == sub.AnimeID && d.isCompleted() {
+			return 0
+		}
+	}
+	return sub.Unwatched
+}
+
+func (s *State) subCompleted(sub Subscription) int {
+	n := s.completedDownloads(sub.AnimeID)
+	if n > 0 {
+		return n
+	}
+	return sub.Completed
+}
+
+func (s *State) setPlayerMode(mode string) {
+	if s.Busy {
+		return
+	}
+	previous := s.PlayerMode
+	s.PlayerMode = player.NormalizeMode(mode)
+	s.playerNotice = ""
+	s.playerError = false
+	if err := s.savePreferences(); err != nil {
+		s.PlayerMode = previous
+		s.SaveError = "播放设置保存失败：" + err.Error()
+		return
+	}
+	s.SaveError = ""
+}
+
+func (s *State) savePlayerPath() {
+	if s.Busy {
+		return
+	}
+	draft := strings.TrimSpace(s.playerPathDraft)
+	if draft != "" && s.DetectPlayer != nil {
+		if detected := s.DetectPlayer(player.ModeMPV, draft); detected.Kind == player.KindNone {
+			s.playerNotice = watchText.pathInvalid
+			s.playerError = true
+			return
+		}
+	}
+	previousPath := s.PlayerPath
+	previousMode := s.PlayerMode
+	s.PlayerPath = draft
+	if draft != "" && player.NormalizeMode(s.PlayerMode) == player.ModeSystem {
+		s.PlayerMode = player.ModeMPV
+	}
+	if err := s.savePreferences(); err != nil {
+		s.PlayerPath = previousPath
+		s.PlayerMode = previousMode
+		s.SaveError = "播放设置保存失败：" + err.Error()
+		return
+	}
+	s.SaveError = ""
+	s.playerNotice = watchText.pathSaved
+	s.playerError = false
+}
+
+func (s *State) clearPlayerPath() {
+	s.playerPathDraft = ""
+	s.savePlayerPath()
+}
+
+func (s *State) playerStatusText() (string, bool) {
+	mode := player.NormalizeMode(s.PlayerMode)
+	if mode == player.ModeSystem {
+		return watchText.systemActive, false
+	}
+	detected := s.detectPlayer()
+	if detected.Kind == player.KindNone {
+		if mode == player.ModeMPV && strings.TrimSpace(s.PlayerPath) != "" {
+			return watchText.pathInvalid, true
+		}
+		return watchText.detectedNone, false
+	}
+	name := "mpv"
+	if detected.Kind == player.KindIINA {
+		name = "IINA"
+	}
+	if detected.Auto {
+		return fmt.Sprintf(watchText.detectedAuto, name, detected.Path), false
+	}
+	return fmt.Sprintf(watchText.detectedCustom, name, detected.Path), false
+}
+
+func (s *State) playerSettings(c *ui.Context) {
+	pal := colors(c)
+	mode := player.NormalizeMode(s.PlayerMode)
+	ui.Column(c).Gap(16).Children(func() {
+		heading(c, watchText.sectionTitle)
+		ui.Text(c, watchText.modeLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+		ui.RadioGroup(c, func() {
+			ui.Row(c).Wrap().Gap(24).Children(func() {
+				for _, choice := range []struct{ value, label string }{
+					{player.ModeAuto, watchText.modeAuto},
+					{player.ModeMPV, watchText.modeMPV},
+					{player.ModeSystem, watchText.modeSystem},
+				} {
+					ui.Radio(c.Key("player-mode-"+choice.value), &mode, choice.value, choice.label).
+						OnChange(func() { s.setPlayerMode(mode) }).Disabled(s.Busy)
+				}
+			})
+		})
+		if mode != player.ModeSystem {
+			ui.Column(c).Gap(8).Children(func() {
+				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.TextInput(c.Key("player-path"), &s.playerPathDraft).
+						Label(watchText.pathLabel).Placeholder(watchText.pathPlaceholder).
+						Grow(1).MinWidth(260).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
+						OnChange(func() { s.playerNotice = ""; s.playerError = false }).
+						OnSubmit(s.savePlayerPath).Disabled(s.Busy)
+					if s.PickPlayerPath != nil {
+						secondary(c, "choose-player-path", watchText.choosePlayer, s.PickPlayerPath).Disabled(s.Busy)
+					}
+					secondary(c, "save-player-path", watchText.savePath, s.savePlayerPath).
+						Disabled(s.Busy || strings.TrimSpace(s.playerPathDraft) == strings.TrimSpace(s.PlayerPath))
+					if strings.TrimSpace(s.PlayerPath) != "" || strings.TrimSpace(s.playerPathDraft) != "" {
+						quiet(c, "clear-player-path", watchText.clearPath, s.clearPlayerPath).Disabled(s.Busy)
+					}
+				})
+			})
+		}
+		if s.playerNotice != "" {
+			if s.playerError {
+				ui.Text(c, s.playerNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+			} else {
+				caption(c, s.playerNotice)
+			}
+		} else {
+			statusText, isErr := s.playerStatusText()
+			if isErr {
+				ui.Text(c, statusText).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+			} else {
+				caption(c, statusText)
+			}
+		}
+	})
+}

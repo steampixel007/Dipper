@@ -152,11 +152,23 @@ type TaskRecord struct {
 	NextRetry        time.Time
 }
 
+type WatchRecord struct {
+	TaskHash     string    `json:"taskHash"`
+	FileKey      string    `json:"fileKey,omitempty"`
+	PositionSec  float64   `json:"positionSec,omitempty"`
+	DurationSec  float64   `json:"durationSec,omitempty"`
+	Watched      bool      `json:"watched,omitempty"`
+	WatchedAt    time.Time `json:"watchedAt,omitempty"`
+	LastPlayedAt time.Time `json:"lastPlayedAt,omitempty"`
+	CompletedAt  time.Time `json:"completedAt,omitempty"`
+}
+
 type State struct {
 	Settings      Settings
 	Anime         []AnimeRecord
 	Subscriptions []Subscription
 	Tasks         []TaskRecord
+	Watch         []WatchRecord
 }
 
 type AnimeRecord struct {

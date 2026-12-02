@@ -1,0 +1,224 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"math"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+func normalizeWatchKey(taskHash, fileKey string) (string, string, error) {
+	hash := strings.ToLower(strings.TrimSpace(taskHash))
+	if hash == "" {
+		return "", "", errors.New("empty task hash")
+	}
+	key := strings.TrimSpace(filepath.ToSlash(fileKey))
+	return hash, key, nil
+}
+
+func watchByKey(ctx context.Context, tx *sql.Tx, taskHash, fileKey string) (WatchRecord, bool, error) {
+	var body []byte
+	var rec WatchRecord
+	err := tx.QueryRowContext(ctx, `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`, taskHash, fileKey).Scan(&body)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WatchRecord{TaskHash: taskHash, FileKey: fileKey}, false, nil
+	}
+	if err != nil {
+		return rec, false, err
+	}
+	if err := json.Unmarshal(body, &rec); err != nil {
+		return rec, false, err
+	}
+	rec.TaskHash = taskHash
+	rec.FileKey = fileKey
+	return rec, true, nil
+}
+
+func saveWatchRecord(ctx context.Context, tx *sql.Tx, rec WatchRecord) error {
+	body, err := json.Marshal(rec)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO core_watch(task_hash,file_key,body) VALUES(?,?,?) ON CONFLICT(task_hash,file_key) DO UPDATE SET body=excluded.body`, rec.TaskHash, rec.FileKey, body)
+	return err
+}
+
+func readWatchRecords(ctx context.Context, tx *sql.Tx) ([]WatchRecord, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT body FROM core_watch ORDER BY task_hash, file_key`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var records []WatchRecord
+	for rows.Next() {
+		var b []byte
+		if err := rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		var rec WatchRecord
+		if err := json.Unmarshal(b, &rec); err != nil {
+			return nil, err
+		}
+		records = append(records, rec)
+	}
+	return records, rows.Err()
+}
+
+// RecordWatchProgress updates playback position and optionally marks the entry
+// watched. Existing completion timestamps are preserved, and an already-watched
+// entry stays watched when replayed unless explicitly marked unwatched.
+func (c *Core) RecordWatchProgress(ctx context.Context, taskHash, fileKey string, positionSec, durationSec float64, watched bool) error {
+	hash, key, err := normalizeWatchKey(taskHash, fileKey)
+	if err != nil {
+		return err
+	}
+	if math.IsNaN(positionSec) || math.IsInf(positionSec, 0) || positionSec < 0 {
+		positionSec = 0
+	}
+	if math.IsNaN(durationSec) || math.IsInf(durationSec, 0) || durationSec < 0 {
+		durationSec = 0
+	}
+	now := c.opts.Now()
+	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+		rec, _, err := watchByKey(ctx, tx, hash, key)
+		if err != nil {
+			return err
+		}
+		rec.LastPlayedAt = now
+		if durationSec > 0 {
+			rec.DurationSec = durationSec
+		}
+		if watched {
+			rec.Watched = true
+			rec.WatchedAt = now
+			rec.PositionSec = 0
+		} else if !rec.Watched {
+			rec.PositionSec = positionSec
+		}
+		return saveWatchRecord(ctx, tx, rec)
+	})
+}
+
+// SetWatched explicitly marks one task or file watched or unwatched, clearing
+// any saved mid-episode resume position.
+func (c *Core) SetWatched(ctx context.Context, taskHash, fileKey string, watched bool) error {
+	hash, key, err := normalizeWatchKey(taskHash, fileKey)
+	if err != nil {
+		return err
+	}
+	now := c.opts.Now()
+	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+		rec, _, err := watchByKey(ctx, tx, hash, key)
+		if err != nil {
+			return err
+		}
+		rec.Watched = watched
+		rec.PositionSec = 0
+		if watched {
+			rec.WatchedAt = now
+		} else {
+			rec.WatchedAt = time.Time{}
+		}
+		return saveWatchRecord(ctx, tx, rec)
+	})
+}
+
+// WatchTarget identifies one task-level (FileKey == "") or file-level watch
+// entry for atomic batch updates.
+type WatchTarget struct {
+	TaskHash string
+	FileKey  string
+}
+
+// SetWatchedBatch atomically marks multiple task-level entries watched or
+// unwatched in one transaction.
+func (c *Core) SetWatchedBatch(ctx context.Context, taskHashes []string, watched bool) error {
+	if len(taskHashes) == 0 {
+		return nil
+	}
+	targets := make([]WatchTarget, 0, len(taskHashes))
+	for _, h := range taskHashes {
+		targets = append(targets, WatchTarget{TaskHash: h})
+	}
+	return c.SetWatchedTargets(ctx, targets, watched)
+}
+
+// SetWatchedTargets atomically marks multiple task-level or file-level entries
+// watched or unwatched in one transaction.
+func (c *Core) SetWatchedTargets(ctx context.Context, targets []WatchTarget, watched bool) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(targets))
+	clean := make([]WatchTarget, 0, len(targets))
+	for _, t := range targets {
+		hash, key, err := normalizeWatchKey(t.TaskHash, t.FileKey)
+		if err != nil {
+			continue
+		}
+		id := hash + "\x00" + key
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, WatchTarget{TaskHash: hash, FileKey: key})
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	now := c.opts.Now()
+	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+		for _, t := range clean {
+			rec, _, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
+			if err != nil {
+				return err
+			}
+			rec.Watched = watched
+			rec.PositionSec = 0
+			if watched {
+				rec.WatchedAt = now
+			} else {
+				rec.WatchedAt = time.Time{}
+			}
+			if err := saveWatchRecord(ctx, tx, rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// RecordTaskCompleted persists the first completion timestamp for each task
+// hash without disturbing existing watch progress or watched flags.
+func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) error {
+	if len(taskHashes) == 0 {
+		return nil
+	}
+	now := c.opts.Now()
+	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+		seen := make(map[string]bool, len(taskHashes))
+		for _, raw := range taskHashes {
+			hash := strings.ToLower(strings.TrimSpace(raw))
+			if hash == "" || seen[hash] {
+				continue
+			}
+			seen[hash] = true
+			rec, _, err := watchByKey(ctx, tx, hash, "")
+			if err != nil {
+				return err
+			}
+			if !rec.CompletedAt.IsZero() {
+				continue
+			}
+			rec.CompletedAt = now
+			if err := saveWatchRecord(ctx, tx, rec); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
