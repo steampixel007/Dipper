@@ -601,4 +601,42 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 	if len(launched) != 4 || launched[3].ResumeSec != 640 {
 		t.Fatalf("row resume after files dialog updates = %+v, want ResumeSec=640", launched)
 	}
+
+	// 4. Marking the task watched clears primary file resume while keeping ep02.mkv untouched.
+	s.setEpisodeWatched(0, true)
+	s.playDownload(0)
+	drain()
+	if len(launched) != 5 || launched[4].ResumeSec != 0 {
+		t.Fatalf("row replay after mark watched = %+v, want ResumeSec=0", launched)
+	}
+	tt.Frame()
+	uiClick(t, tt, "播放此文件 "+ep1)
+	if len(launched) != 6 || launched[5].ResumeSec != 0 {
+		t.Fatalf("files dialog ep1 after mark watched = %+v, want ResumeSec=0", launched)
+	}
+	uiClick(t, tt, "播放此文件 "+ep2)
+	if len(launched) != 7 || launched[6].ResumeSec != 150 {
+		t.Fatalf("files dialog ep2 after mark watched = %+v, want isolated ResumeSec=150", launched)
+	}
+
+	// 5. Marking the task unwatched also unwatches ep01.mkv so new progress is saved again.
+	s.setEpisodeWatched(0, false)
+	s.playDownload(0)
+	drain()
+	launched[7].OnProgress(player.Progress{PositionSec: 222, DurationSec: 1440})
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing UI update after unwatched replay progress")
+	}
+	if rec := s.WatchByFile[watchFileLookupKey(hash, "ep01.mkv")]; rec.Watched || rec.PositionSec != 222 {
+		t.Fatalf("ep01.mkv after unwatch+progress = %+v, want watched=false pos=222", rec)
+	}
+
+	// 6. Batch markAllWatched also clears primary file resume.
+	s.markAllWatched(s.AnimeID)
+	if rec := s.WatchByFile[watchFileLookupKey(hash, "ep01.mkv")]; !rec.Watched || rec.PositionSec != 0 {
+		t.Fatalf("ep01.mkv after batch markAllWatched = %+v, want watched=true pos=0", rec)
+	}
 }

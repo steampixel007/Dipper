@@ -127,29 +127,53 @@ func (c *Core) SetWatched(ctx context.Context, taskHash, fileKey string, watched
 	})
 }
 
+// WatchTarget identifies one task-level (FileKey == "") or file-level watch
+// entry for atomic batch updates.
+type WatchTarget struct {
+	TaskHash string
+	FileKey  string
+}
+
 // SetWatchedBatch atomically marks multiple task-level entries watched or
 // unwatched in one transaction.
 func (c *Core) SetWatchedBatch(ctx context.Context, taskHashes []string, watched bool) error {
 	if len(taskHashes) == 0 {
 		return nil
 	}
-	seen := make(map[string]bool, len(taskHashes))
-	hashes := make([]string, 0, len(taskHashes))
-	for _, raw := range taskHashes {
-		hash := strings.ToLower(strings.TrimSpace(raw))
-		if hash == "" || seen[hash] {
+	targets := make([]WatchTarget, 0, len(taskHashes))
+	for _, h := range taskHashes {
+		targets = append(targets, WatchTarget{TaskHash: h})
+	}
+	return c.SetWatchedTargets(ctx, targets, watched)
+}
+
+// SetWatchedTargets atomically marks multiple task-level or file-level entries
+// watched or unwatched in one transaction.
+func (c *Core) SetWatchedTargets(ctx context.Context, targets []WatchTarget, watched bool) error {
+	if len(targets) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(targets))
+	clean := make([]WatchTarget, 0, len(targets))
+	for _, t := range targets {
+		hash, key, err := normalizeWatchKey(t.TaskHash, t.FileKey)
+		if err != nil {
 			continue
 		}
-		seen[hash] = true
-		hashes = append(hashes, hash)
+		id := hash + "\x00" + key
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		clean = append(clean, WatchTarget{TaskHash: hash, FileKey: key})
 	}
-	if len(hashes) == 0 {
+	if len(clean) == 0 {
 		return nil
 	}
 	now := c.opts.Now()
 	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
-		for _, hash := range hashes {
-			rec, _, err := watchByKey(ctx, tx, hash, "")
+		for _, t := range clean {
+			rec, _, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
 			if err != nil {
 				return err
 			}

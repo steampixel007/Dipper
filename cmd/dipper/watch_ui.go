@@ -196,6 +196,26 @@ func (s *State) recordWatchProgress(taskHash, folder, fileKey string, pos, dur f
 	})
 }
 
+func (s *State) primaryFileKey(hash, folder string) string {
+	if s.Engine == nil {
+		return ""
+	}
+	files, err := s.Engine.PlayableFiles(hash)
+	if err != nil {
+		return ""
+	}
+	var playable []string
+	for _, f := range files {
+		if isPlayableMedia(f) {
+			playable = append(playable, f)
+		}
+	}
+	if len(playable) <= 1 {
+		return ""
+	}
+	return watchRelativeFileKey(folder, playable[0])
+}
+
 func (s *State) shouldMirrorToTask(hash, folder, fileKey string) bool {
 	if s.Engine == nil {
 		return false
@@ -393,7 +413,7 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 			writeKey = watchRelativeFileKey(d.Folder, videoPath)
 		}
 		resumeSec := 0.0
-		if !fromStart {
+		if !fromStart && !d.Watched {
 			if writeKey != "" {
 				if rec, ok := watchSnap[writeKey]; ok {
 					if !rec.Watched && rec.PositionSec >= player.MinResumeSec {
@@ -476,31 +496,53 @@ func (s *State) setEpisodeWatched(index int, watched bool) {
 		notice = watchText.markedUnwatched
 	}
 	if s.Core == nil {
-		s.Downloads[index].Watched = watched
-		s.Downloads[index].WatchPosSec = 0
-		if watched {
-			s.Downloads[index].LastPlayedAt = time.Now()
+		primaryKey := s.primaryFileKey(d.ID, d.Folder)
+		s.applyInMemoryWatchedTarget(index, d.ID, "", watched)
+		if primaryKey != "" {
+			s.applyInMemoryWatchedTarget(index, d.ID, primaryKey, watched)
 		}
-		if s.WatchByFile == nil {
-			s.WatchByFile = map[string]core.WatchRecord{}
-		}
-		lookup := watchFileLookupKey(d.ID, "")
-		rec := s.WatchByFile[lookup]
-		rec.TaskHash = strings.ToLower(d.ID)
-		rec.Watched = watched
-		rec.PositionSec = 0
-		s.WatchByFile[lookup] = rec
 		s.recomputeWatchSummaries()
 		s.Notice = notice
 		return
 	}
 	s.runAction(func() error {
-		if err := s.Core.SetWatched(s.Ctx, d.ID, "", watched); err != nil {
+		targets := []core.WatchTarget{{TaskHash: d.ID}}
+		if primaryKey := s.primaryFileKey(d.ID, d.Folder); primaryKey != "" {
+			targets = append(targets, core.WatchTarget{TaskHash: d.ID, FileKey: primaryKey})
+		}
+		if err := s.Core.SetWatchedTargets(s.Ctx, targets, watched); err != nil {
 			return err
 		}
 		s.refreshState()
 		return nil
 	}, notice)
+}
+
+func (s *State) applyInMemoryWatchedTarget(index int, hash, fileKey string, watched bool) {
+	if s.WatchByFile == nil {
+		s.WatchByFile = map[string]core.WatchRecord{}
+	}
+	lookup := watchFileLookupKey(hash, fileKey)
+	rec := s.WatchByFile[lookup]
+	rec.TaskHash = strings.ToLower(strings.TrimSpace(hash))
+	rec.FileKey = strings.TrimSpace(filepath.ToSlash(fileKey))
+	rec.Watched = watched
+	rec.PositionSec = 0
+	if watched {
+		now := time.Now()
+		rec.WatchedAt = now
+		rec.LastPlayedAt = now
+	} else {
+		rec.WatchedAt = time.Time{}
+	}
+	s.WatchByFile[lookup] = rec
+	if fileKey == "" && index >= 0 && index < len(s.Downloads) {
+		s.Downloads[index].Watched = watched
+		s.Downloads[index].WatchPosSec = 0
+		if watched {
+			s.Downloads[index].LastPlayedAt = rec.LastPlayedAt
+		}
+	}
 }
 
 func (s *State) markWatchedUpTo(animeID, targetID string) {
@@ -556,26 +598,38 @@ func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string)
 	if len(hashes) == 0 {
 		return
 	}
+	type batchItem struct {
+		index  int
+		hash   string
+		folder string
+	}
+	items := make([]batchItem, 0, len(indices))
+	for _, idx := range indices {
+		if idx >= 0 && idx < len(s.Downloads) {
+			items = append(items, batchItem{index: idx, hash: s.Downloads[idx].ID, folder: s.Downloads[idx].Folder})
+		}
+	}
 	if s.Core == nil {
-		for _, idx := range indices {
-			s.Downloads[idx].Watched = true
-			s.Downloads[idx].WatchPosSec = 0
-			if s.WatchByFile == nil {
-				s.WatchByFile = map[string]core.WatchRecord{}
+		for _, item := range items {
+			primaryKey := s.primaryFileKey(item.hash, item.folder)
+			s.applyInMemoryWatchedTarget(item.index, item.hash, "", true)
+			if primaryKey != "" {
+				s.applyInMemoryWatchedTarget(item.index, item.hash, primaryKey, true)
 			}
-			lookup := watchFileLookupKey(s.Downloads[idx].ID, "")
-			rec := s.WatchByFile[lookup]
-			rec.TaskHash = strings.ToLower(s.Downloads[idx].ID)
-			rec.Watched = true
-			rec.PositionSec = 0
-			s.WatchByFile[lookup] = rec
 		}
 		s.recomputeWatchSummaries()
 		s.Notice = notice
 		return
 	}
 	s.runAction(func() error {
-		if err := s.Core.SetWatchedBatch(s.Ctx, hashes, true); err != nil {
+		targets := make([]core.WatchTarget, 0, len(items)*2)
+		for _, item := range items {
+			targets = append(targets, core.WatchTarget{TaskHash: item.hash})
+			if primaryKey := s.primaryFileKey(item.hash, item.folder); primaryKey != "" {
+				targets = append(targets, core.WatchTarget{TaskHash: item.hash, FileKey: primaryKey})
+			}
+		}
+		if err := s.Core.SetWatchedTargets(s.Ctx, targets, true); err != nil {
 			return err
 		}
 		s.refreshState()
