@@ -2,17 +2,102 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+type libraryPosterNavigation struct {
+	id           string
+	keyboard     bool
+	focusBack    bool
+	restoreFocus bool
+	checkFocusAt time.Time
+	fadeStarted  time.Time
+}
+
+func (s *State) openLibraryPoster(id string, keyboard bool) {
+	if _, ok := s.subscription(id); !ok {
+		return
+	}
+	s.openLibrary(id)
+	s.libraryPoster = libraryPosterNavigation{id: id, keyboard: keyboard, focusBack: true}
+}
+
+func (s *State) leaveLibrary(keyboard bool) {
+	s.libraryPoster.keyboard = keyboard
+	s.enterPage(s.libraryBackPage())
+}
+
+func (s *State) focusLibraryBack(back ui.Element) {
+	if s.libraryPoster.focusBack {
+		s.libraryPoster.focusBack = false
+		back.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
+func (s *State) restoreLibraryPosterFocus(c *ui.Context, poster, sidebar ui.Element) {
+	navigation := &s.libraryPoster
+	if !navigation.restoreFocus {
+		return
+	}
+	if poster.Valid() {
+		if navigation.checkFocusAt.IsZero() {
+			// A build pass can repeat before MyGo lays out the returning grid.
+			navigation.checkFocusAt = c.Now().Add(time.Millisecond)
+			c.After(time.Millisecond)
+		}
+		if c.Now().Before(navigation.checkFocusAt) {
+			return
+		}
+	}
+	navigation.restoreFocus = false
+	target := sidebar
+	if poster.InView() {
+		target = poster
+	}
+	target.Focus(ui.FocusOptions{PreventScroll: true})
+}
+
+func (s *State) fadeLibraryNavigation(c *ui.Context, page ui.Element) {
+	navigation := &s.libraryPoster
+	if s.Page != "episodes" && s.Page != "following" {
+		return
+	}
+	if !s.reducedMotion(c) || s.windowResized {
+		navigation.fadeStarted = time.Time{}
+		return
+	}
+	if navigation.fadeStarted.IsZero() {
+		if !navigation.focusBack && !navigation.restoreFocus {
+			return
+		}
+		navigation.fadeStarted = c.Now()
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(navigation.fadeStarted)
+	if elapsed >= duration {
+		navigation.fadeStarted = time.Time{}
+		return
+	}
+	page.Opacity(float32(elapsed) / float32(duration))
+	c.AnimationFrame()
+}
 
 func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	anime := s.anime(sub.AnimeID)
 	pal := colors(c)
 	_, height := c.Size()
+	coverTransition, titleTransition := heroCoverTransition(sub.AnimeID), heroTitleTransition(sub.AnimeID)
+	if s.LibraryReturn != browseDetailReturn {
+		coverTransition, titleTransition = followHeroTransitions(sub, s.libraryPoster.keyboard)
+	}
 	heroContent := func() {
 		ui.Column(c).Gap(12).Children(func() {
-			pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(heroTitleTransition(sub.AnimeID))
+			title := pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(titleTransition)
+			if s.libraryPoster.id == sub.ID {
+				title.IgnoreInput(true).ContentTransition(ui.ContentTransition{Morph: true})
+			}
 			if sub.GroupName != "" {
 				caption(c, sub.GroupName)
 			}
@@ -66,9 +151,13 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		})
 	}
 	ui.Row(c).Padding(16, pageInsetX(c), 24).Gap(24).AlignItems(ui.Start).Children(func() {
-		ui.Box(c.Key("library-hero-cover-"+sub.AnimeID)).Radius(coverRadius).
+		cover := ui.Box(c.Key("library-hero-cover-"+sub.AnimeID)).Radius(coverRadius).
 			Shadow(0, 10, 24, -4, pal.cardShadowHover).
-			Transition(heroCoverTransition(sub.AnimeID)).Children(func() {
+			Transition(coverTransition)
+		if s.libraryPoster.id == sub.ID {
+			cover.IgnoreInput(true)
+		}
+		cover.Children(func() {
 			s.featuredCover(c, anime, 96, 132)
 		})
 		if embedded {

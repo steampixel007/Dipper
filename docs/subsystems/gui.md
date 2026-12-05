@@ -428,6 +428,14 @@ The whole tile is a button that opens the follow's episode library, so the
 poster is the large target and the tile carries no separate play shortcut:
 watching goes through the library's episode list.
 
+From a follow tile, the shared cover and title move to the library header
+using the subscription ID, so groups for the same anime retain separate
+origins. The spring is 280 ms for pointer navigation and 200 ms for keyboard
+navigation. Reduced motion uses a 150 ms fade at the destination. Focus moves
+to `返回我的追番` on entry. The back button, Escape and Alt+Left return focus
+to the same visible tile without scrolling, or to the selected `我的追番`
+sidebar entry when the tile is outside the viewport or absent.
+
 The episode library (`episodes` page) is a follow's watch view with a compact header
 (poster, title, follow status, completed-download count, a direct 打开文件夹
 action beside the ··· management menu, and the failure row when the last check

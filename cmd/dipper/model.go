@@ -190,6 +190,7 @@ type State struct {
 	LibraryID                                          string
 	LibraryReturn                                      string
 	LibraryMenuOpen                                    bool
+	libraryPoster                                      libraryPosterNavigation
 	ProposedFolder                                     string
 	Backfill                                           bool
 	ViewResources                                      bool

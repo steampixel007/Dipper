@@ -12,6 +12,212 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+func TestUIEpisodeLibraryPosterFocusRoundTrip(t *testing.T) {
+	const back = "返回我的追番"
+	for _, test := range []struct {
+		name          string
+		keyboard      bool
+		reducedMotion bool
+		dark          bool
+		textScale     float32
+		title         string
+		noCover       bool
+		returnWith    func(*ui.Tester) error
+	}{
+		{name: "mouse", returnWith: func(tt *ui.Tester) error { return tt.Click(back) }},
+		{name: "keyboard_midflight", keyboard: true, returnWith: func(tt *ui.Tester) error {
+			tt.Key(0, ui.KeyEscape)
+			return nil
+		}},
+		{name: "system_reduced_motion", keyboard: true, reducedMotion: true, returnWith: func(tt *ui.Tester) error {
+			tt.Key(ui.Alt, ui.KeyLeft)
+			return nil
+		}},
+		{name: "dark_large_text_long_title_without_cover", keyboard: true, dark: true, textScale: 2, noCover: true,
+			title: "这是一部片名很长的番剧，用来覆盖海报标题换行以及剧集库大标题区域的布局",
+			returnWith: func(tt *ui.Tester) error {
+				tt.Key(0, ui.KeyEscape)
+				return nil
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.ReduceEffects = false
+			anime := s.Catalog[0]
+			if test.noCover {
+				anime.Cover = ""
+			}
+			if test.title != "" {
+				anime.Title = test.title
+			}
+			s.KnownAnime[anime.ID] = anime
+			poster := "打开追番 " + s.Subscriptions[0].GroupName
+			width, height := 1320, 860
+			if test.textScale > 1 {
+				width, height = 1040, 720
+			}
+			tt := ui.NewTester(s.view, width, height)
+			tt.SetDark(test.dark)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: test.reducedMotion, TextScale: test.textScale})
+			if test.keyboard {
+				tt.UseScreenReader()
+				for step := 0; step < 30 && !tt.Focused(poster); step++ {
+					tt.Key(0, ui.KeyTab)
+				}
+				if !tt.Focused(poster) {
+					t.Fatal("Tab did not reach the poster")
+				}
+				tt.Key(0, ui.KeyEnter)
+			} else if err := tt.Click(poster); err != nil {
+				t.Fatal(err)
+			}
+			if s.Page != "episodes" || !tt.Focused(back) {
+				t.Fatal("opening the poster did not focus the first control in the library")
+			}
+			tt.Advance(50 * time.Millisecond)
+			if err := test.returnWith(tt); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(32 * time.Millisecond)
+			if s.Page != "following" || !tt.Focused(poster) {
+				t.Fatal("returning from the library did not focus the original poster")
+			}
+			tt.Key(0, ui.KeyEnter)
+			if s.Page != "episodes" || !tt.Focused(back) {
+				t.Fatal("Enter did not immediately reopen the focused poster")
+			}
+		})
+	}
+}
+
+func TestUIEpisodeLibraryFlightUsesActivatedPoster(t *testing.T) {
+	const coverName = "follow-library-flight.png"
+	registerSolidTestCover(t, coverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+
+	for _, mode := range []string{"mouse", "keyboard", "reduced"} {
+		t.Run(mode, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.ReduceEffects = false
+			anime := s.Catalog[0]
+			anime.Cover = coverName
+			s.KnownAnime[anime.ID] = anime
+			s.Subscriptions = []Subscription{
+				{ID: "first", AnimeID: anime.ID, GroupName: "首项"},
+				{ID: "middle", AnimeID: s.Catalog[1].ID, GroupName: "中间项"},
+				{ID: "last", AnimeID: anime.ID, GroupName: "末项"},
+			}
+			tt := ui.NewTester(s.view, 1320, 860)
+			tt.SetPreferences(ui.Preferences{ReduceMotion: mode == "reduced"})
+			const poster = "打开追番 末项"
+			start, ok := tt.Find(poster)
+			if !ok {
+				t.Fatal("last poster missing")
+			}
+			origin := ui.Rect{X: start.X, Y: start.Y, W: start.W, H: 100}
+			corridor := ui.Rect{X: start.X - 220, Y: 90, W: 190, H: 440}
+			if mode == "keyboard" {
+				for step := 0; step < 30 && !tt.Focused(poster); step++ {
+					tt.Key(0, ui.KeyTab)
+				}
+				if !tt.Focused(poster) {
+					t.Fatal("Tab did not reach the last poster")
+				}
+				tt.Key(0, ui.KeyEnter)
+			} else if err := tt.Click(poster); err != nil {
+				t.Fatal(err)
+			}
+			firstFrame := countSolidGreenPixels(tt.Image(), origin)
+			tt.Advance(16 * time.Millisecond)
+			earlyFrame := countSolidGreenPixels(tt.Image(), origin)
+			tt.Advance(39 * time.Millisecond)
+			moving := countSolidGreenPixels(tt.Image(), corridor)
+			tt.Advance(95 * time.Millisecond)
+			remaining := countSolidGreenPixels(tt.Image(), ui.Rect{X: 377, Y: 120, W: 90, H: 190})
+			if mode == "reduced" {
+				if firstFrame != 0 || moving != 0 {
+					t.Fatal("cover moved with system reduced motion enabled")
+				}
+			} else if firstFrame < 500 || earlyFrame < 3000 || moving < 500 {
+				t.Fatalf("cover did not fly from the activated subscription's poster: origin=%d, early=%d, corridor=%d", firstFrame, earlyFrame, moving)
+			}
+			if (mode == "mouse" && remaining < 500) || (mode == "keyboard" && remaining > 100) {
+				t.Fatalf("%s flight had %d cover pixels outside the hero at 150ms", mode, remaining)
+			}
+			tt.Advance(400 * time.Millisecond)
+			hero := ui.Rect{X: 260, Y: 110, W: 120, H: 180}
+			if countSolidGreenPixels(tt.Image(), origin) != 0 || countSolidGreenPixels(tt.Image(), hero) < 500 {
+				t.Fatal("the cover did not settle into the library hero")
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(55 * time.Millisecond)
+			returning := countSolidGreenPixels(tt.Image(), ui.Rect{X: start.X - 200, Y: start.Y, W: 170, H: 120})
+			if mode == "mouse" {
+				tt.ClickAt(start.X+start.W/2, start.Y+50)
+				if s.Page != "episodes" || s.LibraryID != "last" {
+					t.Fatal("a click in the original poster hit area did not interrupt the return flight")
+				}
+				tt.Key(0, ui.KeyEscape)
+			}
+			tt.Advance(400 * time.Millisecond)
+			if countSolidGreenPixels(tt.Image(), origin) < 500 || !tt.Focused(poster) {
+				t.Fatal("the original subscription poster did not settle with focus")
+			}
+			if mode != "reduced" && returning < 500 {
+				t.Fatal("the cover did not fly back toward the activated poster")
+			}
+		})
+	}
+}
+
+func TestUIEpisodeLibraryRestoresFocusWithoutScrolling(t *testing.T) {
+	for _, target := range []string{"visible", "offscreen", "filtered", "removed", "empty"} {
+		t.Run(target, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.Subscriptions = nil
+			for index := range 20 {
+				s.Subscriptions = append(s.Subscriptions, Subscription{
+					ID: fmt.Sprintf("follow-%d", index), AnimeID: s.Catalog[0].ID,
+					GroupName: fmt.Sprintf("字幕组 %d", index),
+				})
+			}
+			tt := ui.NewTester(s.view, 1320, 860)
+			poster := "打开追番 字幕组 19"
+			tt.Scroll(430, 510, 0, 10000)
+			offset := s.FollowScroll.Y
+			if offset <= 0 {
+				t.Fatal("the poster grid did not scroll")
+			}
+			uiClick(t, tt, poster)
+			if s.Page != "episodes" || s.LibraryID != "follow-19" {
+				t.Fatal("the poster did not open its own subscription")
+			}
+			switch target {
+			case "offscreen":
+				s.FollowScroll.Y = 0
+			case "filtered":
+				s.FollowSearch = "其他番剧"
+			case "removed":
+				s.Subscriptions = s.Subscriptions[:19]
+			case "empty":
+				s.Subscriptions = nil
+			}
+			offset = s.FollowScroll.Y
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(32 * time.Millisecond)
+			wantFocus := poster
+			if target != "visible" {
+				wantFocus = "我的追番"
+			}
+			if s.Page != "following" || !tt.Focused(wantFocus) {
+				t.Fatalf("return from the library did not focus %q for %s poster", wantFocus, target)
+			}
+			if s.FollowScroll.Y != offset {
+				t.Fatalf("focus moved the grid scroll position from %.1f to %.1f", offset, s.FollowScroll.Y)
+			}
+		})
+	}
+}
+
 func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID

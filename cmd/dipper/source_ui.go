@@ -411,6 +411,7 @@ func (s *State) switchSourceRoute(label string) {
 }
 
 func (s *State) prepareAnimeDetail(id, from string) {
+	s.libraryPoster = libraryPosterNavigation{}
 	if s.browseDetail != nil && s.browseDetail.cancel != nil {
 		s.browseDetail.cancel()
 		s.browseDetail.cancel = nil
@@ -551,6 +552,7 @@ func (s *State) openLibraryFrom(id, from string) {
 	if !ok {
 		return
 	}
+	s.libraryPoster = libraryPosterNavigation{}
 	if from != browseDetailReturn {
 		s.closeBrowseDetail()
 	}

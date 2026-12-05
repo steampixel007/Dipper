@@ -284,7 +284,7 @@ func (s *State) view(c *ui.Context) {
 	pal := colors(c)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
-		s.sidebar(c)
+		sidebar := s.sidebar(c)
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 			s.topbar(c)
 			if s.SaveError != "" {
@@ -292,12 +292,18 @@ func (s *State) view(c *ui.Context) {
 			}
 			s.softwareNotice(c)
 			ui.Box(c.Key("page-host")).Grow(1).MinHeight(0).FillWidth().Children(func() {
-				ui.Column(c.Key("page-" + s.Page)).Fill().Transition(pageTransition).Children(func() {
+				transition := pageTransition
+				if s.libraryPoster.id != "" {
+					transition.Enter = &ui.Motion{}
+				}
+				page := ui.Column(c.Key("page-" + s.Page)).Fill().Transition(transition)
+				s.fadeLibraryNavigation(c, page)
+				page.Children(func() {
 					switch s.Page {
 					case "detail":
 						s.detail(c)
 					case "following":
-						s.following(c)
+						s.following(c, sidebar)
 					case "episodes":
 						s.library(c)
 					case "downloads":
@@ -348,7 +354,7 @@ func (s *State) view(c *ui.Context) {
 			case "detail":
 				s.enterPage(s.detailBackPage())
 			case "episodes":
-				s.enterPage(s.libraryBackPage())
+				s.leaveLibrary(true)
 			case "downloads":
 				if s.DownloadHistory {
 					s.DownloadHistory = false
@@ -380,7 +386,7 @@ func (s *State) libraryBackPage() string {
 	return "following"
 }
 
-func (s *State) sidebar(c *ui.Context) {
+func (s *State) sidebar(c *ui.Context) ui.Element {
 	_, height := c.Size()
 	pal := colors(c)
 	selected := s.Page
@@ -423,8 +429,9 @@ func (s *State) sidebar(c *ui.Context) {
 	theme.Accent = pal.accent
 	theme.AccentText = pal.accentInk
 	sidebar := ui.Themed(c, &theme).Width(sidebarWidth).FillHeight().Shrink(0)
+	var tree ui.Element
 	sidebar.Children(func() {
-		ui.Sidebar(c.Key("sidebar-scroll"), &selected, func() {
+		tree = ui.Sidebar(c.Key("sidebar-scroll"), &selected, func() {
 			ui.Column(c).MinHeight(height).Padding(24, 16).Gap(4).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 4, 24).Children(func() {
 					ui.Image(c, brandApp).Size(40, 40)
@@ -463,6 +470,7 @@ func (s *State) sidebar(c *ui.Context) {
 			})
 		}).Fill().Padding(0).Background(pal.chrome).OnChange(func() { navigate(selected) })
 	})
+	return tree
 }
 
 func sidebarFollowingCount(c *ui.Context, item ui.Element, count, failed, unwatched int) {
@@ -910,6 +918,14 @@ func (s *State) enterPage(page string) {
 	if s.Page == page {
 		return
 	}
+	if s.Page == "episodes" && page == "following" && s.libraryPoster.id != "" {
+		s.libraryPoster.focusBack = false
+		s.libraryPoster.restoreFocus = true
+		s.libraryPoster.checkFocusAt = time.Time{}
+		s.libraryPoster.fadeStarted = time.Time{}
+	} else {
+		s.libraryPoster = libraryPosterNavigation{}
+	}
 	s.browseMotion = browseContinuity{}
 	returningToBrowseDetail := page == "browse" && ((s.Page == "detail" && s.DetailReturn == browseDetailReturn) || (s.Page == "episodes" && s.LibraryReturn == browseDetailReturn))
 	if !returningToBrowseDetail {
@@ -919,15 +935,17 @@ func (s *State) enterPage(page string) {
 	s.LibraryMenuOpen = false
 }
 
-func (s *State) empty(c *ui.Context, title, body, button string, action func()) {
+func (s *State) empty(c *ui.Context, title, body, button string, action func()) ui.Element {
+	var control ui.Element
 	ui.Column(c).Grow(1).Center().Gap(16).Children(func() {
 		ui.Box(c).TextColor(colors(c).muted).Children(func() { icon(c, "browse") })
 		heading(c, title)
 		if body != "" {
 			caption(c, body)
 		}
-		secondary(c, "empty-action", button, action)
+		control = secondary(c, "empty-action", button, action)
 	})
+	return control
 }
 
 func (s *State) detail(c *ui.Context) {
@@ -1004,6 +1022,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 
 func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 	pal := colors(c)
+	coverTransition, titleTransition := s.detailHeroTransitions(a.ID)
 	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
@@ -1030,11 +1049,11 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
-				Transition(heroCoverTransition(a.ID)).Children(func() {
+				Transition(coverTransition).Children(func() {
 				s.featuredCover(c, a, 56, 76)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
+				pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
 				meta := dayName(a.Day)
 				if s.hasGroup() {
 					meta += " · 字幕组：" + s.Groups[s.Group]
@@ -1064,6 +1083,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 
 func (s *State) detailHeader(c *ui.Context, a Anime) {
 	pal := colors(c)
+	coverTransition, titleTransition := s.detailHeroTransitions(a.ID)
 	ui.Column(c).Padding(20, pageInsetX(c), 16).Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
@@ -1090,11 +1110,11 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			ui.Box(c.Key("detail-cover-" + a.ID)).Radius(coverRadius).
-				Transition(heroCoverTransition(a.ID)).Children(func() {
+				Transition(coverTransition).Children(func() {
 				s.featuredCover(c, a, 56, 76)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
+				pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
 				caption(c, dayName(a.Day))
 				switch {
 				case s.ViewResources:
@@ -1950,7 +1970,9 @@ func (s *State) retryableChecks() []string {
 	return pending
 }
 
-func (s *State) following(c *ui.Context) {
+func (s *State) following(c *ui.Context, sidebar ui.Element) {
+	var returnPoster ui.Element
+	defer func() { s.restoreLibraryPosterFocus(c, returnPoster, sidebar) }()
 	pal := colors(c)
 	insetX := pageInsetX(c)
 	topPad := float32(36)
@@ -2077,8 +2099,10 @@ func (s *State) following(c *ui.Context) {
 		grid := ui.Grid(c.Key(fmt.Sprintf("following-grid-%t", s.FollowOnlyUnwatched))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 		followViewTransition(grid).Children(func() {
 			for _, sub := range subs {
-				item := sub
-				s.followTile(c, item, cardWidth)
+				tile := s.followTile(c, sub, cardWidth)
+				if sub.ID == s.libraryPoster.id {
+					returnPoster = tile
+				}
 			}
 		})
 	}
@@ -2140,9 +2164,10 @@ func gridColumnsForInner(innerWidth float32) (int, float32) {
 	return cols, (innerWidth - float32(cols-1)*posterGapX) / float32(cols)
 }
 
-func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
+func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.Element {
 	a := s.anime(sub.AnimeID)
 	pal := colors(c)
+	coverTransition, titleTransition := followHeroTransitions(sub, s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard)
 	tile := ui.ButtonBase(c.Key("subscription-" + sub.ID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
 	pose := ui.Pose{}
 	if tile.Hovered() {
@@ -2156,12 +2181,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 	tile.Children(func() {
 		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).
-			Transition(ui.ElementTransition{
-				Shadows:   true,
-				Animation: &panelMotion,
-				Match:     posterHeroMatch{animeID: sub.AnimeID},
-				Fly:       true,
-			})
+			IgnoreInput(true).Transition(coverTransition)
 		if tile.Hovered() {
 			frame.NoShadow().Shadow(0, 14, 28, -6, pal.cardShadowHover)
 		}
@@ -2209,7 +2229,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink).
-				Transition(heroTitleTransition(sub.AnimeID))
+				IgnoreInput(true).Transition(titleTransition).ContentTransition(ui.ContentTransition{Morph: true})
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -2240,7 +2260,8 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 				}
 			})
 		}
-	}).OnClick(func() { s.openLibrary(sub.ID) })
+	})
+	return tile.OnClick(func() { s.openLibraryPoster(sub.ID, tile.FocusVisible()) })
 }
 
 func (s *State) libraryEpisodes(animeID string) []int {
@@ -2270,7 +2291,8 @@ func (s *State) libraryEpisodes(animeID string) []int {
 func (s *State) library(c *ui.Context) {
 	sub, ok := s.subscription(s.LibraryID)
 	if !ok {
-		s.empty(c, "找不到这条追番", "它可能已被取消追番。", "回到我的追番", func() { s.enterPage("following") })
+		back := s.empty(c, "找不到这条追番", "它可能已被取消追番。", "回到我的追番", func() { s.enterPage("following") })
+		s.focusLibraryBack(back)
 		return
 	}
 	pal := colors(c)
@@ -2278,9 +2300,9 @@ func (s *State) library(c *ui.Context) {
 	indices := s.libraryEpisodes(sub.AnimeID)
 	renderBack := func() {
 		ui.Row(c).Padding(16, insetX, 0).Children(func() {
-			backLabel, backPage := "返回我的追番", "following"
+			backLabel := "返回我的追番"
 			if s.LibraryReturn == browseDetailReturn {
-				backLabel, backPage = "返回番剧详情", "browse"
+				backLabel = "返回番剧详情"
 			}
 			back := ui.ButtonBase(c.Key("back-following")).Label(backLabel).
 				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
@@ -2291,7 +2313,8 @@ func (s *State) library(c *ui.Context) {
 			tactile(back).Children(func() {
 				icon(c, "back")
 				ui.Text(c, backLabel)
-			}).OnClick(func() { s.enterPage(backPage) })
+			}).OnClick(func() { s.leaveLibrary(back.FocusVisible()) })
+			s.focusLibraryBack(back)
 		})
 	}
 	renderHeader := func(embedded bool) {

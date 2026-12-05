@@ -284,6 +284,10 @@ var (
 		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04},
 		Oklab:  true,
 	}
+	libraryKeyboardMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
 	menuHighlightMotion = ui.Animation{
 		Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0},
 		Oklab:  true,
@@ -384,6 +388,8 @@ type (
 	proxyModeMatch       struct{}
 	posterHeroMatch      struct{ animeID string }
 	animeTitleMatch      struct{ animeID string }
+	followCoverMatch     struct{ subscriptionID string }
+	followTitleMatch     struct{ subscriptionID string }
 	menuHighlightMatch   struct{ scope string }
 )
 
@@ -434,6 +440,25 @@ func heroTitleTransition(animeID string) ui.ElementTransition {
 		Fly:          true,
 		ScaleContent: true,
 	}
+}
+
+func followHeroTransitions(sub Subscription, keyboard bool) (cover, title ui.ElementTransition) {
+	cover, title = heroCoverTransition(sub.AnimeID), heroTitleTransition(sub.AnimeID)
+	cover.Match, title.Match = followCoverMatch{sub.ID}, followTitleMatch{sub.ID}
+	cover.ScaleContent = true
+	if keyboard {
+		cover.Animation, title.Animation = &libraryKeyboardMotion, &libraryKeyboardMotion
+	}
+	return cover, title
+}
+
+func (s *State) detailHeroTransitions(animeID string) (cover, title ui.ElementTransition) {
+	if s.DetailReturn == "following" {
+		if sub, ok := s.subscription(s.EditID); ok {
+			return followHeroTransitions(sub, false)
+		}
+	}
+	return heroCoverTransition(animeID), heroTitleTransition(animeID)
 }
 
 func tactile(e ui.Element) ui.Element {
