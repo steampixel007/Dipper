@@ -2313,6 +2313,69 @@ func (s *State) library(c *ui.Context) {
 }
 
 type episodeMenuOpenKey struct{}
+type episodeMenuOpenedAtKey struct{}
+
+func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight float32, open *bool) {
+	download := s.Downloads[index]
+	pal := colors(c)
+	key := "episode-menu-" + download.ID
+	menu := ui.MenuBase(c.Key(key), open)
+	trigger := menu.Trigger.Label("剧集操作 "+download.ID).Tooltip("查看文件、在文件夹中显示、删除或重新下载").
+		MinHeight(actionHeight).Padding(8, 12, 8, 8).Gap(4).
+		AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
+		TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
+	if !s.Busy && (*open || trigger.Hovered()) {
+		trigger.Background(pal.accentWash).TextColor(pal.ink)
+	}
+	tactile(trigger).Children(func() {
+		icon(c, "more")
+		ui.Text(c, "管理").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
+	})
+
+	openedAt := ui.Local(trigger, episodeMenuOpenedAtKey{}, func() time.Time { return time.Time{} })
+	if !*open {
+		*openedAt = time.Time{}
+		return
+	}
+	if openedAt.IsZero() {
+		*openedAt = c.Now()
+	}
+	menu.Popup(func(panel ui.Element) {
+		panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0)
+		libraryMenuPanelStyle(c)(panel)
+		reduced := s.reducedMotion(c)
+		order := 0
+		addItem := func(item cascadingMenuItem) {
+			c.Key(item.Key)
+			row := menu.Item().Label(item.Label).FillWidth().AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Disabled(item.Disabled)
+			libraryMenuRowStyle(row)
+			libraryMenuItemContent(c, row, item, key, row.Highlighted() && !item.Disabled, menuStaggerOpacity(c, *openedAt, order, reduced))
+			order++
+			if row.Clicked() && !item.Disabled {
+				item.Action()
+			}
+		}
+		if download.hasResumePoint() {
+			addItem(cascadingMenuItem{Key: "play-from-start", Label: watchText.playFromStart, Disabled: s.Busy, Action: func() { s.playDownloadFromStart(index) }})
+		}
+		watchedLabel := watchText.markWatched
+		if download.Watched {
+			watchedLabel = watchText.markUnwatched
+		}
+		addItem(cascadingMenuItem{Key: "watched", Label: watchedLabel, Disabled: s.Busy, Action: func() { s.setEpisodeWatched(index, !download.Watched) }})
+		addItem(cascadingMenuItem{Key: "watched-up-to", Label: watchText.markWatchedUpTo, Disabled: s.Busy, Action: func() { s.markWatchedUpTo(download.AnimeID, download.ID) }})
+		ui.Divider(c.Key("files-divider")).Background(pal.line).Margin(4, 8)
+		addItem(cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(index) }})
+		revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
+		addItem(cascadingMenuItem{Key: "reveal", Label: "在文件夹中显示", Disabled: revealDisabled, Action: func() { s.revealDownload(index) }})
+		ui.Divider(c.Key("remove-divider")).Background(pal.line).Margin(4, 8)
+		addItem(cascadingMenuItem{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, download.ID }})
+	})
+	if !*open {
+		*openedAt = time.Time{}
+	}
+}
 
 func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 	download := s.Downloads[index]
@@ -2396,53 +2459,7 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 		case download.Progress >= 1:
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				intentGroupIn(c, row, viewport, *menuOpen, func() {
-					revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
-					moreBtn := ui.ButtonBase(c.Key("episode-menu-"+download.ID)).
-						Label("剧集操作 "+download.ID).Tooltip("查看文件、在文件夹中显示、删除或重新下载").
-						MinHeight(actionHeight).Padding(8, 12, 8, 8).Gap(4).
-						AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
-						TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
-					if !s.Busy && (*menuOpen || moreBtn.Hovered()) {
-						moreBtn.Background(pal.accentWash).TextColor(pal.ink)
-					}
-					tactile(moreBtn).Children(func() {
-						icon(c, "more")
-						ui.Text(c, "管理").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
-					}).PopoverMenuButton(func(menu *ui.Menu) {
-						if download.hasResumePoint() {
-							if menu.Item(watchText.playFromStart).Disabled(s.Busy).Chosen() {
-								s.playDownloadFromStart(index)
-							}
-						}
-						if download.Watched {
-							if menu.Item(watchText.markUnwatched).Disabled(s.Busy).Chosen() {
-								s.setEpisodeWatched(index, false)
-							}
-						} else {
-							if menu.Item(watchText.markWatched).Disabled(s.Busy).Chosen() {
-								s.setEpisodeWatched(index, true)
-							}
-						}
-						if menu.Item(watchText.markWatchedUpTo).Disabled(s.Busy).Chosen() {
-							s.markWatchedUpTo(download.AnimeID, download.ID)
-						}
-						menu.Separator()
-						if menu.Item("查看文件").Disabled(s.Busy).Chosen() {
-							s.openFiles(index)
-						}
-						if menu.Item("在文件夹中显示").Disabled(revealDisabled).Chosen() {
-							s.revealDownload(index)
-						}
-						menu.Separator()
-						if menu.Item("删除或重新下载").Danger().Disabled(s.Busy).Chosen() {
-							s.RemovePrompt, s.RemoveID = true, download.ID
-						}
-					}, ui.PopoverMenuButtonOptions{
-						At:    ui.AnchorBottomEnd,
-						Self:  ui.AnchorTopEnd,
-						Open:  menuOpen,
-						Panel: menuPanelStyle(c),
-					})
+					s.episodeManagementMenu(c, index, actionHeight, menuOpen)
 				})
 
 				playText := watchText.play

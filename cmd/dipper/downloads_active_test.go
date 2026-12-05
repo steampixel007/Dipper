@@ -167,9 +167,7 @@ func TestUIDownloadsFinishedSharingCanBeManagedFromLibrary(t *testing.T) {
 			state.Page, state.LibraryID = "episodes", sub.ID
 			tester.Frame()
 			uiClick(t, tester, "剧集操作 "+hash)
-			if err := tester.ChooseMenuItem("删除或重新下载"); err != nil {
-				t.Fatal(err)
-			}
+			uiClick(t, tester, "删除或重新下载")
 			tester.Frame()
 			uiRequireText(t, tester, "删除任务和文件？", "已下载文件会一并删除，无法恢复。")
 			tasks, err := state.Core.ListTasks()
@@ -231,9 +229,7 @@ func TestUIDownloadsFinishedSharingLibraryPlaysSelectedFile(t *testing.T) {
 	state.Page = "episodes"
 	tester.Frame()
 	uiClick(t, tester, "剧集操作 "+download.ID)
-	if err := tester.ChooseMenuItem("查看文件"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tester, "查看文件")
 	select {
 	case update := <-updates:
 		update()

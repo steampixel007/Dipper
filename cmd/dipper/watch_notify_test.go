@@ -108,10 +108,7 @@ func TestUIEpisodeLibraryMarkWatchedUpToAndDefaultFallback(t *testing.T) {
 
 	// Mark up to episode 2 watched via 管理 menu: ep-1 and ep-2 become watched, ep-3 stays unwatched.
 	uiClick(t, tt, "剧集操作 ep-2")
-	tt.Advance(200 * time.Millisecond)
-	if err := tt.ChooseMenuItem("标记至此已看"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tt, "标记至此已看")
 	if !s.Downloads[0].Watched || !s.Downloads[1].Watched || s.Downloads[2].Watched {
 		t.Fatalf("watched states after 标记至此已看 = [%v %v %v], want [true true false]", s.Downloads[0].Watched, s.Downloads[1].Watched, s.Downloads[2].Watched)
 	}

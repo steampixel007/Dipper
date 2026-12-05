@@ -3,10 +3,80 @@ package main
 import (
 	"image"
 	"image/color"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestUIEpisodeLibraryMenusShareStyle(t *testing.T) {
+	for _, appearance := range []string{appearanceLight, appearanceDark} {
+		for _, size := range []struct {
+			name          string
+			width, height int
+			scale         float32
+		}{
+			{"default", 1320, 860, 1},
+			{"narrow", 1040, 720, 1},
+			{"large_text", 1040, 720, 2},
+		} {
+			t.Run(appearance+"/"+size.name, func(t *testing.T) {
+				state := uiFixture(t, "episodes")
+				state.LibraryID = state.Subscriptions[0].ID
+				state.Appearance = appearance
+				tester := ui.NewTester(state.view, size.width, size.height)
+				tester.SetPreferences(ui.Preferences{TextScale: size.scale, ReduceMotion: true})
+				palette := lightPalette
+				if appearance == appearanceDark {
+					palette = darkPalette
+				}
+				var libraryRow ui.Rect
+				for _, menu := range []struct {
+					name, trigger, first, danger string
+				}{
+					{"library", "更多操作", "查看资源", "取消追番"},
+					{"episode", "剧集操作 " + state.Downloads[2].ID, watchText.markWatched, "删除或重新下载"},
+				} {
+					uiScrollTo(t, tester, menu.trigger)
+					uiClick(t, tester, menu.trigger)
+					width, height := float32(size.width), float32(size.height)
+					row := requireLayoutBound(t, tester, menu.first, width, height)
+					danger := requireLayoutBound(t, tester, menu.danger, width, height)
+					if libraryRow.W == 0 {
+						libraryRow = row
+					} else if row.W != libraryRow.W || row.H != libraryRow.H {
+						t.Errorf("episode menu item is %.0f×%.0f, library menu item is %.0f×%.0f", row.W, row.H, libraryRow.W, libraryRow.H)
+					}
+					tester.Key(0, ui.KeyDown)
+					tester.Advance(300 * time.Millisecond)
+					fill := ui.Rect{X: row.X + row.W - 20, Y: row.Y + row.H/2 - 4, W: 8, H: 8}
+					if count := countColorNearPixels(tester.Image(), fill, palette.chrome, 4); count < 50 {
+						t.Errorf("%s menu item lacks the shared keyboard highlight: %d matching pixels", menu.name, count)
+					}
+					if count := countColorNearPixels(tester.Image(), row, palette.ink, 32); count < 12 {
+						t.Errorf("%s menu highlight lacks readable text: %d matching pixels", menu.name, count)
+					}
+					if output := os.Getenv("DIPPER_VISUAL_EVIDENCE"); output != "" {
+						if err := os.MkdirAll(output, 0755); err != nil {
+							t.Fatal(err)
+						}
+						if err := writeUIScreen(filepath.Join(output, menu.name+"-menu-"+appearance+"-"+size.name+".png"), tester); err != nil {
+							t.Fatal(err)
+						}
+					}
+					tester.Move(danger.X+danger.W/2, danger.Y+danger.H/2)
+					tester.Advance(300 * time.Millisecond)
+					if count := countColorNearPixels(tester.Image(), danger, palette.errorInk, 32); count < 12 {
+						t.Errorf("%s menu loses its danger text color on hover: %d matching pixels", menu.name, count)
+					}
+					tester.Key(0, ui.KeyEscape)
+				}
+			})
+		}
+	}
+}
 
 func TestUISidebarUsesSharedSelectionWash(t *testing.T) {
 	for _, appearance := range []string{appearanceLight, appearanceDark} {

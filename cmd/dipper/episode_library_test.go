@@ -232,9 +232,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 					t.Fatal(err)
 				}
 			}
-			if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-				t.Fatal(err)
-			}
+			uiClick(t, tt, "在文件夹中显示")
 			select {
 			case fn := <-updates:
 				fn()
@@ -267,9 +265,7 @@ func TestUIEpisodeLibraryRevealFallsBackToFolder(t *testing.T) {
 	download := s.Downloads[2]
 
 	uiClick(t, tt, "剧集操作 "+download.ID)
-	if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tt, "在文件夹中显示")
 	select {
 	case fn := <-updates:
 		fn()

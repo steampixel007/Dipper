@@ -132,3 +132,16 @@ func menuPanelStyle(c *ui.Context) func(ui.Element) {
 			Transition(popupTransition)
 	}
 }
+
+func libraryMenuPanelStyle(c *ui.Context) func(ui.Element) {
+	style := menuPanelStyle(c)
+	width := max(float32(224), textSize(c, textControl)*13)
+	return func(panel ui.Element) {
+		style(panel)
+		panel.Width(width).Gap(4)
+	}
+}
+
+func libraryMenuRowStyle(row ui.Element) {
+	row.Padding(8, 12).Gap(8).Radius(radiusSmall).FontWeight(500).LineHeight(1.5)
+}

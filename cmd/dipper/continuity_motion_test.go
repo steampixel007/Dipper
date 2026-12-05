@@ -686,7 +686,73 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 	})
 }
 
-func TestUIWordPopoverAndEpisodeMenuContinuity(t *testing.T) {
+func TestUIEpisodeManageMenuContinuity(t *testing.T) {
+	for _, reduced := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reduce_motion_%t", reduced), func(t *testing.T) {
+			state := uiFixture(t, "episodes")
+			state.LibraryID = state.Subscriptions[0].ID
+			state.Downloads = state.Downloads[2:3]
+			state.ReduceEffects = false
+			tester := ui.NewTester(state.view, 1320, 860)
+			tester.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			trigger := "剧集操作 " + state.Downloads[0].ID
+			tester.Advance(350 * time.Millisecond)
+			beforeOpen := cloneImage(tester.Image())
+			if err := tester.Click(trigger); err != nil {
+				t.Fatal(err)
+			}
+			tester.Move(480, 650)
+			first := requireLayoutBound(t, tester, watchText.markWatched, 1320, 860)
+			second := requireLayoutBound(t, tester, watchText.markWatchedUpTo, 1320, 860)
+			last := requireLayoutBound(t, tester, "删除或重新下载", 1320, 860)
+			menuArea := ui.Rect{X: second.X, Y: second.Y, W: second.W, H: last.Y + last.H - second.Y}
+
+			tester.Advance(120 * time.Millisecond)
+			frame := tester.Image()
+			if early := countColorNearPixels(frame, second, lightPalette.ink, 460); early < 20 {
+				t.Errorf("second item should already be fading in, got %d visible pixels", early)
+			}
+			late := countColorNearPixels(frame, last, lightPalette.errorInk, 300)
+			if reduced && late < 12 || !reduced && late != 0 {
+				t.Errorf("last item has %d visible pixels at 120 ms with reduced motion %t", late, reduced)
+			}
+
+			tester.Advance(280 * time.Millisecond)
+			if settled := countColorNearPixels(tester.Image(), last, lightPalette.errorInk, 100); settled < 12 {
+				t.Errorf("last item should be fully visible after the stagger, got %d visible pixels", settled)
+			}
+			tester.Key(0, ui.KeyDown)
+			tester.Advance(250 * time.Millisecond)
+			tester.Key(0, ui.KeyDown)
+			tester.Advance(40 * time.Millisecond)
+			gap := verticalGapBetween(first, second)
+			gliding := countColorNearPixels(tester.Image(), gap, lightPalette.chrome, 14)
+			if reduced && gliding != 0 || !reduced && gliding < 20 {
+				t.Errorf("highlight has %d pixels between rows mid-transition with reduced motion %t", gliding, reduced)
+			}
+			tester.Advance(250 * time.Millisecond)
+
+			tester.Key(0, ui.KeyEscape)
+			if state.Page != "episodes" {
+				t.Error("Escape must close the menu before leaving the episode library")
+			}
+			if _, found := tester.Find(watchText.markWatched); found {
+				t.Error("dismissed menu items must immediately leave the interactive tree")
+			}
+			tester.Advance(40 * time.Millisecond)
+			closing := countDiffPixels(tester.Image(), beforeOpen, menuArea, 18)
+			if reduced && closing != 0 || !reduced && closing < 200 {
+				t.Errorf("menu exit has %d changed pixels at 40 ms with reduced motion %t", closing, reduced)
+			}
+			tester.Advance(200 * time.Millisecond)
+			if remaining := countDiffPixels(tester.Image(), beforeOpen, menuArea, 18); remaining != 0 {
+				t.Errorf("menu left %d changed pixels after dismissal", remaining)
+			}
+		})
+	}
+}
+
+func TestUIWordPopoverContinuity(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ReduceEffects = false
 	s.VersionSetup = false

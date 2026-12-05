@@ -191,7 +191,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		st.openedAt = now
 	}
 	pal := colors(c)
-	menuWidth := max(float32(224), textSize(c, textControl)*13)
+	stylePanel := libraryMenuPanelStyle(c)
 
 	// Keyboard navigation (works across parent menu A and submenu B).
 	c.OnShortcut(0, ui.KeyDown, func() {
@@ -416,15 +416,8 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).Children(func() {
 			panelA = ui.Column(c.Key(key+"-panel")).
 				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-				AttachedOrigin().
-				Margin(4, 0, 0, 0).
-				Width(menuWidth).
-				Padding(12).
-				Gap(4).
-				Radius(radiusPanel).
-				Background(pal.surface).
-				Border(1, pal.outline).
-				Transition(popupTransition)
+				Margin(4, 0, 0, 0)
+			stylePanel(panelA)
 
 			if len(st.itemRects) != len(items) {
 				st.itemRects = make([]ui.Rect, len(items))
@@ -436,7 +429,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 					idx := i
 					it := items[idx]
 					if it.Separator {
-						ui.Divider(c.Key(key+"-sep-"+it.Key)).Background(pal.line).Margin(4, 0)
+						ui.Divider(c.Key(key+"-sep-"+it.Key)).Background(pal.line).Margin(4, 8)
 						st.itemRects[idx] = ui.Rect{}
 						continue
 					}
@@ -446,46 +439,18 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 					if label == "" {
 						label = it.Label
 					}
-					row := ui.ButtonBase(c.Key(key+"-item-"+it.Key)).
+					row := ui.ButtonBase(c.Key(key + "-item-" + it.Key)).
 						Label(label).
 						FillWidth().
-						Padding(8, 12).
-						Gap(8).
 						AlignItems(ui.Center).
-						Radius(radiusSmall).
 						Cursor(ui.CursorPointer).
 						Disabled(it.Disabled)
-					tactile(row)
+					libraryMenuRowStyle(row)
 					if row.Hovered() && !it.Disabled && st.openSubIdx < 0 {
 						st.activeIdx = idx
 					}
 					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
-					textColor := pal.ink
-					if it.Danger {
-						textColor = pal.errorInk
-					}
-					if it.Disabled {
-						textColor = pal.muted
-					}
-					row.Children(func() {
-						if highlighted {
-							ui.Box(c.Key(key + "-hl-" + it.Key)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-								ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
-								IgnoreInput(true).AccessHidden(true).
-								Transition(ui.ElementTransition{
-									Colors:    true,
-									Animation: &menuHighlightMotion,
-									Match:     menuHighlightMatch{scope: key + "-parent"},
-								})
-						}
-						ui.Row(c.Key(key + "-item-body-" + it.Key)).FillWidth().AlignItems(ui.Center).Gap(8).
-							Opacity(menuStaggerOpacity(c, st.openedAt, order, reduced)).Children(func() {
-							ui.Text(c, it.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
-							if len(it.Submenu) > 0 {
-								ui.Box(c).TextColor(pal.muted).Children(func() { icon(c, "next") })
-							}
-						})
-					})
+					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced))
 					if row.Clicked() {
 						if len(it.Submenu) > 0 {
 							st.activeIdx = idx
@@ -526,22 +491,16 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 				subItems := items[st.openSubIdx].Submenu
 				panelB = ui.Column(c.Key(key+"-submenu-"+items[st.openSubIdx].Key)).
 					AttachTo(openSubItemEl, ui.AnchorTopEnd, ui.AnchorTopStart).
-					AttachedOrigin().
-					Margin(0, 0, 0, 4).
-					Width(menuWidth).
-					Padding(12).
-					Gap(4).
-					Radius(radiusPanel).
-					Background(pal.surface).
-					Border(1, pal.outline).
-					Transition(submenuPopupTransition)
+					Margin(0, 0, 0, 4)
+				stylePanel(panelB)
+				panelB.Transition(submenuPopupTransition)
 				panelB.Children(func() {
 					subOrder := 0
 					for j := range subItems {
 						subIdx := j
 						sub := subItems[subIdx]
 						if sub.Separator {
-							ui.Divider(c.Key(key+"-subsep-"+sub.Key)).Background(pal.line).Margin(4, 0)
+							ui.Divider(c.Key(key+"-subsep-"+sub.Key)).Background(pal.line).Margin(4, 8)
 							continue
 						}
 						order := subOrder
@@ -550,44 +509,19 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 						if label == "" {
 							label = sub.Label
 						}
-						subRow := ui.ButtonBase(c.Key(key+"-subitem-"+sub.Key)).
+						subRow := ui.ButtonBase(c.Key(key + "-subitem-" + sub.Key)).
 							Label(label).
 							FillWidth().
-							Padding(8, 12).
-							Gap(8).
 							AlignItems(ui.Center).
-							Radius(radiusSmall).
 							Cursor(ui.CursorPointer).
 							Disabled(sub.Disabled)
-						tactile(subRow)
+						libraryMenuRowStyle(subRow)
 						if subRow.Hovered() && !sub.Disabled {
 							st.subActiveIdx = subIdx
 							st.focusLevel = 1
 						}
 						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
-						textColor := pal.ink
-						if sub.Danger {
-							textColor = pal.errorInk
-						}
-						if sub.Disabled {
-							textColor = pal.muted
-						}
-						subRow.Children(func() {
-							if subHighlighted {
-								ui.Box(c.Key(key + "-subhl-" + sub.Key)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-									ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
-									IgnoreInput(true).AccessHidden(true).
-									Transition(ui.ElementTransition{
-										Colors:    true,
-										Animation: &menuHighlightMotion,
-										Match:     menuHighlightMatch{scope: key + "-sub"},
-									})
-							}
-							ui.Row(c.Key(key + "-subitem-body-" + sub.Key)).FillWidth().AlignItems(ui.Center).Gap(8).
-								Opacity(menuStaggerOpacity(c, st.subOpenedAt, order, reduced)).Children(func() {
-								ui.Text(c, sub.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
-							})
-						})
+						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced))
 						if subRow.Clicked() {
 							action := sub.Action
 							*open = false
@@ -607,5 +541,34 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		if panelA.PressedOutside() && (!panelB.Valid() || panelB.PressedOutside()) {
 			*open = false
 		}
+	})
+}
+
+func libraryMenuItemContent(c *ui.Context, row ui.Element, item cascadingMenuItem, scope string, highlighted bool, opacity float32) {
+	pal := colors(c)
+	textColor := pal.ink
+	if item.Danger {
+		textColor = pal.errorInk
+	}
+	if item.Disabled {
+		textColor = pal.muted
+	}
+	tactile(row).Children(func() {
+		if highlighted {
+			ui.Box(c.Key("highlight")).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+				ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
+				IgnoreInput(true).AccessHidden(true).
+				Transition(ui.ElementTransition{
+					Colors:    true,
+					Animation: &menuHighlightMotion,
+					Match:     menuHighlightMatch{scope: scope},
+				})
+		}
+		ui.Row(c.Key("content")).FillWidth().AlignItems(ui.Center).Gap(8).Opacity(opacity).Children(func() {
+			ui.Text(c, item.Label).TextColor(textColor).Grow(1).MinWidth(0)
+			if len(item.Submenu) > 0 {
+				ui.Box(c).TextColor(pal.muted).Children(func() { icon(c, "next") })
+			}
+		})
 	})
 }

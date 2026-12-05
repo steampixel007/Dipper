@@ -115,10 +115,11 @@ actions (`播放`) and failure recovery (`重试`) stay visible at rest. Desktop
 cascading menus (`cascading_menu.go`, used in the episode library hero's `···`
 menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP extended
 safe triangle from the pointer to the open submenu's nearest edges, plus full
-keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`),
-anchor-corner `AttachedOrigin` scaling with flipped directional motion, smooth
-panel exit transitions, 25 ms staggered item fades, and a shared sliding
-highlight pill (`Match`).
+keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`). The
+hero and episode row menus share anchor-corner `AttachedOrigin` scaling,
+directional exit transitions, 25 ms staggered item fades, and a sliding
+highlight (`Match`). Episode row menus use MyGo's `MenuBase` for focus,
+keyboard navigation, and dismissal.
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify
@@ -432,7 +433,9 @@ pressed, or keyboard-focused, paired with an intent-revealed 管理 menu (matchi
 in height and corner radius) offering 查看文件, 在文件夹中显示 (revealing that
 episode's file in the OS file manager, falling back to its folder), and a
 separated danger-styled 删除或重新下载 item. Failed, paused, and stopped
-transfers offer recovery in the same action area. Releases without a parsed
+transfers offer recovery in the same action area. The hero and episode menus
+share panel and item geometry, a neutral pointer and keyboard highlight, and
+danger text colors. Releases without a parsed
 episode number sort last, labeled 未识别集数. The library is reached
 from the follow tile and stays per-run state: it follows one subscription ID,
 and rule editing or release picking stay on the resource view reached through

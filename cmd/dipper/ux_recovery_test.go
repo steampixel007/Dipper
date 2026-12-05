@@ -304,9 +304,7 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 		t.Fatalf("hero folder button opened %q, want %q", opened, s.Subscriptions[0].Folder)
 	}
 	uiClick(t, tt, "剧集操作 "+download.ID)
-	if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tt, "在文件夹中显示")
 	uxAwaitRecovery(t, s, updates)
 	if revealed != path {
 		t.Fatalf("completed row revealed %q, want %q", revealed, path)
