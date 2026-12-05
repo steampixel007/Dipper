@@ -1140,3 +1140,327 @@ func TestUICollapsibleDetailsAndSettingsFormsAnimate(t *testing.T) {
 		}
 	})
 }
+
+func TestUIPosterGridContinuityReflow(t *testing.T) {
+	const greenCover = "grid-reflow-green.jpg"
+	const blueCover = "grid-reflow-blue.jpg"
+	registerSolidTestCover(t, greenCover, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	registerSolidTestCover(t, blueCover, color.NRGBA{R: 36, G: 112, B: 235, A: 255})
+
+	makeBrowseCatalog := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Subscriptions = nil
+		s.Downloads = nil
+		s.Day = -1
+		s.Search = ""
+		s.Catalog = []Anime{
+			{ID: "g0", Title: "短名甲", Day: 2, Cover: blueCover},
+			{ID: "g1", Title: "周一番一", Day: 1, Cover: blueCover},
+			{ID: "g2", Title: "这是一个非常长的测试番剧标题用于验证换行与连续重排对齐", Day: 1, Cover: greenCover},
+			{ID: "g3", Title: "无图番四", Day: 2, Cover: ""},
+			{ID: "g4", Title: "周一番五", Day: 1, Cover: greenCover},
+			{ID: "g5", Title: "周三番六", Day: 3, Cover: greenCover},
+		}
+		s.KnownAnime = map[string]Anime{}
+		for _, a := range s.Catalog {
+			s.KnownAnime[a.ID] = a
+		}
+		return s
+	}
+
+	t.Run("browse_same_row_reflow_interrupt_and_live_hit_target", func(t *testing.T) {
+		s := makeBrowseCatalog(t)
+		// Keep only 4 items on row 0 so g2 (col 2) shifts left to col 0 on 周一.
+		s.Catalog = []Anime{
+			{ID: "g0", Title: "周二番零", Day: 2, Cover: blueCover},
+			{ID: "g1", Title: "周二番一", Day: 2, Cover: blueCover},
+			{ID: "g2", Title: "周一番二", Day: 1, Cover: greenCover},
+			{ID: "g3", Title: "周二番三", Day: 2, Cover: blueCover},
+		}
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		col0 := requireLayoutBound(t, tt, "查看 周二番零", 1320, 900)
+		col2 := requireLayoutBound(t, tt, "查看 周一番二", 1320, 900)
+		gap := horizontalGapBetween(col0, col2)
+		if gap.W < 40 || gap.H < 40 {
+			t.Fatalf("unexpected horizontal flight corridor between col0=%+v and col2=%+v: %+v", col0, col2, gap)
+		}
+		if before := countSolidGreenPixels(tt.Image(), gap); before != 0 {
+			t.Fatalf("expected zero green pixels in corridor before filter, got %d", before)
+		}
+
+		if err := tt.Click("周一"); err != nil {
+			t.Fatalf("click 周一: %v", err)
+		}
+		tt.Advance(110 * time.Millisecond)
+		if mid := countSolidGreenPixels(tt.Image(), gap); mid < 400 {
+			t.Fatalf("expected matching poster to slide across horizontal gap mid-flight, got only %d green pixels in %+v", mid, gap)
+		}
+
+		// Mid-flight hit target must stay clickable at its committed final position.
+		if err := tt.Click("查看 周一番二"); err != nil {
+			t.Fatalf("click moving card at committed bounds mid-flight: %v", err)
+		}
+		if s.browseDetail == nil || s.browseDetail.anime.ID != "g2" {
+			t.Fatal("clicking poster mid-reflow did not open its detail panel")
+		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(350 * time.Millisecond)
+
+		// Rapid interrupt mid-flight: switch back to 全部 then immediately 周二.
+		if err := tt.Click("全部"); err != nil {
+			t.Fatalf("click 全部: %v", err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if err := tt.Click("周二"); err != nil {
+			t.Fatalf("interrupt with 周二: %v", err)
+		}
+		if s.Day != 2 {
+			t.Fatalf("expected rapid weekday switch to set Day=2, got %d", s.Day)
+		}
+		tt.Advance(350 * time.Millisecond)
+		if settled := countSolidGreenPixels(tt.Image(), gap); settled != 0 {
+			t.Fatalf("residual green pixels left in gap after settle: %d", settled)
+		}
+	})
+
+	t.Run("browse_cross_row_wraps_row_edges_without_diagonal_crossing", func(t *testing.T) {
+		s := makeBrowseCatalog(t)
+		// 4 columns at 1320x900:
+		// Row 0: [g0(day2), g1(day1), g2(day1, blue), g3(day2)]
+		// Row 1: [g4(day1, green)] -> on 周一, [g1, g2, g4], so g4 moves (row1,col0) -> (row0,col2).
+		s.Catalog = []Anime{
+			{ID: "g0", Title: "周二甲", Day: 2, Cover: blueCover},
+			{ID: "g1", Title: "周一乙", Day: 1, Cover: blueCover},
+			{ID: "g2", Title: "周一丙", Day: 1, Cover: blueCover},
+			{ID: "g3", Title: "周二丁", Day: 2, Cover: blueCover},
+			{ID: "g4", Title: "跨行测试番", Day: 1, Cover: greenCover},
+		}
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		row0Col1 := requireLayoutBound(t, tt, "查看 周一乙", 1320, 900)
+		row0Col2 := requireLayoutBound(t, tt, "查看 周一丙", 1320, 900)
+		row1Col0 := requireLayoutBound(t, tt, "查看 跨行测试番", 1320, 900)
+		// Inter-row diagonal corridor sits strictly between the bottom of row 0 and top of row 1
+		// horizontally spanning column 1 where a diagonal path from (row1,col0) to (row0,col2) would cross.
+		interRowGap := ui.Rect{
+			X: row0Col1.X,
+			Y: row0Col1.Y + row0Col1.H + 2,
+			W: row0Col1.W,
+			H: row1Col0.Y - (row0Col1.Y + row0Col1.H) - 4,
+		}
+		if interRowGap.H < 16 {
+			t.Fatalf("expected clean vertical gap between rows, row0=%+v row1=%+v gap=%+v", row0Col1, row1Col0, interRowGap)
+		}
+		// Exit strip just left of old row 1 col 0 and enter strip just right of target row 0 col 2.
+		targetRightStrip := ui.Rect{
+			X: row0Col2.X + row0Col2.W + 4,
+			Y: row0Col2.Y,
+			W: 60,
+			H: row0Col2.H,
+		}
+
+		if err := tt.Click("周一"); err != nil {
+			t.Fatalf("click 周一: %v", err)
+		}
+		sawRowEntry := false
+		for _, dt := range []time.Duration{40 * time.Millisecond, 40 * time.Millisecond, 40 * time.Millisecond, 40 * time.Millisecond, 40 * time.Millisecond} {
+			tt.Advance(dt)
+			if diag := countSolidGreenPixels(tt.Image(), interRowGap); diag != 0 {
+				t.Fatalf("cross-row poster crossed diagonally through inter-row gap: %d green pixels in %+v", diag, interRowGap)
+			}
+			if rightPixels := countSolidGreenPixels(tt.Image(), targetRightStrip); rightPixels > 200 {
+				sawRowEntry = true
+			}
+		}
+		if !sawRowEntry {
+			t.Fatalf("expected cross-row poster to enter horizontally along the new row edge through %+v", targetRightStrip)
+		}
+		tt.Advance(200 * time.Millisecond)
+		if settled := countSolidGreenPixels(tt.Image(), targetRightStrip); settled != 0 {
+			t.Fatalf("residual pixels left in row entry strip after settle: %d", settled)
+		}
+	})
+
+	t.Run("browse_disjoint_weekday_keyboard_is_faster_and_directional", func(t *testing.T) {
+		s := makeBrowseCatalog(t)
+		s.Day = 1
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		// Focus weekday segmented control via Tab and step right to 周二 (disjoint).
+		focused := false
+		for step := 0; step < 50; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("周一") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 周一 tab via keyboard")
+		}
+		tt.Key(0, ui.KeyRight)
+		if s.Day != 2 || s.DayDirection != 1 {
+			t.Fatalf("expected keyboard Right Arrow to move to Day=2 dir=1, got Day=%d dir=%d", s.Day, s.DayDirection)
+		}
+		if s.browseGridMotion.active == nil || s.browseGridMotion.active.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard weekday switch to use %v duration, got %+v", gridKeyboardReflowDuration, s.browseGridMotion.active)
+		}
+		tt.Advance(220 * time.Millisecond)
+		if s.browseGridMotion.active != nil {
+			t.Fatal("keyboard weekday transition did not settle within 220ms")
+		}
+	})
+
+	t.Run("browse_search_scrolled_empty_and_clear", func(t *testing.T) {
+		s := makeBrowseCatalog(t)
+		for i := 0; i < 16; i++ {
+			a := Anime{ID: fmt.Sprintf("extra-%d", i), Title: fmt.Sprintf("填充番剧 %02d", i), Day: 4, Cover: blueCover}
+			if i == 15 {
+				a.Title = "末项独有番剧"
+				a.Cover = greenCover
+			}
+			s.Catalog = append(s.Catalog, a)
+			s.KnownAnime[a.ID] = a
+		}
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		// Scroll down to bottom row, then search for nonexistent title -> empty state.
+		tt.Scroll(430, 510, 0, 4000)
+		if s.CatalogScroll.Y <= 0 {
+			t.Fatal("catalog did not scroll before search")
+		}
+		s.Search = "肯定不存在的标题"
+		s.browseSearchChanged = true
+		s.resetBrowseScroll()
+		tt.Frame()
+		tt.Advance(30 * time.Millisecond)
+		if s.browseGridMotion.active == nil {
+			t.Fatal("expected transition when narrowing scrolled catalog to empty state")
+		}
+		tt.Advance(250 * time.Millisecond)
+		uiRequireText(t, tt, "没有找到这部番剧")
+
+		// Clear filter restores full catalog smoothly.
+		if err := tt.Click("清除筛选"); err != nil {
+			t.Fatalf("click 清除筛选: %v", err)
+		}
+		tt.Advance(300 * time.Millisecond)
+		uiRequireText(t, tt, "短名甲")
+	})
+
+	t.Run("following_search_and_watched_reorder_reflow", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		s.ReduceEffects = false
+		s.Catalog = []Anime{
+			{ID: "f0", Title: "追番甲", Day: 1, Cover: blueCover},
+			{ID: "f1", Title: "追番乙", Day: 2, Cover: greenCover},
+			{ID: "f2", Title: "追番丙", Day: 3, Cover: blueCover},
+		}
+		s.KnownAnime = map[string]Anime{}
+		for _, a := range s.Catalog {
+			s.KnownAnime[a.ID] = a
+		}
+		now := time.Now()
+		s.Subscriptions = []Subscription{
+			{ID: "sub-0", AnimeID: "f0", GroupID: "g0", GroupName: "组甲", Completed: 1, Unwatched: 1, LastCompletedAt: now},
+			{ID: "sub-1", AnimeID: "f1", GroupID: "g1", GroupName: "组乙", Completed: 1, Unwatched: 1, LastCompletedAt: now.Add(-time.Hour)},
+			{ID: "sub-2", AnimeID: "f2", GroupID: "g2", GroupName: "组丙", Completed: 1, Unwatched: 0, LastCompletedAt: now.Add(-2 * time.Hour)},
+		}
+		s.Downloads = []Download{
+			{ID: "d0", AnimeID: "f0", Title: "ep1", Episode: "01", Progress: 1, Watched: false},
+			{ID: "d1", AnimeID: "f1", Title: "ep1", Episode: "01", Progress: 1, Watched: false},
+			{ID: "d2", AnimeID: "f2", Title: "ep1", Episode: "01", Progress: 1, Watched: true},
+		}
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		col0 := requireLayoutBound(t, tt, "打开追番 组甲", 1320, 900)
+		col1 := requireLayoutBound(t, tt, "打开追番 组乙", 1320, 900)
+		gap := horizontalGapBetween(col0, col1)
+		if gap.W < 12 {
+			t.Fatalf("unexpected follow grid gap between col0=%+v and col1=%+v", col0, col1)
+		}
+
+		// Mark sub-0 watched so sub-1 (green) slides left from col 1 into col 0.
+		s.Downloads[0].Watched = true
+		s.Subscriptions[0].Unwatched = 0
+		tt.Frame()
+		tt.Advance(110 * time.Millisecond)
+		if mid := countSolidGreenPixels(tt.Image(), gap); mid < 200 {
+			t.Fatalf("expected follow poster to slide smoothly across gap after watched reorder, got %d green pixels in %+v", mid, gap)
+		}
+		tt.Advance(250 * time.Millisecond)
+		if settled := countSolidGreenPixels(tt.Image(), gap); settled != 0 {
+			t.Fatalf("residual green pixels in follow gap after reorder settle: %d", settled)
+		}
+
+		// Search narrows to sub-0 (now in col 1 or col 2) and triggers reflow smoothly.
+		s.FollowSearch = "追番甲"
+		s.followSearchChanged = true
+		tt.Frame()
+		if s.followGridMotion.active == nil || s.followGridMotion.active.duration != gridSearchDuration {
+			t.Fatalf("expected follow search to animate with %v, got %+v", gridSearchDuration, s.followGridMotion.active)
+		}
+		tt.Advance(300 * time.Millisecond)
+		uiRequireText(t, tt, "追番甲")
+	})
+
+	t.Run("reduced_motion_fades_in_place_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := makeBrowseCatalog(t)
+		s.Catalog = []Anime{
+			{ID: "g0", Title: "周二甲", Day: 2, Cover: blueCover},
+			{ID: "g1", Title: "周二乙", Day: 2, Cover: blueCover},
+			{ID: "g2", Title: "周一丙", Day: 1, Cover: greenCover},
+		}
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		col0 := requireLayoutBound(t, tt, "查看 周二甲", 1320, 900)
+		col2 := requireLayoutBound(t, tt, "查看 周一丙", 1320, 900)
+		gap := horizontalGapBetween(col0, col2)
+
+		if err := tt.Click("周一"); err != nil {
+			t.Fatalf("click 周一 under reduced motion: %v", err)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if moved := countSolidGreenPixels(tt.Image(), gap); moved != 0 {
+			t.Fatalf("reduced motion should not translate poster through gap, got %d green pixels", moved)
+		}
+		// Outgoing col0 card fades in place over 150ms rather than snapping at 0ms.
+		if s.browseGridMotion.active == nil || s.browseGridMotion.active.duration != gridReducedDuration {
+			t.Fatalf("expected reduced motion 150ms fade, got %+v", s.browseGridMotion.active)
+		}
+		// Check outgoing col1 card (blue) is still fading in place at 70ms and gone at 180ms.
+		col1 := ui.Rect{X: col0.X + col0.W + posterGapX, Y: col0.Y, W: col0.W, H: col0.H}
+		if fading := countNonBackgroundPixels(tt.Image(), col1, darkPalette.canvas); fading < 200 {
+			t.Fatalf("reduced motion snapped outgoing poster away instead of fading over 150ms: %d pixels", fading)
+		}
+		tt.Advance(110 * time.Millisecond)
+		if s.browseGridMotion.active != nil {
+			t.Fatal("reduced motion 150ms fade did not settle")
+		}
+		if settled := countNonBackgroundPixels(tt.Image(), col1, darkPalette.canvas); settled != 0 {
+			t.Fatalf("reduced motion left %d residual pixels after 150ms fade settled", settled)
+		}
+
+		// Window resize settles immediately with no reflow transition.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+		tt.Frame()
+		tt.SetSize(1040, 720)
+		tt.Frame()
+		if s.browseGridMotion.active != nil {
+			t.Fatal("window resize triggered a grid reflow animation instead of settling immediately")
+		}
+	})
+}

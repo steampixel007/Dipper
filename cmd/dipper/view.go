@@ -281,6 +281,7 @@ func (s *State) view(c *ui.Context) {
 		c.DisableAnimations()
 	}
 	s.prepareBrowseMotion(c)
+	s.prepareGridMotions(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
@@ -325,6 +326,7 @@ func (s *State) view(c *ui.Context) {
 			c.OnShortcut(0, ui.KeyEscape, func() { s.dismissBrowseDetail(c, true) })
 		}
 	}
+	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
@@ -652,6 +654,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 			})
 		}
 		if s.SourceLoading && !s.catalogFromDisk && len(s.Catalog) == 0 {
+			s.browseGridMotion.reset()
 			pageLoading(c, "正在加载番剧目录…")
 		} else {
 			var filtered []Anime
@@ -660,25 +663,56 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 					filtered = append(filtered, a)
 				}
 			}
+			cols, cardWidth := gridColumnsForInner(width - insetX*2)
+			filteredIDs := make([]string, len(filtered))
+			for i, a := range filtered {
+				filteredIDs[i] = a.ID
+			}
+			s.browseGridMotion.sync(c, gridContextKey{
+				major:     s.Year + "|" + s.Season,
+				split:     split,
+				cols:      cols,
+				cardWidth: int(cardWidth + 0.5),
+			}, filteredIDs, s.DayDirection, s.browseSearchChanged, s.DayKeyboard, s.reducedMotion(c))
+			s.browseSearchChanged = false
+			s.DayKeyboard = false
 			if len(filtered) == 0 {
 				title, body := "没有找到这部番剧", "缩短番名或切换全部星期。"
 				if strings.TrimSpace(s.Search) == "" {
 					title = "暂无番剧"
 					body = "当前季度或星期暂无番剧。"
 				}
-				s.empty(c, title, body, "清除筛选", func() { s.Search = ""; s.Day = -1; s.resetBrowseScroll() })
+				emptyHost := ui.Column(c.Key("catalog-empty-host")).Grow(1).FillWidth().
+					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseGridMotion.viewport = bounds })
+				s.browseGridMotion.emptyFade(emptyHost)
+				emptyHost.Children(func() {
+					s.empty(c, title, body, "清除筛选", func() {
+						if s.Day != -1 {
+							s.DayDirection = -1
+						} else {
+							s.DayDirection = 0
+						}
+						s.DayKeyboard = false
+						s.browseSearchChanged = strings.TrimSpace(s.Search) != ""
+						s.Search = ""
+						s.Day = -1
+						s.resetBrowseScroll()
+					})
+				})
 			} else {
-				cols, cardWidth := gridColumnsForInner(width - insetX*2)
 				key, scroll := "catalog", &s.CatalogScroll
 				if split {
 					key, scroll = "catalog-split", &s.browseDetail.catalogScroll
 				}
 				dir := float32(s.SeasonDirection)
 				scroller := ui.Scroll(c.Key(key)).TrackScroll(scroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-					ChildExit(ui.Motion{X: -20 * dir})
-				if s.browseMotion.flight != nil {
-					scroller.Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.catalogViewport = bounds })
-				}
+					ChildExit(ui.Motion{X: -20 * dir}).
+					Draw(func(_ *ui.Painter, bounds ui.Rect) {
+						s.browseGridMotion.viewport = bounds
+						if s.browseMotion.flight != nil {
+							s.browseMotion.catalogViewport = bounds
+						}
+					})
 				scroller.Children(func() {
 					grid := ui.Grid(c.Key(fmt.Sprintf("catalog-grid-%s-%s", s.Year, s.Season))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 					if dir != 0 {
@@ -766,7 +800,12 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 			if !split {
 				ui.Spacer(c)
 			}
-			sf := ui.SearchField(c.Key("search"), &s.Search).Label("搜索番剧").Placeholder("搜索本季番剧").MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(s.resetBrowseScroll)
+			sf := ui.SearchField(c.Key("search"), &s.Search).Label("搜索番剧").Placeholder("搜索本季番剧").MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
+				s.DayDirection = 0
+				s.DayKeyboard = false
+				s.browseSearchChanged = true
+				s.resetBrowseScroll()
+			})
 			if split {
 				sf.Grow(1).MinWidth(136).MaxWidth(searchWidth)
 			} else {
@@ -794,10 +833,14 @@ func (s *State) browseDays(c *ui.Context) {
 		days := []int{-1, 1, 2, 3, 4, 5, 6, 0}
 		selected := slices.Index(days, s.Day)
 		weekdays := ui.SegmentedBase(c.Key("weekday"), &selected, len(days))
+		weekdayKeyboard := weekdays.Track.FocusVisible()
 		weekdays.Track.Label("星期").Wrap().Shrink(1).MinWidth(0).Gap(4).Children(func() {
 			for index, label := range []string{"全部", "周一", "周二", "周三", "周四", "周五", "周六", "周日"} {
 				active := selected == index
 				b := weekdays.Segment(index).Label(label).Padding(8, 12).Radius(radiusSmall).Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
+				if b.FocusVisible() {
+					weekdayKeyboard = true
+				}
 				if active {
 					b.TextColor(pal.ink).FontWeight(600)
 				} else if b.Hovered() {
@@ -806,13 +849,24 @@ func (s *State) browseDays(c *ui.Context) {
 				tactile(b).Children(func() {
 					ui.Text(c, label).SingleLine()
 					if active {
+						motion := indicatorAnim(b.FocusVisible() || weekdays.Track.FocusVisible())
 						ui.Box(c.Key(fmt.Sprintf("day-indicator-%d", index))).Absolute().Bottom(0).Left(12).Right(12).Height(2).
 							ZIndex(-1).Radius(1).Background(pal.accent).IgnoreInput(true).AccessHidden(true).
-							Transition(ui.ElementTransition{Animation: &indicatorMotion, Match: dayUnderlineMatch{}})
+							Transition(ui.ElementTransition{Animation: motion, Match: dayUnderlineMatch{}})
 					}
 				})
 			}
 		}).OnChange(func() {
+			oldIndex := slices.Index(days, s.Day)
+			if selected > oldIndex {
+				s.DayDirection = 1
+			} else if selected < oldIndex {
+				s.DayDirection = -1
+			} else {
+				s.DayDirection = 0
+			}
+			s.DayKeyboard = weekdayKeyboard
+			s.browseSearchChanged = false
 			s.Day = days[selected]
 			s.resetBrowseScroll()
 		})
@@ -843,6 +897,9 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		motion.focusCard = ""
 	}
 	inFlight := motion.flight != nil && motion.flight.id == a.ID
+	if motion.flight == nil {
+		s.browseGridMotion.captureCard(b, a.ID)
+	}
 	captureTitle := inFlight || b.Pressed() || b.Focused()
 	var cover, title ui.Element
 	return b.Children(func() {
@@ -1984,6 +2041,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		unwatchedTotal := s.totalUnwatchedEpisodes()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := ui.SearchField(c.Key("follow-search"), &s.FollowSearch).Label("搜索追番").Placeholder("搜索已追番剧").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
+				s.followSearchChanged = true
 				s.FollowScroll = ui.ScrollState{}
 			})
 			if s.focusSearch {
@@ -2063,6 +2121,20 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 	})
 	width, _ := c.Size()
 	cols, cardWidth := gridColumnsForInner(width - sidebarWidth - insetX*2)
+	if len(s.Subscriptions) == 0 {
+		s.followGridMotion.reset()
+	} else {
+		subIDs := make([]string, len(subs))
+		for i, sub := range subs {
+			subIDs[i] = sub.ID
+		}
+		s.followGridMotion.sync(c, gridContextKey{
+			major:     fmt.Sprintf("%t", s.FollowOnlyUnwatched),
+			cols:      cols,
+			cardWidth: int(cardWidth + 0.5),
+		}, subIDs, 0, s.followSearchChanged, false, s.reducedMotion(c))
+		s.followSearchChanged = false
+	}
 	followDir := float32(s.FollowFilterDirection)
 	followViewTransition := func(el ui.Element) ui.Element {
 		if followDir == 0 {
@@ -2076,6 +2148,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 	}
 	renderEmptyFiltered := func() {
 		wrap := ui.Column(c.Key(fmt.Sprintf("following-empty-%t", s.FollowOnlyUnwatched))).Grow(1).FillWidth()
+		s.followGridMotion.emptyFade(wrap)
 		followViewTransition(wrap).Children(func() {
 			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
 				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
@@ -2089,6 +2162,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 				if s.FollowOnlyUnwatched {
 					s.FollowFilterDirection = -1
 				}
+				s.followSearchChanged = strings.TrimSpace(s.FollowSearch) != ""
 				s.FollowSearch = ""
 				s.FollowOnlyUnwatched = false
 				s.FollowScroll = ui.ScrollState{}
@@ -2106,13 +2180,21 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			}
 		})
 	}
+	var enlargedScrollBounds ui.Rect
 	renderGrid := func() {
 		if len(s.Subscriptions) == 0 {
 			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
 			return
 		}
 		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
-		ui.Column(c.Key("following-content-host")).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).Children(func() {
+		ui.Column(c.Key("following-content-host")).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
+			Draw(func(_ *ui.Painter, bounds ui.Rect) {
+				if browseRectVisible(enlargedScrollBounds) {
+					s.followGridMotion.viewport = intersectBrowseRects(bounds, enlargedScrollBounds)
+				} else {
+					s.followGridMotion.viewport = bounds
+				}
+			}).Children(func() {
 			if len(subs) == 0 {
 				renderEmptyFiltered()
 				return
@@ -2121,7 +2203,8 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		})
 	}
 	if textScale(c) > 1 {
-		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 32).Children(func() {
+		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 32).
+			Draw(func(_ *ui.Painter, bounds ui.Rect) { enlargedScrollBounds = bounds }).Children(func() {
 			ui.Column(c).Gap(20).Children(func() {
 				renderToolbar()
 				renderGrid()
@@ -2137,11 +2220,13 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		}
 		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
 		if len(subs) == 0 {
-			ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).Children(renderEmptyFiltered)
+			ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
+				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
 			return
 		}
 		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-			ChildExit(ui.Motion{X: -16 * followDir}).Children(renderPosterGrid)
+			ChildExit(ui.Motion{X: -16 * followDir}).
+			Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderPosterGrid)
 	})
 }
 
@@ -2178,6 +2263,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		pose.Scale = .985
 	}
 	tile.AnimatePose(pose, tactileMotion)
+	s.followGridMotion.captureCard(tile, sub.ID)
 	tile.Children(func() {
 		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).

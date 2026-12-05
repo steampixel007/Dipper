@@ -209,8 +209,12 @@ type State struct {
 	Season                          string
 	SeasonDirection                 int
 	Day                             int
+	DayDirection                    int
+	DayKeyboard                     bool
 	Search                          string
+	browseSearchChanged             bool
 	FollowSearch                    string
+	followSearchChanged             bool
 	FollowOnlyUnwatched             bool
 	FollowFilterDirection           int
 	lastWindowW, lastWindowH        float32
@@ -271,8 +275,10 @@ type State struct {
 	CatalogScroll                   ui.ScrollState
 	browseDetail                    *browseDetail
 	browseMotion                    browseContinuity
+	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
 	FollowScroll                    ui.ScrollState
+	followGridMotion                gridContinuity
 	DownloadScroll                  ui.ScrollState
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState

@@ -181,6 +181,7 @@ func (s *State) activateBrowsePoster(c *ui.Context, anime Anime, card browsePost
 	motion.flight.swapping = swapping
 	motion.panel = browsePanelImage{}
 	motion.focusClose, motion.focusCard, motion.focusSearch = true, "", false
+	s.browseGridMotion.cancelActive()
 	s.openBrowseDetail(anime)
 }
 

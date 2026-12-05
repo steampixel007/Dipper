@@ -85,6 +85,12 @@ func (s *State) setCurrentSeason() {
 }
 
 func (s *State) currentSeason() {
+	if s.Day != -1 {
+		s.DayDirection = -1
+	} else {
+		s.DayDirection = 0
+	}
+	s.DayKeyboard = false
 	s.setCurrentSeason()
 	s.Day = -1
 	s.Search = ""

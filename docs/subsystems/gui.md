@@ -22,6 +22,7 @@ components, and interaction conventions are specified in
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
+| `grid_motion.go` | Poster-grid reflow and directional weekday transitions for browse and following |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
 | `source_ui.go` | The bridge to `source`: catalog, detail, history, covers |
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
@@ -103,7 +104,12 @@ press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
 following filter pill, download filter pill, version/proxy segmented thumbs,
 and suggested-word choice pills) and cross-page Hero cover/title flights
 (browse detail, version setup, resource view, follow grid, and episode library),
-poster-to-detail flights (`browse_motion.go`), directional `ChildExit` season
+poster-to-detail flights (`browse_motion.go`), poster-grid reflow and directional
+weekday transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms
+search ease-in-out translation for same-row moves, row-edge exit/enter without
+diagonal grid crossing for cross-row moves, 0–30% exit fades, 45–100% enter fades,
+mid-flight retargeting with live hit targets, resize/breakpoint exemptions, and
+150 ms in-place fades under reduced motion), directional `ChildExit` season
 switches with title `Morph`, rotating download-group disclosure chevrons with
 `Collapse` enter/exit panels across disclosures and conditional settings forms,
 and `ContentTransition{Numeric: true}` for live speeds and counts.

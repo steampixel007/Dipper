@@ -266,6 +266,13 @@ func appearanceSwatch(c *ui.Context, mode string) {
 
 // Motion tokens follow MyGo v0.9.0's velocity-preserving springs and Oklab color
 // interpolation while honoring ReduceMotion / ReduceEffects.
+const (
+	gridReflowDuration         = 240 * time.Millisecond
+	gridSearchDuration         = 220 * time.Millisecond
+	gridKeyboardReflowDuration = 180 * time.Millisecond
+	gridReducedDuration        = 150 * time.Millisecond
+)
+
 var (
 	spectrumEase  = ui.CubicBezier(0, 0, .4, 1)
 	tactileMotion = ui.Animation{
