@@ -10,7 +10,11 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"net/url"
 	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -20,21 +24,38 @@ const (
 	ipcDialInterval   = 50 * time.Millisecond
 )
 
+var observeProperties = []string{
+	"time-pos",
+	"duration",
+	"pause",
+	"eof-reached",
+	"path",
+	"working-directory",
+}
+
 type ipcMessage struct {
-	Event string          `json:"event"`
-	Name  string          `json:"name"`
-	Data  json.RawMessage `json:"data"`
+	Event  string          `json:"event"`
+	Name   string          `json:"name"`
+	Data   json.RawMessage `json:"data"`
+	Reason string          `json:"reason"`
 }
 
 type trackConfig struct {
-	FlushInterval time.Duration
-	Now           func() time.Time
-	OnProgress    func(Progress)
+	FlushInterval    time.Duration
+	Now              func() time.Time
+	OnProgress       func(Progress)
+	InitialPath      string
+	ClearStartOnLoad bool
+	Playlist         []string
+	ResumeForFile    func(string) float64
 }
 
 // Session tracks one live mpv/IINA playback process over JSON IPC.
 type Session struct {
 	mu          sync.Mutex
+	filePath    string
+	rawPath     string
+	workingDir  string
 	pos         float64
 	dur         float64
 	eof         bool
@@ -46,7 +67,13 @@ type Session struct {
 }
 
 func newSession(onProgress func(Progress)) *Session {
+	return newSessionForFile("", onProgress)
+}
+
+func newSessionForFile(initialPath string, onProgress func(Progress)) *Session {
 	return &Session{
+		filePath:   resolvePlayerPath("", initialPath),
+		rawPath:    strings.TrimSpace(initialPath),
 		onProgress: onProgress,
 		done:       make(chan struct{}),
 	}
@@ -64,17 +91,94 @@ func (s *Session) Flush() {
 	s.emitIfNeeded(true, time.Now())
 }
 
-func (s *Session) observe(name string, raw json.RawMessage, now time.Time, flushInterval time.Duration) {
+func (s *Session) currentFilePath() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.filePath
+}
+
+func (s *Session) setWorkingDir(dir string) {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return
+	}
+	s.mu.Lock()
+	s.workingDir = trimmed
+	if s.rawPath != "" && !filepath.IsAbs(s.rawPath) {
+		s.filePath = resolvePlayerPath(trimmed, s.rawPath)
+	}
+	s.mu.Unlock()
+}
+
+// observePath updates the active file path. When mpv switches to a different
+// file without a preceding end-file event, the previous file's progress is
+// flushed and reset before recording telemetry for the new file.
+func (s *Session) observePath(rawPath string, now time.Time) bool {
+	trimmed := strings.TrimSpace(rawPath)
+	if trimmed == "" {
+		return false
+	}
+	s.mu.Lock()
+	resolved := resolvePlayerPath(s.workingDir, trimmed)
+	if resolved == "" {
+		s.mu.Unlock()
+		return false
+	}
+	prevPath := s.filePath
+	same := prevPath == "" || CanonicalPathKey(prevPath) == CanonicalPathKey(resolved)
+	if same {
+		s.rawPath = trimmed
+		s.filePath = resolved
+		s.mu.Unlock()
+		return false
+	}
+	s.mu.Unlock()
+
+	s.emitIfNeeded(true, now)
+
+	s.mu.Lock()
+	s.resetPlaybackLocked()
+	s.rawPath = trimmed
+	s.filePath = resolved
+	s.mu.Unlock()
+	return true
+}
+
+func (s *Session) endFile(eof bool, now time.Time) {
+	if eof {
+		s.mu.Lock()
+		s.eof = true
+		s.mu.Unlock()
+	}
+	s.emitIfNeeded(true, now)
+	s.mu.Lock()
+	s.resetPlaybackLocked()
+	s.mu.Unlock()
+}
+
+func (s *Session) resetPlaybackLocked() {
+	s.pos = 0
+	s.dur = 0
+	s.eof = false
+	s.hasEmitted = false
+	s.lastEmitted = Progress{}
+	s.lastFlush = time.Time{}
+}
+
+func (s *Session) observe(name string, raw json.RawMessage, now time.Time, flushInterval time.Duration) bool {
 	var force bool
+	var validPlayback bool
 	s.mu.Lock()
 	switch name {
 	case "time-pos":
 		if val, ok := parseNonNullFloat(raw); ok && val >= 0 {
 			s.pos = val
+			validPlayback = true
 		}
 	case "duration":
 		if val, ok := parseNonNullFloat(raw); ok && val > 0 {
 			s.dur = val
+			validPlayback = true
 		}
 	case "eof-reached":
 		if b, ok := parseNonNullBool(raw); ok && b {
@@ -92,6 +196,7 @@ func (s *Session) observe(name string, raw json.RawMessage, now time.Time, flush
 	if force || shouldThrottleEmit {
 		s.emitIfNeeded(force, now)
 	}
+	return validPlayback
 }
 
 func (s *Session) emitIfNeeded(final bool, now time.Time) {
@@ -101,16 +206,18 @@ func (s *Session) emitIfNeeded(final bool, now time.Time) {
 		s.mu.Unlock()
 		return
 	}
+	prog.FilePath = s.filePath
 	prog.Final = final
 	if !final && s.hasEmitted {
+		sameFile := prog.FilePath == s.lastEmitted.FilePath
 		sameWatched := prog.Watched == s.lastEmitted.Watched
 		smallDelta := math.Abs(prog.PositionSec-s.lastEmitted.PositionSec) < 1.0
-		if sameWatched && smallDelta {
+		if sameFile && sameWatched && smallDelta {
 			s.mu.Unlock()
 			return
 		}
 	}
-	if final && s.hasEmitted && prog.Watched == s.lastEmitted.Watched && math.Abs(prog.PositionSec-s.lastEmitted.PositionSec) < 0.5 && s.lastEmitted.Final {
+	if final && s.hasEmitted && prog.FilePath == s.lastEmitted.FilePath && prog.Watched == s.lastEmitted.Watched && math.Abs(prog.PositionSec-s.lastEmitted.PositionSec) < 0.5 && s.lastEmitted.Final {
 		s.mu.Unlock()
 		return
 	}
@@ -147,34 +254,224 @@ func parseNonNullBool(raw json.RawMessage) (bool, bool) {
 	return v, true
 }
 
-func writeObserveCommands(w io.Writer) error {
-	cmds := []string{
-		`{"command":["observe_property",1,"time-pos"]}` + "\n",
-		`{"command":["observe_property",2,"duration"]}` + "\n",
-		`{"command":["observe_property",3,"pause"]}` + "\n",
-		`{"command":["observe_property",4,"eof-reached"]}` + "\n",
+func parseNonNullString(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return "", false
 	}
-	for _, line := range cmds {
-		if _, err := io.WriteString(w, line); err != nil {
-			return err
+	var v string
+	if err := json.Unmarshal(raw, &v); err != nil {
+		return "", false
+	}
+	return v, true
+}
+
+func resolvePlayerPath(workingDir, rawPath string) string {
+	p := strings.TrimSpace(rawPath)
+	if p == "" {
+		return ""
+	}
+	if strings.HasPrefix(p, "file://") {
+		if u, err := url.Parse(p); err == nil && u.Path != "" {
+			p = u.Path
+			if runtime.GOOS == "windows" && len(p) >= 3 && p[0] == '/' && p[2] == ':' {
+				p = p[1:]
+			}
+		}
+	} else if strings.Contains(p, "://") {
+		return p
+	}
+	if !filepath.IsAbs(p) && strings.TrimSpace(workingDir) != "" {
+		p = filepath.Join(strings.TrimSpace(workingDir), p)
+	}
+	return filepath.Clean(p)
+}
+
+func encodeIPCCommand(args ...any) (string, error) {
+	b, err := json.Marshal(struct {
+		Command []any `json:"command"`
+	}{Command: args})
+	if err != nil {
+		return "", err
+	}
+	return string(b) + "\n", nil
+}
+
+// ipcWriter drains outbound JSON IPC commands on its own goroutine so writing
+// playlist or seek commands never stalls the inbound event scanner on a full
+// pipe buffer.
+type ipcWriter struct {
+	mu     sync.Mutex
+	cond   *sync.Cond
+	queue  []string
+	closed bool
+	done   chan struct{}
+}
+
+func newIPCWriter(w io.Writer) *ipcWriter {
+	iw := &ipcWriter{
+		done: make(chan struct{}),
+	}
+	iw.cond = sync.NewCond(&iw.mu)
+	go iw.run(w)
+	return iw
+}
+
+func (iw *ipcWriter) send(args ...any) {
+	line, err := encodeIPCCommand(args...)
+	if err != nil {
+		return
+	}
+	iw.mu.Lock()
+	if !iw.closed {
+		iw.queue = append(iw.queue, line)
+		iw.cond.Signal()
+	}
+	iw.mu.Unlock()
+}
+
+func (iw *ipcWriter) close() {
+	iw.mu.Lock()
+	iw.closed = true
+	iw.cond.Broadcast()
+	iw.mu.Unlock()
+	<-iw.done
+}
+
+func (iw *ipcWriter) run(w io.Writer) {
+	defer close(iw.done)
+	for {
+		iw.mu.Lock()
+		for len(iw.queue) == 0 && !iw.closed {
+			iw.cond.Wait()
+		}
+		if len(iw.queue) == 0 && iw.closed {
+			iw.mu.Unlock()
+			return
+		}
+		batch := iw.queue
+		iw.queue = nil
+		iw.mu.Unlock()
+
+		for _, line := range batch {
+			if _, err := io.WriteString(w, line); err != nil {
+				return
+			}
 		}
 	}
-	return nil
+}
+
+func enqueueObserveCommands(w *ipcWriter) {
+	for i, prop := range observeProperties {
+		w.send("observe_property", i+1, prop)
+	}
+}
+
+func playlistAdditions(initialPath string, playlist []string) (after []string, before []string) {
+	if len(playlist) <= 1 || strings.TrimSpace(initialPath) == "" {
+		return nil, nil
+	}
+	initKey := CanonicalPathKey(initialPath)
+	seen := make(map[string]bool, len(playlist))
+	dedup := make([]string, 0, len(playlist))
+	startIdx := -1
+	for _, raw := range playlist {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		key := CanonicalPathKey(trimmed)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		if key == initKey {
+			startIdx = len(dedup)
+		}
+		dedup = append(dedup, trimmed)
+	}
+	if startIdx < 0 || len(dedup) <= 1 {
+		return nil, nil
+	}
+	return dedup[startIdx+1:], dedup[:startIdx]
+}
+
+// enqueuePlaylistCommands appends episodes after the initial file, then appends
+// prior episodes and moves each into its ordered slot before the active item so
+// previous/next navigation works across older mpv releases and IINA alike.
+func enqueuePlaylistCommands(w *ipcWriter, initialPath string, playlist []string) {
+	after, before := playlistAdditions(initialPath, playlist)
+	for _, p := range after {
+		w.send("loadfile", p, "append")
+	}
+	baseLen := 1 + len(after)
+	for i, p := range before {
+		w.send("loadfile", p, "append")
+		w.send("playlist-move", baseLen+i, i)
+	}
 }
 
 func trackIPC(ctx context.Context, conn io.ReadWriteCloser, sess *Session, cfg trackConfig) error {
-	defer conn.Close()
 	if cfg.FlushInterval <= 0 {
 		cfg.FlushInterval = FlushInterval
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	writer := newIPCWriter(conn)
+	defer func() {
+		_ = conn.Close()
+		writer.close()
+	}()
 	stopClose := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	defer stopClose()
-	if err := writeObserveCommands(conn); err != nil {
-		return err
+
+	enqueueObserveCommands(writer)
+
+	initialPath := cfg.InitialPath
+	if initialPath == "" {
+		initialPath = sess.currentFilePath()
 	}
+	initialReady := false
+	startCleared := !cfg.ClearStartOnLoad
+	playlistSent := len(cfg.Playlist) <= 1
+	switched := false
+	resumedCurrentFile := false
+
+	clearStart := func() {
+		if !startCleared {
+			startCleared = true
+			writer.send("set_property", "start", "none")
+		}
+	}
+	markInitialReady := func() {
+		if initialReady {
+			return
+		}
+		initialReady = true
+		clearStart()
+		if !playlistSent {
+			playlistSent = true
+			enqueuePlaylistCommands(writer, initialPath, cfg.Playlist)
+		}
+	}
+	maybeResumeSwitched := func() {
+		if !switched || resumedCurrentFile {
+			return
+		}
+		resumedCurrentFile = true
+		if cfg.ResumeForFile == nil {
+			return
+		}
+		currentPath := sess.currentFilePath()
+		if currentPath == "" {
+			return
+		}
+		resumeSec := cfg.ResumeForFile(currentPath)
+		if target := ResumeStart(resumeSec); target > 0 {
+			writer.send("seek", math.Round(target*10)/10, "absolute")
+		}
+	}
+
 	scanner := bufio.NewScanner(conn)
 	scanner.Buffer(make([]byte, 0, 16*1024), 256*1024)
 	for scanner.Scan() {
@@ -185,8 +482,45 @@ func trackIPC(ctx context.Context, conn io.ReadWriteCloser, sess *Session, cfg t
 		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
 			continue
 		}
-		if msg.Event == "property-change" {
-			sess.observe(msg.Name, msg.Data, cfg.Now(), cfg.FlushInterval)
+		now := cfg.Now()
+		switch msg.Event {
+		case "property-change":
+			switch msg.Name {
+			case "working-directory":
+				if dir, ok := parseNonNullString(msg.Data); ok {
+					sess.setWorkingDir(dir)
+				}
+			case "path":
+				if rawPath, ok := parseNonNullString(msg.Data); ok {
+					if sess.observePath(rawPath, now) {
+						switched = true
+						resumedCurrentFile = false
+						clearStart()
+					}
+				}
+			default:
+				if sess.observe(msg.Name, msg.Data, now, cfg.FlushInterval) {
+					markInitialReady()
+				}
+			}
+		case "start-file":
+			if initialReady {
+				switched = true
+				resumedCurrentFile = false
+				clearStart()
+			}
+		case "file-loaded":
+			if !initialReady {
+				markInitialReady()
+			} else {
+				maybeResumeSwitched()
+			}
+		case "end-file":
+			clearStart()
+			sess.endFile(msg.Reason == "eof", now)
+			markInitialReady()
+			switched = true
+			resumedCurrentFile = false
 		}
 	}
 	sess.emitIfNeeded(true, cfg.Now())
@@ -249,17 +583,27 @@ func randomSessionID() string {
 // and tests can observe live progress and flush it on shutdown without spawning
 // an external binary.
 func (m *Manager) TrackConn(ctx context.Context, conn io.ReadWriteCloser, onProgress func(Progress)) *Session {
+	return m.TrackConnWithOptions(ctx, conn, LaunchOptions{OnProgress: onProgress})
+}
+
+// TrackConnWithOptions attaches an already-connected IPC stream with full
+// playlist and resume options.
+func (m *Manager) TrackConnWithOptions(ctx context.Context, conn io.ReadWriteCloser, opts LaunchOptions) *Session {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	sess := newSession(onProgress)
+	sess := newSessionForFile(opts.FilePath, opts.OnProgress)
 	m.register(sess)
 	go func() {
 		defer close(sess.done)
 		defer m.unregister(sess)
 		_ = trackIPC(ctx, conn, sess, trackConfig{
-			FlushInterval: FlushInterval,
-			OnProgress:    onProgress,
+			FlushInterval:    FlushInterval,
+			OnProgress:       opts.OnProgress,
+			InitialPath:      opts.FilePath,
+			ClearStartOnLoad: ResumeStart(opts.ResumeSec) > 0,
+			Playlist:         opts.Playlist,
+			ResumeForFile:    opts.ResumeForFile,
 		})
 	}()
 	return sess
@@ -285,7 +629,7 @@ func (m *Manager) Launch(ctx context.Context, target Detected, opts LaunchOption
 		return nil, fmt.Errorf("启动播放器失败：%w", err)
 	}
 
-	sess := newSession(opts.OnProgress)
+	sess := newSessionForFile(opts.FilePath, opts.OnProgress)
 	m.register(sess)
 
 	procDone := make(chan struct{})
@@ -303,8 +647,12 @@ func (m *Manager) Launch(ctx context.Context, target Detected, opts LaunchOption
 		conn := m.waitForIPC(ctx, ipcPath, procDone)
 		if conn != nil {
 			_ = trackIPC(ctx, conn, sess, trackConfig{
-				FlushInterval: FlushInterval,
-				OnProgress:    opts.OnProgress,
+				FlushInterval:    FlushInterval,
+				OnProgress:       opts.OnProgress,
+				InitialPath:      opts.FilePath,
+				ClearStartOnLoad: ResumeStart(opts.ResumeSec) > 0,
+				Playlist:         opts.Playlist,
+				ResumeForFile:    opts.ResumeForFile,
 			})
 		}
 		var waitErr error

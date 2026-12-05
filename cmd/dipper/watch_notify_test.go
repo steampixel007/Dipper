@@ -3,9 +3,11 @@ package main
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -346,7 +348,7 @@ func TestShutdownFlushesActivePlayerBeforeCancellingCore(t *testing.T) {
 	})
 
 	reader := bufio.NewReader(server)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 6; i++ {
 		if _, err := reader.ReadString('\n'); err != nil {
 			t.Fatalf("read observe cmd %d: %v", i, err)
 		}
@@ -638,5 +640,302 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 	s.markAllWatched(s.AnimeID)
 	if rec := s.WatchByFile[watchFileLookupKey(hash, "ep01.mkv")]; !rec.Watched || rec.PositionSec != 0 {
 		t.Fatalf("ep01.mkv after batch markAllWatched = %+v, want watched=true pos=0", rec)
+	}
+}
+
+type perTaskPlayEngine struct {
+	playTestEngine
+	byID map[string][]string
+}
+
+func (e *perTaskPlayEngine) PlayableFiles(id string) ([]string, error) {
+	if files, ok := e.byID[id]; ok {
+		return files, nil
+	}
+	return nil, io.EOF
+}
+
+func collectTestIPCCommands(r io.Reader) (<-chan []any, <-chan struct{}) {
+	ch := make(chan []any, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(ch)
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			var payload struct {
+				Command []any `json:"command"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &payload); err == nil && len(payload.Command) > 0 {
+				ch <- payload.Command
+			}
+		}
+	}()
+	return ch, done
+}
+
+func TestUIPlayBuildsFullAnimePlaylistTracksInPlayerSwitchesAndAutoResumes(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "core.db")
+	dlRoot := filepath.Join(dir, "dl")
+	animeDir := filepath.Join(dlRoot, "anime-a")
+	otherDir := filepath.Join(dlRoot, "anime-b")
+
+	ep1Path := filepath.Join(animeDir, "ep01.mkv")
+	ep2Path := filepath.Join(animeDir, "ep02.mkv")
+	ep3Path := filepath.Join(animeDir, "ep03.mkv")
+	ep4Path := filepath.Join(animeDir, "ep04.mkv")
+	otherPath := filepath.Join(otherDir, "other01.mkv")
+
+	const (
+		h1    = "1111111111111111111111111111111111111111"
+		h2    = "2222222222222222222222222222222222222222"
+		h3    = "3333333333333333333333333333333333333333"
+		h4    = "4444444444444444444444444444444444444444"
+		hOth  = "5555555555555555555555555555555555555555"
+		anime = "anime-a"
+	)
+
+	kernel, err := core.Open(dbPath, core.Options{
+		DownloadRoot:     dlRoot,
+		DisableScheduler: true,
+	})
+	if err != nil {
+		t.Fatalf("core.Open: %v", err)
+	}
+	defer kernel.Close()
+
+	// Seed SQLite watch records: ep1 watched, ep2 at 100s, ep3 at 420s.
+	ctx := context.Background()
+	if err := kernel.SetWatched(ctx, h1, "", true); err != nil {
+		t.Fatalf("SetWatched h1: %v", err)
+	}
+	if err := kernel.RecordWatchProgress(ctx, h2, "", 100, 1440, false); err != nil {
+		t.Fatalf("RecordWatchProgress h2: %v", err)
+	}
+	if err := kernel.RecordWatchProgress(ctx, h3, "", 420, 1440, false); err != nil {
+		t.Fatalf("RecordWatchProgress h3: %v", err)
+	}
+
+	s := newState(dir)
+	s.Ctx = ctx
+	s.Core = kernel
+	s.PlayerManager = player.NewManager()
+	s.Engine = &perTaskPlayEngine{
+		byID: map[string][]string{
+			h1:   {ep1Path},
+			h2:   {ep2Path},
+			h3:   {ep3Path},
+			h4:   {ep4Path},
+			hOth: {otherPath},
+		},
+	}
+	s.DetectPlayer = func(string, string) player.Detected {
+		return player.Detected{Kind: player.KindMPV, Path: "/usr/bin/mpv", Auto: true}
+	}
+	updates := make(chan func(), 32)
+	s.Update = func(fn func()) { updates <- fn }
+
+	// Out-of-order slice to prove libraryEpisodes sorting puts ep01, ep02, ep03 in episode order,
+	// excluding incomplete ep04 and other-anime.
+	s.Downloads = []Download{
+		{ID: h3, AnimeID: anime, Episode: "03", Folder: animeDir, Progress: 1, WatchPosSec: 420, WatchDurSec: 1440},
+		{ID: h2, AnimeID: anime, Episode: "02", Folder: animeDir, Progress: 1, WatchPosSec: 100, WatchDurSec: 1440},
+		{ID: h1, AnimeID: anime, Episode: "01", Folder: animeDir, Progress: 1, Watched: true},
+		{ID: h4, AnimeID: anime, Episode: "04", Folder: animeDir, Progress: 0.4},
+		{ID: hOth, AnimeID: "anime-b", Episode: "01", Folder: otherDir, Progress: 1},
+	}
+
+	client, server := net.Pipe()
+	var launched player.LaunchOptions
+	var sess *player.Session
+	s.LaunchPlayer = func(_ player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+		launched = opts
+		sess = s.PlayerManager.TrackConnWithOptions(ctx, client, opts)
+		return sess, nil
+	}
+
+	// Launch episode 2 (index 1 in s.Downloads).
+	s.playDownload(1)
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for {
+		select {
+		case fn := <-updates:
+			fn()
+			if !s.Busy {
+				goto launchedReady
+			}
+		case <-deadline.C:
+			t.Fatal("timed out waiting for playDownload")
+		}
+	}
+
+launchedReady:
+	wantPlaylist := []string{ep1Path, ep2Path, ep3Path}
+	if !reflect.DeepEqual(launched.Playlist, wantPlaylist) {
+		t.Fatalf("Playlist = %v, want %v (ordered completed episodes of same anime)", launched.Playlist, wantPlaylist)
+	}
+	if launched.FilePath != ep2Path || launched.ResumeSec != 100 {
+		t.Fatalf("launched FilePath=%q ResumeSec=%v, want %q / 100", launched.FilePath, launched.ResumeSec, ep2Path)
+	}
+
+	cmdsCh, cmdsDone := collectTestIPCCommands(server)
+
+	sendJSON := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal: %v", err)
+		}
+		if _, err := io.WriteString(server, string(b)+"\n"); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+	}
+
+	// 1. ep2 finishes loading -> clears global start and arranges playlist [ep1, ep2, ep3].
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep2Path})
+	sendJSON(map[string]any{"event": "file-loaded"})
+
+	// Watch ep2 to 800s, then manually switch to ep3 in mpv.
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 800})
+	sendJSON(map[string]any{"event": "end-file", "reason": "stop"})
+
+	// 2. mpv opens ep3 -> must auto-seek to 420 - 3 = 417s.
+	sendJSON(map[string]any{"event": "start-file"})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep3Path})
+	sendJSON(map[string]any{"event": "file-loaded"})
+
+	// Finish ep3 naturally (eof) -> ep3 must be marked watched in SQLite.
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 1438})
+	sendJSON(map[string]any{"event": "end-file", "reason": "eof"})
+
+	// 3. Switch BACK (<) to ep2 in the same mpv session -> must auto-seek to live 800 - 3 = 797s, not stale 100s!
+	sendJSON(map[string]any{"event": "start-file"})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep2Path})
+	sendJSON(map[string]any{"event": "file-loaded"})
+
+	// 4. Drag an unrelated external video into mpv and play to EOF -> must be ignored without marking ep2 watched!
+	sendJSON(map[string]any{"event": "end-file", "reason": "stop"})
+	sendJSON(map[string]any{"event": "start-file"})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": filepath.Join(dir, "external-movie.mkv")})
+	sendJSON(map[string]any{"event": "file-loaded"})
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 600})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 599})
+	sendJSON(map[string]any{"event": "end-file", "reason": "eof"})
+
+	// Wait briefly until both auto-resume seeks have been delivered before closing pipe.
+	var cmds [][]any
+	var seeks [][]any
+	waitDeadline := time.After(500 * time.Millisecond)
+	for len(seeks) < 2 {
+		select {
+		case cmd, ok := <-cmdsCh:
+			if !ok {
+				goto doneReading
+			}
+			cmds = append(cmds, cmd)
+			if cmd[0] == "seek" {
+				seeks = append(seeks, cmd)
+			}
+		case <-waitDeadline:
+			goto doneReading
+		}
+	}
+doneReading:
+	_ = server.Close()
+	select {
+	case <-sess.Done():
+	case <-time.After(3 * time.Second):
+		t.Fatal("player session did not finish")
+	}
+	<-cmdsDone
+	for cmd := range cmdsCh {
+		cmds = append(cmds, cmd)
+		if cmd[0] == "seek" {
+			seeks = append(seeks, cmd)
+		}
+	}
+	if len(seeks) != 2 {
+		t.Fatalf("auto-resume seek commands = %#v, want 2 seeks (417 for ep3, 797 for ep2)", seeks)
+	}
+	if seeks[0][1].(float64) != 417 || seeks[0][2] != "absolute" {
+		t.Fatalf("ep3 auto-resume seek = %#v, want [seek 417 absolute]", seeks[0])
+	}
+	if seeks[1][1].(float64) != 797 || seeks[1][2] != "absolute" {
+		t.Fatalf("ep2 live auto-resume seek = %#v, want [seek 797 absolute]", seeks[1])
+	}
+
+	// Verify durable watch records in SQLite.
+	snap, err := kernel.Snapshot()
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	byHash := map[string]core.WatchRecord{}
+	for _, w := range snap.Watch {
+		if w.FileKey == "" {
+			byHash[w.TaskHash] = w
+		}
+	}
+	if rec := byHash[h2]; rec.Watched || rec.PositionSec != 800 {
+		t.Fatalf("h2 watch record = %+v, want watched=false pos=800 (external EOF must not pollute h2)", rec)
+	}
+	if rec := byHash[h3]; !rec.Watched || rec.PositionSec != 0 {
+		t.Fatalf("h3 watch record = %+v, want watched=true pos=0", rec)
+	}
+	if rec := byHash[h1]; !rec.Watched {
+		t.Fatalf("h1 watch record = %+v, want watched=true preserved", rec)
+	}
+}
+
+func TestPlayFileFromDialogBuildsPlaylistAndRoutesSwitch(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	folder := s.Subscriptions[0].Folder
+	ep1 := filepath.Join(folder, "ep01.mkv")
+	ep2 := filepath.Join(folder, "ep02.mkv")
+	s.Engine = &playTestEngine{files: []string{ep1, ep2}}
+	s.DetectPlayer = func(string, string) player.Detected {
+		return player.Detected{Kind: player.KindMPV, Path: "/usr/bin/mpv", Auto: true}
+	}
+	updates := make(chan func(), 8)
+	s.Update = func(fn func()) { updates <- fn }
+
+	const hash = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+	s.Downloads = []Download{
+		{ID: hash, AnimeID: s.AnimeID, Episode: "01", Title: "星海旅记 合集", Folder: folder, Progress: 1},
+	}
+	s.WatchByFile = map[string]core.WatchRecord{
+		watchFileLookupKey(hash, "ep02.mkv"): {TaskHash: hash, FileKey: "ep02.mkv", PositionSec: 510, DurationSec: 1440},
+	}
+
+	var launched player.LaunchOptions
+	s.LaunchPlayer = func(_ player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+		launched = opts
+		return nil, nil
+	}
+
+	s.playFileFromDialog(hash, folder, ep1, false)
+	if !reflect.DeepEqual(launched.Playlist, []string{ep1, ep2}) {
+		t.Fatalf("dialog Playlist = %v, want [%q %q]", launched.Playlist, ep1, ep2)
+	}
+	if got := launched.ResumeForFile(ep2); got != 510 {
+		t.Fatalf("ResumeForFile(ep2) = %v, want 510", got)
+	}
+
+	// Progress reported for ep2 after switching inside mpv must write to ep02.mkv, not ep01.mkv.
+	launched.OnProgress(player.Progress{FilePath: ep2, PositionSec: 700, DurationSec: 1440})
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(3 * time.Second):
+		t.Fatal("missing UI update for switched ep2 progress")
+	}
+	if rec := s.WatchByFile[watchFileLookupKey(hash, "ep02.mkv")]; rec.PositionSec != 700 {
+		t.Fatalf("ep02.mkv record = %+v, want pos=700", rec)
+	}
+	if rec := s.WatchByFile[watchFileLookupKey(hash, "ep01.mkv")]; rec.PositionSec != 0 || rec.Watched {
+		t.Fatalf("ep01.mkv record was polluted: %+v", rec)
 	}
 }

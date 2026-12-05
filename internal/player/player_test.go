@@ -3,8 +3,11 @@ package player
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
+	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -97,7 +100,7 @@ func TestTrackIPCIgnoresNullOnQuitThrottlesAndMarksWatched(t *testing.T) {
 	// Verify observe_property handshake commands are sent by Dipper.
 	reader := bufio.NewReader(server)
 	var observed []string
-	for i := 0; i < 4; i++ {
+	for i := 0; i < len(observeProperties); i++ {
 		line, err := reader.ReadString('\n')
 		if err != nil {
 			t.Fatalf("read observe cmd %d: %v", i, err)
@@ -105,7 +108,7 @@ func TestTrackIPCIgnoresNullOnQuitThrottlesAndMarksWatched(t *testing.T) {
 		observed = append(observed, strings.TrimSpace(line))
 	}
 	joined := strings.Join(observed, "\n")
-	for _, prop := range []string{"time-pos", "duration", "pause", "eof-reached"} {
+	for _, prop := range observeProperties {
 		if !strings.Contains(joined, prop) {
 			t.Fatalf("missing observe_property for %s in %s", prop, joined)
 		}
@@ -166,7 +169,7 @@ func TestTrackIPCMarksWatchedNearEnding(t *testing.T) {
 	}()
 
 	reader := bufio.NewReader(server)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < len(observeProperties); i++ {
 		if _, err := reader.ReadString('\n'); err != nil {
 			t.Fatalf("read cmd %d: %v", i, err)
 		}
@@ -204,7 +207,7 @@ func TestTrackIPCSubFiveSecondQuitDoesNotEmit(t *testing.T) {
 	}()
 
 	reader := bufio.NewReader(server)
-	for i := 0; i < 4; i++ {
+	for i := 0; i < len(observeProperties); i++ {
 		_, _ = reader.ReadString('\n')
 	}
 	_, _ = io.WriteString(server, `{"event":"property-change","name":"duration","data":1440}`+"\n")
@@ -216,5 +219,290 @@ func TestTrackIPCSubFiveSecondQuitDoesNotEmit(t *testing.T) {
 	}
 	if len(got) != 0 {
 		t.Fatalf("sub-5s playback emitted %+v, want none", got)
+	}
+}
+
+func collectIPCCommands(r io.Reader) (<-chan []any, <-chan struct{}) {
+	ch := make(chan []any, 64)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer close(ch)
+		scanner := bufio.NewScanner(r)
+		for scanner.Scan() {
+			var payload struct {
+				Command []any `json:"command"`
+			}
+			if err := json.Unmarshal(scanner.Bytes(), &payload); err == nil && len(payload.Command) > 0 {
+				ch <- payload.Command
+			}
+		}
+	}()
+	return ch, done
+}
+
+func drainCommands(ch <-chan []any, done <-chan struct{}) [][]any {
+	<-done
+	var cmds [][]any
+	for cmd := range ch {
+		cmds = append(cmds, cmd)
+	}
+	return cmds
+}
+
+func TestTrackIPCPopulatesOrderedPlaylistAndClearsStartOption(t *testing.T) {
+	dir := t.TempDir()
+	ep1 := filepath.Join(dir, "ep01.mkv")
+	ep2 := filepath.Join(dir, "ep02.mkv")
+	ep3 := filepath.Join(dir, "ep03.mkv")
+	ep4 := filepath.Join(dir, "ep04.mkv")
+
+	client, server := net.Pipe()
+	sess := newSessionForFile(ep3, nil)
+	cmdsCh, cmdsDone := collectIPCCommands(server)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- trackIPC(context.Background(), client, sess, trackConfig{
+			FlushInterval:    5 * time.Second,
+			InitialPath:      ep3,
+			ClearStartOnLoad: true,
+			Playlist:         []string{ep1, ep2, ep3, ep4},
+		})
+	}()
+
+	// Simulate mpv finishing initial file load -> Dipper clears global start
+	// and arranges the full anime playlist around ep3: [ep1, ep2, ep3, ep4].
+	_, _ = io.WriteString(server, `{"event":"file-loaded"}`+"\n")
+	// Send a benign property so trackIPC has processed file-loaded and queued commands
+	// before we close the server pipe.
+	_, _ = io.WriteString(server, `{"event":"property-change","name":"pause","data":false}`+"\n")
+	// Wait briefly for queued commands to be drained across net.Pipe.
+	deadline := time.After(2 * time.Second)
+	var cmds [][]any
+	wantCount := len(observeProperties) + 6
+	for len(cmds) < wantCount {
+		select {
+		case cmd, ok := <-cmdsCh:
+			if !ok {
+				goto finished
+			}
+			cmds = append(cmds, cmd)
+		case <-deadline:
+			goto finished
+		}
+	}
+finished:
+	_ = server.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("trackIPC: %v", err)
+	}
+	cmds = append(cmds, drainCommands(cmdsCh, cmdsDone)...)
+
+	simPlaylist := []string{ep3}
+	var sawClearStart bool
+	for _, cmd := range cmds {
+		switch cmd[0] {
+		case "observe_property":
+		case "set_property":
+			if len(cmd) == 3 && cmd[1] == "start" && cmd[2] == "none" {
+				sawClearStart = true
+			}
+		case "loadfile":
+			if len(cmd) != 3 || cmd[2] != "append" {
+				t.Fatalf("unexpected loadfile cmd: %#v", cmd)
+			}
+			simPlaylist = append(simPlaylist, cmd[1].(string))
+		case "playlist-move":
+			from := int(cmd[1].(float64))
+			to := int(cmd[2].(float64))
+			if from <= to || from < 0 || from >= len(simPlaylist) || to < 0 || to >= len(simPlaylist) {
+				t.Fatalf("invalid playlist-move %v on len %d", cmd, len(simPlaylist))
+			}
+			item := simPlaylist[from]
+			simPlaylist = append(simPlaylist[:from], simPlaylist[from+1:]...)
+			simPlaylist = append(simPlaylist[:to], append([]string{item}, simPlaylist[to:]...)...)
+		default:
+			t.Fatalf("unexpected IPC command: %#v", cmd)
+		}
+	}
+	if !sawClearStart {
+		t.Fatal("expected set_property start none after initial file load")
+	}
+	want := []string{ep1, ep2, ep3, ep4}
+	if !reflect.DeepEqual(simPlaylist, want) {
+		t.Fatalf("resulting mpv playlist = %v, want %v", simPlaylist, want)
+	}
+}
+
+func TestTrackIPCEpisodeSwitchFlushesAutoResumesAndIsolatesEOF(t *testing.T) {
+	dir := t.TempDir()
+	ep1 := filepath.Join(dir, "ep01.mkv")
+	ep2 := filepath.Join(dir, "ep02.mkv")
+	ep3 := filepath.Join(dir, "ep03.mkv")
+
+	client, server := net.Pipe()
+	cmdsCh, cmdsDone := collectIPCCommands(server)
+
+	var mu sync.Mutex
+	var events []Progress
+	sess := newSessionForFile(ep2, func(p Progress) {
+		mu.Lock()
+		events = append(events, p)
+		mu.Unlock()
+	})
+
+	resumes := map[string]float64{
+		CanonicalPathKey(ep2): 300.0, // must NOT auto-seek initial file (e.g. play-from-start)
+		CanonicalPathKey(ep3): 420.0,
+		CanonicalPathKey(ep1): 0,
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- trackIPC(context.Background(), client, sess, trackConfig{
+			FlushInterval: 5 * time.Second,
+			InitialPath:   ep2,
+			ResumeForFile: func(p string) float64 { return resumes[CanonicalPathKey(p)] },
+			OnProgress:    sess.onProgress,
+		})
+	}()
+
+	sendJSON := func(v any) {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatalf("marshal %v: %v", v, err)
+		}
+		if _, err := io.WriteString(server, string(b)+"\n"); err != nil {
+			t.Fatalf("write %s: %v", b, err)
+		}
+	}
+
+	// Initial ep2 loads and plays to 610s, then user skips to ep3 (reason=stop).
+	sendJSON(map[string]any{"event": "property-change", "name": "working-directory", "data": dir})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep2})
+	sendJSON(map[string]any{"event": "file-loaded"})
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 610})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": nil})
+	sendJSON(map[string]any{"event": "end-file", "reason": "stop"})
+
+	// mpv switches to ep3 -> Dipper must seek to 420 - 3 = 417s.
+	sendJSON(map[string]any{"event": "start-file"})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep3})
+	sendJSON(map[string]any{"event": "file-loaded"})
+
+	// ep3 finishes naturally (reason=eof) -> must mark ep3 watched.
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 1435})
+	sendJSON(map[string]any{"event": "end-file", "reason": "eof"})
+
+	// mpv switches to ep1 via relative path (resolved using working-directory) and plays to 250s.
+	// ep3's EOF must NOT leak onto ep1.
+	sendJSON(map[string]any{"event": "start-file"})
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": "ep01.mkv"})
+	sendJSON(map[string]any{"event": "file-loaded"})
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 250})
+
+	// Wait briefly for the seek command to arrive before closing pipe.
+	var cmds [][]any
+	deadline := time.After(500 * time.Millisecond)
+	for {
+		select {
+		case cmd, ok := <-cmdsCh:
+			if !ok {
+				goto closed
+			}
+			cmds = append(cmds, cmd)
+			if cmd[0] == "seek" {
+				goto closed
+			}
+		case <-deadline:
+			goto closed
+		}
+	}
+closed:
+	_ = server.Close()
+	if err := <-done; err != nil {
+		t.Fatalf("trackIPC: %v", err)
+	}
+	cmds = append(cmds, drainCommands(cmdsCh, cmdsDone)...)
+
+	var seeks [][]any
+	for _, cmd := range cmds {
+		if cmd[0] == "seek" {
+			seeks = append(seeks, cmd)
+		}
+	}
+	if len(seeks) != 1 || len(seeks[0]) != 3 || seeks[0][1].(float64) != 417 || seeks[0][2] != "absolute" {
+		t.Fatalf("auto-resume seek commands = %#v, want single [seek 417 absolute] for ep3 only", seeks)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	lastByFile := map[string]Progress{}
+	for _, ev := range events {
+		lastByFile[CanonicalPathKey(ev.FilePath)] = ev
+	}
+	gotEp2, ok2 := lastByFile[CanonicalPathKey(ep2)]
+	if !ok2 || gotEp2.Watched || gotEp2.PositionSec != 610 {
+		t.Fatalf("ep2 final = %+v (ok=%v), want watched=false pos=610", gotEp2, ok2)
+	}
+	gotEp3, ok3 := lastByFile[CanonicalPathKey(ep3)]
+	if !ok3 || !gotEp3.Watched || gotEp3.PositionSec != 0 {
+		t.Fatalf("ep3 final = %+v (ok=%v), want watched=true pos=0", gotEp3, ok3)
+	}
+	gotEp1, ok1 := lastByFile[CanonicalPathKey(ep1)]
+	if !ok1 || gotEp1.Watched || gotEp1.PositionSec != 250 {
+		t.Fatalf("ep1 final = %+v (ok=%v), want watched=false pos=250 (must not inherit ep3 EOF)", gotEp1, ok1)
+	}
+}
+
+func TestTrackIPCPathSwitchWithoutEndFileFlushesPreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	ep1 := filepath.Join(dir, "ep01.mkv")
+	ep2 := filepath.Join(dir, "ep02.mkv")
+
+	client, server := net.Pipe()
+	cmdsCh, cmdsDone := collectIPCCommands(server)
+	var got []Progress
+	sess := newSessionForFile(ep1, func(p Progress) { got = append(got, p) })
+
+	done := make(chan error, 1)
+	go func() {
+		done <- trackIPC(context.Background(), client, sess, trackConfig{
+			FlushInterval: 5 * time.Second,
+			InitialPath:   ep1,
+			OnProgress:    sess.onProgress,
+		})
+	}()
+
+	sendJSON := func(v any) {
+		b, _ := json.Marshal(v)
+		_, _ = io.WriteString(server, string(b)+"\n")
+	}
+
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 333})
+	// Switch path directly without an end-file event.
+	sendJSON(map[string]any{"event": "property-change", "name": "path", "data": ep2})
+	sendJSON(map[string]any{"event": "property-change", "name": "duration", "data": 1440})
+	sendJSON(map[string]any{"event": "property-change", "name": "time-pos", "data": 444})
+	_ = server.Close()
+
+	if err := <-done; err != nil {
+		t.Fatalf("trackIPC: %v", err)
+	}
+	_ = drainCommands(cmdsCh, cmdsDone)
+	lastByFile := map[string]Progress{}
+	for _, ev := range got {
+		lastByFile[CanonicalPathKey(ev.FilePath)] = ev
+	}
+	if p := lastByFile[CanonicalPathKey(ep1)]; p.PositionSec != 333 || p.Watched {
+		t.Fatalf("ep1 = %+v, want pos=333 watched=false", p)
+	}
+	if p := lastByFile[CanonicalPathKey(ep2)]; p.PositionSec != 444 || p.Watched {
+		t.Fatalf("ep2 = %+v, want pos=444 watched=false", p)
 	}
 }
