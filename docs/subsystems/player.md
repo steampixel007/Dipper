@@ -51,5 +51,5 @@ handshake commands, throttled updates, `null`-on-quit protection, near-ending
 watched transitions, sub-5-second noise suppression, IPC playlist ordering and
 `start` reset, in-player episode switching with auto-resume and EOF isolation,
 and direct `path` transitions over `net.Pipe()`. `ipc_windows_test.go` verifies
-a real Windows overlapped named-pipe round trip under `-race` without requiring
-`mpv` to be installed.
+a real Windows overlapped named-pipe round trip and close-vs-submission
+cancellation under `-race` without requiring `mpv` to be installed.
