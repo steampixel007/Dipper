@@ -154,8 +154,12 @@ func TestWindowsNamedPipeCloseBeforeReadSubmissionCancelsPromptly(t *testing.T) 
 			// Unblock the server side so goroutines exit cleanly before failing the test.
 			close(releaseServer)
 			<-serverDone
-			<-readErr
-			<-closeErr
+			if !gotRead {
+				<-readErr
+			}
+			if !gotClose {
+				<-closeErr
+			}
 			t.Fatalf("Close/Read hung when Close raced ahead of ReadFile submission (gotRead=%v gotClose=%v)", gotRead, gotClose)
 		}
 	}
