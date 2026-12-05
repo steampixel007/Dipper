@@ -45,13 +45,14 @@ func newIPCPath(sessionID string) string {
 // file offset across Read and Write on Windows, which races under full-duplex
 // IPC; separate overlapped I/O matches Unix-socket concurrency in ipc_other.go.
 type windowsPipeConn struct {
-	handle   windows.Handle
-	mu       sync.Mutex
-	cond     *sync.Cond
-	closed   bool
-	inflight int
-	rmu      sync.Mutex
-	wmu      sync.Mutex
+	handle       windows.Handle
+	mu           sync.Mutex
+	cond         *sync.Cond
+	closed       bool
+	inflight     int
+	rmu          sync.Mutex
+	wmu          sync.Mutex
+	beforeSubmit func() // test hook to pause between acquire and ReadFile/WriteFile
 }
 
 func newWindowsPipeConn(handle windows.Handle) *windowsPipeConn {
@@ -89,23 +90,30 @@ func (c *windowsPipeConn) Read(p []byte) (int, error) {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
 
-	h, err := c.acquire()
-	if err != nil {
-		return 0, err
-	}
-	defer c.release()
-
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer windows.CloseHandle(ev)
 
+	h, err := c.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer c.release()
+
+	if c.beforeSubmit != nil {
+		c.beforeSubmit()
+	}
+
 	var ov windows.Overlapped
 	ov.HEvent = ev
 	var n uint32
 	err = windows.ReadFile(h, p, &n, &ov)
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
+		if c.isClosed() {
+			_ = windows.CancelIoEx(h, &ov)
+		}
 		err = windows.GetOverlappedResult(h, &ov, &n, true)
 	}
 	if err != nil {
@@ -127,23 +135,30 @@ func (c *windowsPipeConn) Write(p []byte) (int, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 
-	h, err := c.acquire()
-	if err != nil {
-		return 0, err
-	}
-	defer c.release()
-
 	ev, err := windows.CreateEvent(nil, 1, 0, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer windows.CloseHandle(ev)
 
+	h, err := c.acquire()
+	if err != nil {
+		return 0, err
+	}
+	defer c.release()
+
+	if c.beforeSubmit != nil {
+		c.beforeSubmit()
+	}
+
 	var ov windows.Overlapped
 	ov.HEvent = ev
 	var n uint32
 	err = windows.WriteFile(h, p, &n, &ov)
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
+		if c.isClosed() {
+			_ = windows.CancelIoEx(h, &ov)
+		}
 		err = windows.GetOverlappedResult(h, &ov, &n, true)
 	}
 	if err != nil {
