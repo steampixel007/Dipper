@@ -212,6 +212,8 @@ type State struct {
 	FollowSearch                    string
 	FollowOnlyUnwatched             bool
 	FollowFilterDirection           int
+	lastWindowW, lastWindowH        float32
+	windowResized                   bool
 	AnimeID                         string
 	Group                           int
 	ChoosingGroup                   bool

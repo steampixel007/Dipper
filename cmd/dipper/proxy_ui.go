@@ -53,7 +53,7 @@ func (s *State) proxySettings(c *ui.Context) {
 			})
 		})
 		if custom {
-			ui.Column(c).Gap(12).Children(func() {
+			ui.Column(c.Key("proxy-custom-panel")).Gap(12).Transition(collapseTransition).Children(func() {
 				ui.TextInput(c.Key("proxy-url"), &s.ProxyURL).Label("代理地址").Placeholder("http://127.0.0.1:7890").
 					FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 					OnChange(clearFeedback).OnSubmit(s.saveProxy).Disabled(disabled)

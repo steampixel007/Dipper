@@ -951,17 +951,24 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 			} else if recommended >= 0 {
 				caption(c, s.versionRecommendationNote(s.Versions[recommended]))
 			}
-			visibleCount := len(matchingIndices)
 			const initialVersionLimit = 4
-			if !s.ShowAllVersions && visibleCount > initialVersionLimit {
-				visibleCount = initialVersionLimit
-			}
+			initialCount := min(len(matchingIndices), initialVersionLimit)
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				for _, index := range matchingIndices[:visibleCount] {
+				for _, index := range matchingIndices[:initialCount] {
 					option := s.Versions[index]
 					active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
 					isRec := index == recommended
 					s.versionChoiceRow(c, index, option, active, isRec)
+				}
+				if s.ShowAllVersions && len(matchingIndices) > initialVersionLimit {
+					ui.Column(c.Key("extra-version-choices")).FillWidth().Gap(8).Transition(collapseTransition).Children(func() {
+						for _, index := range matchingIndices[initialVersionLimit:] {
+							option := s.Versions[index]
+							active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
+							isRec := index == recommended
+							s.versionChoiceRow(c, index, option, active, isRec)
+						}
+					})
 				}
 			})
 			if len(matchingIndices) > initialVersionLimit {
@@ -1140,8 +1147,10 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 		})
 
 		if s.ShowEpisodeDetails {
-			ui.Divider(c).Background(pal.line)
-			s.focusedEpisodesDetailList(c, choices, byEpisode)
+			ui.Column(c.Key("episode-details-panel")).FillWidth().Gap(16).Transition(collapseTransition).Children(func() {
+				ui.Divider(c).Background(pal.line)
+				s.focusedEpisodesDetailList(c, choices, byEpisode)
+			})
 		}
 	})
 }

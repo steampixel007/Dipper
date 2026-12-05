@@ -104,8 +104,9 @@ following filter pill, download filter pill, version/proxy segmented thumbs,
 and suggested-word choice pills) and cross-page Hero cover/title flights
 (browse detail, version setup, resource view, follow grid, and episode library),
 slide-in/slide-out wide browse detail drawers, directional `ChildExit` season
-switches with title `Morph`, rotating download-group disclosure chevrons, and
-`ContentTransition{Numeric: true}` for live speeds and counts.
+switches with title `Morph`, rotating download-group disclosure chevrons with
+`Collapse` enter/exit panels across disclosures and conditional settings forms,
+and `ContentTransition{Numeric: true}` for live speeds and counts.
 Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
 while reserving layout space (`Opacity` 0->1 over 130 ms, remaining keyboard
 Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling near the

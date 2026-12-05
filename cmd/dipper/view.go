@@ -273,6 +273,9 @@ func (s *State) view(c *ui.Context) {
 	loader := &s.coverLoader
 	loader.featured, loader.visible, loader.nearby = loader.featured[:0], loader.visible[:0], loader.nearby[:0]
 	defer s.syncCovers()
+	winW, winH := c.Size()
+	s.windowResized = s.lastWindowW > 0 && (winW != s.lastWindowW || winH != s.lastWindowH)
+	s.lastWindowW, s.lastWindowH = winW, winH
 	installTheme(c, s.darkAppearance(c.Theme().Dark))
 	if s.ReduceEffects || c.Preferences().ReduceMotion {
 		c.DisableAnimations()
@@ -1249,7 +1252,7 @@ func (s *State) ruleEditor(c *ui.Context) {
 					ui.TextInput(c.Key("aliases"), &s.AnyDraft).Placeholder("简日内嵌 / CHS").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 				})
 				compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
-			}).Gap(8)
+			}).Gap(8).Transition(collapseTransition)
 		}
 		compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted).AlignSelf(ui.Start)
 	})
@@ -1407,11 +1410,13 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 					s.ShowViewRuleEditor = !s.ShowViewRuleEditor
 				}).TextColor(pal.muted).AlignSelf(ui.Start)
 				if s.Suggestions {
-					ui.Column(c).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Children(func() {
+					ui.Column(c.Key("view-suggestions-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
+						Transition(collapseTransition).Children(func() {
 						s.titlePreferences(c)
 					})
 				} else if s.ShowViewRuleEditor {
-					ui.Column(c).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Children(func() {
+					ui.Column(c.Key("view-rule-editor-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
+						Transition(collapseTransition).Children(func() {
 						s.ruleEditor(c)
 					})
 				}
@@ -2799,6 +2804,9 @@ func (s *State) downloads(c *ui.Context) {
 						openTarget = 1
 					}
 					groupCol := ui.Column(c.Key("download-group-" + group.animeID)).Gap(12)
+					if !s.windowResized {
+						groupCol.Transition(groupPositionTransition)
+					}
 					openProgress := groupCol.Animate("open", openTarget, 240*time.Millisecond)
 					groupCol.Children(func() {
 						toggle := "收起"
@@ -3023,7 +3031,7 @@ func (s *State) downloads(c *ui.Context) {
 								}
 							})
 						}
-						disclosure.Panel(renderTasks).Gap(12)
+						disclosure.Panel(renderTasks).Gap(12).Transition(collapseTransition)
 					})
 				}
 			})

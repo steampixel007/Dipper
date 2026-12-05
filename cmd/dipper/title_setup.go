@@ -436,38 +436,42 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 		compactQuiet(c, "toggle-title-tune", tuneLabel, func() { s.TitleManualInput = !s.TitleManualInput }).TextColor(pal.accentInk).AlignSelf(ui.Start)
 
 		if s.TitleManualInput || !hasTitleConditions(s.Rule) {
-			ui.Divider(c).Background(pal.line)
-			if !hasTemplate && len(s.resources()) > 0 {
-				caption(c, "点击下面标题里的任意词，可查看含义或设置包含 / 不包含：")
-				sampleRows := s.titleSamples()
-				limit := min(8, len(sampleRows))
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					for _, sample := range sampleRows[:limit] {
-						ui.Column(c).FillWidth().Padding(10, 12).Radius(radiusSmall).Background(pal.surface).Border(1, pal.line).Children(func() {
-							s.originalTitle(c, sample.Resource)
+			ui.Column(c.Key("title-tune-panel")).FillWidth().Gap(16).Transition(collapseTransition).Children(func() {
+				ui.Divider(c).Background(pal.line)
+				if !hasTemplate && len(s.resources()) > 0 {
+					caption(c, "点击下面标题里的任意词，可查看含义或设置包含 / 不包含：")
+					sampleRows := s.titleSamples()
+					limit := min(8, len(sampleRows))
+					ui.Column(c).FillWidth().Gap(8).Children(func() {
+						for _, sample := range sampleRows[:limit] {
+							ui.Column(c).FillWidth().Padding(10, 12).Radius(radiusSmall).Background(pal.surface).Border(1, pal.line).Children(func() {
+								s.originalTitle(c, sample.Resource)
+							})
+						}
+					})
+				}
+				ui.Column(c).FillWidth().Gap(10).Children(func() {
+					ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
+						ui.TextInput(c.Key("keyword"), &s.Keyword).Label("标题关键词").Placeholder("输入标题中的词").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
+						compactSecondary(c, "want-custom", "只要这个词", func() { s.setWord(s.Keyword, wordWant); s.Keyword = "" }).TextColor(pal.accentInk).Disabled(strings.TrimSpace(s.Keyword) == "")
+						compactSecondary(c, "avoid-custom", "不要这个词", func() { s.setWord(s.Keyword, wordAvoid); s.Keyword = "" }).TextColor(pal.muted).Disabled(strings.TrimSpace(s.Keyword) == "")
+					})
+					ui.Row(c).Wrap().Gap(12).Children(func() {
+						compactQuiet(c, "toggle-aliases", "添加同义写法", func() { s.ShowAliases = !s.ShowAliases }).TextColor(pal.accentInk)
+						if hasTitleConditions(s.Rule) {
+							compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted)
+						}
+					})
+					if s.ShowAliases {
+						ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(10).Transition(collapseTransition).Children(func() {
+							caption(c, "用 / 分隔同一类标签的不同写法，例如：简日内嵌 / CHS。")
+							ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
+								ui.TextInput(c.Key("aliases"), &s.AnyDraft).Label("同义写法").Placeholder("简日内嵌 / CHS").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
+								compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
+							})
 						})
 					}
 				})
-			}
-			ui.Column(c).FillWidth().Gap(10).Children(func() {
-				ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
-					ui.TextInput(c.Key("keyword"), &s.Keyword).Label("标题关键词").Placeholder("输入标题中的词").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
-					compactSecondary(c, "want-custom", "只要这个词", func() { s.setWord(s.Keyword, wordWant); s.Keyword = "" }).TextColor(pal.accentInk).Disabled(strings.TrimSpace(s.Keyword) == "")
-					compactSecondary(c, "avoid-custom", "不要这个词", func() { s.setWord(s.Keyword, wordAvoid); s.Keyword = "" }).TextColor(pal.muted).Disabled(strings.TrimSpace(s.Keyword) == "")
-				})
-				ui.Row(c).Wrap().Gap(12).Children(func() {
-					compactQuiet(c, "toggle-aliases", "添加同义写法", func() { s.ShowAliases = !s.ShowAliases }).TextColor(pal.accentInk)
-					if hasTitleConditions(s.Rule) {
-						compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted)
-					}
-				})
-				if s.ShowAliases {
-					caption(c, "用 / 分隔同一类标签的不同写法，例如：简日内嵌 / CHS。")
-					ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
-						ui.TextInput(c.Key("aliases"), &s.AnyDraft).Label("同义写法").Placeholder("简日内嵌 / CHS").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
-						compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
-					})
-				}
 			})
 		}
 	})

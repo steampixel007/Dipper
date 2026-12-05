@@ -755,3 +755,169 @@ func TestUIFollowingFilterStaysSingleRowAcrossCountsAndScales(t *testing.T) {
 		}
 	}
 }
+
+func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
+	newTwoGroupDownloads := func() *State {
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		first := s.Downloads[0]
+		second := s.Downloads[2]
+		second.ID = "render-download-second"
+		second.AnimeID = s.Catalog[1].ID
+		second.Title = "[测试组乙] " + s.Catalog[1].Title + " - 01 [1080p].mkv"
+		second.Episode = "01"
+		s.Downloads = []Download{first, second}
+		return s
+	}
+
+	t.Run("collapse_animates_exit_interrupts_cleanly_and_settles", func(t *testing.T) {
+		s := newTwoGroupDownloads()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(400 * time.Millisecond)
+
+		group1Header := requireLayoutBound(t, tt, "收起 "+s.Catalog[0].Title, 1320, 860)
+		group2Open := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860)
+		if group2Open.Y <= group1Header.Y+100 {
+			t.Fatalf("expected group 2 well below expanded group 1: g1=%+v g2=%+v", group1Header, group2Open)
+		}
+
+		// Collapse group 1 and capture the mid-collapse frame at 45ms.
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("collapse group 1: %v", err)
+		}
+		if !s.CollapsedDownloads[s.Catalog[0].ID] {
+			t.Fatal("group 1 was not marked collapsed")
+		}
+		if tt.HasText(s.Downloads[0].Title) {
+			t.Fatal("collapsed group rows must leave logical/accessibility tree immediately")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midCollapseImg := cloneImage(tt.Image())
+
+		// Wait for full collapse settle and compare against the mid-collapse frame.
+		tt.Advance(350 * time.Millisecond)
+		settledCollapsedImg := cloneImage(tt.Image())
+		group2Collapsed := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860)
+		if group2Collapsed.Y >= group2Open.Y-60 {
+			t.Fatalf("group 2 did not move up after group 1 collapsed: open=%.1f collapsed=%.1f", group2Open.Y, group2Collapsed.Y)
+		}
+
+		sweepBand := ui.Rect{X: group1Header.X, Y: group1Header.Y + group1Header.H, W: 760, H: group2Open.Y + group2Open.H - (group1Header.Y + group1Header.H)}
+		if midDiff := countDiffPixels(midCollapseImg, settledCollapsedImg, sweepBand, 18); midDiff < 300 {
+			t.Fatalf("expected smooth collapse transition mid-flight, got only %d diff pixels vs settled collapsed state", midDiff)
+		}
+
+		// Re-expand and interrupt mid-expand: input must remain responsive.
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("re-expand group 1: %v", err)
+		}
+		if s.CollapsedDownloads[s.Catalog[0].ID] {
+			t.Fatal("re-expanding group 1 did not clear collapsed flag")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midExpandImg := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledExpandedImg := cloneImage(tt.Image())
+		if expandDiff := countDiffPixels(midExpandImg, settledExpandedImg, sweepBand, 18); expandDiff < 300 {
+			t.Fatalf("expected smooth expand transition mid-flight, got only %d diff pixels vs settled expanded state", expandDiff)
+		}
+	})
+
+	t.Run("reduced_motion_dark_and_text200_collapses_immediately", func(t *testing.T) {
+		s := newTwoGroupDownloads()
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1040, 720)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+		tt.Frame()
+
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("collapse under reduced motion: %v", err)
+		}
+		frame0 := cloneImage(tt.Image())
+		tt.Advance(300 * time.Millisecond)
+		if diff := countDiffPixels(frame0, tt.Image(), ui.Rect{X: 224, Y: 64, W: 816, H: 656}, 18); diff != 0 {
+			t.Fatalf("reduced motion collapse kept animating after frame 0: %d diff pixels", diff)
+		}
+	})
+}
+
+func TestUICollapsibleDetailsAndSettingsFormsAnimate(t *testing.T) {
+	t.Run("episode_details_panel_expands_and_collapses_smoothly", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.Editing = false
+		s.Backfill = false
+		s.ViewResources = false
+		s.VersionSetup = true
+		s.TitleSetup = false
+		s.setupVersions()
+
+		tt := ui.NewTester(s.view, 1320, 1100)
+		tt.Advance(350 * time.Millisecond)
+		beforeOpen := cloneImage(tt.Image())
+		toggleRect := requireLayoutBound(t, tt, "自选集数 / 查看明细 (2) ▾", 1320, 1100)
+		if err := tt.Click("自选集数 / 查看明细 (2) ▾"); err != nil {
+			t.Fatalf("open episode details: %v", err)
+		}
+		if !s.ShowEpisodeDetails {
+			t.Fatal("clicking episode details toggle did not expand details")
+		}
+		tt.Advance(40 * time.Millisecond)
+		midExpand := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledOpen := cloneImage(tt.Image())
+
+		panelBand := ui.Rect{X: 260, Y: toggleRect.Y + toggleRect.H + 14, W: 760, H: 180}
+		if diff := countDiffPixels(midExpand, settledOpen, panelBand, 18); diff < 100 {
+			t.Fatalf("expected episode details panel to unroll smoothly, got only %d diff pixels between 40ms and settled", diff)
+		}
+
+		// Collapse smoothly back to pre-open state.
+		if err := tt.Click("收起明细 ▴"); err != nil {
+			t.Fatalf("collapse episode details: %v", err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		midClose := cloneImage(tt.Image())
+		if closeDiff := countDiffPixels(midClose, beforeOpen, panelBand, 18); closeDiff < 100 {
+			t.Fatalf("expected episode details panel to animate collapse exit at 40ms, got only %d diff pixels", closeDiff)
+		}
+		tt.Advance(300 * time.Millisecond)
+		if settledDiff := countDiffPixels(tt.Image(), beforeOpen, panelBand, 18); settledDiff != 0 {
+			t.Fatalf("episode details panel left %d residual pixels after collapse (scrollY=%.1f toggle=%+v)", settledDiff, s.ResourceScroll.Y, toggleRect)
+		}
+	})
+
+	t.Run("settings_custom_proxy_panel_collapses_smoothly", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiScrollTo(t, tt, "自定义")
+		tt.Advance(350 * time.Millisecond)
+		customBtn := requireLayoutBound(t, tt, "自定义", 1320, 900)
+		beforeOpen := cloneImage(tt.Image())
+		if err := tt.Click("自定义"); err != nil {
+			t.Fatalf("select custom proxy: %v", err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		midOpen := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledOpen := cloneImage(tt.Image())
+
+		formBand := ui.Rect{X: 250, Y: customBtn.Y + customBtn.H + 16, W: 760, H: 130}
+		if diff := countDiffPixels(midOpen, settledOpen, formBand, 18); diff < 200 {
+			t.Fatalf("expected custom proxy form to expand smoothly, got only %d diff pixels between 40ms and settled", diff)
+		}
+
+		// Switch back to 自动 and verify smooth collapse exit.
+		if err := tt.Click("自动"); err != nil {
+			t.Fatalf("switch back to auto proxy: %v", err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if closeDiff := countDiffPixels(tt.Image(), beforeOpen, formBand, 18); closeDiff < 200 {
+			t.Fatalf("expected custom proxy form to animate collapse exit at 40ms, got only %d diff pixels", closeDiff)
+		}
+	})
+}

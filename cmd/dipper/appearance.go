@@ -367,6 +367,19 @@ var (
 		Enter:     &ui.Motion{Y: 4},
 		Exit:      &ui.Motion{},
 	}
+	collapseTransition = ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 160 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Collapse: true},
+		Exit:         &ui.Motion{Collapse: true},
+	}
+	groupPositionTransition = ui.ElementTransition{
+		Position:  true,
+		Colors:    true,
+		Animation: &panelMotion,
+	}
 	posterOverlayTransition = ui.ElementTransition{
 		Animation:    &tactileMotion,
 		ExitDuration: 120 * time.Millisecond,
