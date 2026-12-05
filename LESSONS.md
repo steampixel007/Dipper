@@ -1,4 +1,4 @@
-<!-- reviewed-through: bfa113a (2026-11-19 00:57 +0800) -->
+<!-- reviewed-through: 057281f (2026-12-05 15:57 +0800) -->
 # Lessons from merged work
 
 Each day the commits since the `reviewed-through` mark above are reviewed:
@@ -55,7 +55,8 @@ once it moves.
 **What the build depends on at checkout is committed to the repo, not left to the machine.**
 - The Formatting step failed on windows-latest: the runner's autocrlf checkout turned every `.go` file CRLF and `gofmt -l cmd internal` listed 44 files, while the Windows dev machine's working tree stayed LF and the same check passed locally.
 - Fixed in 51e03a5: `.gitattributes` pins text files to LF and marks the image assets binary.
-- Seen 1× (2026-10-25).
+- Recurred in v0.1.8 release packaging: `scripts/package.ps1` invoked `go run github.com/egoist/mygo/cmd/mygo` without tracking the packaging tool's transitive dependencies in `go.mod`/`go.sum`. Fixed in 95e9bb5: declare `tool github.com/egoist/mygo/cmd/mygo`, switch to `go tool mygo`, and run `GOFLAGS=-mod=readonly go tool mygo --help` in `.github/workflows/check.yml`.
+- Seen 2× (2026-10-25, 2026-12-05).
 
 **A multi-phase wait gives each phase its own budget.**
 - `TestRealMagnetPauseRestoreAndManualStop` failed on windows-latest: the shared 30 s `waitFor` spent itself on the loopback handshake and the magnet metadata exchange (piece-verification warnings landed 4 ms past the deadline), so the payload phase never began; two more waits had the same exposure.
@@ -95,8 +96,9 @@ once it moves.
 **A batch action is offered only when the predicate that schedules its work matches.**
 - a12744f rendered 重试检查 for any `sub.CheckFailed` while `retryFailedChecks` schedules only failed follows that are not paused: with every failed follow paused the button was enabled and did nothing — no busy state, no notice, no error, and `core`'s `Check` returns nil for a paused follow anyway.
 - Fixed in the night-audit worktree: one `retryableChecks` helper feeds both the button and the batch; `TestUIFollowingHidesRetryWhenOnlyPausedFollowsFailed` fails on the old render (REAL RED: "batch retry offered for follows it would skip").
+- Recurred in f850b19: My Follows offered 全部标为已看 calling `markAllWatched("")`, which iterated over all `s.Downloads` and silently marked retained unsubscribed tasks watched even though the page shows only current subscriptions. Fixed in dff07a3 by scoping `markAllWatched("")` to `s.Subscriptions` (`TestFollowsMarkAllWatchedSkipsUnsubscribedDownloads`).
 - Done right: the per-follow inline action in `library_hero.go` already consulted `Paused` (`Disabled(sub.Paused || s.Busy)`).
-- Seen 1× (2026-11-08).
+- Seen 2× (2026-11-08, 2026-12-05).
 
 **A removal's finalize and an intent serialize on one slot, and an intent is never dropped silently.**
 - 29f1207 coordinated removal with admissions, but a re-download recorded while `RemoveTask` was between its tombstone and its finalize was still swept: `enqueue` returned nil for any hash with `removing[hash] > 0`, so the intent vanished without an error, and the finalize then marked the item skipped with 已删除下载任务. A failed removal had the same window: recovery finished the tombstone after an explicit re-download had already been accepted.
@@ -132,6 +134,46 @@ once it moves.
 - The interrupted removal and redownload tests polled downloader call counts before checking stored records. A count could change before startup recovery had finished writing those records, so a correct recovery could fail the test.
 - 334c6bb waits for startup work to finish in both tests with the scheduler disabled, then checks the counts and the committed state.
 - Seen 1× (2026-11-20).
+
+**Classify permanent conflicts separately from transient failures so retry loops terminate.**
+- Before 7722587, `ownership.conflicts` returned a plain error when a second task collided with an existing file claim; `core.flush` treated every submit error as transient, kept the duplicate `ItemPending`, and retried it on backoff indefinitely.
+- Fixed in 7722587: return a typed `FileConflictError` (`Permanent() == true`) so `core.flush` marks the duplicate `ItemSkipped` and `Read`, clears `NextRetry`, and leaves the owner's file intact (`TestPermanentFileConflictSkipsDuplicateWithoutRetry`).
+- Seen 1× (2026-12-05).
+
+**Multi-value token extractors consume matched spans so specific aliases do not also match substrings.**
+- 380fbff tested every regex in `releaseAudio` independently against the unmodified title, so `E-AC3`, `E-AC-3`, and `DD+2.0` matched both `EAC3` and `AC3` at `-`/`+` word boundaries and labeled single-track releases `EAC3+AC3`; `releaseCollection` also missed `EP`-prefixed ranges (`EP01~EP10`) present in the corpus fixture.
+- Fixed in f8bc473: `releaseAudioValue` removes matched spans before testing subsequent patterns, and `releasePrefixedEpisodeRange` handles `EP`-prefixed ranges (`TestReleaseVersionAudioAliases`, `TestReleaseVersionEpisodePrefixedCollections`).
+- Seen 1× (2026-12-05).
+
+**A cache invalidation clears every gate that suppresses a reload, not only the cache map.**
+- 3803c96 added a per-origin `detailCache` cleared on source-route switch, while `openBrowseDetail` still gated `loadBrowseSummary` on `anime.Summary == ""`. Because `KnownAnime` retained synopses across route switches, reopening a poster skipped the reload and left subtitle groups permanently unloaded with no retry button.
+- Fixed in da856f0: trigger `loadBrowseSummary` on every `detailCache` miss, keep the retained synopsis visible while reloading, and show loading and retry states for subtitle groups (`TestUIBrowseDetailReloadsAfterCacheInvalidation`).
+- Seen 1× (2026-12-05).
+
+**Fence third-party background work on your own canceled context; `Close()` may not stop it.**
+- `anacrolix/torrent`'s `regularTrackerAnnounceDispatcher` keeps running after `Client.Close()`, and after a dropped torrent finishes a stopped announce, `nextAnnounceEvent` returns `(None, zero time)` which the dispatcher treats as overdue until GC collects the torrent. Under `-race`, `TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress` caught a stray announce from the closed first engine after restart.
+- Fixed in 6cf439d: reject outbound HTTP tracker requests in `HttpRequestDirector` once `Engine.Close` cancels `e.ctx`, isolate post-restart test assertions by `peer_id`, and add `TestCloseStopsSubsequentHTTPTrackerAnnounces`. Follow-up b437d60 deferred `engine.Close()` immediately after `newEngine` so early test failures do not leak the engine past `server.Close()`.
+- Seen 1× (2026-12-05).
+
+**Shutdown flushes stateful producers before canceling the context or closing the store they write to.**
+- f850b19 canceled the application context and closed `core` in `OnBeforeQuit`, while flushing active `mpv`/`IINA` playback progress and canceling notification timers later in `OnWillQuit`. Unthrottled playback positions on app quit tried to persist against a canceled context and closed database.
+- Fixed in 214b93f: `shutdownApp` flushes active players and cancels notification timers before `cancel()`, `kernel.Close()`, and `engine.Close()`, guarded by `TestShutdownFlushesActivePlayerBeforeCancellingCore`.
+- Seen 1× (2026-12-05).
+
+**One entity shared across surfaces uses one identity key and updates atomically from every write path.**
+- f850b19 read and wrote watch progress under the task key (`""`) from the episode row and under a relative file key from the files dialog, splitting resume state across three follow-up commits in PR #156: 214b93f unified single-video tasks onto the task key; 773bfe2 shared the primary video file key for multi-video tasks and passed `folder` explicitly instead of reading UI state from background IPC goroutines; a418a24 added `core.SetWatchedTargets` so single and batch watched toggles atomically update both task summary and primary file records, and guarded replay resume against task `Watched` state.
+- Covered by `TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog` and `TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog`.
+- Seen 1× (2026-12-05).
+
+**A transient error on a completed item does not erase its completion history.**
+- f850b19's `observeDownloadCompletions` overwrote `knownCompletion[id]` with `d.isCompleted()`, which turns false while `d.Failed` is true. A transient error (such as a checkpoint write failure) on an already-completed download cleared its history, so clearing the error re-fired a completion desktop notification for an old episode.
+- Fixed in dff07a3: reset `knownCompletion` only when a task genuinely restarts downloading (`Progress < 1 && !Failed`) and seed startup completion from `Progress >= 1 || !CompletedAt.IsZero()` (`TestTransientDownloadErrorDoesNotReannounceCompletedEpisodes`).
+- Seen 1× (2026-12-05).
+
+**Cancel-on-close around async OS I/O re-checks the closed flag after submission.**
+- b86e292 added overlapped `ReadFile`/`WriteFile` in `windowsPipeConn`, where `Close()` called `CancelIoEx(h, nil)` and waited for `inflight` to reach zero. If `Close()` ran `CancelIoEx` between `acquire()` and `ReadFile`/`WriteFile`, the newly submitted I/O missed cancellation and hung indefinitely while `Close()` waited on `inflight`.
+- Fixed in 648c7ed (PR #160): create the event before `acquire()`, re-check `isClosed()` whenever `ReadFile`/`WriteFile` returns `ERROR_IO_PENDING`, and issue `CancelIoEx(h, &ov)` before `GetOverlappedResult` (`TestWindowsNamedPipeCloseBeforeReadSubmissionCancelsPromptly`). Follow-up b0d7421 guarded the test's timeout cleanup from draining channels already received by the select loop.
+- Seen 1× (2026-12-05).
 
 ## Moved to the code standards
 
