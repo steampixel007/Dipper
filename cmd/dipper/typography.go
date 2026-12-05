@@ -123,7 +123,8 @@ func bottomScrollEdge(c *ui.Context, bg ui.Color) {
 func menuPanelStyle(c *ui.Context) func(ui.Element) {
 	pal := colors(c)
 	return func(panel ui.Element) {
-		panel.Background(pal.surface).
+		panel.AttachedOrigin().
+			Background(pal.surface).
 			Border(1, pal.outline).
 			Radius(radiusPanel).
 			Padding(12).

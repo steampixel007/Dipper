@@ -12,7 +12,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	_, height := c.Size()
 	heroContent := func() {
 		ui.Column(c).Gap(12).Children(func() {
-			pageTitle(c, anime.Title)
+			pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(heroTitleTransition(sub.AnimeID))
 			if sub.GroupName != "" {
 				caption(c, sub.GroupName)
 			}
@@ -68,11 +68,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	ui.Row(c).Padding(16, pageInsetX(c), 24).Gap(24).AlignItems(ui.Start).Children(func() {
 		ui.Box(c.Key("library-hero-cover-"+sub.AnimeID)).Radius(coverRadius).
 			Shadow(0, 10, 24, -4, pal.cardShadowHover).
-			Transition(ui.ElementTransition{
-				Animation: &panelMotion,
-				Match:     posterHeroMatch{animeID: sub.AnimeID},
-				Fly:       true,
-			}).Children(func() {
+			Transition(heroCoverTransition(sub.AnimeID)).Children(func() {
 			s.featuredCover(c, anime, 96, 132)
 		})
 		if embedded {
@@ -181,6 +177,6 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Action:   func() { s.CancelID, s.CancelPrompt = sub.ID, true },
 			},
 		}
-		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, menuItems)
+		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), menuItems)
 	})
 }

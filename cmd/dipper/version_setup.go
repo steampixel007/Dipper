@@ -726,20 +726,6 @@ func bindRadio(radio ui.Element, active bool, action func()) {
 	}
 }
 
-func setupSegments(c *ui.Context, key, label string, selected int, labels []string, choose func(int)) {
-	active := selected
-	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
-	parts.Track.Label(label).Wrap().Gap(8).Children(func() {
-		for index, text := range labels {
-			segment := parts.Segment(index)
-			filterSegment(c, segment, text, text, index == active)
-			if index == active {
-				segment.OnClick(func() { choose(index) })
-			}
-		}
-	}).OnChange(func() { choose(selected) })
-}
-
 func radioDot(c *ui.Context, active bool) {
 	pal := colors(c)
 	border := pal.outline
@@ -877,9 +863,12 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) {
 			}).OnClick(func() { s.enterPage(backPage) })
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
-			s.featuredCover(c, a, 52, 72)
+			ui.Box(c.Key("focused-cover-" + a.ID)).Radius(coverRadius).
+				Transition(heroCoverTransition(a.ID)).Children(func() {
+				s.featuredCover(c, a, 52, 72)
+			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				pageTitle(c, a.Title)
+				pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
 				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
 			})
 		})
@@ -1275,7 +1264,7 @@ func (s *State) versionOptions(c *ui.Context) {
 	}
 	heading(c, "选字幕语言")
 	languages := []core.SubtitleLanguage{core.SubtitleUnknown, core.SubtitleSimplified, core.SubtitleTraditional}
-	setupSegments(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, func(index int) {
+	glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
 		s.setVersionLanguage(languages[index])
 	})
 	heading(c, "优先考虑")
@@ -1283,7 +1272,7 @@ func (s *State) versionOptions(c *ui.Context) {
 	if s.ManualVersion {
 		activePriority = -1
 	}
-	setupSegments(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, func(index int) {
+	glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
 		s.setVersionPriority(versionPriority(index))
 	})
 	compactQuiet(c, "switch-title-rules", "按原标题追番", func() { s.switchVersionMode(true) }).TextColor(pal.accentInk).AlignSelf(ui.Start)

@@ -100,8 +100,10 @@ interpolation with controls-on-intent (`intent.go`) and cascading menus
 (`cascading_menu.go`): critically-damped 220 ms springs for tactile
 press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
 `Match` indicators (sidebar selection pill, season thumb, weekday underline,
-download filter pill, and version/proxy segmented thumbs) and follow-to-library
-Hero poster flights, directional `ChildExit` season
+following filter pill, download filter pill, version/proxy segmented thumbs,
+and suggested-word choice pills) and cross-page Hero cover/title flights
+(browse detail, version setup, resource view, follow grid, and episode library),
+slide-in/slide-out wide browse detail drawers, directional `ChildExit` season
 switches with title `Morph`, rotating download-group disclosure chevrons, and
 `ContentTransition{Numeric: true}` for live speeds and counts.
 Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
@@ -112,7 +114,10 @@ actions (`播放`) and failure recovery (`重试`) stay visible at rest. Desktop
 cascading menus (`cascading_menu.go`, used in the episode library hero's `···`
 menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP extended
 safe triangle from the pointer to the open submenu's nearest edges, plus full
-keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`).
+keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`),
+anchor-corner `AttachedOrigin` scaling with flipped directional motion, smooth
+panel exit transitions, 25 ms staggered item fades, and a shared sliding
+highlight pill (`Match`).
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify

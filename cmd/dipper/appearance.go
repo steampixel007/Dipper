@@ -276,8 +276,16 @@ var (
 		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08},
 		Oklab:  true,
 	}
+	indicatorKeyboardMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
 	panelMotion = ui.Animation{
 		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
+	menuHighlightMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0},
 		Oklab:  true,
 	}
 	contentMotion = ui.Animation{
@@ -306,11 +314,20 @@ var (
 		Exit:         &ui.Motion{},
 	}
 	popupTransition = ui.ElementTransition{
+		Colors:       true,
 		Animation:    &panelMotion,
 		ExitDuration: 120 * time.Millisecond,
 		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Y: 4, Scale: 0.97},
-		Exit:         &ui.Motion{Y: 2, Scale: 0.98},
+		Enter:        &ui.Motion{Y: -6, Scale: 0.94, Flip: true},
+		Exit:         &ui.Motion{Y: -4, Scale: 0.96, Flip: true},
+	}
+	submenuPopupTransition = ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{X: -6, Scale: 0.94, Flip: true},
+		Exit:         &ui.Motion{X: -4, Scale: 0.96, Flip: true},
 	}
 	dialogTransition = ui.ElementTransition{
 		Animation:    &panelMotion,
@@ -318,6 +335,23 @@ var (
 		ExitEase:     ui.EaseIn,
 		Enter:        &ui.Motion{Y: 8, Scale: 0.96},
 		Exit:         &ui.Motion{Y: 4, Scale: 0.98},
+	}
+	drawerTransition = ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 140 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{X: 24},
+		Exit:         &ui.Motion{X: 24},
+	}
+	detailSwapTransition = ui.ElementTransition{
+		Colors:       true,
+		Duration:     180 * time.Millisecond,
+		ExitDuration: 110 * time.Millisecond,
+		Ease:         ui.EaseOut,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
 	}
 	fadeTransition = ui.ElementTransition{
 		Duration: 180 * time.Millisecond,
@@ -346,12 +380,65 @@ type (
 	sidebarNavMatch      struct{}
 	seasonThumbMatch     struct{}
 	dayUnderlineMatch    struct{}
+	followFilterMatch    struct{}
 	downloadFilterMatch  struct{}
 	versionLangMatch     struct{}
 	versionPriorityMatch struct{}
+	suggestedChoiceMatch struct{ index int }
 	proxyModeMatch       struct{}
 	posterHeroMatch      struct{ animeID string }
+	animeTitleMatch      struct{ animeID string }
+	menuHighlightMatch   struct{ scope string }
 )
+
+func (s *State) reducedMotion(c *ui.Context) bool {
+	return s.ReduceEffects || c.Preferences().ReduceMotion
+}
+
+// menuStaggerOpacity computes the 25 ms staggered fade-in opacity for item order
+// after a menu or popover opens at openedAt. Under reduced motion it returns 1
+// immediately without scheduling extra frames.
+func menuStaggerOpacity(c *ui.Context, openedAt time.Time, order int, reduced bool) float32 {
+	if reduced || openedAt.IsZero() {
+		return 1
+	}
+	const (
+		baseDelay = 50 * time.Millisecond
+		stepDelay = 25 * time.Millisecond
+		fadeDur   = 140 * time.Millisecond
+	)
+	delay := baseDelay + time.Duration(min(order, 8))*stepDelay
+	elapsed := c.Now().Sub(openedAt)
+	if elapsed >= delay+fadeDur {
+		return 1
+	}
+	c.After(16 * time.Millisecond)
+	if elapsed <= delay {
+		return 0
+	}
+	t := float32(elapsed-delay) / float32(fadeDur)
+	// Quadratic ease-out so items settle smoothly once they start appearing.
+	return 1 - (1-t)*(1-t)
+}
+
+func heroCoverTransition(animeID string) ui.ElementTransition {
+	return ui.ElementTransition{
+		Shadows:   true,
+		Animation: &panelMotion,
+		Match:     posterHeroMatch{animeID: animeID},
+		Fly:       true,
+	}
+}
+
+func heroTitleTransition(animeID string) ui.ElementTransition {
+	return ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		Match:        animeTitleMatch{animeID: animeID},
+		Fly:          true,
+		ScaleContent: true,
+	}
+}
 
 func tactile(e ui.Element) ui.Element {
 	e.Transition(hoverTransition)
@@ -360,6 +447,13 @@ func tactile(e ui.Element) ui.Element {
 		pose.Scale = .975
 	}
 	return e.AnimatePose(pose, tactileMotion)
+}
+
+func indicatorAnim(keyboardFocused bool) *ui.Animation {
+	if keyboardFocused {
+		return &indicatorKeyboardMotion
+	}
+	return &indicatorMotion
 }
 
 func glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
@@ -379,10 +473,11 @@ func glidingSegmented(c *ui.Context, key, label string, selected int, labels []s
 			}
 			tactile(seg).Children(func() {
 				if active {
+					motion := indicatorAnim(seg.FocusVisible() || parts.Track.FocusVisible())
 					thumb := ui.Box(c.Key(fmt.Sprintf("%s-thumb-%d", key, idx))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
 						ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
 						Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
-						Transition(ui.ElementTransition{Animation: &indicatorMotion, Match: match})
+						Transition(ui.ElementTransition{Animation: motion, Match: match})
 					if c.Theme().Dark {
 						thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
 					}

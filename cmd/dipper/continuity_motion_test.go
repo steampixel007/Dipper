@@ -1,0 +1,715 @@
+package main
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/png"
+	"math"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+)
+
+func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
+	bounds := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(img.Bounds())
+	want := color.NRGBA{R: target.R, G: target.G, B: target.B, A: 255}
+	matches := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			got := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			dr := int(got.R) - int(want.R)
+			dg := int(got.G) - int(want.G)
+			db := int(got.B) - int(want.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr+dg+db <= maxDelta {
+				matches++
+			}
+		}
+	}
+	return matches
+}
+
+func horizontalGapBetween(left, right ui.Rect) ui.Rect {
+	x0 := float32(math.Ceil(float64(left.X + left.W)))
+	x1 := float32(math.Floor(float64(right.X)))
+	if x1 <= x0 {
+		return ui.Rect{}
+	}
+	y0 := max(left.Y, right.Y) + 4
+	y1 := min(left.Y+left.H, right.Y+right.H) - 4
+	if y1 <= y0 {
+		y0 = max(left.Y, right.Y)
+		y1 = min(left.Y+left.H, right.Y+right.H)
+	}
+	return ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func TestUIFollowingFilterGlidingCapsuleAndEdges(t *testing.T) {
+	newFollowingState := func() *State {
+		s := uiFixture(t, "following")
+		s.ReduceEffects = false
+		s.Subscriptions = []Subscription{
+			{ID: "sub-unwatched", AnimeID: s.Catalog[0].ID, GroupID: "g1", GroupName: "测试组甲", Completed: 2, Unwatched: 1},
+			{ID: "sub-caughtup", AnimeID: s.Catalog[1].ID, GroupID: "g2", GroupName: "测试组乙", Completed: 1, Unwatched: 0},
+		}
+		s.Downloads = []Download{
+			{ID: "dl-1", AnimeID: s.Catalog[0].ID, Title: "ep1", Episode: "01", Progress: 1, Watched: false},
+			{ID: "dl-2", AnimeID: s.Catalog[1].ID, Title: "ep1", Episode: "01", Progress: 1, Watched: true},
+		}
+		return s
+	}
+
+	t.Run("glides_across_gap_and_interrupts_cleanly", func(t *testing.T) {
+		s := newFollowingState()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		allRect := requireLayoutBound(t, tt, watchText.filterAll, 1320, 860)
+		unwatchedLabel := watchText.filterUnwatched + " 1"
+		unwatchedRect := requireLayoutBound(t, tt, unwatchedLabel, 1320, 860)
+		gap := horizontalGapBetween(allRect, unwatchedRect)
+		if gap.W < 2 || gap.H < 4 {
+			t.Fatalf("unexpected segment gap between %+v and %+v: %+v", allRect, unwatchedRect, gap)
+		}
+
+		// At rest, the gap between segments shows only the sunken track, not the gliding thumb.
+		if restThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); restThumb != 0 {
+			t.Fatalf("expected clean sunken gap at rest, got %d segThumb pixels in %+v", restThumb, gap)
+		}
+
+		// Click the second segment and sample mid-flight: the shared Match capsule crosses the gap.
+		if err := tt.Click(unwatchedLabel); err != nil {
+			t.Fatalf("click %q: %v", unwatchedLabel, err)
+		}
+		if !s.FollowOnlyUnwatched {
+			t.Fatal("clicking 待看 did not activate unwatched filter")
+		}
+		tt.Advance(50 * time.Millisecond)
+		if midThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 30); midThumb < 4 {
+			t.Fatalf("expected gliding capsule to cross segment gap mid-flight, got only %d thumb pixels in %+v", midThumb, gap)
+		}
+
+		// Rapid interrupt mid-flight: clicking 全部 immediately retargets without locking input.
+		if err := tt.Click(watchText.filterAll); err != nil {
+			t.Fatalf("click %q: %v", watchText.filterAll, err)
+		}
+		if s.FollowOnlyUnwatched {
+			t.Fatal("rapid click mid-flight was blocked or ignored")
+		}
+		tt.Advance(400 * time.Millisecond)
+		if settledThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); settledThumb != 0 {
+			t.Fatalf("gliding capsule left residual pixels in gap after settle: %d", settledThumb)
+		}
+		if !tt.HasText(s.Catalog[1].Title) {
+			t.Fatal("caught-up anime missing after returning to 全部")
+		}
+	})
+
+	t.Run("keyboard_arrow_navigation_and_screen_reader", func(t *testing.T) {
+		s := newFollowingState()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		focused := false
+		for step := 0; step < 40; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused(watchText.filterAll) {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 全部 filter via Tab")
+		}
+		tt.Key(0, ui.KeyRight)
+		if !s.FollowOnlyUnwatched {
+			t.Fatal("Right Arrow did not switch follow filter to 待看")
+		}
+		tt.Advance(300 * time.Millisecond)
+		if tt.HasText(s.Catalog[1].Title) {
+			t.Fatal("caught-up anime still shown under keyboard-selected 待看 filter")
+		}
+		tt.Key(0, ui.KeyLeft)
+		if s.FollowOnlyUnwatched {
+			t.Fatal("Left Arrow did not switch follow filter back to 全部")
+		}
+	})
+
+	t.Run("reduced_motion_dark_text200_and_empty_state", func(t *testing.T) {
+		s := newFollowingState()
+		s.Downloads[0].Watched = true
+		s.Subscriptions[0].Unwatched = 0
+		s.FollowScroll.Y = 120
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+		tt.Frame()
+
+		allRect := requireLayoutBound(t, tt, watchText.filterAll, 1320, 860)
+		unwatchedRect := requireLayoutBound(t, tt, watchText.filterUnwatched, 1320, 860)
+		gap := horizontalGapBetween(allRect, unwatchedRect)
+
+		uiClick(t, tt, watchText.filterUnwatched)
+		if !s.FollowOnlyUnwatched || s.FollowScroll.Y != 0 {
+			t.Fatalf("expected empty unwatched filter with reset scroll, got only=%v scroll=%.1f", s.FollowOnlyUnwatched, s.FollowScroll.Y)
+		}
+		if !tt.HasText(watchText.unwatchedEmpty) {
+			t.Fatalf("expected empty unwatched copy, texts=%q", tt.Texts())
+		}
+		if gap.W >= 2 {
+			if midThumb := countColorNearPixels(tt.Image(), gap, darkPalette.segThumb, 24); midThumb != 0 {
+				t.Fatalf("reduced motion should not glide capsule across gap, got %d pixels", midThumb)
+			}
+		}
+		uiClick(t, tt, watchText.unwatchedEmptyClear)
+		if s.FollowOnlyUnwatched {
+			t.Fatal("empty-state clear action did not restore 全部")
+		}
+	})
+}
+
+func TestUIVersionEditSegmentsGlide(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.Editing = true
+	s.VersionSetup = true
+	s.TitleSetup = false
+	s.Backfill = false
+	s.ViewResources = false
+	s.setupVersions()
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	anyRect := requireLayoutBound(t, tt, "不限", 1320, 860)
+	simpRect := requireLayoutBound(t, tt, "简体", 1320, 860)
+	gap := horizontalGapBetween(anyRect, simpRect)
+	if gap.W < 2 || gap.H < 4 {
+		t.Fatalf("unexpected gap between version language segments: any=%+v simp=%+v", anyRect, simpRect)
+	}
+	if restThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); restThumb != 0 {
+		t.Fatalf("expected clean gap at rest, got %d thumb pixels", restThumb)
+	}
+
+	if err := tt.Click("简体"); err != nil {
+		t.Fatalf("click 简体: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if midThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 30); midThumb < 4 {
+		t.Fatalf("expected edit-mode version language thumb to glide across gap, got %d pixels in %+v", midThumb, gap)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if settledThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); settledThumb != 0 {
+		t.Fatalf("residual thumb pixels in gap after settle: %d", settledThumb)
+	}
+}
+
+func TestUISuggestedWordSegmentsGlide(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.VersionSetup = false
+	s.Backfill = false
+	s.ViewResources = false
+	s.Suggestions = true
+	s.SuggestedResource = s.ResourceList[0]
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	word := s.SuggestedResource.Tokens[0]
+	unrestrictedRect := requireLayoutBound(t, tt, "不限 "+word, 1320, 860)
+	wantRect := requireLayoutBound(t, tt, "＋ 只要 "+word, 1320, 860)
+	gap := horizontalGapBetween(unrestrictedRect, wantRect)
+	if gap.W < 2 || gap.H < 4 {
+		t.Fatalf("unexpected gap between suggested word segments: left=%+v right=%+v", unrestrictedRect, wantRect)
+	}
+	if restThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); restThumb != 0 {
+		t.Fatalf("expected clean gap at rest, got %d segThumb pixels", restThumb)
+	}
+
+	if err := tt.Click("＋ 只要 " + word); err != nil {
+		t.Fatalf("click want segment: %v", err)
+	}
+	tt.Advance(50 * time.Millisecond)
+	if midThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 30); midThumb < 4 {
+		t.Fatalf("expected suggested-word capsule to cross gap mid-flight, got only %d thumb pixels in %+v", midThumb, gap)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if settledThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); settledThumb != 0 {
+		t.Fatalf("residual thumb pixels in gap after settle: %d", settledThumb)
+	}
+	if s.wordChoice(word) != wordWant {
+		t.Fatalf("expected word %q to be wordWant after clicking segment", word)
+	}
+}
+
+func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
+	t.Run("drawer_slides_out_smoothly_and_interrupts_cleanly", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Catalog = s.Catalog[:1]
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		drawerArea := ui.Rect{X: 950, Y: 280, W: 350, H: 360}
+		if rest := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); rest != 0 {
+			t.Fatalf("expected empty right side before opening drawer, got %d pixels", rest)
+		}
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		tt.Advance(100 * time.Millisecond)
+		if openPixels := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); openPixels < 500 {
+			t.Fatalf("expected visible drawer content when open, got %d pixels", openPixels)
+		}
+
+		// Close drawer without settling: Exit transition keeps sliding drawer visible mid-exit.
+		if err := tt.Click("关闭番剧详情"); err != nil {
+			t.Fatalf("click close drawer: %v", err)
+		}
+		if s.browseDetail != nil {
+			t.Fatal("closing drawer did not clear browseDetail")
+		}
+		tt.Advance(40 * time.Millisecond)
+		if midExit := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); midExit < 200 {
+			t.Fatalf("expected wide browse detail drawer to animate exit mid-flight, got only %d pixels", midExit)
+		}
+
+		// Reopen immediately mid-exit: must never lock input.
+		if err := tt.Click("查看 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("reopen drawer mid-exit: %v", err)
+		}
+		if s.browseDetail == nil || s.browseDetail.anime.ID != s.Catalog[0].ID {
+			t.Fatal("reopening drawer mid-exit failed")
+		}
+		tt.Advance(350 * time.Millisecond)
+
+		// Close again and verify clean settle back to pure canvas.
+		if err := tt.Click("关闭番剧详情"); err != nil {
+			t.Fatalf("close drawer second time: %v", err)
+		}
+		tt.Advance(250 * time.Millisecond)
+		if settled := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); settled != 0 {
+			t.Fatalf("drawer left %d residual pixels after exit settled", settled)
+		}
+	})
+
+	t.Run("drawer_swap_missing_cover_long_title_and_reduced_motion", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Catalog = []Anime{
+			s.Catalog[0],
+			{ID: "long-nocover", Title: "这是一个非常非常长的测试番剧标题用于验证换行与无封面占位过渡", Day: 2, Cover: "", Summary: "无封面长标题测试简介。"},
+		}
+		s.KnownAnime[s.Catalog[1].ID] = s.Catalog[1]
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		if err := tt.Click("查看 " + s.Catalog[1].Title); err != nil {
+			t.Fatalf("switch anime in open drawer: %v", err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("switching anime inside open drawer did not animate body transition")
+		}
+		tt.Advance(250 * time.Millisecond)
+		uiRequireText(t, tt, s.Catalog[1].Title, "无封面长标题测试简介。")
+
+		// Under reduced motion, closing drawer clears immediately without lingering exit copy.
+		s.Appearance = appearanceDark
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		drawerArea := ui.Rect{X: 950, Y: 280, W: 350, H: 360}
+		if err := tt.Click("关闭番剧详情"); err != nil {
+			t.Fatalf("close drawer under reduced motion: %v", err)
+		}
+		if rem := countNonBackgroundPixels(tt.Image(), drawerArea, darkPalette.canvas); rem != 0 {
+			t.Fatalf("reduced motion drawer did not disappear immediately: %d pixels", rem)
+		}
+	})
+}
+
+func registerSolidTestCover(t *testing.T, name string, col color.NRGBA) {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, 80, 112))
+	for y := 0; y < 112; y++ {
+		for x := 0; x < 80; x++ {
+			img.SetNRGBA(x, y, col)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode test cover: %v", err)
+	}
+	bm, err := ui.DecodeBitmap(buf.Bytes())
+	if err != nil {
+		t.Fatalf("decode test cover: %v", err)
+	}
+	coversMu.Lock()
+	prev, hadPrev := covers[name]
+	covers[name] = bm
+	coversMu.Unlock()
+	t.Cleanup(func() {
+		coversMu.Lock()
+		if hadPrev {
+			covers[name] = prev
+		} else {
+			delete(covers, name)
+		}
+		coversMu.Unlock()
+	})
+}
+
+func countSolidGreenPixels(img *image.RGBA, rect ui.Rect) int {
+	bounds := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(img.Bounds())
+	matches := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			got := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			if got.G >= 160 && int(got.G)-int(max(got.R, got.B)) >= 80 {
+				matches++
+			}
+		}
+	}
+	return matches
+}
+
+func TestUIBrowseDetailToDetailAndLibraryHeroFlight(t *testing.T) {
+	const testCoverName = "hero-flight-test.jpg"
+	registerSolidTestCover(t, testCoverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+
+	t.Run("browse_detail_to_episodes_and_back_flies_cover_and_title", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Catalog = s.Catalog[:1]
+		s.Catalog[0].Cover = testCoverName
+		s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+		s.Downloads = nil
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		tt.Advance(100 * time.Millisecond)
+
+		// Corridor sits strictly between column-1 poster (~480) and right drawer cover (~960).
+		flightBand := ui.Rect{X: 520, Y: 100, W: 400, H: 180}
+		if before := countSolidGreenPixels(tt.Image(), flightBand); before != 0 {
+			t.Fatalf("expected zero cover pixels in corridor before flight, got %d", before)
+		}
+
+		if err := tt.Click("进入剧集库"); err != nil {
+			t.Fatalf("click 进入剧集库: %v", err)
+		}
+		if s.Page != "episodes" {
+			t.Fatalf("expected episodes page, got %q", s.Page)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if midFlight := countSolidGreenPixels(tt.Image(), flightBand); midFlight < 500 {
+			t.Fatalf("expected hero cover artwork to fly across corridor from browse detail to library, got only %d pixels", midFlight)
+		}
+
+		tt.Advance(400 * time.Millisecond)
+		if settled := countSolidGreenPixels(tt.Image(), flightBand); settled != 0 {
+			t.Fatalf("expected corridor clear after library settle, got %d pixels", settled)
+		}
+
+		// Returning to browse detail flies the cover back across the same corridor.
+		if err := tt.Click("返回番剧详情"); err != nil {
+			t.Fatalf("click 返回番剧详情: %v", err)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if returnMid := countSolidGreenPixels(tt.Image(), flightBand); returnMid < 500 {
+			t.Fatalf("expected hero cover artwork to fly back to browse detail, got only %d pixels", returnMid)
+		}
+		tt.Advance(400 * time.Millisecond)
+		if s.Page != "browse" || s.browseDetail == nil {
+			t.Fatal("returning from episodes did not restore browse detail")
+		}
+	})
+
+	t.Run("browse_detail_to_version_setup_flies_cover_and_title", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Catalog = s.Catalog[:1]
+		s.Catalog[0].Cover = testCoverName
+		s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+		s.Subscriptions = nil
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		tt.Advance(100 * time.Millisecond)
+
+		// Corridor between centered version-setup cover (~400) and right drawer cover (~960).
+		flightBand := ui.Rect{X: 520, Y: 100, W: 400, H: 180}
+		if before := countSolidGreenPixels(tt.Image(), flightBand); before != 0 {
+			t.Fatalf("expected zero cover pixels in corridor before flight, got %d", before)
+		}
+
+		if err := tt.Click("选择观看版本"); err != nil {
+			t.Fatalf("click 选择观看版本: %v", err)
+		}
+		if s.Page != "detail" {
+			t.Fatalf("expected detail page, got %q", s.Page)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if midFlight := countSolidGreenPixels(tt.Image(), flightBand); midFlight < 500 {
+			t.Fatalf("expected hero cover artwork to fly from browse detail to version setup, got only %d pixels", midFlight)
+		}
+		tt.Advance(400 * time.Millisecond)
+		if settled := countSolidGreenPixels(tt.Image(), flightBand); settled != 0 {
+			t.Fatalf("expected corridor clear after version setup settle, got %d pixels", settled)
+		}
+	})
+
+	t.Run("browse_detail_title_flies_without_cover", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		noCover := Anime{ID: "no-cover-hero", Title: "无图标题飞越测试", Day: 1, Cover: "", Summary: "测试"}
+		s.Catalog = []Anime{noCover}
+		s.KnownAnime[noCover.ID] = noCover
+		s.Subscriptions = []Subscription{
+			{ID: "sub-nocover", AnimeID: noCover.ID, GroupID: "g1", GroupName: "测试组"},
+		}
+		s.Downloads = nil
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+noCover.Title)
+		tt.Advance(100 * time.Millisecond)
+
+		if err := tt.Click("进入剧集库"); err != nil {
+			t.Fatalf("click 进入剧集库: %v", err)
+		}
+		// Advance past pageTransition.ExitDuration (130ms) while panelMotion (280ms) is still mid-flight.
+		tt.Advance(145 * time.Millisecond)
+		titleBand := ui.Rect{X: 540, Y: 100, W: 280, H: 110}
+		midInk := countColorNearPixels(tt.Image(), titleBand, lightPalette.ink, 140)
+		tt.Advance(400 * time.Millisecond)
+		settledInk := countColorNearPixels(tt.Image(), titleBand, lightPalette.ink, 140)
+		if midInk <= settledInk+8 {
+			t.Fatalf("expected title text to still be flying into library hero at 145ms: midInk=%d settledInk=%d", midInk, settledInk)
+		}
+	})
+
+	t.Run("narrow_dialog_and_text200_reduced_motion", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		tt := ui.NewTester(s.view, 1040, 720)
+		s.Appearance = appearanceDark
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		uiClick(t, tt, "进入剧集库")
+		if s.Page != "episodes" {
+			t.Fatalf("expected episodes from narrow dialog, got %q", s.Page)
+		}
+		uiClick(t, tt, "返回番剧详情")
+		if s.Page != "browse" || s.browseDetail == nil {
+			t.Fatal("failed to return to narrow browse detail dialog")
+		}
+	})
+}
+
+func verticalGapBetween(top, bottom ui.Rect) ui.Rect {
+	y0 := float32(math.Ceil(float64(top.Y + top.H)))
+	y1 := float32(math.Floor(float64(bottom.Y)))
+	if y1 <= y0 {
+		return ui.Rect{}
+	}
+	x0 := max(top.X, bottom.X) + 8
+	x1 := min(top.X+top.W, bottom.X+bottom.W) - 8
+	if x1 <= x0 {
+		x0 = max(top.X, bottom.X)
+		x1 = min(top.X+top.W, bottom.X+bottom.W)
+	}
+	return ui.Rect{X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
+}
+
+func cloneImage(src *image.RGBA) *image.RGBA {
+	dst := image.NewRGBA(src.Bounds())
+	copy(dst.Pix, src.Pix)
+	return dst
+}
+
+func countDiffPixels(a, b *image.RGBA, rect ui.Rect, minDelta int) int {
+	bounds := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(a.Bounds()).Intersect(b.Bounds())
+	diff := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			ca := color.NRGBAModel.Convert(a.At(x, y)).(color.NRGBA)
+			cb := color.NRGBAModel.Convert(b.At(x, y)).(color.NRGBA)
+			dr := int(ca.R) - int(cb.R)
+			dg := int(ca.G) - int(cb.G)
+			db := int(ca.B) - int(cb.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr+dg+db > minDelta {
+				diff++
+			}
+		}
+	}
+	return diff
+}
+
+func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
+	newLibraryState := func() *State {
+		s := uiFixture(t, "episodes")
+		s.LibraryID = s.Subscriptions[0].ID
+		s.ReduceEffects = false
+		s.Downloads = nil
+		return s
+	}
+
+	t.Run("stagger_fade_sliding_highlight_and_nonblocking_exit", func(t *testing.T) {
+		s := newLibraryState()
+		folderClicks := 0
+		s.OpenFolder = func(string) { folderClicks++ }
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+		beforeOpen := cloneImage(tt.Image())
+
+		// Open cascading menu without waiting for full settle to inspect staggered reveal.
+		if err := tt.Click("更多操作"); err != nil {
+			t.Fatalf("click 更多操作: %v", err)
+		}
+		if !s.LibraryMenuOpen {
+			t.Fatal("menu did not open")
+		}
+		item1 := requireLayoutBound(t, tt, "修改条件", 1320, 860)
+		item2 := requireLayoutBound(t, tt, "暂停追番", 1320, 860)
+		lastItem := requireLayoutBound(t, tt, "取消追番", 1320, 860)
+		menuArea := ui.Rect{X: item1.X, Y: item1.Y, W: item1.W, H: (lastItem.Y + lastItem.H) - item1.Y}
+
+		// At 120ms, item 1 (delay 75ms) is visibly fading in while item 5 (delay 175ms) has not appeared yet.
+		tt.Advance(120 * time.Millisecond)
+		earlyItem1 := countNonBackgroundPixels(tt.Image(), item1, lightPalette.surface)
+		earlyLast := countNonBackgroundPixels(tt.Image(), lastItem, lightPalette.surface)
+		if earlyItem1 < 20 {
+			t.Fatalf("expected early menu item to be visible at 120ms, got %d non-surface pixels", earlyItem1)
+		}
+		if earlyLast != 0 {
+			t.Fatalf("expected staggered last menu item to still be delayed at 120ms, got %d non-surface pixels", earlyLast)
+		}
+
+		// After stagger completes, last item is fully visible.
+		tt.Advance(280 * time.Millisecond)
+		settledLast := countNonBackgroundPixels(tt.Image(), lastItem, lightPalette.surface)
+		if settledLast < 40 {
+			t.Fatalf("expected last menu item fully visible after stagger, got %d non-surface pixels", settledLast)
+		}
+
+		// Highlight item 1 via keyboard (2x KeyDown), verify clean gap, then step down to item 2:
+		// the shared highlight pill glides across the 4 DIP vertical gap.
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(250 * time.Millisecond)
+		gap := verticalGapBetween(item1, item2)
+		if gap.H < 2 || gap.W < 20 {
+			t.Fatalf("unexpected vertical gap between menu items: item1=%+v item2=%+v gap=%+v", item1, item2, gap)
+		}
+		if restHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); restHl != 0 {
+			t.Fatalf("expected pure surface in menu item gap at rest, got %d chrome pixels", restHl)
+		}
+
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(40 * time.Millisecond)
+		if midHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 14); midHl < 20 {
+			t.Fatalf("expected sliding menu highlight pill to cross vertical gap mid-flight, got %d chrome pixels in %+v", midHl, gap)
+		}
+		tt.Advance(250 * time.Millisecond)
+		if settledHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); settledHl != 0 {
+			t.Fatalf("residual highlight pixels in menu item gap after settle: %d", settledHl)
+		}
+
+		// Closing via Escape plays smooth panel exit without blocking outside clicks.
+		tt.Key(0, ui.KeyEscape)
+		if s.LibraryMenuOpen {
+			t.Fatal("Escape did not close cascading menu")
+		}
+		if _, found := tt.Find("修改条件"); found {
+			t.Fatal("closed menu items should immediately leave accessibility/find tree")
+		}
+		tt.Advance(40 * time.Millisecond)
+		if midExit := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); midExit < 200 {
+			t.Fatalf("expected cascading menu to play smooth exit transition mid-close, got only %d diff pixels", midExit)
+		}
+		// Clicking an outside button during the exit grace window must work immediately.
+		if err := tt.Click("打开文件夹"); err != nil {
+			t.Fatalf("outside click during menu exit failed: %v", err)
+		}
+		if folderClicks != 1 {
+			t.Fatalf("outside click during menu exit was intercepted: clicks=%d", folderClicks)
+		}
+		tt.Advance(200 * time.Millisecond)
+		if afterExit := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); afterExit != 0 {
+			t.Fatalf("cascading menu left %d residual pixels after exit settled", afterExit)
+		}
+	})
+
+	t.Run("dark_mode_text200_and_reduced_motion", func(t *testing.T) {
+		s := newLibraryState()
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1040, 720)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+		tt.Frame()
+		beforeOpen := cloneImage(tt.Image())
+
+		uiClick(t, tt, "更多操作")
+		item0 := requireLayoutBound(t, tt, "查看资源", 1040, 720)
+		lastItem := requireLayoutBound(t, tt, "取消追番", 1040, 720)
+		menuArea := ui.Rect{X: item0.X, Y: item0.Y, W: item0.W, H: (lastItem.Y + lastItem.H) - item0.Y}
+		tt.Key(0, ui.KeyEscape)
+		if rem := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); rem != 0 {
+			t.Fatalf("reduced motion menu did not restore pre-open frame immediately: %d diff pixels", rem)
+		}
+	})
+}
+
+func TestUIWordPopoverAndEpisodeMenuContinuity(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.VersionSetup = false
+	s.Backfill = false
+	s.ViewResources = false
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	word := s.quickWords()[0]
+	if err := tt.Click("筛选 " + word); err != nil {
+		t.Fatalf("open word popover: %v", err)
+	}
+	if !s.WordOpen {
+		t.Fatal("clicking word chip did not open word popover")
+	}
+	optWant := requireLayoutBound(t, tt, "只要含「"+word+"」的", 1320, 860)
+	optAvoid := requireLayoutBound(t, tt, "不要含「"+word+"」的", 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+	if optAvoid.Y <= optWant.Y {
+		t.Fatalf("unexpected word popover option layout: want=%+v avoid=%+v", optWant, optAvoid)
+	}
+
+	uiClick(t, tt, "只要含「"+word+"」的")
+	if s.WordOpen || s.wordChoice(word) != wordWant {
+		t.Fatalf("selecting word popover option failed: open=%v choice=%v", s.WordOpen, s.wordChoice(word))
+	}
+}

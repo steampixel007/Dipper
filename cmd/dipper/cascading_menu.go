@@ -31,6 +31,8 @@ type cascadingMenuKey struct {
 type cascadingMenuState struct {
 	wasOpen        bool
 	openedAt       time.Time
+	subOpenedAt    time.Time
+	lastOpenSubIdx int
 	activeIdx      int
 	openSubIdx     int
 	subActiveIdx   int
@@ -46,11 +48,14 @@ type cascadingMenuState struct {
 	parentRect     ui.Rect
 	subRect        ui.Rect
 	itemRects      []ui.Rect
+	closingUntil   time.Time
 }
 
 func (st *cascadingMenuState) reset() {
 	st.wasOpen = false
 	st.openedAt = time.Time{}
+	st.subOpenedAt = time.Time{}
+	st.lastOpenSubIdx = -1
 	st.activeIdx = -1
 	st.openSubIdx = -1
 	st.subActiveIdx = -1
@@ -154,26 +159,38 @@ func stepMenuItem(items []cascadingMenuItem, cur, delta int) int {
 
 // cascadingMenu draws a desktop menu with 120 ms submenu open delay, 300 ms
 // submenu close delay, safe-triangle pointer protection, and keyboard arrows.
-func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, items []cascadingMenuItem) {
+func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, reduced bool, items []cascadingMenuItem) {
 	st := ui.Local(anchor, cascadingMenuKey{name: key}, func() cascadingMenuState {
 		var init cascadingMenuState
 		init.reset()
 		return init
 	})
+	now := c.Now()
+	winW, winH := c.Size()
 	if !*open {
 		if st.wasOpen {
 			st.reset()
+			if !reduced {
+				st.closingUntil = now.Add(160 * time.Millisecond)
+			}
+		}
+		if !st.closingUntil.IsZero() && now.Before(st.closingUntil) {
+			c.After(st.closingUntil.Sub(now))
+			ui.Overlay(c, func() {
+				ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).IgnoreInput(true).AccessHidden(true)
+			})
+		} else {
+			st.closingUntil = time.Time{}
 		}
 		return
 	}
-	now := c.Now()
+	st.closingUntil = time.Time{}
 	if !st.wasOpen {
 		st.reset()
 		st.wasOpen = true
 		st.openedAt = now
 	}
 	pal := colors(c)
-	winW, winH := c.Size()
 	menuWidth := max(float32(224), textSize(c, textControl)*13)
 
 	// Keyboard navigation (works across parent menu A and submenu B).
@@ -393,96 +410,14 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, ite
 			st.pendingOpenAt = time.Time{}
 		}
 
-		// Build parent menu panel A.
-		panelA := ui.Column(c.Key(key+"-panel")).
-			AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-			Margin(4, 0, 0, 0).
-			Width(menuWidth).
-			Padding(12).
-			Gap(4).
-			Radius(radiusPanel).
-			Background(pal.surface).
-			Border(1, pal.outline).
-			Transition(popupTransition)
-
-		if len(st.itemRects) != len(items) {
-			st.itemRects = make([]ui.Rect, len(items))
-		}
-		var openSubItemEl ui.Element
-		panelA.Children(func() {
-			for i := range items {
-				idx := i
-				it := items[idx]
-				if it.Separator {
-					ui.Divider(c.Key(key+"-sep-"+it.Key)).Background(pal.line).Margin(4, 0)
-					st.itemRects[idx] = ui.Rect{}
-					continue
-				}
-				label := it.AccessLabel
-				if label == "" {
-					label = it.Label
-				}
-				highlighted := st.activeIdx == idx || st.openSubIdx == idx
-				row := ui.ButtonBase(c.Key(key+"-item-"+it.Key)).
-					Label(label).
-					FillWidth().
-					Padding(8, 12).
-					Gap(8).
-					AlignItems(ui.Center).
-					Radius(radiusSmall).
-					Cursor(ui.CursorPointer).
-					Disabled(it.Disabled)
-				tactile(row)
-				if highlighted || row.Hovered() {
-					row.Background(pal.chrome)
-				}
-				textColor := pal.ink
-				if it.Danger {
-					textColor = pal.errorInk
-				}
-				if it.Disabled {
-					textColor = pal.muted
-				}
-				row.Children(func() {
-					ui.Text(c, it.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
-					if len(it.Submenu) > 0 {
-						ui.Box(c).TextColor(pal.muted).Children(func() { icon(c, "next") })
-					}
-				})
-				if row.Clicked() {
-					if len(it.Submenu) > 0 {
-						st.activeIdx = idx
-						st.openSubIdx = idx
-						st.pendingOpenIdx = -1
-						st.pendingOpenAt = time.Time{}
-						st.pendingCloseAt = time.Time{}
-						if overWin {
-							st.triAnchor = ptr
-							st.hasTriAnchor = true
-						}
-					} else {
-						action := it.Action
-						*open = false
-						if action != nil {
-							action()
-						}
-					}
-				}
-				st.itemRects[idx] = row.Bounds()
-				if st.openSubIdx == idx {
-					openSubItemEl = row
-				}
-			}
-		})
-		st.parentRect = panelA.Bounds()
-
-		// Build submenu panel B when open.
-		var panelB ui.Element
-		if st.openSubIdx >= 0 && st.openSubIdx < len(items) && openSubItemEl.Valid() {
-			subItems := items[st.openSubIdx].Submenu
-			panelB = ui.Column(c.Key(key+"-submenu-"+items[st.openSubIdx].Key)).
-				AttachTo(openSubItemEl, ui.AnchorTopEnd, ui.AnchorTopStart).
-				Margin(0, 0, 0, 4).
+		// Build parent menu panel A and submenu panel B inside a stable keyed layer
+		// so closing the menu preserves panel exit transitions without intercepting input.
+		var panelA, panelB ui.Element
+		ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).Children(func() {
+			panelA = ui.Column(c.Key(key+"-panel")).
+				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
+				AttachedOrigin().
+				Margin(4, 0, 0, 0).
 				Width(menuWidth).
 				Padding(12).
 				Gap(4).
@@ -490,19 +425,28 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, ite
 				Background(pal.surface).
 				Border(1, pal.outline).
 				Transition(popupTransition)
-			panelB.Children(func() {
-				for j := range subItems {
-					subIdx := j
-					sub := subItems[subIdx]
-					if sub.Separator {
-						ui.Divider(c.Key(key+"-subsep-"+sub.Key)).Background(pal.line).Margin(4, 0)
+
+			if len(st.itemRects) != len(items) {
+				st.itemRects = make([]ui.Rect, len(items))
+			}
+			var openSubItemEl ui.Element
+			panelA.Children(func() {
+				itemOrder := 0
+				for i := range items {
+					idx := i
+					it := items[idx]
+					if it.Separator {
+						ui.Divider(c.Key(key+"-sep-"+it.Key)).Background(pal.line).Margin(4, 0)
+						st.itemRects[idx] = ui.Rect{}
 						continue
 					}
-					label := sub.AccessLabel
+					order := itemOrder
+					itemOrder++
+					label := it.AccessLabel
 					if label == "" {
-						label = sub.Label
+						label = it.Label
 					}
-					subRow := ui.ButtonBase(c.Key(key+"-subitem-"+sub.Key)).
+					row := ui.ButtonBase(c.Key(key+"-item-"+it.Key)).
 						Label(label).
 						FillWidth().
 						Padding(8, 12).
@@ -510,38 +454,154 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, ite
 						AlignItems(ui.Center).
 						Radius(radiusSmall).
 						Cursor(ui.CursorPointer).
-						Disabled(sub.Disabled)
-					tactile(subRow)
-					if subRow.Hovered() {
-						st.subActiveIdx = subIdx
-						st.focusLevel = 1
+						Disabled(it.Disabled)
+					tactile(row)
+					if row.Hovered() && !it.Disabled && st.openSubIdx < 0 {
+						st.activeIdx = idx
 					}
-					if (st.focusLevel == 1 && st.subActiveIdx == subIdx) || subRow.Hovered() {
-						subRow.Background(pal.chrome)
-					}
+					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
 					textColor := pal.ink
-					if sub.Danger {
+					if it.Danger {
 						textColor = pal.errorInk
 					}
-					if sub.Disabled {
+					if it.Disabled {
 						textColor = pal.muted
 					}
-					subRow.Children(func() {
-						ui.Text(c, sub.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
-					})
-					if subRow.Clicked() {
-						action := sub.Action
-						*open = false
-						if action != nil {
-							action()
+					row.Children(func() {
+						if highlighted {
+							ui.Box(c.Key(key + "-hl-" + it.Key)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+								ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
+								IgnoreInput(true).AccessHidden(true).
+								Transition(ui.ElementTransition{
+									Colors:    true,
+									Animation: &menuHighlightMotion,
+									Match:     menuHighlightMatch{scope: key + "-parent"},
+								})
 						}
+						ui.Row(c.Key(key + "-item-body-" + it.Key)).FillWidth().AlignItems(ui.Center).Gap(8).
+							Opacity(menuStaggerOpacity(c, st.openedAt, order, reduced)).Children(func() {
+							ui.Text(c, it.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
+							if len(it.Submenu) > 0 {
+								ui.Box(c).TextColor(pal.muted).Children(func() { icon(c, "next") })
+							}
+						})
+					})
+					if row.Clicked() {
+						if len(it.Submenu) > 0 {
+							st.activeIdx = idx
+							st.openSubIdx = idx
+							st.pendingOpenIdx = -1
+							st.pendingOpenAt = time.Time{}
+							st.pendingCloseAt = time.Time{}
+							if overWin {
+								st.triAnchor = ptr
+								st.hasTriAnchor = true
+							}
+						} else {
+							action := it.Action
+							*open = false
+							if action != nil {
+								action()
+							}
+						}
+					}
+					st.itemRects[idx] = row.Bounds()
+					if st.openSubIdx == idx {
+						openSubItemEl = row
 					}
 				}
 			})
-			st.subRect = panelB.Bounds()
-		} else {
-			st.subRect = ui.Rect{}
-		}
+			st.parentRect = panelA.Bounds()
+
+			// Build submenu panel B when open.
+			if st.openSubIdx != st.lastOpenSubIdx {
+				st.lastOpenSubIdx = st.openSubIdx
+				if st.openSubIdx >= 0 {
+					st.subOpenedAt = now
+				} else {
+					st.subOpenedAt = time.Time{}
+				}
+			}
+			if st.openSubIdx >= 0 && st.openSubIdx < len(items) && openSubItemEl.Valid() {
+				subItems := items[st.openSubIdx].Submenu
+				panelB = ui.Column(c.Key(key+"-submenu-"+items[st.openSubIdx].Key)).
+					AttachTo(openSubItemEl, ui.AnchorTopEnd, ui.AnchorTopStart).
+					AttachedOrigin().
+					Margin(0, 0, 0, 4).
+					Width(menuWidth).
+					Padding(12).
+					Gap(4).
+					Radius(radiusPanel).
+					Background(pal.surface).
+					Border(1, pal.outline).
+					Transition(submenuPopupTransition)
+				panelB.Children(func() {
+					subOrder := 0
+					for j := range subItems {
+						subIdx := j
+						sub := subItems[subIdx]
+						if sub.Separator {
+							ui.Divider(c.Key(key+"-subsep-"+sub.Key)).Background(pal.line).Margin(4, 0)
+							continue
+						}
+						order := subOrder
+						subOrder++
+						label := sub.AccessLabel
+						if label == "" {
+							label = sub.Label
+						}
+						subRow := ui.ButtonBase(c.Key(key+"-subitem-"+sub.Key)).
+							Label(label).
+							FillWidth().
+							Padding(8, 12).
+							Gap(8).
+							AlignItems(ui.Center).
+							Radius(radiusSmall).
+							Cursor(ui.CursorPointer).
+							Disabled(sub.Disabled)
+						tactile(subRow)
+						if subRow.Hovered() && !sub.Disabled {
+							st.subActiveIdx = subIdx
+							st.focusLevel = 1
+						}
+						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
+						textColor := pal.ink
+						if sub.Danger {
+							textColor = pal.errorInk
+						}
+						if sub.Disabled {
+							textColor = pal.muted
+						}
+						subRow.Children(func() {
+							if subHighlighted {
+								ui.Box(c.Key(key + "-subhl-" + sub.Key)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+									ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
+									IgnoreInput(true).AccessHidden(true).
+									Transition(ui.ElementTransition{
+										Colors:    true,
+										Animation: &menuHighlightMotion,
+										Match:     menuHighlightMatch{scope: key + "-sub"},
+									})
+							}
+							ui.Row(c.Key(key + "-subitem-body-" + sub.Key)).FillWidth().AlignItems(ui.Center).Gap(8).
+								Opacity(menuStaggerOpacity(c, st.subOpenedAt, order, reduced)).Children(func() {
+								ui.Text(c, sub.Label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(textColor).LineHeight(1.5).Grow(1).MinWidth(0)
+							})
+						})
+						if subRow.Clicked() {
+							action := sub.Action
+							*open = false
+							if action != nil {
+								action()
+							}
+						}
+					}
+				})
+				st.subRect = panelB.Bounds()
+			} else {
+				st.subRect = ui.Rect{}
+			}
+		})
 
 		// Close immediately on a press outside both parent menu A and submenu B.
 		if panelA.PressedOutside() && (!panelB.Valid() || panelB.PressedOutside()) {

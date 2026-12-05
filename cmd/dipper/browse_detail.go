@@ -258,13 +258,15 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 			})
 			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 				ui.Scroll(c.Key("browse-summary-scroll")).TrackScroll(&detail.summaryScroll).Fill().Children(func() {
-					ui.Column(c).Padding(8, 24, 32).Gap(24).Children(func() {
+					ui.Column(c.Key("browse-detail-body-"+anime.ID)).Padding(8, 24, 32).Gap(24).Transition(detailSwapTransition).Children(func() {
 						ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-							ui.Box(c).Radius(coverRadius).Shadow(0, 8, 20, -4, pal.cardShadowHover).Children(func() {
+							ui.Box(c.Key("browse-detail-cover-"+anime.ID)).Radius(coverRadius).
+								Shadow(0, 8, 20, -4, pal.cardShadowHover).
+								Transition(heroCoverTransition(anime.ID)).Children(func() {
 								s.featuredCover(c, anime, 72, 100)
 							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-								pageTitle(c, anime.Title)
+								pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(heroTitleTransition(anime.ID))
 								meta := dayName(anime.Day)
 								if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
 									meta += " · " + start

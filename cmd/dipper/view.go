@@ -606,7 +606,7 @@ func (s *State) browse(c *ui.Context) {
 		if detailWidth > 0 {
 			ui.Column(c.Key("browse-detail-drawer")).Width(detailWidth).Shrink(0).FillHeight().MinHeight(0).
 				Background(pal.dialogSurface).BorderWidth(0, 0, 0, 1).BorderColor(pal.outline).
-				Transition(ui.ElementTransition{Animation: &panelMotion, Width: true, Enter: &ui.Motion{X: 24}}).
+				Transition(drawerTransition).
 				Children(func() { s.browseDetailContent(c, s.browseDetail) })
 		}
 	})
@@ -800,17 +800,6 @@ func (s *State) browseDays(c *ui.Context) {
 			compactQuiet(c, "current-season", "回到当季", s.currentSeason).TextColor(pal.muted)
 		}
 	})
-}
-
-func filterSegment(c *ui.Context, segment ui.Element, label, text string, active bool) {
-	pal := colors(c)
-	segment.Label(label).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
-	if active {
-		segment.Background(pal.accentWash).TextColor(pal.accentInk)
-	} else if segment.Hovered() {
-		segment.Background(pal.chrome).TextColor(pal.ink)
-	}
-	tactile(segment).Children(func() { ui.Text(c, text).SingleLine() })
 }
 
 func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
@@ -1009,9 +998,12 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 			}).OnClick(func() { s.enterPage(backPage) })
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-			s.featuredCover(c, a, 56, 76)
+			ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
+				Transition(heroCoverTransition(a.ID)).Children(func() {
+				s.featuredCover(c, a, 56, 76)
+			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c, a.Title)
+				pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
 				meta := dayName(a.Day)
 				if s.hasGroup() {
 					meta += " · 字幕组：" + s.Groups[s.Group]
@@ -1066,9 +1058,12 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 			}).OnClick(func() { s.enterPage(backPage) })
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-			s.featuredCover(c, a, 56, 76)
+			ui.Box(c.Key("detail-cover-" + a.ID)).Radius(coverRadius).
+				Transition(heroCoverTransition(a.ID)).Children(func() {
+				s.featuredCover(c, a, 56, 76)
+			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c, a.Title)
+				pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
 				caption(c, dayName(a.Day))
 				switch {
 				case s.ViewResources:
@@ -1301,18 +1296,26 @@ func (s *State) wordChip(c *ui.Context, key, word string) {
 	}
 }
 
+type wordPopoverOpenKey struct{ key string }
+
 func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) {
+	openedAt := ui.Local(anchor, wordPopoverOpenKey{key: key}, func() time.Time { return time.Time{} })
 	if !s.WordOpen {
+		*openedAt = time.Time{}
 		return
+	}
+	if openedAt.IsZero() {
+		*openedAt = c.Now()
 	}
 	pal := colors(c)
 	choice := s.wordChoice(word)
 	selected := choice
+	reduced := s.reducedMotion(c)
 	ui.PopoverBase(c.Key("word-popup-"+key), anchor, &s.WordOpen, func(panel ui.Element) {
-		panel.Width(320).Margin(4, 0, 0).Padding(12).Gap(8).Radius(radiusPanel).Background(pal.surface).Border(1, pal.outline).Transition(popupTransition)
+		panel.AttachedOrigin().Width(320).Margin(4, 0, 0).Padding(12).Gap(8).Radius(radiusPanel).Background(pal.surface).Border(1, pal.outline).Transition(popupTransition)
 		ui.Text(c, "筛选「"+word+"」").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).Padding(8, 12)
 		ui.RadioGroup(c, func() {
-			for _, option := range []struct {
+			for idx, option := range []struct {
 				label, action string
 				choice        wordChoice
 				color, bg     ui.Color
@@ -1321,18 +1324,32 @@ func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) 
 				{"不要包含", "不要含", wordAvoid, pal.muted, pal.sunken},
 			} {
 				o := option
+				order := idx
 				count := s.countRuleMatches(ruleWithWord(s.Rule, word, o.choice))
 				radio := ui.RadioBase(c.Key(fmt.Sprintf("word-choice-%d", o.choice)), &selected, o.choice).
 					Label(o.action+"「"+word+"」的").Row().FillWidth().AlignItems(ui.Center).Gap(8).Padding(8, 12).Radius(radiusSmall).Cursor(ui.CursorPointer)
+				highlighted := choice == o.choice || radio.Hovered()
+				bg := pal.chrome
 				if choice == o.choice {
-					radio.Background(o.bg)
-				} else if radio.Hovered() {
-					radio.Background(pal.chrome)
+					bg = o.bg
 				}
 				tactile(radio).Children(func() {
-					ui.Text(c, o.label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(o.color)
-					ui.Spacer(c)
-					ui.Textf(c, "剩 %d 条", count).FontSize(textSize(c, textMeta)).TextColor(o.color)
+					if highlighted {
+						ui.Box(c.Key(fmt.Sprintf("word-hl-%s-%d", key, o.choice))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+							ZIndex(-1).Radius(radiusSmall).Background(bg).
+							IgnoreInput(true).AccessHidden(true).
+							Transition(ui.ElementTransition{
+								Colors:    true,
+								Animation: &menuHighlightMotion,
+								Match:     menuHighlightMatch{scope: "word-" + key},
+							})
+					}
+					ui.Row(c.Key(fmt.Sprintf("word-body-%s-%d", key, o.choice))).FillWidth().AlignItems(ui.Center).Gap(8).
+						Opacity(menuStaggerOpacity(c, *openedAt, order, reduced)).Children(func() {
+						ui.Text(c, o.label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(o.color)
+						ui.Spacer(c)
+						ui.Textf(c, "剩 %d 条", count).FontSize(textSize(c, textMeta)).TextColor(o.color)
+					})
 				})
 				bindRadio(radio, choice == o.choice, func() { s.setWord(word, o.choice) })
 			}
@@ -1926,29 +1943,16 @@ func (s *State) following(c *ui.Context) {
 			if s.FollowOnlyUnwatched {
 				filterIdx = 1
 			}
-			ui.Row(c.Key("follow-filter")).AlignItems(ui.Center).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Children(func() {
-				for idx, label := range filterLabels {
-					chosen := idx == filterIdx
-					target := idx == 1
-					btn := ui.ButtonBase(c.Key(fmt.Sprintf("follow-filter-%d", idx))).Label(label).
-						MinHeight(36).Padding(6, 12).Radius(radiusSmall).AlignItems(ui.Center).Justify(ui.Center).
-						Cursor(ui.CursorPointer)
-					if chosen {
-						btn.Background(pal.surface).TextColor(pal.ink)
+			glidingSegmented(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int) {
+				target := idx == 1
+				if s.FollowOnlyUnwatched != target {
+					if target {
+						s.FollowFilterDirection = 1
 					} else {
-						btn.TextColor(pal.muted)
-						if btn.Hovered() {
-							btn.TextColor(pal.ink)
-						}
+						s.FollowFilterDirection = -1
 					}
-					btn.Children(func() {
-						ui.Text(c, label).FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
-					}).OnClick(func() {
-						if s.FollowOnlyUnwatched != target {
-							s.FollowOnlyUnwatched = target
-							s.FollowScroll = ui.ScrollState{}
-						}
-					})
+					s.FollowOnlyUnwatched = target
+					s.FollowScroll = ui.ScrollState{}
 				}
 			})
 			ui.Spacer(c)
@@ -2004,32 +2008,59 @@ func (s *State) following(c *ui.Context) {
 	})
 	width, _ := c.Size()
 	cols, cardWidth := gridColumnsForInner(width - sidebarWidth - insetX*2)
-	renderGrid := func() {
-		if len(s.Subscriptions) == 0 {
-			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
-			return
+	followDir := float32(s.FollowFilterDirection)
+	followViewTransition := func(el ui.Element) ui.Element {
+		if followDir == 0 {
+			return el
 		}
-		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
-		if len(subs) == 0 {
+		return el.Transition(ui.ElementTransition{
+			Animation: &panelMotion,
+			Enter:     &ui.Motion{X: 16 * followDir},
+			Exit:      &ui.Motion{X: -16 * followDir},
+		})
+	}
+	renderEmptyFiltered := func() {
+		wrap := ui.Column(c.Key(fmt.Sprintf("following-empty-%t", s.FollowOnlyUnwatched))).Grow(1).FillWidth()
+		followViewTransition(wrap).Children(func() {
 			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
 				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
+					s.FollowFilterDirection = -1
 					s.FollowOnlyUnwatched = false
 					s.FollowScroll = ui.ScrollState{}
 				})
 				return
 			}
 			s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
+				if s.FollowOnlyUnwatched {
+					s.FollowFilterDirection = -1
+				}
 				s.FollowSearch = ""
 				s.FollowOnlyUnwatched = false
 				s.FollowScroll = ui.ScrollState{}
 			})
-			return
-		}
-		ui.Grid(c).Columns(cols).GapX(posterGapX).GapY(posterGapY).Children(func() {
+		})
+	}
+	renderPosterGrid := func() {
+		grid := ui.Grid(c.Key(fmt.Sprintf("following-grid-%t", s.FollowOnlyUnwatched))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
+		followViewTransition(grid).Children(func() {
 			for _, sub := range subs {
 				item := sub
 				s.followTile(c, item, cardWidth)
 			}
+		})
+	}
+	renderGrid := func() {
+		if len(s.Subscriptions) == 0 {
+			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
+			return
+		}
+		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
+		ui.Column(c.Key("following-content-host")).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).Children(func() {
+			if len(subs) == 0 {
+				renderEmptyFiltered()
+				return
+			}
+			renderPosterGrid()
 		})
 	}
 	if textScale(c) > 1 {
@@ -2049,28 +2080,11 @@ func (s *State) following(c *ui.Context) {
 		}
 		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
 		if len(subs) == 0 {
-			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
-				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
-					s.FollowOnlyUnwatched = false
-					s.FollowScroll = ui.ScrollState{}
-				})
-				return
-			}
-			s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
-				s.FollowSearch = ""
-				s.FollowOnlyUnwatched = false
-				s.FollowScroll = ui.ScrollState{}
-			})
+			ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).Children(renderEmptyFiltered)
 			return
 		}
-		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).Children(func() {
-			ui.Grid(c).Columns(cols).GapX(posterGapX).GapY(posterGapY).Children(func() {
-				for _, sub := range subs {
-					item := sub
-					s.followTile(c, item, cardWidth)
-				}
-			})
-		})
+		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
+			ChildExit(ui.Motion{X: -16 * followDir}).Children(renderPosterGrid)
 	})
 }
 
@@ -2161,7 +2175,8 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) {
 			}
 		})
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink)
+			ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink).
+				Transition(heroTitleTransition(sub.AnimeID))
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -3321,22 +3336,39 @@ func (s *State) titlePreferences(c *ui.Context) {
 				ui.Column(c).Gap(8).Children(func() {
 					ui.Text(c, w).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
 					options := []struct {
-						label     string
-						color, bg ui.Color
+						label string
+						color ui.Color
 					}{
-						wordUnrestricted: {"不限", pal.ink, pal.canvas},
-						wordWant:         {"＋ 只要", pal.accentInk, pal.accentWash},
-						wordAvoid:        {"− 不要", pal.muted, pal.sunken},
+						wordUnrestricted: {"不限", pal.ink},
+						wordWant:         {"＋ 只要", pal.accentInk},
+						wordAvoid:        {"− 不要", pal.muted},
 					}
 					selected := int(s.wordChoice(w))
 					control := ui.SegmentedBase(c.Key(fmt.Sprintf("suggested-%d", i)), &selected, len(options))
-					control.Track.Label(w).Wrap().Gap(4).Children(func() {
+					control.Track.Label(w).Wrap().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Children(func() {
 						for index, option := range options {
-							segment := control.Segment(index).Grow(1).Justify(ui.Center).Border(1, pal.line)
-							filterSegment(c, segment, option.label+" "+w, option.label, index == selected)
-							if index == selected {
-								segment.Background(option.bg).TextColor(option.color).BorderColor(option.color)
+							active := index == selected
+							segment := control.Segment(index).Grow(1).Justify(ui.Center).
+								Label(option.label+" "+w).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).Shrink(0).
+								FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
+							if active {
+								segment.TextColor(option.color).FontWeight(600)
+							} else if segment.Hovered() {
+								segment.TextColor(pal.ink)
 							}
+							tactile(segment).Children(func() {
+								if active {
+									motion := indicatorAnim(segment.FocusVisible() || control.Track.FocusVisible())
+									thumb := ui.Box(c.Key(fmt.Sprintf("suggested-%d-thumb-%d", i, index))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+										ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).Border(1, option.color).
+										Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
+										Transition(ui.ElementTransition{Animation: motion, Match: suggestedChoiceMatch{index: i}})
+									if c.Theme().Dark {
+										thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
+									}
+								}
+								ui.Text(c, option.label).SingleLine()
+							})
 						}
 					}).OnChange(func() { s.setWord(w, wordChoice(selected)) })
 				})
