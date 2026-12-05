@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -711,5 +712,46 @@ func TestUIWordPopoverAndEpisodeMenuContinuity(t *testing.T) {
 	uiClick(t, tt, "只要含「"+word+"」的")
 	if s.WordOpen || s.wordChoice(word) != wordWant {
 		t.Fatalf("selecting word popover option failed: open=%v choice=%v", s.WordOpen, s.wordChoice(word))
+	}
+}
+
+func TestUIFollowingFilterStaysSingleRowAcrossCountsAndScales(t *testing.T) {
+	for _, vp := range []struct {
+		width, height int
+		textScale     float32
+	}{
+		{1320, 900, 1},
+		{1040, 720, 1},
+		{1040, 720, 2},
+	} {
+		for _, scale := range []float32{1, 1.25, 1.5} {
+			for _, unwatched := range []int{0, 1, 11, 99} {
+				s := uiFixture(t, "following")
+				s.ReduceEffects = false
+				s.Subscriptions = []Subscription{
+					{ID: "sub-1", AnimeID: s.Catalog[0].ID, GroupID: "g1", GroupName: "测试组", Completed: unwatched, Unwatched: unwatched},
+				}
+				s.Downloads = nil
+				for i := 0; i < unwatched; i++ {
+					s.Downloads = append(s.Downloads, Download{
+						ID: fmt.Sprintf("dl-%d", i), AnimeID: s.Catalog[0].ID, Progress: 1, Watched: false,
+					})
+				}
+				tt := ui.NewTester(s.view, vp.width, vp.height)
+				tt.SetScale(scale)
+				tt.SetPreferences(ui.Preferences{TextScale: vp.textScale, ReduceMotion: true})
+				tt.Frame()
+				label2 := watchText.filterUnwatched
+				if unwatched > 0 {
+					label2 = fmt.Sprintf("%s %d", watchText.filterUnwatched, unwatched)
+				}
+				r1 := requireLayoutBound(t, tt, watchText.filterAll, float32(vp.width), float32(vp.height))
+				r2 := requireLayoutBound(t, tt, label2, float32(vp.width), float32(vp.height))
+				if math.Abs(float64(r1.Y-r2.Y)) > 2 || r2.X <= r1.X+r1.W {
+					t.Errorf("%dx%d text=%.0f scale=%.2f unwatched=%d: segments wrapped onto two rows: all=%+v unwatched=%+v",
+						vp.width, vp.height, vp.textScale, scale, unwatched, r1, r2)
+				}
+			}
+		}
 	}
 }

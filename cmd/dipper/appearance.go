@@ -460,7 +460,7 @@ func glidingSegmented(c *ui.Context, key, label string, selected int, labels []s
 	pal := colors(c)
 	activeIndex := selected
 	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
-	parts.Track.Label(label).Wrap().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
+	parts.Track.Label(label).Shrink(0).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
 		for index, text := range labels {
 			idx := index
 			active := activeIndex == idx

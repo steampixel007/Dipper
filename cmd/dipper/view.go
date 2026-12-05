@@ -3345,7 +3345,7 @@ func (s *State) titlePreferences(c *ui.Context) {
 					}
 					selected := int(s.wordChoice(w))
 					control := ui.SegmentedBase(c.Key(fmt.Sprintf("suggested-%d", i)), &selected, len(options))
-					control.Track.Label(w).Wrap().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Children(func() {
+					control.Track.Label(w).FillWidth().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Children(func() {
 						for index, option := range options {
 							active := index == selected
 							segment := control.Segment(index).Grow(1).Justify(ui.Center).
