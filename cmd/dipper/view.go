@@ -225,7 +225,7 @@ func (s *State) featuredCover(c *ui.Context, a Anime, w, h float32) {
 	drawCover(c, cachedCover(key), key != "", coverCanLoad(s.coverLoader.stages[key]), w, h, coverRadius)
 }
 
-func (s *State) posterCover(c *ui.Context, tile ui.Element, a Anime, width float32) {
+func (s *State) posterCover(c *ui.Context, tile ui.Element, a Anime, width float32) ui.Element {
 	key := coverURL(a.Cover)
 	visible := tile.InView()
 	if key != "" && visible {
@@ -244,26 +244,26 @@ func (s *State) posterCover(c *ui.Context, tile ui.Element, a Anime, width float
 		}
 	}
 	showLoading := (visible || s.Source == nil) && coverCanLoad(s.coverLoader.stages[key])
-	drawCover(c, bitmap, key != "", showLoading, width, height, coverRadius)
+	return drawCover(c, bitmap, key != "", showLoading, width, height, coverRadius)
 }
 
 func coverCanLoad(stage coverStage) bool {
 	return stage != coverMiss && stage != coverFailed
 }
 
-func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radius float32) {
+func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radius float32) ui.Element {
 	pal := colors(c)
 	if b != nil {
-		ui.Image(c, b).Size(w, h).Fit(ui.Contain).Background(pal.sunken).Radius(radius)
+		return ui.Image(c, b).Size(w, h).Fit(ui.Contain).Background(pal.sunken).Radius(radius)
 	} else if hasURL {
-		ui.Box(c).Size(w, h).Radius(radius).Clip().Background(pal.sunken).Center().Children(func() {
+		return ui.Box(c).Size(w, h).Radius(radius).Clip().Background(pal.sunken).Center().Children(func() {
 			if showLoading {
 				loading.Blocks(c, loading.Options{Size: 24, Color: pal.muted}).Label("正在加载封面")
 			}
 		})
 	} else {
 		size := min(w, h) * 0.54
-		ui.Box(c).Size(w, h).Radius(radius).Clip().Background(pal.sunken).Center().Children(func() {
+		return ui.Box(c).Size(w, h).Radius(radius).Clip().Background(pal.sunken).Center().Children(func() {
 			ui.Image(c, brandLogo).Size(size, size)
 		})
 	}
@@ -277,9 +277,10 @@ func (s *State) view(c *ui.Context) {
 	s.windowResized = s.lastWindowW > 0 && (winW != s.lastWindowW || winH != s.lastWindowH)
 	s.lastWindowW, s.lastWindowH = winW, winH
 	installTheme(c, s.darkAppearance(c.Theme().Dark))
-	if s.ReduceEffects || c.Preferences().ReduceMotion {
+	if s.reducedMotion(c) {
 		c.DisableAnimations()
 	}
+	s.prepareBrowseMotion(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
@@ -315,9 +316,10 @@ func (s *State) view(c *ui.Context) {
 		if browseDetailWidth(c) == 0 {
 			s.browseDetailDialog(c)
 		} else {
-			c.OnShortcut(0, ui.KeyEscape, s.closeBrowseDetail)
+			c.OnShortcut(0, ui.KeyEscape, func() { s.dismissBrowseDetail(c, true) })
 		}
 	}
+	s.paintBrowseMotion(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
 	s.helpDialog(c)
@@ -607,9 +609,9 @@ func (s *State) browse(c *ui.Context) {
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		s.browseCatalog(c, windowWidth-sidebarWidth-detailWidth, detailWidth > 0)
 		if detailWidth > 0 {
-			ui.Column(c.Key("browse-detail-drawer")).Width(detailWidth).Shrink(0).FillHeight().MinHeight(0).
-				Background(pal.dialogSurface).BorderWidth(0, 0, 0, 1).BorderColor(pal.outline).
-				Transition(drawerTransition).
+			drawer := ui.Column(c.Key("browse-detail-drawer")).Width(detailWidth).Shrink(0).FillHeight().MinHeight(0).
+				Background(pal.dialogSurface).BorderWidth(0, 0, 0, 1).BorderColor(pal.outline)
+			s.browsePanelCapture(drawer, false).
 				Children(func() { s.browseDetailContent(c, s.browseDetail) })
 		}
 	})
@@ -664,8 +666,12 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 					key, scroll = "catalog-split", &s.browseDetail.catalogScroll
 				}
 				dir := float32(s.SeasonDirection)
-				ui.Scroll(c.Key(key)).TrackScroll(scroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-					ChildExit(ui.Motion{X: -20 * dir}).Children(func() {
+				scroller := ui.Scroll(c.Key(key)).TrackScroll(scroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
+					ChildExit(ui.Motion{X: -20 * dir})
+				if s.browseMotion.flight != nil {
+					scroller.Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.catalogViewport = bounds })
+				}
+				scroller.Children(func() {
 					grid := ui.Grid(c.Key(fmt.Sprintf("catalog-grid-%s-%s", s.Year, s.Season))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 					if dir != 0 {
 						grid.Transition(ui.ElementTransition{
@@ -762,6 +768,10 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 				sf.Focus()
 				s.focusSearch = false
 			}
+			if s.browseMotion.focusSearch {
+				sf.Focus(ui.FocusOptions{PreventScroll: true})
+				s.browseMotion.focusSearch = false
+			}
 		})
 	})
 }
@@ -819,6 +829,14 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		pose.Scale = .985
 	}
 	b.AnimatePose(pose, tactileMotion)
+	motion := &s.browseMotion
+	if motion.focusCard == a.ID {
+		b.Focus(ui.FocusOptions{PreventScroll: true})
+		motion.focusCard = ""
+	}
+	inFlight := motion.flight != nil && motion.flight.id == a.ID
+	captureTitle := inFlight || b.Pressed() || b.Focused()
+	var cover, title ui.Element
 	return b.Children(func() {
 		frame := ui.Box(c).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).
@@ -827,7 +845,10 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 			frame.NoShadow().Shadow(0, 14, 28, -6, pal.cardShadowHover)
 		}
 		frame.Children(func() {
-			s.posterCover(c, b, a, width)
+			cover = s.posterCover(c, b, a, width)
+			if inFlight {
+				motion.capturePosterPart(cover, a.ID, false)
+			}
 			if s.isFollowingAnime(a.ID) {
 				posterGlassPill(c, "已追番", pal.glassInk, true).Absolute().Top(8).Left(8)
 			}
@@ -846,12 +867,18 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 			}
 		})
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c, a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink)
+			title = ui.Text(c, a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink)
+			if captureTitle {
+				motion.capturePosterPart(title, a.ID, true)
+			}
 			if s.Day == -1 {
 				caption(c, dayName(a.Day))
 			}
 		})
-	}).OnClick(func() { s.openBrowseDetail(a) })
+	}).OnClick(func() {
+		card := browsePosterCapture{cover: cover.Bounds(), title: title.Bounds()}
+		s.activateBrowsePoster(c, a, card, b.FocusVisible())
+	})
 }
 
 func dayName(d int) string {
@@ -883,6 +910,7 @@ func (s *State) enterPage(page string) {
 	if s.Page == page {
 		return
 	}
+	s.browseMotion = browseContinuity{}
 	returningToBrowseDetail := page == "browse" && ((s.Page == "detail" && s.DetailReturn == browseDetailReturn) || (s.Page == "episodes" && s.LibraryReturn == browseDetailReturn))
 	if !returningToBrowseDetail {
 		s.closeBrowseDetail()

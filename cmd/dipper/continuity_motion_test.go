@@ -256,7 +256,7 @@ func TestUISuggestedWordSegmentsGlide(t *testing.T) {
 }
 
 func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
-	t.Run("drawer_slides_out_smoothly_and_interrupts_cleanly", func(t *testing.T) {
+	t.Run("drawer_returns_to_the_poster_and_can_reverse_in_flight", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
 		s.Catalog = s.Catalog[:1]
@@ -268,13 +268,14 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 			t.Fatalf("expected empty right side before opening drawer, got %d pixels", rest)
 		}
 
-		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		if err := tt.Click("查看 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
 		tt.Advance(100 * time.Millisecond)
 		if openPixels := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); openPixels < 500 {
 			t.Fatalf("expected visible drawer content when open, got %d pixels", openPixels)
 		}
 
-		// Close drawer without settling: Exit transition keeps sliding drawer visible mid-exit.
 		if err := tt.Click("关闭番剧详情"); err != nil {
 			t.Fatalf("click close drawer: %v", err)
 		}
@@ -282,7 +283,8 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 			t.Fatal("closing drawer did not clear browseDetail")
 		}
 		tt.Advance(40 * time.Millisecond)
-		if midExit := countNonBackgroundPixels(tt.Image(), drawerArea, lightPalette.canvas); midExit < 200 {
+		returnArea := ui.Rect{X: 535, Y: 210, W: 340, H: 400}
+		if midExit := countNonBackgroundPixels(tt.Image(), returnArea, lightPalette.canvas); midExit < 200 {
 			t.Fatalf("expected wide browse detail drawer to animate exit mid-flight, got only %d pixels", midExit)
 		}
 
@@ -316,7 +318,9 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 		tt := ui.NewTester(s.view, 1320, 900)
 		tt.Advance(350 * time.Millisecond)
 
-		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		if err := tt.Click("查看 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
 		if err := tt.Click("查看 " + s.Catalog[1].Title); err != nil {
 			t.Fatalf("switch anime in open drawer: %v", err)
 		}
@@ -327,7 +331,6 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 		tt.Advance(250 * time.Millisecond)
 		uiRequireText(t, tt, s.Catalog[1].Title, "无封面长标题测试简介。")
 
-		// Under reduced motion, closing drawer clears immediately without lingering exit copy.
 		s.Appearance = appearanceDark
 		tt.SetDark(true)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
@@ -336,8 +339,13 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 		if err := tt.Click("关闭番剧详情"); err != nil {
 			t.Fatalf("close drawer under reduced motion: %v", err)
 		}
-		if rem := countNonBackgroundPixels(tt.Image(), drawerArea, darkPalette.canvas); rem != 0 {
-			t.Fatalf("reduced motion drawer did not disappear immediately: %d pixels", rem)
+		tt.Advance(70 * time.Millisecond)
+		if remaining := countNonBackgroundPixels(tt.Image(), drawerArea, darkPalette.canvas); remaining == 0 {
+			t.Fatal("reduced motion removed the drawer without fading it")
+		}
+		tt.Advance(100 * time.Millisecond)
+		if remaining := countNonBackgroundPixels(tt.Image(), drawerArea, darkPalette.canvas); remaining != 0 {
+			t.Fatalf("reduced motion left %d drawer pixels after the fade", remaining)
 		}
 	})
 }
@@ -387,6 +395,151 @@ func countSolidGreenPixels(img *image.RGBA, rect ui.Rect) int {
 	return matches
 }
 
+func TestUIBrowsePosterContinuity(t *testing.T) {
+	const coverName = "browse-poster-flight-test.jpg"
+	const closeLabel = "关闭番剧详情"
+	registerSolidTestCover(t, coverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	fixture := func(t *testing.T) (*State, string) {
+		t.Helper()
+		state := uiFixture(t, "browse")
+		state.ReduceEffects = false
+		state.Catalog = state.Catalog[:1]
+		state.Catalog[0].Cover = coverName
+		state.KnownAnime[state.Catalog[0].ID] = state.Catalog[0]
+		return state, "查看 " + state.Catalog[0].Title
+	}
+
+	t.Run("cover_crosses_the_gap_and_returns_to_its_first_position", func(t *testing.T) {
+		state, label := fixture(t)
+		tester := ui.NewTester(state.view, 1320, 900)
+		tester.Advance(350 * time.Millisecond)
+		poster := requireLayoutBound(t, tester, label, 1320, 900)
+		gap := ui.Rect{X: poster.X + poster.W + 36, Y: 150, W: 300, H: 460}
+		if pixels := countSolidGreenPixels(tester.Image(), gap); pixels != 0 {
+			t.Fatalf("cover started inside the flight path: %d pixels", pixels)
+		}
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Advance(70 * time.Millisecond)
+		if pixels := countSolidGreenPixels(tester.Image(), gap); pixels < 500 {
+			t.Fatalf("cover did not fly from the poster to the drawer: %d pixels in %+v", pixels, gap)
+		}
+		tester.Advance(250 * time.Millisecond)
+		if !tester.Focused(closeLabel) {
+			t.Fatal("opening the drawer did not focus its close button")
+		}
+		tester.Key(0, ui.KeyEscape)
+		tester.Advance(70 * time.Millisecond)
+		if pixels := countSolidGreenPixels(tester.Image(), gap); pixels < 500 {
+			t.Fatalf("cover did not fly back to the poster: %d pixels in the gap", pixels)
+		}
+		tester.Advance(250 * time.Millisecond)
+		if landed := requireLayoutBound(t, tester, label, 1320, 900); !tester.Focused(label) ||
+			landed.X != poster.X || landed.Y != poster.Y || landed.W != poster.W {
+			t.Fatalf("closing did not restore the poster: focused=%v searchFocused=%v original=%+v landed=%+v",
+				tester.Focused(label), tester.Focused("搜索番剧"), poster, landed)
+		}
+		if pixels := countSolidGreenPixels(tester.Image(), gap); pixels != 0 {
+			t.Fatalf("return left %d pixels of the cover in the flight path", pixels)
+		}
+	})
+
+	t.Run("modal_accepts_keyboard_and_resize_lands_immediately", func(t *testing.T) {
+		state, label := fixture(t)
+		tester := ui.NewTester(state.view, 1040, 720)
+		tester.UseScreenReader()
+		tester.Advance(350 * time.Millisecond)
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		if !tester.Focused(closeLabel) {
+			t.Fatal("modal did not focus its close button")
+		}
+		tester.Key(0, ui.KeyEscape)
+		if state.browseDetail != nil || !tester.Focused(label) {
+			t.Fatal("Escape during modal opening did not return focus to the poster")
+		}
+		tester.Key(0, ui.KeyEnter)
+		if state.browseDetail == nil || !tester.Focused(closeLabel) {
+			t.Fatal("Enter during the return did not reopen the modal")
+		}
+		tester.SetSize(1320, 900)
+		tester.Frame()
+		drawerCover := ui.Rect{X: 936, Y: 110, W: 384, H: 200}
+		if pixels := countSolidGreenPixels(tester.Image(), drawerCover); pixels < 500 {
+			t.Fatalf("resizing across the breakpoint did not land the cover in the drawer: %d pixels", pixels)
+		}
+		tester.Key(0, ui.KeyEscape)
+		if state.browseDetail != nil {
+			t.Fatal("Escape did not dismiss the drawer after the breakpoint changed")
+		}
+	})
+
+	t.Run("filtered_out_poster_restores_search_focus", func(t *testing.T) {
+		state, label := fixture(t)
+		tester := ui.NewTester(state.view, 1320, 900)
+		tester.Advance(350 * time.Millisecond)
+		uiClick(t, tester, label)
+		tester.Advance(350 * time.Millisecond)
+		state.Search = "no anime matches this title"
+		tester.Frame()
+		tester.Key(0, ui.KeyEscape)
+		if state.browseDetail != nil || !tester.Focused("搜索番剧") {
+			t.Fatal("closing without a visible poster did not return focus to search")
+		}
+	})
+
+	t.Run("reduced_motion_fades_in_place", func(t *testing.T) {
+		state, label := fixture(t)
+		tester := ui.NewTester(state.view, 1320, 900)
+		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+		if err := tester.Click(label); err != nil {
+			t.Fatal(err)
+		}
+		tester.Advance(70 * time.Millisecond)
+		gap := ui.Rect{X: 536, Y: 150, W: 300, H: 460}
+		if pixels := countSolidGreenPixels(tester.Image(), gap); pixels != 0 {
+			t.Fatalf("reduced motion moved the cover through the gap: %d pixels", pixels)
+		}
+		if !tester.Focused(closeLabel) {
+			t.Fatal("reduced motion did not move focus to the detail")
+		}
+		tester.Key(0, ui.KeyEscape)
+		if !tester.Focused(label) {
+			t.Fatal("interrupting the fade did not return focus to the poster")
+		}
+		tester.Advance(170 * time.Millisecond)
+		if pixels := countNonBackgroundPixels(tester.Image(), ui.Rect{X: 950, Y: 280, W: 350, H: 360}, lightPalette.canvas); pixels != 0 {
+			t.Fatalf("interrupted fade left %d pixels of the drawer", pixels)
+		}
+	})
+
+	t.Run("last_poster_restores_scroll_and_focus", func(t *testing.T) {
+		state, _ := fixture(t)
+		for index := 1; index < 18; index++ {
+			anime := state.Catalog[0]
+			anime.ID, anime.Title = fmt.Sprintf("motion-%d", index), fmt.Sprintf("番剧 %02d", index)
+			state.Catalog = append(state.Catalog, anime)
+		}
+		tester := ui.NewTester(state.view, 1320, 900)
+		tester.Advance(350 * time.Millisecond)
+		tester.Scroll(430, 510, 0, 4000)
+		offset := state.CatalogScroll.Y
+		if offset <= 0 {
+			t.Fatal("catalog did not scroll to the last row")
+		}
+		label := "查看 " + state.Catalog[len(state.Catalog)-1].Title
+		uiClick(t, tester, label)
+		tester.Key(0, ui.KeyEscape)
+		tester.Advance(250 * time.Millisecond)
+		if !tester.Focused(label) || state.CatalogScroll.Y != offset {
+			t.Fatalf("closing did not restore focus and scroll: focused=%v offset=%v want=%v",
+				tester.Focused(label), state.CatalogScroll.Y, offset)
+		}
+	})
+}
+
 func TestUIBrowseDetailToDetailAndLibraryHeroFlight(t *testing.T) {
 	const testCoverName = "hero-flight-test.jpg"
 	registerSolidTestCover(t, testCoverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
@@ -402,7 +555,7 @@ func TestUIBrowseDetailToDetailAndLibraryHeroFlight(t *testing.T) {
 		tt.Advance(350 * time.Millisecond)
 
 		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
-		tt.Advance(100 * time.Millisecond)
+		tt.Advance(350 * time.Millisecond)
 
 		// Corridor sits strictly between column-1 poster (~480) and right drawer cover (~960).
 		flightBand := ui.Rect{X: 520, Y: 100, W: 400, H: 180}
@@ -451,7 +604,7 @@ func TestUIBrowseDetailToDetailAndLibraryHeroFlight(t *testing.T) {
 		tt.Advance(350 * time.Millisecond)
 
 		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
-		tt.Advance(100 * time.Millisecond)
+		tt.Advance(350 * time.Millisecond)
 
 		// Corridor between centered version-setup cover (~400) and right drawer cover (~960).
 		flightBand := ui.Rect{X: 520, Y: 100, W: 400, H: 180}

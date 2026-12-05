@@ -269,6 +269,7 @@ type State struct {
 	trackerFetcher                  trackers.Fetcher
 	CatalogScroll                   ui.ScrollState
 	browseDetail                    *browseDetail
+	browseMotion                    browseContinuity
 	ResourceScroll                  ui.ScrollState
 	FollowScroll                    ui.ScrollState
 	DownloadScroll                  ui.ScrollState

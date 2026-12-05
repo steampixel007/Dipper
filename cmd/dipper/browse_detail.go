@@ -93,6 +93,9 @@ func (s *State) closeBrowseDetail() {
 		s.browseDetail.cancel()
 	}
 	s.browseDetail = nil
+	s.browseMotion.flight = nil
+	s.browseMotion.panel = browsePanelImage{}
+	s.browseMotion.shown = browseFrame{}
 }
 
 func (s *State) resetBrowseScroll() {
@@ -223,26 +226,29 @@ func browseDetailWidth(c *ui.Context) float32 {
 }
 
 func (s *State) browseDetailDialog(c *ui.Context) {
-	open := true
+	open, backdropClicked := true, false
 	pal := colors(c)
 	ui.DialogBase(c.Key("browse-detail-dialog"), &open, func(backdrop, panel ui.Element) {
 		width, height := c.Size()
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
+		if s.browseMotion.flight == nil {
+			backdrop.Background(pal.scrim)
+		}
 		panel.Width(min(width-48, 520*max(1, min(textScale(c), 1.5)))).
 			Height(min(height-48, 640)).
 			Radius(radiusSheet).
 			Background(pal.dialogSurface).
 			Border(1, pal.outline).
 			Shadow(0, 16, 40, 0, pal.popoverShadow).
-			Transition(dialogTransition).
 			Clip()
+		s.browsePanelCapture(panel, true)
 		if c.Theme().Dark {
 			panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
 		}
 		s.browseDetailContent(c, s.browseDetail)
+		backdropClicked = backdrop.Clicked()
 	})
 	if !open {
-		s.closeBrowseDetail()
+		s.dismissBrowseDetail(c, !backdropClicked)
 	}
 }
 
@@ -254,19 +260,27 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 	ui.Box(c).Fill().MinHeight(0).Clip().Children(func() {
 		ui.Column(c).Fill().MinHeight(0).Children(func() {
 			ui.Row(c).Padding(16, 16, 0).Justify(ui.End).Children(func() {
-				iconButton(c, "close-browse-detail", "关闭番剧详情", "close", s.closeBrowseDetail)
+				closeButton := iconButton(c, "close-browse-detail", "关闭番剧详情", "close", nil)
+				closeButton.OnClick(func() { s.dismissBrowseDetail(c, closeButton.FocusVisible()) })
+				if s.browseMotion.focusClose {
+					closeButton.Focus(ui.FocusOptions{PreventScroll: true})
+					s.browseMotion.focusClose = false
+				}
 			})
 			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
-				ui.Scroll(c.Key("browse-summary-scroll")).TrackScroll(&detail.summaryScroll).Fill().Children(func() {
-					ui.Column(c.Key("browse-detail-body-"+anime.ID)).Padding(8, 24, 32).Gap(24).Transition(detailSwapTransition).Children(func() {
+				ui.Scroll(c.Key("browse-summary-scroll")).TrackScroll(&detail.summaryScroll).Fill().
+					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelViewport = bounds }).Children(func() {
+					ui.Column(c.Key("browse-detail-body-"+anime.ID)).Padding(8, 24, 32).Gap(24).Children(func() {
 						ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
 							ui.Box(c.Key("browse-detail-cover-"+anime.ID)).Radius(coverRadius).
 								Shadow(0, 8, 20, -4, pal.cardShadowHover).
+								Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelCover = bounds }).
 								Transition(heroCoverTransition(anime.ID)).Children(func() {
 								s.featuredCover(c, anime, 72, 100)
 							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-								pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(heroTitleTransition(anime.ID))
+								pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(heroTitleTransition(anime.ID)).
+									Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelTitle = bounds })
 								meta := dayName(anime.Day)
 								if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
 									meta += " · " + start

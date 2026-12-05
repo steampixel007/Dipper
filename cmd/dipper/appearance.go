@@ -336,23 +336,6 @@ var (
 		Enter:        &ui.Motion{Y: 8, Scale: 0.96},
 		Exit:         &ui.Motion{Y: 4, Scale: 0.98},
 	}
-	drawerTransition = ui.ElementTransition{
-		Colors:       true,
-		Animation:    &panelMotion,
-		ExitDuration: 140 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{X: 24},
-		Exit:         &ui.Motion{X: 24},
-	}
-	detailSwapTransition = ui.ElementTransition{
-		Colors:       true,
-		Duration:     180 * time.Millisecond,
-		ExitDuration: 110 * time.Millisecond,
-		Ease:         ui.EaseOut,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Y: 6},
-		Exit:         &ui.Motion{},
-	}
 	fadeTransition = ui.ElementTransition{
 		Duration: 180 * time.Millisecond,
 		Ease:     ui.EaseOut,

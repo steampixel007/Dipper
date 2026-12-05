@@ -21,7 +21,7 @@ components, and interaction conventions are specified in
 | `view.go` | The pages: browse, detail, following, episodes, downloads, settings |
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
-| `browse_detail.go` | Browse synopsis, its independent source request, and responsive panel |
+| `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
 | `source_ui.go` | The bridge to `source`: catalog, detail, history, covers |
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
@@ -103,7 +103,7 @@ press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
 following filter pill, download filter pill, version/proxy segmented thumbs,
 and suggested-word choice pills) and cross-page Hero cover/title flights
 (browse detail, version setup, resource view, follow grid, and episode library),
-slide-in/slide-out wide browse detail drawers, directional `ChildExit` season
+poster-to-detail flights (`browse_motion.go`), directional `ChildExit` season
 switches with title `Morph`, rotating download-group disclosure chevrons with
 `Collapse` enter/exit panels across disclosures and conditional settings forms,
 and `ContentTransition{Numeric: true}` for live speeds and counts.
@@ -299,6 +299,13 @@ anime also show their followed subtitle group(s) and offer 进入剧集库 besid
 entered from there. The panel retains its reading position when returning from
 group selection, resources, or the episode library. Closing it restores the
 full-width catalog's scroll position.
+The poster cover and title travel into the panel and back. The panel uses a
+280 ms spring for pointer input and 220 ms for keyboard input, with the body
+appearing after half the travel. The transition paints above the final layout,
+leaving controls at their committed bounds. Resizing settles immediately.
+Reduced motion uses a 150 ms fade at the panel's final bounds. A poster outside
+the restored viewport also closes with a fade. Focus goes to the close button
+on open and returns to the visible poster or the search field on close.
 The downloads page can open a followed anime's resource list directly. Its
 back button returns to downloads.
 
