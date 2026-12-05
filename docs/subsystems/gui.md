@@ -137,7 +137,11 @@ show the error and a retry action. A discovered update is a nonblocking top-bar
 notice until the user opens and confirms it. With automatic downloads enabled,
 an automatic check starts a verified background download without opening a
 dialog. Its completed notice calls `installSoftware` directly when clicked;
-preparation and graceful-quit vetoes retain a retryable download.
+preparation and graceful-quit vetoes retain a retryable download. The software
+update dialog renders non-empty release notes with MyGo's `ui/markdown` view
+styled to the active palette and text scale, scrolling `#` heading anchors in
+place, routing external links through `openExternalURL`, and keeping remote
+images unrequested.
 
 `software_update_pending.go` restores completed portable downloads at startup,
 before the automatic-check and daily-throttle gates. It checks the version,

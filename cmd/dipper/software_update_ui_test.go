@@ -3,8 +3,11 @@ package main
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -658,4 +661,144 @@ func TestSoftwareSettingsPageManualCheckAtMinimumWindowSize(t *testing.T) {
 		t.Fatalf("full settings page check did not apply the release offer: calls=%d available=%v offer=%+v", checks.Load(), s.SoftwareUpdate.Available, s.SoftwareUpdate.Offer)
 	}
 	uiRequireText(t, tt, "Release notes fixture", softwareText.download, softwareText.available+version+" → v9.0.0")
+}
+
+func TestSoftwareUpdateDialogRendersMarkdownNotes(t *testing.T) {
+	var imageRequests atomic.Int32
+	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		imageRequests.Add(1)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer imgServer.Close()
+
+	s := uiFixture(t, "settings")
+	s.Platform = "windows"
+	var openedURLs []string
+	s.OpenURL = func(raw string) { openedURLs = append(openedURLs, raw) }
+
+	offer := softwareOffer()
+	offer.Release.Notes = strings.Join([]string{
+		"## 更新内容",
+		"",
+		"- **重点修复**：保存 `preferences.json` 后生效，详见 [更新详情](https://github.com/steampixel007/Dipper/pull/92)",
+		"- 查看 [忽略链接](javascript:alert(1)) 与 [跳到说明](#details)",
+		"- 对比记录：https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3",
+		"",
+		"![版本截图](" + imgServer.URL + "/release.png)",
+		"",
+		"```sh",
+		"dipper --version",
+		"```",
+		"",
+		"### Details",
+		"",
+		"| 平台 | 说明 |",
+		"| --- | --- |",
+		"| Windows | 自动更新 |",
+	}, "\n")
+	s.SoftwareUpdate = softwareUpdate{
+		Available: true,
+		Manual:    true,
+		Dialog:    true,
+		Offer:     offer,
+	}
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Frame()
+
+	if _, ok := tt.AccessByRole(ui.RoleHeading, "更新内容"); !ok {
+		t.Fatalf("markdown heading was not rendered with heading role; texts=%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleHeading, "Details"); !ok {
+		t.Fatalf("markdown subheading was not rendered with heading role; texts=%q", tt.Texts())
+	}
+	if tt.HasText("## 更新内容") || tt.HasText("**重点修复**") {
+		t.Fatalf("raw markdown syntax leaked into release notes: %q", tt.Texts())
+	}
+	uiRequireText(t, tt, "重点修复", "preferences.json", "dipper --version", "Windows", "自动更新")
+	if _, ok := tt.AccessByRole(ui.RoleColumnHeader, "平台"); !ok {
+		t.Fatalf("markdown table header was not rendered: texts=%q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleImage, "版本截图"); !ok {
+		t.Fatalf("markdown image alt placeholder was not rendered: texts=%q", tt.Texts())
+	}
+	if imageRequests.Load() != 0 {
+		t.Fatalf("release notes fetched remote image %d times without proxy opt-in", imageRequests.Load())
+	}
+
+	if err := tt.Click("更新详情"); err != nil {
+		t.Fatalf("click markdown link: %v", err)
+	}
+	if err := tt.Click("https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3"); err != nil {
+		t.Fatalf("click autolink: %v", err)
+	}
+	if err := tt.Click("忽略链接"); err != nil {
+		t.Fatalf("click unsafe link: %v", err)
+	}
+	if err := tt.Click("跳到说明"); err != nil {
+		t.Fatalf("click anchor link: %v", err)
+	}
+
+	wantURLs := []string{
+		"https://github.com/steampixel007/Dipper/pull/92",
+		"https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3",
+	}
+	if !slices.Equal(openedURLs, wantURLs) {
+		t.Fatalf("opened external URLs = %q, want %q", openedURLs, wantURLs)
+	}
+	if got := tt.OpenedURLs(); len(got) != 0 {
+		t.Fatalf("markdown links bypassed State.OpenURL: %q", got)
+	}
+}
+
+func TestSoftwareUpdateDialogMarkdownThemesAndEmptyNotes(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		appearance string
+		scale      float32
+		notes      string
+		wantText   string
+		wantHead   string
+	}{
+		{
+			name:       "empty-fallback",
+			appearance: appearanceLight,
+			scale:      1,
+			notes:      "   \n\t  ",
+			wantText:   softwareText.noNotes,
+		},
+		{
+			name:       "dark-and-scaled",
+			appearance: appearanceDark,
+			scale:      2,
+			notes:      "## 夜间模式说明\n\n- 支持 **Markdown** 与 `200%` 缩放",
+			wantText:   "200%",
+			wantHead:   "夜间模式说明",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := uiFixture(t, "settings")
+			s.Platform = "windows"
+			s.Appearance = tc.appearance
+			offer := softwareOffer()
+			offer.Release.Notes = tc.notes
+			s.SoftwareUpdate = softwareUpdate{
+				Available: true,
+				Manual:    true,
+				Dialog:    true,
+				Offer:     offer,
+			}
+			tt := ui.NewTester(s.view, 1040, 720)
+			if tc.scale != 1 {
+				tt.SetPreferences(ui.Preferences{TextScale: tc.scale})
+			}
+			tt.Frame()
+			uiRequireText(t, tt, tc.wantText)
+			if tc.wantHead != "" {
+				if _, ok := tt.AccessByRole(ui.RoleHeading, tc.wantHead); !ok {
+					t.Fatalf("heading %q missing under %s scale=%.1f; texts=%q", tc.wantHead, tc.appearance, tc.scale, tt.Texts())
+				}
+			}
+		})
+	}
 }
