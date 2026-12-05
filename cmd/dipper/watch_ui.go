@@ -7,6 +7,7 @@ import (
 	"math"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -374,6 +375,328 @@ func (s *State) recomputeWatchSummaries() {
 	}
 }
 
+type playbackTarget struct {
+	taskHash       string
+	folder         string
+	fileKey        string
+	relKey         string
+	singlePlayable bool
+	isPrimary      bool
+}
+
+type playbackSnapshotItem struct {
+	id          string
+	folder      string
+	watched     bool
+	watchPosSec float64
+	watchDurSec float64
+}
+
+type playbackSnapshot struct {
+	items       []playbackSnapshotItem
+	watchByFile map[string]core.WatchRecord
+	dialogFiles []string
+}
+
+func (s *State) snapshotPlaybackGroup(animeID, currentID, currentFolder string) playbackSnapshot {
+	snap := playbackSnapshot{
+		watchByFile: make(map[string]core.WatchRecord, len(s.WatchByFile)),
+	}
+	for k, rec := range s.WatchByFile {
+		snap.watchByFile[k] = rec
+	}
+	added := make(map[string]bool)
+	addDownload := func(d Download) {
+		norm := strings.ToLower(strings.TrimSpace(d.ID))
+		if norm == "" || added[norm] {
+			return
+		}
+		added[norm] = true
+		snap.items = append(snap.items, playbackSnapshotItem{
+			id:          d.ID,
+			folder:      d.Folder,
+			watched:     d.Watched,
+			watchPosSec: d.WatchPosSec,
+			watchDurSec: d.WatchDurSec,
+		})
+		if d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0 {
+			k := watchFileLookupKey(d.ID, "")
+			if _, ok := snap.watchByFile[k]; !ok {
+				snap.watchByFile[k] = core.WatchRecord{
+					TaskHash:     norm,
+					PositionSec:  d.WatchPosSec,
+					DurationSec:  d.WatchDurSec,
+					Watched:      d.Watched,
+					LastPlayedAt: d.LastPlayedAt,
+					CompletedAt:  d.CompletedAt,
+				}
+			}
+		}
+	}
+	if animeID != "" {
+		for _, idx := range s.libraryEpisodes(animeID) {
+			d := s.Downloads[idx]
+			if d.isCompleted() || strings.EqualFold(d.ID, currentID) {
+				addDownload(d)
+			}
+		}
+	}
+	if currentID != "" && !added[strings.ToLower(strings.TrimSpace(currentID))] {
+		found := false
+		for _, d := range s.Downloads {
+			if strings.EqualFold(d.ID, currentID) {
+				addDownload(d)
+				found = true
+				break
+			}
+		}
+		if !found {
+			addDownload(Download{ID: currentID, Folder: currentFolder})
+		}
+	}
+	if s.FilesOpen && strings.EqualFold(s.FilesID, currentID) && len(s.Files) > 0 {
+		for _, f := range s.Files {
+			if isPlayableMedia(f.Path) {
+				snap.dialogFiles = append(snap.dialogFiles, f.Path)
+			}
+		}
+	}
+	return snap
+}
+
+type playbackRouter struct {
+	state      *State
+	primary    playbackTarget
+	mu         sync.Mutex
+	targets    map[string]playbackTarget
+	watchCache map[string]core.WatchRecord
+}
+
+func canonicalDirContains(dir, file string) bool {
+	dirKey := player.CanonicalPathKey(dir)
+	fileKey := player.CanonicalPathKey(file)
+	if dirKey == "" || fileKey == "" {
+		return false
+	}
+	dirKey = strings.TrimRight(dirKey, "/")
+	return fileKey == dirKey || strings.HasPrefix(fileKey, dirKey+"/")
+}
+
+func (s *State) buildPlaybackRouter(snap playbackSnapshot, primaryPath string, primary playbackTarget, primaryPlayable []string) (*playbackRouter, []string) {
+	router := &playbackRouter{
+		state:      s,
+		primary:    primary,
+		targets:    make(map[string]playbackTarget),
+		watchCache: snap.watchByFile,
+	}
+	primaryKey := player.CanonicalPathKey(primaryPath)
+	if primaryKey != "" {
+		router.targets[primaryKey] = primary
+	}
+
+	var playlist []string
+	seenPlaylist := make(map[string]bool)
+	addPlaylistPath := func(path string) {
+		key := player.CanonicalPathKey(path)
+		if key == "" || seenPlaylist[key] {
+			return
+		}
+		seenPlaylist[key] = true
+		playlist = append(playlist, path)
+	}
+
+	for _, item := range snap.items {
+		var files []string
+		if strings.EqualFold(item.id, primary.taskHash) && len(primaryPlayable) > 0 {
+			files = primaryPlayable
+		} else if s.Engine != nil {
+			raw, err := s.Engine.PlayableFiles(item.id)
+			if err != nil {
+				continue
+			}
+			for _, f := range raw {
+				if isPlayableMedia(f) {
+					files = append(files, f)
+				}
+			}
+		} else if strings.EqualFold(item.id, primary.taskHash) && len(snap.dialogFiles) > 0 {
+			files = snap.dialogFiles
+		}
+		if len(files) == 0 {
+			continue
+		}
+		single := len(files) <= 1
+		for i, f := range files {
+			key := player.CanonicalPathKey(f)
+			if key == "" {
+				continue
+			}
+			relKey := watchRelativeFileKey(item.folder, f)
+			fileKey := relKey
+			if single {
+				fileKey = ""
+			}
+			if _, exists := router.targets[key]; !exists {
+				router.targets[key] = playbackTarget{
+					taskHash:       item.id,
+					folder:         item.folder,
+					fileKey:        fileKey,
+					relKey:         relKey,
+					singlePlayable: single,
+					isPrimary:      i == 0,
+				}
+			}
+			addPlaylistPath(f)
+		}
+	}
+	if primaryPath != "" {
+		addPlaylistPath(primaryPath)
+	}
+	return router, playlist
+}
+
+func (r *playbackRouter) resolveTarget(filePath string) (playbackTarget, bool) {
+	if strings.TrimSpace(filePath) == "" {
+		if r.primary.taskHash == "" {
+			return playbackTarget{}, false
+		}
+		return r.primary, true
+	}
+	key := player.CanonicalPathKey(filePath)
+	if key == "" {
+		return playbackTarget{}, false
+	}
+	r.mu.Lock()
+	t, ok := r.targets[key]
+	r.mu.Unlock()
+	if ok {
+		return t, true
+	}
+	if r.state.Core == nil || r.state.Engine == nil {
+		return playbackTarget{}, false
+	}
+	snap, err := r.state.Core.Snapshot()
+	if err != nil {
+		return playbackTarget{}, false
+	}
+	for _, rec := range snap.Tasks {
+		if rec.Task.Directory == "" || !canonicalDirContains(rec.Task.Directory, filePath) {
+			continue
+		}
+		files, err := r.state.Engine.PlayableFiles(rec.Task.Hash)
+		if err != nil {
+			continue
+		}
+		var playable []string
+		for _, f := range files {
+			if isPlayableMedia(f) {
+				playable = append(playable, f)
+			}
+		}
+		single := len(playable) <= 1
+		for i, f := range playable {
+			if player.CanonicalPathKey(f) != key {
+				continue
+			}
+			relKey := watchRelativeFileKey(rec.Task.Directory, f)
+			fileKey := relKey
+			if single {
+				fileKey = ""
+			}
+			found := playbackTarget{
+				taskHash:       rec.Task.Hash,
+				folder:         rec.Task.Directory,
+				fileKey:        fileKey,
+				relKey:         relKey,
+				singlePlayable: single,
+				isPrimary:      i == 0,
+			}
+			r.mu.Lock()
+			r.targets[key] = found
+			r.mu.Unlock()
+			return found, true
+		}
+	}
+	return playbackTarget{}, false
+}
+
+func lookupWatchResume(records map[string]core.WatchRecord, t playbackTarget) float64 {
+	var rec core.WatchRecord
+	var ok bool
+	if t.singlePlayable {
+		rec, ok = records[watchFileLookupKey(t.taskHash, "")]
+		if !ok && t.relKey != "" {
+			rec, ok = records[watchFileLookupKey(t.taskHash, t.relKey)]
+		}
+	} else {
+		rec, ok = records[watchFileLookupKey(t.taskHash, t.fileKey)]
+		if !ok && t.isPrimary {
+			rec, ok = records[watchFileLookupKey(t.taskHash, "")]
+		}
+	}
+	if !ok || rec.Watched || rec.PositionSec < player.MinResumeSec {
+		return 0
+	}
+	return rec.PositionSec
+}
+
+func (r *playbackRouter) resumeForFile(filePath string) float64 {
+	t, ok := r.resolveTarget(filePath)
+	if !ok {
+		return 0
+	}
+	if r.state.Core != nil {
+		snap, err := r.state.Core.Snapshot()
+		if err == nil {
+			records := make(map[string]core.WatchRecord, len(snap.Watch))
+			for _, w := range snap.Watch {
+				records[watchFileLookupKey(w.TaskHash, w.FileKey)] = w
+			}
+			return lookupWatchResume(records, t)
+		}
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return lookupWatchResume(r.watchCache, t)
+}
+
+func (r *playbackRouter) updateCache(t playbackTarget, p player.Progress) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.watchCache == nil {
+		r.watchCache = make(map[string]core.WatchRecord)
+	}
+	apply := func(fileKey string) {
+		k := watchFileLookupKey(t.taskHash, fileKey)
+		rec := r.watchCache[k]
+		rec.TaskHash = strings.ToLower(strings.TrimSpace(t.taskHash))
+		rec.FileKey = strings.TrimSpace(filepath.ToSlash(fileKey))
+		if p.DurationSec > 0 {
+			rec.DurationSec = p.DurationSec
+		}
+		if p.Watched {
+			rec.Watched = true
+			rec.PositionSec = 0
+		} else if !rec.Watched {
+			rec.PositionSec = p.PositionSec
+		}
+		r.watchCache[k] = rec
+	}
+	apply(t.fileKey)
+	if t.fileKey != "" && t.isPrimary {
+		apply("")
+	}
+}
+
+func (r *playbackRouter) onProgress(p player.Progress) {
+	t, ok := r.resolveTarget(p.FilePath)
+	if !ok {
+		return
+	}
+	r.updateCache(t, p)
+	r.state.recordWatchProgress(t.taskHash, t.folder, t.fileKey, p.PositionSec, p.DurationSec, p.Watched)
+}
+
 func (s *State) playDownload(index int) {
 	s.playDownloadWithOptions(index, false)
 }
@@ -388,6 +711,7 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 	}
 	d := s.Downloads[index]
 	watchSnap := s.watchSnapshotForTask(d.ID)
+	groupSnap := s.snapshotPlaybackGroup(d.AnimeID, d.ID, d.Folder)
 	target := s.detectPlayer()
 	notice := watchText.openedDefault
 	if target.Kind != player.KindNone {
@@ -408,9 +732,11 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 			return errors.New("未找到可播放的文件")
 		}
 		videoPath := playable[0]
+		single := len(playable) <= 1
+		relKey := watchRelativeFileKey(d.Folder, videoPath)
 		writeKey := ""
-		if len(playable) > 1 {
-			writeKey = watchRelativeFileKey(d.Folder, videoPath)
+		if !single {
+			writeKey = relKey
 		}
 		resumeSec := 0.0
 		if !fromStart && !d.Watched {
@@ -427,12 +753,21 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 			}
 		}
 		if target.Kind != player.KindNone {
+			primary := playbackTarget{
+				taskHash:       d.ID,
+				folder:         d.Folder,
+				fileKey:        writeKey,
+				relKey:         relKey,
+				singlePlayable: single,
+				isPrimary:      true,
+			}
+			router, playlist := s.buildPlaybackRouter(groupSnap, videoPath, primary, playable)
 			_, err := s.launchExternalPlayer(target, player.LaunchOptions{
-				FilePath:  videoPath,
-				ResumeSec: resumeSec,
-				OnProgress: func(p player.Progress) {
-					s.recordWatchProgress(d.ID, d.Folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
-				},
+				FilePath:      videoPath,
+				ResumeSec:     resumeSec,
+				Playlist:      playlist,
+				ResumeForFile: router.resumeForFile,
+				OnProgress:    router.onProgress,
 			})
 			return err
 		}
@@ -449,7 +784,8 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 
 func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool) {
 	single := s.singlePlayableForTask(taskHash)
-	writeKey := watchRelativeFileKey(folder, path)
+	relKey := watchRelativeFileKey(folder, path)
+	writeKey := relKey
 	if single {
 		writeKey = ""
 	}
@@ -461,12 +797,30 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 				resumeSec = rec.PositionSec
 			}
 		}
+		animeID := ""
+		for _, d := range s.Downloads {
+			if strings.EqualFold(d.ID, taskHash) {
+				animeID = d.AnimeID
+				break
+			}
+		}
+		groupSnap := s.snapshotPlaybackGroup(animeID, taskHash, folder)
+		isPrimary := single || s.primaryFileKey(taskHash, folder) == writeKey
+		primary := playbackTarget{
+			taskHash:       taskHash,
+			folder:         folder,
+			fileKey:        writeKey,
+			relKey:         relKey,
+			singlePlayable: single,
+			isPrimary:      isPrimary,
+		}
+		router, playlist := s.buildPlaybackRouter(groupSnap, path, primary, nil)
 		if _, err := s.launchExternalPlayer(target, player.LaunchOptions{
-			FilePath:  path,
-			ResumeSec: resumeSec,
-			OnProgress: func(p player.Progress) {
-				s.recordWatchProgress(taskHash, folder, writeKey, p.PositionSec, p.DurationSec, p.Watched)
-			},
+			FilePath:      path,
+			ResumeSec:     resumeSec,
+			Playlist:      playlist,
+			ResumeForFile: router.resumeForFile,
+			OnProgress:    router.onProgress,
 		}); err != nil && s.FilesError == "" {
 			s.FilesError = err.Error()
 		}

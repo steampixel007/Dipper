@@ -42,7 +42,7 @@ func TestWindowsNamedPipeIPCRoundTrip(t *testing.T) {
 		serverFile := os.NewFile(uintptr(h), pipePath)
 		defer serverFile.Close()
 		r := bufio.NewReader(serverFile)
-		for i := 0; i < 4; i++ {
+		for i := 0; i < len(observeProperties); i++ {
 			if _, err := r.ReadString('\n'); err != nil {
 				serverDone <- err
 				return

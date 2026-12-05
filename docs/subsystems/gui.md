@@ -33,7 +33,7 @@ components, and interaction conventions are specified in
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
 | `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
-| `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, watched marking, and the playback settings section |
+| `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, full-anime mpv playlists and in-player switch routing, watched marking, and the playback settings section |
 | `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
 | `proxy_ui.go` | The settings-page proxy section and connection test controls |
 | `window_ui.go` | Close/quit choices, remembered preferences, and the window/background settings section |

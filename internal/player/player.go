@@ -39,6 +39,7 @@ type Detected struct {
 }
 
 type Progress struct {
+	FilePath    string
 	PositionSec float64
 	DurationSec float64
 	Watched     bool
@@ -46,10 +47,17 @@ type Progress struct {
 }
 
 type LaunchOptions struct {
-	FilePath   string
-	ResumeSec  float64
-	OnProgress func(Progress)
-	OnExit     func(error)
+	FilePath  string
+	ResumeSec float64
+	// Playlist holds an optional ordered list of video paths for the session.
+	// When it contains FilePath alongside other entries, Dipper populates the
+	// player's playlist over IPC so previous/next switching stays in-session.
+	Playlist []string
+	// ResumeForFile optionally returns the saved resume position (in seconds)
+	// when the player switches to another file within the same session.
+	ResumeForFile func(filePath string) float64
+	OnProgress    func(Progress)
+	OnExit        func(error)
 }
 
 func NormalizeMode(mode string) string {
@@ -127,6 +135,27 @@ func isExecutableFile(path string) bool {
 		return false
 	}
 	return true
+}
+
+// CanonicalPathKey normalizes a local file path for cross-platform equality
+// checks between Dipper's download library and paths reported by mpv/IINA.
+func CanonicalPathKey(path string) string {
+	trimmed := strings.TrimSpace(path)
+	if trimmed == "" {
+		return ""
+	}
+	cleaned := filepath.Clean(trimmed)
+	if abs, err := filepath.Abs(cleaned); err == nil {
+		cleaned = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(cleaned); err == nil {
+		cleaned = resolved
+	}
+	key := filepath.ToSlash(cleaned)
+	if runtime.GOOS == "windows" {
+		key = strings.ToLower(key)
+	}
+	return key
 }
 
 // ResumeStart computes the seek target passed to the player, rewinding a few
