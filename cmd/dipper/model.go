@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 )
 
 type Anime struct {
@@ -322,6 +323,7 @@ type State struct {
 	FilesLoading                   bool
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
+	softwareNotesMarkdown          *markdown.Options
 	SoftwareClient                 softwareClient
 	SoftwareExecutable             func() (string, error)
 	SoftwareInstallationOffer      func(context.Context, update.Offer, string, string) (update.Offer, error)

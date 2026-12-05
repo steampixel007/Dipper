@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/markdown"
 	"github.com/steampixel007/Dipper/internal/update"
 )
 
@@ -167,6 +168,9 @@ func (s *State) checkSoftware(manual bool) {
 		return
 	}
 	s.discardSoftwareDownload()
+	if s.softwareNotesMarkdown != nil {
+		s.softwareNotesMarkdown.Anchor = ""
+	}
 	startupError := s.SoftwareUpdate.StartupError
 	revision := s.SoftwareUpdate.revision
 	ctx, cancel := context.WithTimeout(s.Ctx, 2*time.Minute)
@@ -626,8 +630,70 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 	})
 }
 
+func softwareNotesTheme(c *ui.Context) *markdown.Theme {
+	pal := colors(c)
+	muted, border := pal.muted, pal.outline
+	if c.Preferences().HighContrast {
+		muted, border = c.Theme().TextMuted, c.Theme().Border
+	}
+	return &markdown.Theme{
+		FontSize:     textSize(c, textBody),
+		Font:         uiFontFamily,
+		LineHeight:   1.5,
+		Text:         pal.ink,
+		Muted:        muted,
+		Link:         pal.accentInk,
+		LinkWeight:   500,
+		Strong:       pal.ink,
+		StrongWeight: 600,
+		Code:         pal.ink,
+		// Sunken tint keeps inline code legible on dialogSurface in both light and dark themes.
+		CodeBackground: pal.sunken,
+		CodeSize:       0.875,
+		// Scale headings below the 22 DIP dialog title while keeping H6 at the 14 DIP floor.
+		Headings: [6]markdown.HeadingStyle{
+			{Size: 1.25, Weight: 700, Color: pal.ink, Top: 1.0, Bottom: 0.4},
+			{Size: 1.125, Weight: 600, Color: pal.ink, Top: 0.9, Bottom: 0.35},
+			{Size: 1.0, Weight: 600, Color: pal.ink, Top: 0.8, Bottom: 0.3},
+			{Size: 1.0, Weight: 600, Color: pal.ink, Top: 0.75, Bottom: 0.25},
+			{Size: 0.9375, Weight: 600, Color: pal.ink, Top: 0.7, Bottom: 0.25},
+			{Size: 0.875, Weight: 600, Color: muted, Top: 0.7, Bottom: 0.25},
+		},
+		QuoteBar:            border,
+		QuoteText:           muted,
+		Alerts:              [5]markdown.Color{pal.accentInk, pal.accentInk, pal.accentInk, pal.warningInk, pal.errorInk},
+		Rule:                pal.line,
+		CodeBlockBackground: pal.surface,
+		CodeBlockBorder:     border,
+		CodeBlockRadius:     radiusControl,
+		TableBorder:         border,
+		TableHeader:         pal.accentWash,
+		Checkbox:            pal.accent,
+	}
+}
+
+func (s *State) softwareReleaseNotes(c *ui.Context, notes string) {
+	if s.softwareNotesMarkdown == nil {
+		opts := &markdown.Options{}
+		opts.OnLink = func(dest string) {
+			if len(dest) > 1 && dest[0] == '#' {
+				opts.Anchor = dest
+				opts.AnchorVersion++
+				return
+			}
+			s.openExternalURL(dest)
+		}
+		s.softwareNotesMarkdown = opts
+	}
+	s.softwareNotesMarkdown.Theme = softwareNotesTheme(c)
+	markdown.View(c.Key("software-update-notes"), notes, s.softwareNotesMarkdown).AlignSelf(ui.Stretch)
+}
+
 func (s *State) softwareUpdateDialog(c *ui.Context) {
 	if !s.SoftwareUpdate.Dialog {
+		if s.softwareNotesMarkdown != nil {
+			s.softwareNotesMarkdown.Anchor = ""
+		}
 		return
 	}
 	pal := colors(c)
@@ -643,9 +709,10 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 				}
 				notes := strings.TrimSpace(offer.Release.Notes)
 				if notes == "" {
-					notes = softwareText.noNotes
+					ui.Text(c, softwareText.noNotes).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
+				} else {
+					s.softwareReleaseNotes(c, notes)
 				}
-				ui.Text(c, notes).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
 			}
 			if s.SoftwareUpdate.Status != "" {
 				ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
