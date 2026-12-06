@@ -22,7 +22,8 @@ components, and interaction conventions are specified in
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
-| `grid_motion.go` | Poster-grid reflow and directional weekday transitions for browse and following |
+| `grid_motion.go` | Poster-grid reflow (including wide split-drawer sync) and directional weekday transitions for browse and following |
+| `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
 | `source_ui.go` | The bridge to `source`: catalog, detail, history, covers |
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
@@ -96,23 +97,34 @@ for portrait, landscape and square covers in both grids and themes.
 page grid and disk cache so a cropped thumbnail cannot hide behind synthetic
 bitmaps.
 
-Interactions combine MyGo v0.9.0's velocity-preserving springs and Oklab color
-interpolation with controls-on-intent (`intent.go`) and cascading menus
-(`cascading_menu.go`): critically-damped 220 ms springs for tactile
-press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
-`Match` indicators (sidebar selection pill, season thumb, weekday underline,
-following filter pill, download filter pill, version/proxy segmented thumbs,
-and suggested-word choice pills) and cross-page Hero cover/title flights
+Interactions combine MyGo v0.10.0's velocity-preserving springs and Oklab color
+interpolation with controls-on-intent (`intent.go`), elastic shared indicators
+(`indicator_motion.go`), and cascading menus (`cascading_menu.go`):
+critically-damped 220 ms springs for tactile press/hover/shadow feedback,
+280 ms pointer / 190 ms keyboard elastic shared-capsule indicators
+(`cubic-bezier(.32, .72, 0, 1)` leading-edge-first stretch with ~15%
+perpendicular compression on the sidebar selection pill, season thumb, weekday
+underline, following filter pill, download filter pill, version/proxy segmented
+thumbs, and suggested-word choice pills), cross-page Hero cover/title flights
 (browse detail, version setup, resource view, follow grid, and episode library),
-poster-to-detail flights (`browse_motion.go`), poster-grid reflow and directional
-weekday transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms
-search ease-in-out translation for same-row moves, row-edge exit/enter without
-diagonal grid crossing for cross-row moves, 0–30% exit fades, 45–100% enter fades,
+poster-to-detail flights (`browse_motion.go` scaling a single high-resolution
+title bitmap without midpoint swap), poster-grid reflow and directional weekday
+transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms search
+ease-in-out translation for same-row moves, row-edge exit/enter without diagonal
+grid crossing for cross-row moves, concurrent sibling reflow when opening or
+closing the wide browse detail drawer, 0–30% exit fades, 45–100% enter fades,
 mid-flight retargeting with live hit targets, resize/breakpoint exemptions, and
-150 ms in-place fades under reduced motion), directional `ChildExit` season
-switches with title `Morph`, rotating download-group disclosure chevrons with
-`Collapse` enter/exit panels across disclosures and conditional settings forms,
-and `ContentTransition{Numeric: true}` for live speeds and counts.
+150 ms in-place fades under reduced motion), persistent-host modal dialogs
+(`typography.go` `modalDialogHost` — trigger-origin growth/return, safe initial
+focus handoff, Escape/backdrop exit preservation, and trigger focus restoration
+across cancel, remove, files, help, close, tracker, and software update
+dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
+25 ms staggered option reveals, sliding highlight `Match`, rotating chevron, and
+150 ms reduced-motion fades for browse year and settings route selectors),
+directional `ChildExit` season switches with title `Morph`, rotating
+download-group disclosure chevrons with `Collapse` enter/exit panels across
+disclosures and conditional settings forms, and
+`ContentTransition{Numeric: true}` for live speeds and counts.
 Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
 while reserving layout space (`Opacity` 0->1 over 130 ms, remaining keyboard
 Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling near the

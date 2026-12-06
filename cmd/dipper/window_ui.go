@@ -179,8 +179,12 @@ func (s *State) windowSettings(c *ui.Context) {
 
 func (s *State) closeDialog(c *ui.Context) {
 	pal := colors(c)
-	ui.DialogBase(c, &s.ClosePrompt, func(backdrop, panel ui.Element) {
-		s.dialogContentWithFooter(c, backdrop, panel, "close", "close-content", 520, radiusSheet, func() {
+	dismiss := func() {
+		s.ClosePrompt = false
+		s.closeModalDialog(&s.closeDialogNav)
+	}
+	s.modalDialogHost(c, "close", &s.closeDialogNav, s.ClosePrompt, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogContentWithFooterTransition(c, backdrop, panel, "close", "close-content", 520, radiusSheet, panelTransition, func() {
 			pageTitle(c, windowText.question)
 			ui.Column(c).Gap(8).Children(func() {
 				caption(c, windowText.backgroundDetail)
@@ -196,7 +200,8 @@ func (s *State) closeDialog(c *ui.Context) {
 			})
 			ui.Checkbox(c.Key("remember-close"), &s.RememberClose, windowText.remember).Disabled(s.Busy)
 		}, func() {
-			quiet(c, "cancel-close", windowText.cancel, func() { s.ClosePrompt = false })
+			cancelBtn := quiet(c, "cancel-close", windowText.cancel, dismiss)
+			s.focusModalInitial(&s.closeDialogNav, cancelBtn)
 			secondary(c, "close-quit", windowText.quit, func() { s.finishClose(closeQuit, s.RememberClose) }).Disabled(s.Busy)
 			primary(c, "close-background", windowText.background, func() { s.finishClose(closeBackground, s.RememberClose) }).Disabled(s.Busy || !s.TrayAvailable)
 		})

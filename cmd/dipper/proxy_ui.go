@@ -43,7 +43,7 @@ func (s *State) proxySettings(c *ui.Context) {
 					compactSecondary(c, "test-proxy", "测试", s.testProxy).
 						Disabled(disabled || s.Source == nil)
 				}
-				glidingSegmented(c, "proxy-mode", "代理模式", s.ProxyMode, []string{"自动", "关闭", "自定义"}, proxyModeMatch{}, disabled, func(index int) {
+				s.glidingSegmented(c, "proxy-mode", "代理模式", s.ProxyMode, []string{"自动", "关闭", "自定义"}, proxyModeMatch{}, disabled, func(index int) {
 					s.ProxyMode = index
 					clearFeedback()
 					if proxyModes[s.ProxyMode] != proxy.ModeCustom {

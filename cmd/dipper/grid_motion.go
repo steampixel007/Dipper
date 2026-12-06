@@ -66,16 +66,20 @@ func (m *gridContinuity) cancelActive() {
 
 func (s *State) prepareGridMotions(c *ui.Context) {
 	reduced := s.reducedMotion(c)
-	s.browseGridMotion.prepare(c, s.Page == "browse" && s.browseMotion.flight == nil, reduced, s.windowResized)
+	s.browseGridMotion.prepare(c, s.Page == "browse", reduced, s.windowResized)
 	s.followGridMotion.prepare(c, s.Page == "following", reduced, s.windowResized)
 }
 
 func (s *State) paintGridMotions(c *ui.Context) {
-	if s.Page == "browse" && s.browseMotion.flight == nil {
-		s.browseGridMotion.paintOverlay(c, "browse-grid-motion")
+	if s.Page == "browse" {
+		excludeID := ""
+		if s.browseMotion.flight != nil {
+			excludeID = s.browseMotion.flight.id
+		}
+		s.browseGridMotion.paintOverlay(c, "browse-grid-motion", excludeID)
 	}
 	if s.Page == "following" {
-		s.followGridMotion.paintOverlay(c, "follow-grid-motion")
+		s.followGridMotion.paintOverlay(c, "follow-grid-motion", "")
 	}
 }
 
@@ -104,7 +108,8 @@ func (m *gridContinuity) animatingAt(now time.Time) bool {
 }
 
 func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, dir int, search, keyboard, reduced bool) {
-	if !m.hasLast || m.lastCtx != ctx {
+	splitChanged := m.hasLast && m.lastCtx.major == ctx.major && m.lastCtx.split != ctx.split
+	if !m.hasLast || (m.lastCtx != ctx && !splitChanged) {
 		m.hasLast = true
 		m.lastCtx = ctx
 		m.lastIDs = slices.Clone(ids)
@@ -112,7 +117,8 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 		m.shown = nil
 		return
 	}
-	if slices.Equal(m.lastIDs, ids) {
+	m.lastCtx = ctx
+	if !splitChanged && slices.Equal(m.lastIDs, ids) {
 		return
 	}
 	from := m.snapshotFrom(c.Now())
@@ -269,7 +275,7 @@ func (m *gridContinuity) emptyOpacity(now time.Time) float32 {
 	return gridEaseOut(browseUnit((progress - 0.45) / 0.55))
 }
 
-func (m *gridContinuity) paintOverlay(c *ui.Context, key string) {
+func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 	active := m.active
 	if active == nil {
 		return
@@ -297,6 +303,9 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key string) {
 				// 1. Exiting cards sit beneath moving cards and fade out within the first 30%
 				// (or 35% with opposite horizontal drift on a disjoint weekday switch).
 				for _, id := range active.fromOrder {
+					if id == excludeID {
+						continue
+					}
 					from, ok := active.from[id]
 					if !ok {
 						continue
@@ -312,6 +321,9 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key string) {
 				// 2. Newly entering cards fade in after 45% progress.
 				for i := len(m.lastIDs) - 1; i >= 0; i-- {
 					id := m.lastIDs[i]
+					if id == excludeID {
+						continue
+					}
 					to, ok := m.current[id]
 					if !ok {
 						continue
@@ -328,6 +340,9 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key string) {
 				// reverse target order so promoted items glide cleanly in front of demoted ones.
 				for i := len(m.lastIDs) - 1; i >= 0; i-- {
 					id := m.lastIDs[i]
+					if id == excludeID {
+						continue
+					}
 					to, ok := m.current[id]
 					if !ok {
 						continue
@@ -468,7 +483,8 @@ func gridMovingCard(from, to gridCardCapture, progress float32, active *gridTran
 	}
 	vis.box.X = mixBrowseValue(from.box.X, to.box.X, u)
 	vis.box.Y = mixBrowseValue(from.box.Y, to.box.Y, u)
-	vis.box.W, vis.box.H = vis.ownerBox.W, vis.ownerBox.H
+	vis.box.W = mixBrowseValue(from.box.W, to.box.W, u)
+	vis.box.H = mixBrowseValue(from.box.H, to.box.H, u)
 	vis.opacity = mixBrowseValue(from.opacity, 1, browseUnit(progress/0.25))
 	return vis, true
 }

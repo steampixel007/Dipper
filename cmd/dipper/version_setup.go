@@ -1114,7 +1114,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				languages := []core.SubtitleLanguage{0, core.SubtitleSimplified, core.SubtitleTraditional}
 				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 					caption(c, "字幕")
-					glidingSegmented(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
+					s.glidingSegmented(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
 						s.setVersionLanguage(languages[index])
 					})
 				})
@@ -1125,7 +1125,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 					}
 					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 						caption(c, "偏好")
-						glidingSegmented(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
+						s.glidingSegmented(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
 							s.setVersionPriority(versionPriority(index))
 						})
 					})
@@ -1493,7 +1493,7 @@ func (s *State) versionOptions(c *ui.Context) {
 	}
 	heading(c, "选字幕语言")
 	languages := []core.SubtitleLanguage{core.SubtitleUnknown, core.SubtitleSimplified, core.SubtitleTraditional}
-	glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
+	s.glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
 		s.setVersionLanguage(languages[index])
 	})
 	heading(c, "优先考虑")
@@ -1501,7 +1501,7 @@ func (s *State) versionOptions(c *ui.Context) {
 	if s.ManualVersion {
 		activePriority = -1
 	}
-	glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
+	s.glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
 		s.setVersionPriority(versionPriority(index))
 	})
 	compactQuiet(c, "switch-title-rules", "按原标题追番", func() { s.switchVersionMode(true) }).TextColor(pal.accentInk).AlignSelf(ui.Start)

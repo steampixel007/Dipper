@@ -82,6 +82,96 @@ func rowActionHeight(c *ui.Context) float32 {
 	return max(float32(40), textSize(c, textControl)*1.5+16)
 }
 
+type modalDialogNavigation struct {
+	origin       ui.Rect
+	triggerKey   string
+	keyboard     bool
+	wasOpen      bool
+	focusInitial bool
+	restoreFocus bool
+}
+
+func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, origin ui.Rect, keyboard bool) {
+	*nav = modalDialogNavigation{
+		origin:       origin,
+		triggerKey:   triggerKey,
+		keyboard:     keyboard,
+		focusInitial: true,
+	}
+}
+
+func (s *State) closeModalDialog(nav *modalDialogNavigation) {
+	nav.wasOpen = false
+	nav.focusInitial = false
+	if nav.triggerKey != "" {
+		nav.restoreFocus = true
+	}
+}
+
+func (s *State) focusModalInitial(nav *modalDialogNavigation, target ui.Element) {
+	if nav.focusInitial && target.Valid() && !target.IsDisabled() {
+		nav.focusInitial = false
+		target.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
+func (s *State) restoreModalDialogFocus(nav *modalDialogNavigation, open bool, triggerKey string, target ui.Element) {
+	if open || !nav.restoreFocus || nav.triggerKey != triggerKey || !target.Valid() {
+		return
+	}
+	nav.restoreFocus = false
+	if target.IsDisabled() {
+		return
+	}
+	if target.InView() {
+		target.Focus(ui.FocusOptions{PreventScroll: true})
+		return
+	}
+	target.Focus()
+}
+
+// modalDialogHost keeps a persistent overlay container across open/close states
+// so backdrop and dialog panel exit transitions play back toward their trigger
+// origin instead of being dropped when the dialog closes, while coordinating
+// Escape dismissal, resize exemption, and focus restoration.
+func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition)) {
+	if s.windowResized {
+		nav.origin = ui.Rect{}
+	}
+	if open && !nav.wasOpen {
+		nav.wasOpen = true
+		nav.focusInitial = true
+		nav.restoreFocus = false
+	} else if !open && nav.wasOpen {
+		nav.wasOpen = false
+		nav.focusInitial = false
+		if nav.triggerKey != "" {
+			nav.restoreFocus = true
+			c.Invalidate()
+		}
+	}
+	ui.Overlay(c, func() {
+		host := ui.Box(c.Key(dialogKey + "-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
+		if !open {
+			host.IgnoreInput(true).AccessHidden(true)
+			return
+		}
+		host.Modal()
+		if host.OverlayShortcut(0, ui.KeyEscape) {
+			onClose()
+		}
+		panelTransition := s.modalPanelTransition(c, nav.origin, nav.keyboard)
+		host.Children(func() {
+			backdrop := ui.Box(c.Key(dialogKey + "-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+				ZIndex(0).OnClick(onClose)
+			panel := ui.Box(c.Key(dialogKey + "-panel")).Role(ui.RoleDialog).ZIndex(1).OnClick(func() {})
+			panel.Children(func() {
+				build(backdrop, panel, panelTransition)
+			})
+		})
+	})
+}
+
 func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, body func(pad float32), footer func()) {
 	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, s.dialogPanelTransition(c), body, footer)
 }

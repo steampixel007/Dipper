@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -650,6 +651,143 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 		}
 	})
 	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items)
+	return trigger
+}
+
+type selectMotionKey struct{}
+
+type selectMotionState struct {
+	wasOpen  bool
+	openedAt time.Time
+	keyboard bool
+}
+
+// glidingSelect draws a bordered dropdown selector whose popup unfolds from
+// the trigger corner with staggered 25 ms item reveals, a sliding highlight
+// pill, a rotating chevron, 150 ms reduced-motion fades, and resize exemption.
+func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string, options []string, width float32, disabled bool, onChange func()) ui.Element {
+	pal := colors(c)
+	sel := ui.SelectBase(c.Key(key), selected)
+	if disabled {
+		sel.SetOpen(false)
+	}
+	trigger := sel.Trigger
+	st := ui.Local(trigger, selectMotionKey{}, func() selectMotionState { return selectMotionState{} })
+	open := sel.Open()
+	if open && !st.wasOpen {
+		st.wasOpen = true
+		st.openedAt = c.Now()
+		st.keyboard = trigger.FocusVisible()
+	} else if !open && st.wasOpen {
+		st.wasOpen = false
+		st.openedAt = time.Time{}
+	}
+	reduced := s.reducedMotion(c)
+	resized := s.windowResized
+	trigger.Label(label).
+		Width(width).
+		MinHeight(inputHeight(c)).
+		Padding(compactPaddingY, 12).
+		Radius(radiusSmall).
+		Gap(8).
+		AlignItems(ui.Center).Justify(ui.SpaceBetween).
+		FontSize(textSize(c, textControl)).FontWeight(500).
+		Background(pal.surface).Border(1, pal.outline).TextColor(pal.ink).
+		Cursor(ui.CursorPointer).Disabled(disabled)
+	if !disabled && (open || trigger.Hovered()) {
+		trigger.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+	}
+	tactile(trigger).Children(func() {
+		ui.Text(c, *selected).SingleLine().Grow(1).MinWidth(0)
+		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			var path ui.Path
+			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
+			p.StrokePath(&path, 1.5, pal.muted)
+		})
+		if !resized && !reduced {
+			pose := ui.Pose{}
+			if open {
+				pose.Rotate = 180
+			}
+			chev.AnimatePose(pose, tactileMotion)
+		} else if open {
+			chev.Rotate(180)
+		}
+	})
+	if onChange != nil {
+		trigger.OnChange(onChange)
+	}
+	_, winH := c.Size()
+	maxPopupH := max(float32(160), winH-96)
+	sel.Popup(func(panel ui.Element) {
+		panel.AttachedOrigin().
+			Margin(4, 0, 0, 0).
+			Padding(8).
+			Radius(radiusPanel).
+			Background(pal.surface).
+			Border(1, pal.outline).
+			Shadow(0, 12, 32, -4, pal.popoverShadow).
+			Clip().
+			Transition(s.selectPopupTransition(c, st.keyboard))
+		if c.Theme().Dark {
+			panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
+		}
+		if !resized && reduced && !st.openedAt.IsZero() {
+			const reducedFade = 150 * time.Millisecond
+			elapsed := c.Now().Sub(st.openedAt)
+			if elapsed < reducedFade {
+				t := float32(elapsed) / float32(reducedFade)
+				if t < 0 {
+					t = 0
+				}
+				panel.Opacity(1 - (1-t)*(1-t))
+				c.AnimationFrame()
+			}
+		}
+		ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(maxPopupH).Children(func() {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for i, opt := range options {
+					option := opt
+					chosen := option == *selected
+					row := sel.Item(option).
+						FillWidth().
+						Padding(8, 12).
+						Radius(radiusSmall).
+						AlignItems(ui.Center).
+						Gap(8).
+						Cursor(ui.CursorPointer)
+					highlighted := row.Highlighted()
+					textColor := pal.ink
+					weight := 500
+					if chosen {
+						textColor = pal.accentInk
+						weight = 600
+					}
+					tactile(row).Children(func() {
+						if highlighted {
+							hl := ui.Box(c.Key(fmt.Sprintf("%s-hl-%d", key, i))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+								ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
+								IgnoreInput(true).AccessHidden(true)
+							if !resized && !reduced {
+								hl.Transition(ui.ElementTransition{
+									Colors:    true,
+									Animation: &menuHighlightMotion,
+									Match:     menuHighlightMatch{scope: "select-" + key},
+								})
+							}
+						}
+						ui.Row(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).FillWidth().AlignItems(ui.Center).Gap(8).
+							Opacity(menuStaggerOpacity(c, st.openedAt, i, reduced)).Children(func() {
+							ui.Text(c, option).SingleLine().FontSize(textSize(c, textControl)).FontWeight(weight).TextColor(textColor).Grow(1).MinWidth(0)
+							if chosen {
+								ui.Box(c).TextColor(pal.accentInk).Shrink(0).AccessHidden(true).Children(func() { icon(c, "check") })
+							}
+						})
+					})
+				}
+			})
+		})
+	})
 	return trigger
 }
 

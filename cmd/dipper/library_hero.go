@@ -177,6 +177,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				}
 			})
 			more = iconButton(c, "library-menu", "更多操作", "more", nil)
+			s.restoreModalDialogFocus(&s.cancelDialogNav, s.CancelPrompt, "library-menu-"+sub.ID, more)
 		})
 		if more.Clicked() {
 			s.LibraryMenuOpen = !s.LibraryMenuOpen
@@ -253,7 +254,10 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Label:    "取消追番",
 				Disabled: s.Busy,
 				Danger:   true,
-				Action:   func() { s.CancelID, s.CancelPrompt = sub.ID, true },
+				Action: func() {
+					s.beginModalDialog(&s.cancelDialogNav, "library-menu-"+sub.ID, more.Bounds(), more.FocusVisible())
+					s.CancelID, s.CancelPrompt = sub.ID, true
+				},
 			},
 		}
 		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), menuItems)

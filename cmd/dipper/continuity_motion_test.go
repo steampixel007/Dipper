@@ -4842,3 +4842,471 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		}
 	})
 }
+
+func TestUIGlidingSelectContinuity(t *testing.T) {
+	t.Run("year_select_unfolds_staggers_items_glides_highlight_and_rotates_chevron", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Year, s.Season = "2025", "春"
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		closedImg := cloneImage(tt.Image())
+		yearRect := requireLayoutBound(t, tt, "年份", 1320, 860)
+		chevronBox := ui.Rect{X: yearRect.X + yearRect.W - 26, Y: yearRect.Y + 6, W: 22, H: yearRect.H - 12}
+
+		if err := tt.Click("年份"); err != nil {
+			t.Fatalf("click 年份: %v", err)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected gliding select open to schedule animation frames")
+		}
+		optFirst := requireLayoutBound(t, tt, catalogYears()[0], 1320, 860)
+		optLate := requireLayoutBound(t, tt, catalogYears()[len(catalogYears())-1], 1320, 860)
+
+		// At 90 ms the first item has started revealing while the late item is still staggered behind.
+		tt.Advance(90 * time.Millisecond)
+		midImg := cloneImage(tt.Image())
+		firstDiff := countDiffPixels(midImg, closedImg, optFirst, 10)
+		lateDiff := countDiffPixels(midImg, closedImg, optLate, 10)
+		if firstDiff < 12 {
+			t.Fatalf("expected first select option to be visible at 90ms, got %d diff pixels", firstDiff)
+		}
+		if lateDiff >= firstDiff {
+			t.Fatalf("expected staggered 25ms item reveal (firstDiff=%d > lateDiff=%d)", firstDiff, lateDiff)
+		}
+
+		// Settle open state and verify chevron rotated visually relative to closed state.
+		tt.Advance(360 * time.Millisecond)
+		openImg := cloneImage(tt.Image())
+		if chevDiff := countDiffPixels(openImg, closedImg, chevronBox, 12); chevDiff < 4 {
+			t.Fatalf("expected select chevron to rotate on open, got %d diff pixels in %+v", chevDiff, chevronBox)
+		}
+
+		// Keyboard navigation moves highlight smoothly across items and Escape closes back to trigger.
+		tt.Key(0, ui.KeyDown)
+		if !tt.FramePending() {
+			t.Fatal("expected keyboard highlight movement inside gliding select to animate")
+		}
+		tt.Advance(240 * time.Millisecond)
+		tt.Key(0, ui.KeyEscape)
+		if !tt.FramePending() {
+			t.Fatal("expected gliding select close to animate exit")
+		}
+		tt.Advance(220 * time.Millisecond)
+		if !tt.Focused("年份") {
+			t.Fatal("expected focus to remain on 年份 trigger after Escape")
+		}
+	})
+
+	t.Run("settings_route_select_reduced_motion_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s, _ := routeFixture(t, "settings")
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1240, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		uiScrollTo(t, tt, s.SourceRoutes[0].Label)
+		if err := tt.Click(s.SourceRoutes[0].Label); err != nil {
+			t.Fatalf("open route select under reduced motion: %v", err)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected 150ms reduced-motion fade on select open")
+		}
+		optRect, ok := tt.Find(s.SourceRoutes[1].Label)
+		if !ok {
+			t.Fatalf("route option %q not found", s.SourceRoutes[1].Label)
+		}
+		img0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		imgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		imgSettled := cloneImage(tt.Image())
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion select fade to settle within 175ms")
+		}
+		if d := countDiffPixels(img0, imgMid, optRect, 6); d < 10 {
+			t.Fatalf("expected reduced-motion fade progression 0->75ms, got %d diff pixels", d)
+		}
+		if d := countDiffPixels(imgMid, imgSettled, optRect, 6); d < 5 {
+			t.Fatalf("expected reduced-motion fade progression 75ms->settled, got %d diff pixels", d)
+		}
+
+		// Resize while open clears motion cleanly.
+		tt.SetSize(1120, 760)
+		if tt.FramePending() {
+			t.Fatal("expected window resize to exempt select motion")
+		}
+	})
+}
+
+func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
+	t.Run("help_dialog_grows_from_sidebar_exits_smoothly_and_restores_focus", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+		closedBase := cloneImage(tt.Image())
+
+		helpBtnRect := requireLayoutBound(t, tt, "追番小指南", 1320, 860)
+		if helpBtnRect.Y+helpBtnRect.H/2 <= 430 {
+			t.Fatalf("expected sidebar help button in lower half, got %+v", helpBtnRect)
+		}
+
+		if err := tt.Click("追番小指南"); err != nil {
+			t.Fatalf("click 追番小指南: %v", err)
+		}
+		if !s.Help {
+			t.Fatal("clicking 追番小指南 did not open help dialog")
+		}
+		if !tt.Focused("关闭指南") {
+			t.Fatal("opening help dialog did not move focus to 关闭指南")
+		}
+
+		panelProbe := ui.Rect{X: 380, Y: 64, W: 560, H: 760}
+		scrimProbe := ui.Rect{X: 1270, Y: 200, W: 30, H: 400}
+		tt.Advance(45 * time.Millisecond)
+		midY, midCount := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
+		if midCount < 300 {
+			t.Fatalf("expected visible help dialog panel at 45ms, got %d pixels", midCount)
+		}
+		tt.Advance(400 * time.Millisecond)
+		settledY, _ := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
+		if midY <= settledY+6 {
+			t.Fatalf("expected help dialog opened from bottom sidebar to rise from below center: midY=%.2f settledY=%.2f", midY, settledY)
+		}
+
+		// Close via Escape: exit animation stays alive mid-flight and focus returns to 追番小指南.
+		tt.Key(0, ui.KeyEscape)
+		if s.Help {
+			t.Fatal("Escape did not close help dialog")
+		}
+		tt.Advance(50 * time.Millisecond)
+		exitDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 8)
+		if exitDiff < 300 {
+			t.Fatalf("expected persistent modal host to keep help dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
+		}
+		tt.Advance(220 * time.Millisecond)
+		if !tt.Focused("追番小指南") {
+			t.Fatal("closing help dialog via Escape did not restore focus to 追番小指南")
+		}
+		if residual := countDiffPixels(tt.Image(), closedBase, panelProbe, 10); residual != 0 {
+			t.Fatalf("expected clean canvas after help dialog exit settled, got %d residual pixels", residual)
+		}
+	})
+
+	t.Run("tracker_and_remove_dialogs_focus_safe_action_exit_smoothly_and_restore_focus", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		uiScrollTo(t, tt, "管理地址")
+		tt.Advance(200 * time.Millisecond)
+		closedBase := cloneImage(tt.Image())
+
+		if err := tt.Click("管理地址"); err != nil {
+			t.Fatalf("click 管理地址: %v", err)
+		}
+		if !s.trackerManagerOpen || !tt.Focused("取消") {
+			t.Fatalf("expected tracker dialog open with focus on 取消, open=%v focused=%v", s.trackerManagerOpen, tt.Focused("取消"))
+		}
+		tt.Advance(350 * time.Millisecond)
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(50 * time.Millisecond)
+		panelProbe := ui.Rect{X: 300, Y: 80, W: 720, H: 700}
+		if exitDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 8); exitDiff < 300 {
+			t.Fatalf("expected tracker dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
+		}
+		tt.Advance(220 * time.Millisecond)
+		if !tt.Focused("管理地址") {
+			t.Fatal("closing tracker dialog did not restore focus to 管理地址")
+		}
+
+		// Close dialog focuses safe 取消 and clears stale origin on window resize.
+		s2 := uiFixture(t, "browse")
+		s2.Platform = "windows"
+		s2.TrayAvailable = true
+		s2.CustomWindowControls = true
+		s2.WindowClose = func() { s2.requestClose() }
+		s2.ReduceEffects = false
+		tt2 := ui.NewTester(s2.view, 1320, 860)
+		tt2.Advance(350 * time.Millisecond)
+		if err := tt2.Click("关闭窗口"); err != nil {
+			t.Fatalf("click 关闭窗口: %v", err)
+		}
+		if !s2.ClosePrompt || !tt2.Focused(windowText.cancel) {
+			t.Fatalf("expected close dialog open with focus on %q, open=%v focused=%v", windowText.cancel, s2.ClosePrompt, tt2.Focused(windowText.cancel))
+		}
+		tt2.SetSize(1180, 760)
+		if s2.closeDialogNav.origin.W != 0 || s2.closeDialogNav.origin.H != 0 {
+			t.Fatalf("expected window resize to clear close dialog origin, got %+v", s2.closeDialogNav.origin)
+		}
+		if err := tt2.Click(windowText.cancel); err != nil {
+			t.Fatalf("click cancel close: %v", err)
+		}
+		tt2.Advance(220 * time.Millisecond)
+		if !tt2.Focused("关闭窗口") {
+			t.Fatal("closing window dialog did not restore focus to 关闭窗口")
+		}
+	})
+
+	t.Run("reduced_motion_150ms_fade_without_spatial_shift", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		if err := tt.Click("追番小指南"); err != nil {
+			t.Fatalf("click 追番小指南 under reduced motion: %v", err)
+		}
+		if !tt.Focused("关闭指南") {
+			t.Fatal("reduced motion help dialog did not focus 关闭指南")
+		}
+		titleStart, ok := tt.Find("怎么追番")
+		if !ok {
+			t.Fatal("help title missing")
+		}
+		band := ui.Rect{X: titleStart.X - 6, Y: titleStart.Y - 6, W: titleStart.W + 12, H: titleStart.H + 12}
+		img0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		titleMid, _ := tt.Find("怎么追番")
+		imgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		titleSettled, _ := tt.Find("怎么追番")
+		imgSettled := cloneImage(tt.Image())
+		if d := countDiffPixels(img0, imgMid, band, 6); d < 20 {
+			t.Fatalf("expected reduced-motion help dialog fade progression 0->75ms, got %d diff pixels", d)
+		}
+		if d := countDiffPixels(imgMid, imgSettled, band, 6); d < 10 {
+			t.Fatalf("expected reduced-motion help dialog fade progression 75ms->settled, got %d diff pixels", d)
+		}
+		if math.Abs(float64(titleStart.Y-titleSettled.Y)) > 0.6 || math.Abs(float64(titleMid.Y-titleSettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion help dialog shifted vertically: start=%.2f mid=%.2f settled=%.2f", titleStart.Y, titleMid.Y, titleSettled.Y)
+		}
+	})
+}
+
+func TestUIElasticCapsuleIndicatorStretchAndCompression(t *testing.T) {
+	t.Run("elastic_geometry_leads_stretches_and_compresses_15_percent_mid_flight", func(t *testing.T) {
+		from := ui.Rect{X: 10, Y: 20, W: 80, H: 40}
+		to := ui.Rect{X: 110, Y: 20, W: 80, H: 40}
+
+		if start := elasticCapsuleRect(from, to, 0, false); start != from {
+			t.Fatalf("t=0 did not match from: got %+v want %+v", start, from)
+		}
+		if end := elasticCapsuleRect(from, to, 1, false); end != to {
+			t.Fatalf("t=1 did not match to: got %+v want %+v", end, to)
+		}
+
+		// Peak stretch around t=0.25: width strictly exceeds 80, height compresses ~15% (to ~34).
+		mid := elasticCapsuleRect(from, to, 0.25, false)
+		if mid.W <= from.W+20 {
+			t.Fatalf("expected leading-edge stretch mid-flight (W > %.1f), got %+v", from.W+20, mid)
+		}
+		minH := from.H * (1 - elasticCapsuleMaxCompression - 0.02)
+		maxH := from.H * (1 - 0.10)
+		if mid.H < minH || mid.H > maxH {
+			t.Fatalf("expected ~15%% height compression mid-flight (H in [%.2f, %.2f]), got %+v", minH, maxH, mid)
+		}
+		// Vertical center stays anchored.
+		if math.Abs(float64((mid.Y+mid.H/2)-(from.Y+from.H/2))) > 0.2 {
+			t.Fatalf("expected vertically centered compression, got mid=%+v from=%+v", mid, from)
+		}
+
+		// Vertical rail (sidebar) stretches along Y and compresses width along X.
+		vFrom := ui.Rect{X: 16, Y: 80, W: 192, H: 44}
+		vTo := ui.Rect{X: 16, Y: 180, W: 192, H: 44}
+		vMid := elasticCapsuleRect(vFrom, vTo, 0.25, true)
+		if vMid.H <= vFrom.H+20 {
+			t.Fatalf("expected vertical sidebar capsule stretch along Y, got %+v", vMid)
+		}
+		if vMid.W >= vFrom.W*0.92 {
+			t.Fatalf("expected vertical sidebar capsule horizontal compression, got %+v", vMid)
+		}
+	})
+
+	t.Run("rendered_segmented_capsule_compresses_vertically_in_gap_mid_flight", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Year, s.Season = "2026", "冬"
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		winterRect := requireLayoutBound(t, tt, "冬季", 1320, 860)
+		autumnRect := requireLayoutBound(t, tt, "秋季", 1320, 860)
+		midX := int((winterRect.X + winterRect.W + autumnRect.X) / 2)
+		topStrip := ui.Rect{X: float32(midX - 4), Y: winterRect.Y, W: 8, H: 3}
+		centerStrip := ui.Rect{X: float32(midX - 4), Y: winterRect.Y + winterRect.H/2 - 4, W: 8, H: 8}
+
+		if err := tt.Click("秋季"); err != nil {
+			t.Fatalf("click 秋季: %v", err)
+		}
+		tt.Advance(70 * time.Millisecond)
+		centerPixels := countColorNearPixels(tt.Image(), centerStrip, lightPalette.segThumb, 28)
+		topEdgePixels := countColorNearPixels(tt.Image(), topStrip, lightPalette.segThumb, 28)
+		if centerPixels < 20 {
+			t.Fatalf("expected elastic capsule body across center strip at 70ms, got %d pixels", centerPixels)
+		}
+		if topEdgePixels > 4 {
+			t.Fatalf("expected mid-flight vertical compression to clear top 3px edge strip, got %d segThumb pixels", topEdgePixels)
+		}
+		tt.Advance(300 * time.Millisecond)
+		if settledCenter := countColorNearPixels(tt.Image(), centerStrip, lightPalette.segThumb, 24); settledCenter != 0 {
+			t.Fatalf("expected gap clear after settle, got %d pixels", settledCenter)
+		}
+	})
+}
+
+func TestUIBrowseSplitDrawerReflowsSiblingGridAndKeepsSingleTitle(t *testing.T) {
+	const greenCover = "split-reflow-green.jpg"
+	const blueCover = "split-reflow-blue.jpg"
+	registerSolidTestCover(t, greenCover, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	registerSolidTestCover(t, blueCover, color.NRGBA{R: 36, G: 112, B: 235, A: 255})
+
+	makeSplitCatalog := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Subscriptions = nil
+		s.Downloads = nil
+		s.Day = -1
+		s.Search = ""
+		s.Catalog = []Anime{
+			{ID: "sp0", Title: "主选番剧", Day: 1, Cover: blueCover, Summary: "简介内容。"},
+			{ID: "sp1", Title: "相邻番一", Day: 1, Cover: blueCover},
+			{ID: "sp2", Title: "相邻番二", Day: 2, Cover: blueCover},
+			{ID: "sp3", Title: "跨行协同番", Day: 3, Cover: greenCover},
+			{ID: "sp4", Title: "末行番四", Day: 4, Cover: blueCover},
+		}
+		s.KnownAnime = map[string]Anime{}
+		for _, a := range s.Catalog {
+			s.KnownAnime[a.ID] = a
+		}
+		return s
+	}
+
+	t.Run("opening_and_closing_wide_drawer_reflows_siblings_simultaneously_without_diagonal_crossing", func(t *testing.T) {
+		s := makeSplitCatalog(t)
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		// At 1320px full width there are 4 columns so sp3 sits at row 0 col 3;
+		// opening the 384px drawer narrows catalog to 3 columns so sp3 wraps to row 1 col 0.
+		card0 := requireLayoutBound(t, tt, "查看 主选番剧", 1320, 900)
+		card3Before := requireLayoutBound(t, tt, "查看 跨行协同番", 1320, 900)
+		if math.Abs(float64(card3Before.Y-card0.Y)) > 4 {
+			t.Fatalf("expected sp3 on row 0 before opening drawer, got card0=%+v card3=%+v", card0, card3Before)
+		}
+
+		if err := tt.Click("查看 主选番剧"); err != nil {
+			t.Fatalf("click 主选番剧: %v", err)
+		}
+		if s.browseMotion.flight == nil {
+			t.Fatal("expected poster-to-drawer flight to start")
+		}
+		if s.browseGridMotion.active == nil {
+			t.Fatal("expected sibling poster grid reflow to run concurrently with wide drawer open")
+		}
+		if s.browseGridMotion.active.duration != gridReflowDuration {
+			t.Fatalf("expected pointer drawer split reflow duration %v, got %v", gridReflowDuration, s.browseGridMotion.active.duration)
+		}
+
+		card3After := requireLayoutBound(t, tt, "查看 跨行协同番", 1320, 900)
+		if card3After.Y <= card0.Y+40 {
+			t.Fatalf("expected sp3 to wrap onto row 1 in split mode, got card0=%+v card3=%+v", card0, card3After)
+		}
+		card1After := requireLayoutBound(t, tt, "查看 相邻番一", 1320, 900)
+		interRowGap := ui.Rect{
+			X: card1After.X,
+			Y: card1After.Y + card1After.H + 2,
+			W: card1After.W,
+			H: card3After.Y - (card1After.Y + card1After.H) - 4,
+		}
+
+		for range 5 {
+			tt.Advance(40 * time.Millisecond)
+			if interRowGap.H >= 12 {
+				if diag := countSolidGreenPixels(tt.Image(), interRowGap); diag != 0 {
+					t.Fatalf("split-drawer cross-row poster crossed diagonally through inter-row gap: %d green pixels", diag)
+				}
+			}
+		}
+		tt.Advance(200 * time.Millisecond)
+		if s.browseGridMotion.active != nil || s.browseMotion.flight != nil {
+			t.Fatal("expected both drawer flight and split grid reflow to settle cleanly")
+		}
+
+		// Closing via Escape triggers faster keyboard reflow (180ms) alongside reverse drawer flight.
+		tt.Key(0, ui.KeyEscape)
+		if s.browseMotion.flight == nil || s.browseGridMotion.active == nil {
+			t.Fatalf("expected closing drawer via Escape to animate both flight (%v) and sibling grid reflow (%v)",
+				s.browseMotion.flight != nil, s.browseGridMotion.active != nil)
+		}
+		if s.browseGridMotion.active.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard drawer close grid reflow duration %v, got %v", gridKeyboardReflowDuration, s.browseGridMotion.active.duration)
+		}
+		tt.Advance(260 * time.Millisecond)
+		if s.browseGridMotion.active != nil || s.browseMotion.flight != nil {
+			t.Fatal("expected reverse drawer flight and grid reflow to settle cleanly")
+		}
+	})
+
+	t.Run("title_flight_keeps_single_high_res_bitmap_without_midpoint_swap", func(t *testing.T) {
+		bmFrom := &ui.Bitmap{}
+		bmTo := &ui.Bitmap{}
+		from := browseFrame{
+			box:        ui.Rect{X: 20, Y: 20, W: 180, H: 240},
+			cover:      ui.Rect{X: 20, Y: 20, W: 180, H: 240},
+			title:      ui.Rect{X: 20, Y: 270, W: 160, H: 24},
+			coverImage: browseImagePart{bitmap: bmFrom, box: ui.Rect{X: 20, Y: 20, W: 180, H: 240}},
+			titleImage: browseImagePart{bitmap: bmFrom, box: ui.Rect{X: 20, Y: 270, W: 160, H: 24}},
+			titleScale: 1,
+			opacity:    1,
+		}
+		to := browseFrame{
+			box:        ui.Rect{X: 900, Y: 64, W: 384, H: 700},
+			cover:      ui.Rect{X: 924, Y: 110, W: 72, H: 100},
+			title:      ui.Rect{X: 1012, Y: 110, W: 240, H: 33},
+			coverImage: browseImagePart{bitmap: bmTo, box: ui.Rect{X: 924, Y: 110, W: 72, H: 100}},
+			titleImage: browseImagePart{bitmap: bmTo, box: ui.Rect{X: 1012, Y: 110, W: 240, H: 33}},
+			titleScale: float32(textTitle / textBody),
+			body:       1,
+			opacity:    1,
+		}
+		start := time.Unix(100, 0)
+		openFlight := &browseFlight{
+			started:  start,
+			duration: 280 * time.Millisecond,
+			from:     from,
+		}
+		fEarly := openFlight.frame(start.Add(70*time.Millisecond), to)
+		fLate := openFlight.frame(start.Add(210*time.Millisecond), to)
+		if fEarly.titleImage.bitmap != bmTo || fLate.titleImage.bitmap != bmTo {
+			t.Fatal("opening flight swapped title bitmap mid-flight instead of scaling the single high-res detail title")
+		}
+		if fEarly.title.W >= fLate.title.W || fEarly.title.H >= fLate.title.H {
+			t.Fatalf("expected monotonic title scale growth on open, early=%+v late=%+v", fEarly.title, fLate.title)
+		}
+
+		closeFlight := &browseFlight{
+			started:  start,
+			duration: 280 * time.Millisecond,
+			closing:  true,
+			from:     to,
+		}
+		cEarly := closeFlight.frame(start.Add(70*time.Millisecond), from)
+		cLate := closeFlight.frame(start.Add(210*time.Millisecond), from)
+		if cEarly.titleImage.bitmap != bmTo || cLate.titleImage.bitmap != bmTo {
+			t.Fatal("closing flight swapped title bitmap mid-flight instead of shrinking the single high-res detail title")
+		}
+		if cEarly.title.W <= cLate.title.W || cEarly.title.H <= cLate.title.H {
+			t.Fatalf("expected monotonic title scale shrink on close, early=%+v late=%+v", cEarly.title, cLate.title)
+		}
+	})
+}

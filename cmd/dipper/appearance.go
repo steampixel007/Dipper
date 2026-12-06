@@ -663,7 +663,18 @@ func (s *State) dialogPanelTransition(c *ui.Context) ui.ElementTransition {
 	return dialogTransition
 }
 
-func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
+func (s *State) selectPopupTransition(c *ui.Context, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	tr := popupTransition
+	if keyboard {
+		tr.Animation = &libraryKeyboardMotion
+	}
+	return tr
+}
+
+func (s *State) modalPanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
 	if s.windowResized || s.reducedMotion(c) {
 		return ui.ElementTransition{Duration: -1}
 	}
@@ -674,6 +685,8 @@ func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, key
 	if origin.W <= 0 || origin.H <= 0 {
 		tr := dialogTransition
 		tr.Animation = anim
+		tr.ExitDuration = 150 * time.Millisecond
+		tr.ExitEase = ui.EaseIn
 		return tr
 	}
 	winW, winH := c.Size()
@@ -687,6 +700,10 @@ func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, key
 		Enter:        &ui.Motion{X: dx, Y: dy, Scale: 0.90},
 		Exit:         &ui.Motion{X: dx, Y: dy, Scale: 0.92},
 	}
+}
+
+func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
+	return s.modalPanelTransition(c, origin, keyboard)
 }
 
 // applyReducedPageFade drives a 150 ms pure opacity fade-in across all top-level
@@ -854,32 +871,30 @@ func indicatorAnim(keyboardFocused bool) *ui.Animation {
 	return &indicatorMotion
 }
 
-func glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
+func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, _ any, disabled bool, choose func(int)) {
 	pal := colors(c)
 	activeIndex := selected
 	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
 	parts.Track.Label(label).Shrink(0).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
+		var activeSeg ui.Element
+		activeKey := ""
+		keyboard := parts.Track.FocusVisible()
 		for index, text := range labels {
 			idx := index
 			active := activeIndex == idx
 			seg := parts.Segment(idx).Label(text).Padding(compactPaddingY, 12).Radius(radiusSmall).Center().Shrink(0).
 				FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted).Disabled(disabled)
+			if seg.FocusVisible() {
+				keyboard = true
+			}
 			if active {
 				seg.TextColor(pal.ink).FontWeight(600)
+				activeSeg = seg
+				activeKey = fmt.Sprintf("%d", idx)
 			} else if seg.Hovered() {
 				seg.TextColor(pal.ink)
 			}
 			tactile(seg).Children(func() {
-				if active {
-					motion := indicatorAnim(seg.FocusVisible() || parts.Track.FocusVisible())
-					thumb := ui.Box(c.Key(fmt.Sprintf("%s-thumb-%d", key, idx))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-						ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
-						Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
-						Transition(ui.ElementTransition{Animation: motion, Match: match})
-					if c.Theme().Dark {
-						thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
-					}
-				}
 				ui.Text(c, text).SingleLine()
 			})
 			if active {
@@ -890,6 +905,13 @@ func glidingSegmented(c *ui.Context, key, label string, selected int, labels []s
 				})
 			}
 		}
+		s.paintElasticIndicator(c, key, parts.Track, activeKey, activeSeg, elasticIndicatorStyle{
+			fill:         pal.segThumb,
+			radius:       radiusSmall,
+			shadow:       true,
+			shadowColor:  pal.cardShadow,
+			topHighlight: pal.topHighlight,
+		}, keyboard)
 	}).OnChange(func() {
 		if !disabled {
 			choose(selected)

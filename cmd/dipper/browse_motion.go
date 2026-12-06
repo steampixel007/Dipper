@@ -27,6 +27,7 @@ type browseFlight struct {
 	started  time.Time
 	duration time.Duration
 	closing  bool
+	keyboard bool
 	reduced  bool
 	restore  bool
 	swapping bool
@@ -181,7 +182,6 @@ func (s *State) activateBrowsePoster(c *ui.Context, anime Anime, card browsePost
 	motion.flight.swapping = swapping
 	motion.panel = browsePanelImage{}
 	motion.focusClose, motion.focusCard, motion.focusSearch = true, "", false
-	s.browseGridMotion.cancelActive()
 	s.openBrowseDetail(anime)
 }
 
@@ -211,7 +211,7 @@ func newBrowseFlight(c *ui.Context, anime Anime, from browseFrame, closing, keyb
 	}
 	return &browseFlight{
 		id: anime.ID, anime: anime, started: c.Now(), duration: duration,
-		from: from, closing: closing, reduced: reduced, restore: closing,
+		from: from, closing: closing, keyboard: keyboard, reduced: reduced, restore: closing,
 	}
 }
 
@@ -371,11 +371,20 @@ func (flight *browseFlight) frame(now time.Time, to browseFrame) browseFrame {
 		}
 		frame.panel, frame.body = to.panel, mixBrowseValue(start, to.body, browseUnit((progress-.5)/.5))
 	}
-	titleEndpoint := from
-	if progress >= .5 || from.titleImage.bitmap == nil {
-		titleEndpoint = to
+	// Prefer a single high-resolution title bitmap throughout the entire flight
+	// (the detail header's 22 DIP title) scaled directly by font ratio, avoiding
+	// any mid-flight bitmap swap hitch at progress == 0.5.
+	titleEndpoint := to
+	if flight.closing && from.titleImage.bitmap != nil {
+		titleEndpoint = from
+	} else if titleEndpoint.titleImage.bitmap == nil {
+		titleEndpoint = from
 	}
-	frame.coverImage, frame.titleImage = titleEndpoint.coverImage, titleEndpoint.titleImage
+	coverEndpoint := from
+	if progress >= .5 || from.coverImage.bitmap == nil {
+		coverEndpoint = to
+	}
+	frame.coverImage, frame.titleImage = coverEndpoint.coverImage, titleEndpoint.titleImage
 	if titleEndpoint.titleScale > 0 {
 		scale := frame.titleScale / titleEndpoint.titleScale
 		frame.title.W, frame.title.H = titleEndpoint.title.W*scale, titleEndpoint.title.H*scale

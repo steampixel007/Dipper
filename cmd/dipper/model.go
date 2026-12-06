@@ -348,6 +348,12 @@ type State struct {
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
 	softwareDialogNav              softwareDialogNavigation
+	cancelDialogNav                modalDialogNavigation
+	removeDialogNav                modalDialogNavigation
+	filesDialogNav                 modalDialogNavigation
+	helpDialogNav                  modalDialogNavigation
+	closeDialogNav                 modalDialogNavigation
+	trackerDialogNav               modalDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
 	SoftwareClient                 softwareClient
 	SoftwareExecutable             func() (string, error)

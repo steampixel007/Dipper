@@ -426,18 +426,13 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 		s.Notice = ""
 	}
 	var navItems []ui.Element
+	var activeNav ui.Element
 	navItem := func(id, label string) ui.Element {
 		item := ui.SidebarItem(c, id, icons[id], label).Label(label).MinHeight(44).Radius(radiusControl).FontSize(textSize(c, textControl)).FontWeight(500)
 		navItems = append(navItems, item)
 		if id == active {
-			item.Background(ui.Transparent).TextColor(pal.accentInk).OnClick(func() { navigate(id, false) }).Children(func() {
-				pill := ui.Box(c.Key("nav-pill-" + id)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-					ZIndex(-1).Radius(radiusControl).Background(pal.accentWash).
-					IgnoreInput(true).AccessHidden(true)
-				if !s.windowResized {
-					pill.Transition(ui.ElementTransition{Animation: indicatorAnim(s.sidebarKeyboard), Match: sidebarNavMatch{}})
-				}
-			})
+			activeNav = item
+			item.Background(ui.Transparent).TextColor(pal.accentInk).OnClick(func() { navigate(id, false) })
 		} else {
 			item.TextColor(pal.ink)
 		}
@@ -451,7 +446,8 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 	var tree ui.Element
 	sidebar.Children(func() {
 		tree = ui.Sidebar(c.Key("sidebar-scroll"), &selected, func() {
-			ui.Column(c).MinHeight(height).Padding(24, 16).Gap(4).Children(func() {
+			rail := ui.Column(c.Key("sidebar-rail")).MinHeight(height).Padding(24, 16).Gap(4)
+			rail.Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 4, 24).Children(func() {
 					ui.Image(c, brandApp).Size(40, 40)
 					ui.Text(c, "Dipper").FontSize(textSize(c, textSection)).FontWeight(600).TextColor(pal.ink).LineHeight(1.35).Grow(1).MinWidth(0)
@@ -478,14 +474,24 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 				sidebarCount(c, downloads, count, failed)
 				ui.Spacer(c)
 				navItem("settings", "设置")
-				helpBtn := ui.ButtonBase(c.Key("help")).Label("追番小指南").FillWidth().MinHeight(40).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).TextColor(pal.muted).Children(func() {
+				var helpBtn ui.Element
+				helpBtn = ui.ButtonBase(c.Key("help")).Label("追番小指南").FillWidth().MinHeight(40).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).TextColor(pal.muted).Children(func() {
 					icon(c, "help")
 					ui.Text(c, "追番小指南").FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
-				}).OnClick(func() { s.Help = true })
+				}).OnClick(func() {
+					s.beginModalDialog(&s.helpDialogNav, "help", helpBtn.Bounds(), helpBtn.FocusVisible())
+					s.Help = true
+				})
 				if helpBtn.Hovered() {
 					helpBtn.Background(pal.line).TextColor(pal.ink)
 				}
 				tactile(helpBtn)
+				s.restoreModalDialogFocus(&s.helpDialogNav, s.Help, "help", helpBtn)
+				s.paintElasticIndicator(c, "sidebar-nav", rail, active, activeNav, elasticIndicatorStyle{
+					fill:     pal.accentWash,
+					radius:   radiusControl,
+					vertical: true,
+				}, s.sidebarKeyboard)
 			})
 		}).Fill().Padding(0).Background(pal.chrome).OnChange(func() {
 			clicked := slices.ContainsFunc(navItems, func(el ui.Element) bool { return el.Clicked() })
@@ -752,11 +758,14 @@ func (s *State) topbar(c *ui.Context) {
 				if !maximized {
 					maximize.MaximizeButton()
 				}
-				windowControl(c, "window-close", "关闭窗口", "window-close", true, func() {
+				var closeBtn ui.Element
+				closeBtn = windowControl(c, "window-close", "关闭窗口", "window-close", true, func() {
+					s.beginModalDialog(&s.closeDialogNav, "window-close", closeBtn.Bounds(), closeBtn.FocusVisible())
 					if s.WindowClose != nil {
 						s.WindowClose()
 					}
 				})
+				s.restoreModalDialogFocus(&s.closeDialogNav, s.ClosePrompt, "window-close", closeBtn)
 			})
 		}
 	})
@@ -831,12 +840,13 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 			for i, a := range filtered {
 				filteredIDs[i] = a.ID
 			}
+			gridKeyboard := s.DayKeyboard || (s.browseMotion.flight != nil && s.browseMotion.flight.keyboard)
 			s.browseGridMotion.sync(c, gridContextKey{
 				major:     s.Year + "|" + s.Season,
 				split:     split,
 				cols:      cols,
 				cardWidth: int(cardWidth + 0.5),
-			}, filteredIDs, s.DayDirection, s.browseSearchChanged, s.DayKeyboard, s.reducedMotion(c))
+			}, filteredIDs, s.DayDirection, s.browseSearchChanged, gridKeyboard, s.reducedMotion(c))
 			s.browseSearchChanged = false
 			s.DayKeyboard = false
 			if len(filtered) == 0 {
@@ -931,7 +941,7 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 				s.changeSeason(-1)
 			}).Disabled(!s.canChangeSeason(-1))
 			var yearSelect ui.Element
-			yearSelect = ui.Select(c.Key("year"), &s.Year, catalogYears()).Label("年份").Width(yearWidth).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
+			yearSelect = s.glidingSelect(c, "year", "年份", &s.Year, catalogYears(), yearWidth, false, func() {
 				s.SeasonKeyboard = yearSelect.FocusVisible()
 				s.changeCatalogYear()
 			})
@@ -939,6 +949,8 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 			quarters := ui.SegmentedBase(c.Key("season"), &selected, len(seasons))
 			seasonKeyboard := quarters.Track.FocusVisible()
 			quarters.Track.Label("季度").Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Children(func() {
+				var activeSeason ui.Element
+				activeSeasonKey := ""
 				for index, season := range seasons {
 					active := selected == index
 					b := quarters.Segment(index).Label(season+"季").Padding(8, segPadX).Radius(radiusSmall).Center().FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
@@ -947,25 +959,22 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 					}
 					if active {
 						b.TextColor(pal.ink).FontWeight(600)
+						activeSeason = b
+						activeSeasonKey = season
 					} else if b.Hovered() {
 						b.TextColor(pal.ink)
 					}
 					tactile(b).Children(func() {
-						if active {
-							motion := indicatorAnim(b.FocusVisible() || quarters.Track.FocusVisible() || s.SeasonKeyboard)
-							thumb := ui.Box(c.Key("season-thumb-"+season)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-								ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
-								Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true)
-							if !s.windowResized {
-								thumb.Transition(ui.ElementTransition{Animation: motion, Match: seasonThumbMatch{}})
-							}
-							if c.Theme().Dark {
-								thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
-							}
-						}
 						ui.Text(c, season+"季").SingleLine()
 					}).Disabled(index < firstSeason)
 				}
+				s.paintElasticIndicator(c, "season", quarters.Track, activeSeasonKey, activeSeason, elasticIndicatorStyle{
+					fill:         pal.segThumb,
+					radius:       radiusSmall,
+					shadow:       true,
+					shadowColor:  pal.cardShadow,
+					topHighlight: pal.topHighlight,
+				}, seasonKeyboard || s.SeasonKeyboard)
 			}).OnChange(func() {
 				if selected > currentIndex {
 					s.SeasonDirection = 1
@@ -1019,6 +1028,8 @@ func (s *State) browseDays(c *ui.Context) {
 		weekdays := ui.SegmentedBase(c.Key("weekday"), &selected, len(days))
 		weekdayKeyboard := weekdays.Track.FocusVisible()
 		weekdays.Track.Label("星期").Wrap().Shrink(1).MinWidth(0).Gap(4).Children(func() {
+			var activeDay ui.Element
+			activeDayKey := ""
 			for index, label := range []string{"全部", "周一", "周二", "周三", "周四", "周五", "周六", "周日"} {
 				active := selected == index
 				b := weekdays.Segment(index).Label(label).Padding(8, 12).Radius(radiusSmall).Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
@@ -1027,19 +1038,21 @@ func (s *State) browseDays(c *ui.Context) {
 				}
 				if active {
 					b.TextColor(pal.ink).FontWeight(600)
+					activeDay = b
+					activeDayKey = fmt.Sprintf("%d", index)
 				} else if b.Hovered() {
 					b.TextColor(pal.ink)
 				}
 				tactile(b).Children(func() {
 					ui.Text(c, label).SingleLine()
-					if active {
-						motion := indicatorAnim(b.FocusVisible() || weekdays.Track.FocusVisible())
-						ui.Box(c.Key(fmt.Sprintf("day-indicator-%d", index))).Absolute().Bottom(0).Left(12).Right(12).Height(2).
-							ZIndex(-1).Radius(1).Background(pal.accent).IgnoreInput(true).AccessHidden(true).
-							Transition(ui.ElementTransition{Animation: motion, Match: dayUnderlineMatch{}})
-					}
 				})
 			}
+			s.paintElasticIndicator(c, "weekday", weekdays.Track, activeDayKey, activeDay, elasticIndicatorStyle{
+				fill:       pal.accent,
+				radius:     1,
+				insetX:     12,
+				underlineH: 2,
+			}, weekdayKeyboard || s.DayKeyboard)
 		}).OnChange(func() {
 			oldIndex := slices.Index(days, s.Day)
 			if selected > oldIndex {
@@ -1085,7 +1098,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		motion.focusCard = ""
 	}
 	inFlight := motion.flight != nil && motion.flight.id == a.ID
-	if motion.flight == nil {
+	if !inFlight {
 		s.browseGridMotion.captureCard(b, a.ID)
 	}
 	captureTitle := inFlight || b.Pressed() || b.Focused()
@@ -2138,12 +2151,14 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 
 func (s *State) cancelDialog(c *ui.Context) {
 	sub, ok := s.subscription(s.CancelID)
-	if !ok {
-		return
-	}
+	open := s.CancelPrompt && ok
 	pal := colors(c)
-	ui.DialogBase(c, &s.CancelPrompt, func(backdrop, panel ui.Element) {
-		s.dialogContentWithFooter(c, backdrop, panel, "cancel", "cancel-content", 480, radiusSheet, func() {
+	dismiss := func() {
+		s.CancelPrompt = false
+		s.closeModalDialog(&s.cancelDialogNav)
+	}
+	s.modalDialogHost(c, "cancel", &s.cancelDialogNav, open, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogContentWithFooterTransition(c, backdrop, panel, "cancel", "cancel-content", 480, radiusSheet, panelTransition, func() {
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -2164,9 +2179,11 @@ func (s *State) cancelDialog(c *ui.Context) {
 				}
 			})
 		}, func() {
-			secondary(c, "keep-subscription", "保留追番", func() { s.CancelPrompt = false })
+			keepBtn := secondary(c, "keep-subscription", "保留追番", dismiss)
+			s.focusModalInitial(&s.cancelDialogNav, keepBtn)
 			primary(c, "confirm-cancel-subscription", "确认取消追番", func() {
 				s.CancelPrompt, s.CancelID = false, ""
+				s.closeModalDialog(&s.cancelDialogNav)
 				s.removeSubscription(sub.ID)
 			}).Label("确认取消追番 " + sub.GroupName).Disabled(s.Busy)
 		})
@@ -2182,12 +2199,14 @@ func (s *State) removeDialog(c *ui.Context) {
 			break
 		}
 	}
-	if !found {
-		return
-	}
+	open := s.RemovePrompt && found
 	pal := colors(c)
-	ui.DialogBase(c, &s.RemovePrompt, func(backdrop, panel ui.Element) {
-		s.dialogContentWithFooter(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, func() {
+	dismiss := func() {
+		s.RemovePrompt = false
+		s.closeModalDialog(&s.removeDialogNav)
+	}
+	s.modalDialogHost(c, "remove", &s.removeDialogNav, open, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogContentWithFooterTransition(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, panelTransition, func() {
 			pageTitle(c, "删除任务和文件？")
 			heading(c, s.anime(d.AnimeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
@@ -2195,13 +2214,16 @@ func (s *State) removeDialog(c *ui.Context) {
 				ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
 			})
 		}, func() {
-			secondary(c, "keep-download", "保留任务", func() { s.RemovePrompt = false })
+			keepBtn := secondary(c, "keep-download", "保留任务", dismiss)
+			s.focusModalInitial(&s.removeDialogNav, keepBtn)
 			secondary(c, "confirm-redownload", "删除并重新下载", func() {
 				s.RemovePrompt, s.RemoveID = false, ""
+				s.closeModalDialog(&s.removeDialogNav)
 				s.removeDownload(d.ID, true)
 			}).Label("确认删除并重新下载").Disabled(s.Busy)
 			secondary(c, "confirm-remove-download", "删除任务和文件", func() {
 				s.RemovePrompt, s.RemoveID = false, ""
+				s.closeModalDialog(&s.removeDialogNav)
 				s.removeDownload(d.ID, false)
 			}).Label("确认删除任务和文件").TextColor(pal.errorInk).Disabled(s.Busy)
 		})
@@ -2278,7 +2300,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			if s.FollowOnlyUnwatched {
 				filterIdx = 1
 			}
-			glidingSegmented(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int) {
+			s.glidingSegmented(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int) {
 				target := idx == 1
 				if s.FollowOnlyUnwatched != target {
 					if target {
@@ -2730,12 +2752,20 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 		cascadingMenuItem{Key: "watched", Label: watchedLabel, Disabled: s.Busy, Action: func() { s.setEpisodeWatched(index, !download.Watched) }},
 		cascadingMenuItem{Key: "watched-up-to", Label: watchText.markWatchedUpTo, Disabled: s.Busy, Action: func() { s.markWatchedUpTo(download.AnimeID, download.ID) }},
 		cascadingMenuItem{Key: "files-divider", Separator: true},
-		cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(index) }},
+		cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() {
+			s.beginModalDialog(&s.filesDialogNav, key, trigger.Bounds(), trigger.FocusVisible())
+			s.openFiles(index)
+		}},
 		cascadingMenuItem{Key: "reveal", Label: "在文件夹中显示", Disabled: revealDisabled, Action: func() { s.revealDownload(index) }},
 		cascadingMenuItem{Key: "remove-divider", Separator: true},
-		cascadingMenuItem{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, download.ID }},
+		cascadingMenuItem{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() {
+			s.beginModalDialog(&s.removeDialogNav, key, trigger.Bounds(), trigger.FocusVisible())
+			s.RemovePrompt, s.RemoveID = true, download.ID
+		}},
 	)
 	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items)
+	s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, key, trigger)
+	s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, trigger)
 }
 
 func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
@@ -3264,6 +3294,8 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 				track.AlignSelf(ui.Start)
 			}
 			track.Children(func() {
+				var activeFilter ui.Element
+				activeFilterKey := ""
 				for index, option := range options {
 					filter, label := option.filter, option.label
 					count := stateCounts[filter]
@@ -3286,25 +3318,22 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 						if filter == downloadsFailed && count > 0 {
 							seg.TextColor(pal.warningInk)
 						}
+						activeFilter = seg
+						activeFilterKey = fmt.Sprintf("%d", filter)
 					} else if seg.Hovered() {
 						seg.TextColor(pal.ink)
 					}
 					tactile(seg).Children(func() {
-						if active {
-							motion := indicatorAnim(seg.FocusVisible() || filters.Track.FocusVisible() || s.downloadFilterNav.keyboard)
-							pill := ui.Box(c.Key(fmt.Sprintf("dl-filter-pill-%d", filter))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-								ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
-								Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true)
-							if !s.windowResized {
-								pill.Transition(ui.ElementTransition{Animation: motion, Match: downloadFilterMatch{}})
-							}
-							if c.Theme().Dark {
-								pill.InsetShadow(0, 1, 0, 0, pal.topHighlight)
-							}
-						}
 						ui.Textf(c, "%s %d", label, count).SingleLine()
 					})
 				}
+				s.paintElasticIndicator(c, "download-filter", track, activeFilterKey, activeFilter, elasticIndicatorStyle{
+					fill:         pal.segThumb,
+					radius:       radiusSmall,
+					shadow:       true,
+					shadowColor:  pal.cardShadow,
+					topHighlight: pal.topHighlight,
+				}, filterKeyboard || s.downloadFilterNav.keyboard)
 			}).OnChange(func() {
 				s.selectDownloadFilter(options[selected].filter, filterKeyboard)
 			})
@@ -3635,17 +3664,29 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 																compactQuiet(c, "stop-seed-"+d.ID, "停止分享", func() { s.stopDownload(idx) }).Disabled(s.Busy)
 															}
 														}
-														rm := compactQuiet(c, "remove-"+d.ID, "删除", func() { s.RemovePrompt, s.RemoveID = true, d.ID }).Disabled(s.Busy)
+														var rm ui.Element
+														rmKey := "remove-" + d.ID
+														rm = compactQuiet(c, rmKey, "删除", func() {
+															s.beginModalDialog(&s.removeDialogNav, rmKey, rm.Bounds(), rm.FocusVisible())
+															s.RemovePrompt, s.RemoveID = true, d.ID
+														}).Disabled(s.Busy)
 														if rm.Hovered() {
 															rm.TextColor(pal.errorInk)
 														}
+														s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, rmKey, rm)
 														compactQuiet(c, "open-folder-"+d.ID, "打开文件夹", func() {
 															if s.OpenFolder != nil {
 																s.OpenFolder(d.Folder)
 															}
 														}).Disabled(s.OpenFolder == nil || d.Folder == "")
 														if d.Progress >= 1 && !d.Failed {
-															compactQuiet(c, "files-"+d.ID, "查看文件", func() { s.openFiles(idx) }).Disabled(s.Busy)
+															var filesBtn ui.Element
+															filesKey := "files-" + d.ID
+															filesBtn = compactQuiet(c, filesKey, "查看文件", func() {
+																s.beginModalDialog(&s.filesDialogNav, filesKey, filesBtn.Bounds(), filesBtn.FocusVisible())
+																s.openFiles(idx)
+															}).Disabled(s.Busy)
+															s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, filesKey, filesBtn)
 															compactQuiet(c, "play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
 														}
 													}
@@ -3782,9 +3823,11 @@ func (s *State) downloadHistory(c *ui.Context) {
 								caption(c, episodeLabel(d.Episode))
 							}
 							ui.Spacer(c)
-							s.compactRowActionMenu(
+							menuKey := "download-history-menu-" + d.ID
+							var menuTrigger ui.Element
+							menuTrigger = s.compactRowActionMenu(
 								c,
-								"download-history-menu-"+d.ID,
+								menuKey,
 								"管理",
 								"下载记录操作 "+d.ID,
 								menuOpen,
@@ -3792,13 +3835,21 @@ func (s *State) downloadHistory(c *ui.Context) {
 								ui.AnchorBottomEnd,
 								ui.AnchorTopEnd,
 								[]cascadingMenuItem{
-									{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(idx) }},
+									{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() {
+										s.beginModalDialog(&s.filesDialogNav, menuKey, menuTrigger.Bounds(), menuTrigger.FocusVisible())
+										s.openFiles(idx)
+									}},
 									{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
 									{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
 									{Key: "remove-divider", Separator: true},
-									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, d.ID }},
+									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() {
+										s.beginModalDialog(&s.removeDialogNav, menuKey, menuTrigger.Bounds(), menuTrigger.FocusVisible())
+										s.RemovePrompt, s.RemoveID = true, d.ID
+									}},
 								},
 							)
+							s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
+							s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
 						})
 						ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.muted).LineHeight(1.5)
 						caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB))))
@@ -3872,7 +3923,7 @@ func (s *State) settings(c *ui.Context) {
 				heading(c, "番剧来源")
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Text(c, "蜜柑计划线路").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1)
-					ui.Select(c.Key("source-route"), &s.SourceRoute, s.routeLabels()).Label("蜜柑计划线路").Width(260).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() { s.switchSourceRoute(s.SourceRoute) }).Disabled(s.Busy || s.SourceTesting)
+					s.glidingSelect(c, "source-route", "蜜柑计划线路", &s.SourceRoute, s.routeLabels(), 260, s.Busy || s.SourceTesting, func() { s.switchSourceRoute(s.SourceRoute) })
 				})
 				if s.SourceTesting || s.SourceRouteError != "" {
 					feedback := ui.Box(c.Key("source-route-feedback")).FillWidth().
@@ -3915,8 +3966,12 @@ func (s *State) settings(c *ui.Context) {
 
 func (s *State) filesDialog(c *ui.Context) {
 	pal := colors(c)
-	ui.DialogBase(c, &s.FilesOpen, func(backdrop, panel ui.Element) {
-		s.dialogContentWithFooter(c, backdrop, panel, "files", "files-content", 580, radiusDialog, func() {
+	dismiss := func() {
+		s.FilesOpen = false
+		s.closeModalDialog(&s.filesDialogNav)
+	}
+	s.modalDialogHost(c, "files", &s.filesDialogNav, s.FilesOpen, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogContentWithFooterTransition(c, backdrop, panel, "files", "files-content", 580, radiusDialog, panelTransition, func() {
 			var d Download
 			for _, v := range s.Downloads {
 				if v.ID == s.FilesID {
@@ -3926,7 +3981,8 @@ func (s *State) filesDialog(c *ui.Context) {
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				pageTitle(c, d.Title).Grow(1).MinWidth(0)
-				iconButton(c, "close-files", "关闭文件列表", "close", func() { s.FilesOpen = false })
+				closeBtn := iconButton(c, "close-files", "关闭文件列表", "close", dismiss)
+				s.focusModalInitial(&s.filesDialogNav, closeBtn)
 			})
 			switch {
 			case s.FilesError != "":
@@ -3991,7 +4047,7 @@ func (s *State) filesDialog(c *ui.Context) {
 			}
 			caption(c, "已保存位置："+d.Folder)
 		}, func() {
-			secondary(c, "close-files-footer", "关闭", func() { s.FilesOpen = false })
+			secondary(c, "close-files-footer", "关闭", dismiss)
 		})
 	})
 }
@@ -4017,11 +4073,16 @@ func (s *State) copyPath(c *ui.Context, path string) {
 
 func (s *State) helpDialog(c *ui.Context) {
 	pal := colors(c)
-	ui.DialogBase(c, &s.Help, func(backdrop, panel ui.Element) {
-		s.dialogContentWithFooter(c, backdrop, panel, "help", "help-content", 520, radiusDialog, func() {
+	dismiss := func() {
+		s.Help = false
+		s.closeModalDialog(&s.helpDialogNav)
+	}
+	s.modalDialogHost(c, "help", &s.helpDialogNav, s.Help, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogContentWithFooterTransition(c, backdrop, panel, "help", "help-content", 520, radiusDialog, panelTransition, func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				pageTitle(c, "怎么追番").Grow(1).MinWidth(0)
-				iconButton(c, "close-help", "关闭指南", "close", func() { s.Help = false })
+				closeBtn := iconButton(c, "close-help", "关闭指南", "close", dismiss)
+				s.focusModalInitial(&s.helpDialogNav, closeBtn)
 			})
 			for i, step := range []struct{ title, body string }{
 				{"找到想看的番剧", "按季度和星期浏览，点海报打开番剧。"},
@@ -4037,7 +4098,7 @@ func (s *State) helpDialog(c *ui.Context) {
 				})
 			}
 		}, func() {
-			primary(c, "got-it", "关闭指南", func() { s.Help = false })
+			primary(c, "got-it", "关闭指南", dismiss)
 		})
 	})
 }
@@ -4062,30 +4123,39 @@ func (s *State) titlePreferences(c *ui.Context) {
 					selected := int(s.wordChoice(w))
 					control := ui.SegmentedBase(c.Key(fmt.Sprintf("suggested-%d", i)), &selected, len(options))
 					control.Track.Label(w).FillWidth().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Children(func() {
+						var activeSeg ui.Element
+						activeSegKey := ""
+						var activeColor ui.Color
+						segKeyboard := control.Track.FocusVisible()
 						for index, option := range options {
 							active := index == selected
 							segment := control.Segment(index).Grow(1).Justify(ui.Center).
 								Label(option.label+" "+w).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).Shrink(0).
 								FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted)
+							if segment.FocusVisible() {
+								segKeyboard = true
+							}
 							if active {
 								segment.TextColor(option.color).FontWeight(600)
+								activeSeg = segment
+								activeSegKey = fmt.Sprintf("%d", index)
+								activeColor = option.color
 							} else if segment.Hovered() {
 								segment.TextColor(pal.ink)
 							}
 							tactile(segment).Children(func() {
-								if active {
-									motion := indicatorAnim(segment.FocusVisible() || control.Track.FocusVisible())
-									thumb := ui.Box(c.Key(fmt.Sprintf("suggested-%d-thumb-%d", i, index))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-										ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).Border(1, option.color).
-										Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
-										Transition(ui.ElementTransition{Animation: motion, Match: suggestedChoiceMatch{index: i}})
-									if c.Theme().Dark {
-										thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
-									}
-								}
 								ui.Text(c, option.label).SingleLine()
 							})
 						}
+						s.paintElasticIndicator(c, fmt.Sprintf("suggested-%d", i), control.Track, activeSegKey, activeSeg, elasticIndicatorStyle{
+							fill:         pal.segThumb,
+							borderColor:  activeColor,
+							borderWidth:  1,
+							radius:       radiusSmall,
+							shadow:       true,
+							shadowColor:  pal.cardShadow,
+							topHighlight: pal.topHighlight,
+						}, segKeyboard)
 					}).OnChange(func() { s.setWord(w, wordChoice(selected)) })
 				})
 			}

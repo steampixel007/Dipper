@@ -16,22 +16,28 @@ import (
 func (s *State) trackerSettings(c *ui.Context) {
 	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 		ui.Text(c, "查找下载来源").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(colors(c).ink).LineHeight(1.5).Grow(1).MinWidth(200)
-		secondary(c, "manage-trackers", "管理地址", s.openTrackerManager).Disabled(s.Busy)
+		var manageBtn ui.Element
+		manageBtn = secondary(c, "manage-trackers", "管理地址", func() {
+			s.beginModalDialog(&s.trackerDialogNav, "manage-trackers", manageBtn.Bounds(), manageBtn.FocusVisible())
+			s.openTrackerManager()
+		}).Disabled(s.Busy)
+		s.restoreModalDialogFocus(&s.trackerDialogNav, s.trackerManagerOpen, "manage-trackers", manageBtn)
 	})
 }
 
 func (s *State) trackerDialog(c *ui.Context) {
 	draft := s.trackerManager
-	if !s.trackerManagerOpen || draft == nil {
-		return
-	}
-	if !draft.mounted || s.windowResized {
+	open := s.trackerManagerOpen && draft != nil
+	if open && (!draft.mounted || s.windowResized) {
 		draft.resetMotion()
 	}
 	pal := colors(c)
-	cancel := func() { s.trackerManagerOpen, s.trackerManager = false, nil }
-	ui.DialogBase(c, &s.trackerManagerOpen, func(backdrop, panel ui.Element) {
-		s.dialogFrameWithFooter(c, backdrop, panel, "tracker", 720, radiusLargeSheet, func(pad float32) {
+	cancel := func() {
+		s.trackerManagerOpen, s.trackerManager = false, nil
+		s.closeModalDialog(&s.trackerDialogNav)
+	}
+	s.modalDialogHost(c, "tracker", &s.trackerDialogNav, open, cancel, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		s.dialogFrameWithFooterTransition(c, backdrop, panel, "tracker", 720, radiusLargeSheet, panelTransition, func(pad float32) {
 			dir := float32(draft.nav.dir)
 			host := ui.Box(c.Key("tracker-view-host")).Fill()
 			if !s.windowResized && dir != 0 {
@@ -68,12 +74,15 @@ func (s *State) trackerDialog(c *ui.Context) {
 			} else {
 				s.clearReducedReveal("tracker-footer-message")
 			}
-			secondary(c, "cancel-trackers", "取消", cancel)
+			cancelBtn := secondary(c, "cancel-trackers", "取消", cancel)
+			s.focusModalInitial(&s.trackerDialogNav, cancelBtn)
 			primary(c, "save-trackers", "保存修改", func() { s.saveTrackerManager(draft) }).
 				Disabled(s.Core == nil || s.Busy || draft.reading || draft.editing != "")
 		})
 	})
-	draft.mounted = true
+	if open {
+		draft.mounted = true
+	}
 }
 
 func (s *State) fadeTrackerMotion(c *ui.Context, host ui.Element, pending *bool, started *time.Time) {
