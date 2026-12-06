@@ -15,6 +15,42 @@ type libraryPosterNavigation struct {
 	checkFocusAt time.Time
 }
 
+type followDetailNavigation struct {
+	subID            string
+	animeID          string
+	fromBrowseHero   bool
+	entryHeroStarted time.Time
+	keyboard         bool
+	focusBack        bool
+	restoreFocus     bool
+	checkFocusAt     time.Time
+}
+
+func (s *State) restoreFollowDetailFocus(c *ui.Context, poster, sidebar ui.Element) {
+	navigation := &s.followDetailNav
+	if !navigation.restoreFocus {
+		return
+	}
+	if poster.Valid() {
+		if navigation.checkFocusAt.IsZero() {
+			// A build pass can repeat before MyGo lays out the returning grid.
+			navigation.checkFocusAt = c.Now().Add(time.Millisecond)
+			c.After(time.Millisecond)
+		}
+		if c.Now().Before(navigation.checkFocusAt) {
+			return
+		}
+	}
+	navigation.restoreFocus = false
+	target := sidebar
+	if poster.Valid() && !poster.IsDisabled() && poster.InView() {
+		target = poster
+	}
+	if target.Valid() {
+		target.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
 func (s *State) openLibraryPoster(id string, keyboard bool) {
 	if _, ok := s.subscription(id); !ok {
 		return
@@ -106,8 +142,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 					caption(c, "自动追番中")
 				}
 				if sub.NewCount > 0 {
-					compactQuiet(c, "library-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
-						s.viewSubscriptionResources(sub.ID)
+					var newBtn ui.Element
+					newBtn = compactQuiet(c, "library-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
+						s.viewSubscriptionResourcesWithMotion(sub.ID, newBtn.FocusVisible())
 						s.OnlyNew = true
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
 				}
@@ -222,13 +259,13 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Key:      "view-resources",
 				Label:    "查看资源",
 				Disabled: s.Busy,
-				Action:   func() { s.viewSubscriptionResources(sub.ID) },
+				Action:   func() { s.viewSubscriptionResourcesWithMotion(sub.ID, more.FocusVisible()) },
 			},
 			{
 				Key:      "edit",
 				Label:    "修改条件",
 				Disabled: s.Busy,
-				Action:   func() { s.editSubscription(sub.ID) },
+				Action:   func() { s.editSubscriptionWithMotion(sub.ID, more.FocusVisible()) },
 			},
 			{
 				Key:      "pause",

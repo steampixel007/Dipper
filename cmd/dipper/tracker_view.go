@@ -317,7 +317,10 @@ func (s *State) trackerListRow(c *ui.Context, draft *trackerManagerDraft, key, t
 	}
 	row.Children(func() {
 		ui.Column(c).MinWidth(0).Grow(1).Gap(4).Children(func() {
-			ui.Text(c, title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+			titleEl := ui.Text(c.Key("tracker-list-title-"+key), title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).IgnoreInput(true)
+			if !s.windowResized && !s.reducedMotion(c) {
+				titleEl.Transition(trackerListTitleTransition(key, draft.nav.keyboard))
+			}
 			count := fmt.Sprintf("%d 个地址", trackerAddressCount(draft, addresses))
 			if removed {
 				count = "已删除"
@@ -405,7 +408,10 @@ func (s *State) trackerListDetails(c *ui.Context, draft *trackerManagerDraft) {
 				backBtn.Focus(ui.FocusOptions{PreventScroll: true})
 			}
 		})
-		pageTitle(c, title)
+		titleEl := pageTitle(c.Key("tracker-detail-title-"+key), title).IgnoreInput(true)
+		if !s.windowResized && !s.reducedMotion(c) {
+			titleEl.Transition(trackerListTitleTransition(key, draft.nav.keyboard))
+		}
 		if list.URL != "" {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				trackerAddress(c, list.URL)

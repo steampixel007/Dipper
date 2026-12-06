@@ -321,7 +321,9 @@ func (s *State) focusedTitleSetup(c *ui.Context) {
 	}
 	s.focusedTitleRuleCard(c)
 	if hasTitleConditions(s.Rule) {
-		s.focusedEpisodesCard(c)
+		ui.Column(c.Key("focused-title-episodes-section")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+			s.focusedEpisodesCard(c)
+		})
 	}
 }
 
@@ -475,19 +477,22 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 		}
 
 		if s.FilterFeedback != "" {
-			ui.Box(c.Key("title-filter-feedback")).FillWidth().Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+			fb := ui.Box(c.Key("title-filter-feedback")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
 				caption(c, s.FilterFeedback)
 			})
+			s.applyReducedReveal(c, "title-filter-feedback", fb)
+		} else {
+			s.clearReducedReveal("title-filter-feedback")
 		}
 
-		tuneLabel := "▸ 微调条件 / 排除词 / 手动输入"
+		tuneText, tuneAccess := "微调条件 / 排除词 / 手动输入", "▸ 微调条件 / 排除词 / 手动输入"
 		if s.TitleManualInput {
-			tuneLabel = "▾ 收起微调"
+			tuneText, tuneAccess = "收起微调", "▾ 收起微调"
 		}
-		tuneBtn := compactQuiet(c, "toggle-title-tune", tuneLabel, func() { s.TitleManualInput = !s.TitleManualInput }).TextColor(pal.accentInk).AlignSelf(ui.Start)
+		tuneBtn := s.disclosureToggle(c, "toggle-title-tune", tuneText, tuneAccess, s.TitleManualInput, true, pal.accentInk, func() { s.TitleManualInput = !s.TitleManualInput }).AlignSelf(ui.Start)
 
 		if s.TitleManualInput || !hasTitleConditions(s.Rule) {
-			ui.Column(c.Key("title-tune-panel")).FillWidth().Gap(16).Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+			tunePanel := ui.Column(c.Key("title-tune-panel")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Divider(c).Background(pal.line)
 				if !hasTemplate && len(s.resources()) > 0 {
 					caption(c, "点击下面标题里的任意词，可查看含义或设置包含 / 不包含：")
@@ -516,16 +521,23 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 						}
 					})
 					if s.ShowAliases {
-						ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(10).Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+						aliasesPanel := ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(10).Transition(s.collapseShiftTransition(c)).Children(func() {
 							caption(c, "用 / 分隔同一类标签的不同写法，例如：简日内嵌 / CHS。")
 							ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 								ui.TextInput(c.Key("aliases"), &s.AnyDraft).Label("同义写法").Placeholder("简日内嵌 / CHS").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 								compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
 							})
 						})
+						s.applyReducedReveal(c, "title-aliases-panel", aliasesPanel)
+					} else {
+						s.clearReducedReveal("title-aliases-panel")
 					}
 				})
 			})
+			s.applyReducedReveal(c, "title-tune-panel", tunePanel)
+		} else {
+			s.clearReducedReveal("title-tune-panel")
+			s.clearReducedReveal("title-aliases-panel")
 		}
 		s.consumeDetailStepFocus("title-rule-from-sample", tuneBtn)
 		s.consumeDetailStepFocus("title-enter", tuneBtn)

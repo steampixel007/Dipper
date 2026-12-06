@@ -1001,7 +1001,9 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 									default:
 										s.focusedVersionCard(c)
 										if s.Rule.Version != nil {
-											s.focusedEpisodesCard(c)
+											ui.Column(c.Key("focused-episodes-section")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+												s.focusedEpisodesCard(c)
+											})
 										}
 									}
 								})
@@ -1064,7 +1066,7 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(titleTransition)
-				if s.browseDetailNav.animeID == a.ID {
+				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
@@ -1171,7 +1173,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 					s.versionChoiceRow(c, option, active, isRec)
 				}
 				if s.ShowAllVersions && len(matchingIndices) > initialVersionLimit {
-					ui.Column(c.Key("extra-version-choices")).FillWidth().Gap(8).Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+					extra := ui.Column(c.Key("extra-version-choices")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
 						for _, index := range matchingIndices[initialVersionLimit:] {
 							option := s.Versions[index]
 							active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
@@ -1179,6 +1181,9 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 							s.versionChoiceRow(c, option, active, isRec)
 						}
 					})
+					s.applyReducedReveal(c, "extra-version-choices", extra)
+				} else {
+					s.clearReducedReveal("extra-version-choices")
 				}
 			})
 			if len(matchingIndices) > initialVersionLimit {
@@ -1186,11 +1191,11 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				if s.ShowAllVersions {
 					toggleLabel = "收起更多版本"
 				}
-				compactQuiet(c, "toggle-all-versions", toggleLabel, func() { s.ShowAllVersions = !s.ShowAllVersions }).TextColor(pal.accentInk).AlignSelf(ui.Start)
+				s.disclosureToggle(c, "toggle-all-versions", toggleLabel, toggleLabel, s.ShowAllVersions, false, pal.accentInk, func() { s.ShowAllVersions = !s.ShowAllVersions }).AlignSelf(ui.Start)
 			}
 			if s.Rule.Version != nil {
 				if collisions := collisionEpisodes(s.matchingResources()); collisions > 0 {
-					ui.Column(c.Key("version-collision-warning")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.warningWash).Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+					warn := ui.Column(c.Key("version-collision-warning")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.warningWash).Transition(s.collapseShiftTransition(c)).Children(func() {
 						ui.Textf(c, "这个版本下有 %d 集存在多条不同发布，可能包含未识别的版本差异。", collisions).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk)
 						ui.Row(c).Wrap().Gap(8).Children(func() {
 							compactQuiet(c, "collision-show-details", "查看明细", func() { s.ShowEpisodeDetails = true }).TextColor(pal.accentInk)
@@ -1200,11 +1205,16 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 							}).TextColor(pal.accentInk)
 						})
 					})
+					s.applyReducedReveal(c, "version-collision-warning", warn)
+				} else {
+					s.clearReducedReveal("version-collision-warning")
 				}
+			} else {
+				s.clearReducedReveal("version-collision-warning")
 			}
 		}
 
-		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("version-card-footer-row")).Wrap().Gap(8).AlignItems(ui.Center).Transition(s.panelPositionTransition(c)).Children(func() {
 			if s.CollectionCount > 0 || s.UnclassifiedCount > 0 {
 				var extras []string
 				if s.CollectionCount > 0 {
@@ -1355,22 +1365,34 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			if s.EpisodeFilter != "" {
-				statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
-				compactQuiet(c, "clear-episode-filter", "返回全部集数", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+				epBadge := ui.Row(c.Key("focused-episode-filter-bar")).AlignItems(ui.Center).Gap(8).Children(func() {
+					statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
+					compactQuiet(c, "clear-episode-filter", "返回全部集数", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+				})
+				if !s.windowResized && !s.reducedMotion(c) {
+					epBadge.Transition(fadeTransition)
+				}
+				s.applyReducedReveal(c, "focused-episode-filter-bar", epBadge)
+			} else {
+				s.clearReducedReveal("focused-episode-filter-bar")
 			}
 			ui.Spacer(c)
-			toggleText := fmt.Sprintf("自选集数 / 查看明细 (%d) ▾", len(choices))
+			toggleText := fmt.Sprintf("自选集数 / 查看明细 (%d)", len(choices))
+			toggleAccess := fmt.Sprintf("自选集数 / 查看明细 (%d) ▾", len(choices))
 			if s.ShowEpisodeDetails {
-				toggleText = "收起明细 ▴"
+				toggleText, toggleAccess = "收起明细", "收起明细 ▴"
 			}
-			compactQuiet(c, "toggle-episode-details", toggleText, func() { s.ShowEpisodeDetails = !s.ShowEpisodeDetails }).TextColor(pal.accentInk)
+			s.disclosureToggle(c, "toggle-episode-details", toggleText, toggleAccess, s.ShowEpisodeDetails, false, pal.accentInk, func() { s.ShowEpisodeDetails = !s.ShowEpisodeDetails })
 		})
 
 		if s.ShowEpisodeDetails {
-			ui.Column(c.Key("episode-details-panel")).FillWidth().Gap(16).Transition(panelCollapseTransition(s.windowResized)).Children(func() {
+			panel := ui.Column(c.Key("episode-details-panel")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Divider(c).Background(pal.line)
 				s.focusedEpisodesDetailList(c, choices, byEpisode)
 			})
+			s.applyReducedReveal(c, "episode-details-panel", panel)
+		} else {
+			s.clearReducedReveal("episode-details-panel")
 		}
 	})
 }

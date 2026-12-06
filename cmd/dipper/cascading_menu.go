@@ -193,6 +193,9 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		st.wasOpen = true
 		st.openedAt = now
 		st.keyboard = anchor.FocusVisible()
+		if st.keyboard {
+			st.activeIdx = firstEnabledMenuItem(items)
+		}
 	}
 	pal := colors(c)
 	stylePanel := libraryMenuPanelStyle(c)
@@ -480,7 +483,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 						st.activeIdx = idx
 					}
 					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
-					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced), !resized && !reduced)
+					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced), !resized && !reduced)
 					if row.Clicked() {
 						if len(it.Submenu) > 0 {
 							st.activeIdx = idx
@@ -560,7 +563,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 							st.focusLevel = 1
 						}
 						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
-						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced), !resized && !reduced)
+						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacityWithSpeed(c, st.subOpenedAt, order, st.keyboard, reduced), !resized && !reduced)
 						if subRow.Clicked() {
 							action := sub.Action
 							*open = false
@@ -586,17 +589,23 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 type rowMenuOpenKey struct{}
 type rowMenuOpenedAtKey struct{}
 
+type rowMenuMotionState struct {
+	openedAt time.Time
+	keyboard bool
+}
+
 // rowActionMenuPopup renders a single-level row action menu popup using the
 // shared panel styling, 25 ms staggered item reveal, sliding highlight pill,
 // reduced-motion 150 ms fade, and window-resize motion exemption.
 func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem) {
-	openedAt := ui.Local(trigger, rowMenuOpenedAtKey{}, func() time.Time { return time.Time{} })
+	st := ui.Local(trigger, rowMenuOpenedAtKey{}, func() rowMenuMotionState { return rowMenuMotionState{} })
 	if !*open {
-		*openedAt = time.Time{}
+		*st = rowMenuMotionState{}
 		return
 	}
-	if openedAt.IsZero() {
-		*openedAt = c.Now()
+	if st.openedAt.IsZero() {
+		st.openedAt = c.Now()
+		st.keyboard = trigger.FocusVisible()
 	}
 	pal := colors(c)
 	reduced := s.reducedMotion(c)
@@ -607,15 +616,24 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		pressedOutside = panel.PressedOutside()
 		panel.AttachTo(trigger, at, self).Margin(4, 0, 0, 0)
 		libraryMenuPanelStyle(c)(panel)
-		if resized {
-			panel.Transition(ui.ElementTransition{})
-		} else if reduced {
-			const reducedFade = 150 * time.Millisecond
-			elapsed := c.Now().Sub(*openedAt)
-			if elapsed < reducedFade {
-				panel.Opacity(float32(elapsed) / float32(reducedFade))
-				c.AnimationFrame()
+		if resized || reduced {
+			panel.Transition(ui.ElementTransition{Duration: -1})
+			if !resized && reduced {
+				const reducedFade = 150 * time.Millisecond
+				elapsed := c.Now().Sub(st.openedAt)
+				if elapsed < reducedFade {
+					t := float32(elapsed) / float32(reducedFade)
+					if t < 0 {
+						t = 0
+					}
+					panel.Opacity(1 - (1-t)*(1-t))
+					c.AnimationFrame()
+				}
 			}
+		} else if st.keyboard {
+			tr := popupTransition
+			tr.Animation = &libraryKeyboardMotion
+			panel.Transition(tr)
 		}
 		order := 0
 		for _, item := range items {
@@ -632,7 +650,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 			row := menu.Item().Label(label).FillWidth().AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Disabled(it.Disabled)
 			libraryMenuRowStyle(row)
-			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacity(c, *openedAt, order, reduced), !resized)
+			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced), !resized && !reduced)
 			order++
 			if row.Clicked() && !it.Disabled && it.Action != nil {
 				itemActed = true
@@ -641,7 +659,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		}
 	})
 	if !*open {
-		*openedAt = time.Time{}
+		*st = rowMenuMotionState{}
 		if !itemActed && !pressedOutside && !trigger.IsDisabled() {
 			// Restore focus to the menu trigger right away while the exiting
 			// panel plays its transition so a surrounding modal dialog does not
@@ -815,7 +833,7 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 							}
 						}
 						ui.Row(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).FillWidth().AlignItems(ui.Center).Gap(8).
-							Opacity(menuStaggerOpacity(c, st.openedAt, i, reduced)).Children(func() {
+							Opacity(menuStaggerOpacityWithSpeed(c, st.openedAt, i, st.keyboard, reduced)).Children(func() {
 							ui.Text(c, option).SingleLine().FontSize(textSize(c, textControl)).FontWeight(weight).TextColor(textColor).Grow(1).MinWidth(0)
 							if chosen {
 								ui.Box(c).TextColor(pal.accentInk).Shrink(0).AccessHidden(true).Children(func() { icon(c, "check") })

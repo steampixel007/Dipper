@@ -314,6 +314,17 @@ var (
 		Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0},
 		Oklab:  true,
 	}
+	reflowEase   = ui.CubicBezier(0.25, 0.1, 0.25, 1)
+	reflowMotion = ui.Animation{
+		Duration: 200 * time.Millisecond,
+		Ease:     reflowEase,
+		Oklab:    true,
+	}
+	reflowKeyboardMotion = ui.Animation{
+		Duration: 150 * time.Millisecond,
+		Ease:     reflowEase,
+		Oklab:    true,
+	}
 	contentMotion = ui.Animation{
 		Duration:  180 * time.Millisecond,
 		Ease:      ui.EaseOut,
@@ -371,11 +382,13 @@ var (
 		Exit:     &ui.Motion{},
 	}
 	rowTransition = ui.ElementTransition{
-		Animation: &panelMotion,
-		Position:  true,
-		Colors:    true,
-		Enter:     &ui.Motion{Y: 4},
-		Exit:      &ui.Motion{},
+		Animation:    &reflowMotion,
+		ExitDuration: 60 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Position:     true,
+		Colors:       true,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
 	}
 	collapseTransition = ui.ElementTransition{
 		Colors:       true,
@@ -426,6 +439,7 @@ type (
 	followCoverMatch          struct{ subscriptionID string }
 	followTitleMatch          struct{ subscriptionID string }
 	downloadHistoryTitleMatch struct{}
+	trackerListTitleMatch     struct{ key string }
 	menuHighlightMatch        struct{ scope string }
 )
 
@@ -437,14 +451,22 @@ func (s *State) reducedMotion(c *ui.Context) bool {
 // after a menu or popover opens at openedAt. Under reduced motion it returns 1
 // immediately without scheduling extra frames.
 func menuStaggerOpacity(c *ui.Context, openedAt time.Time, order int, reduced bool) float32 {
+	return menuStaggerOpacityWithSpeed(c, openedAt, order, false, reduced)
+}
+
+func menuStaggerOpacityWithSpeed(c *ui.Context, openedAt time.Time, order int, keyboard, reduced bool) float32 {
 	if reduced || openedAt.IsZero() {
 		return 1
 	}
 	const (
-		baseDelay = 50 * time.Millisecond
 		stepDelay = 25 * time.Millisecond
-		fadeDur   = 140 * time.Millisecond
+		fadeDur   = 90 * time.Millisecond
 	)
+	// Start revealing items once the panel spring has unfolded roughly halfway.
+	baseDelay := 65 * time.Millisecond
+	if keyboard {
+		baseDelay = 45 * time.Millisecond
+	}
 	delay := baseDelay + time.Duration(min(order, 8))*stepDelay
 	elapsed := c.Now().Sub(openedAt)
 	if elapsed >= delay+fadeDur {
@@ -514,8 +536,21 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
 	}
 	if s.DetailReturn == "following" {
+		keyboard := s.followDetailNav.subID != "" && s.followDetailNav.keyboard
+		if s.followDetailNav.fromBrowseHero && s.followDetailNav.animeID == animeID {
+			if s.followDetailNav.entryHeroStarted.IsZero() {
+				s.followDetailNav.entryHeroStarted = c.Now()
+			}
+			const entryWindow = 320 * time.Millisecond
+			elapsed := c.Now().Sub(s.followDetailNav.entryHeroStarted)
+			if elapsed < entryWindow {
+				c.After(entryWindow - elapsed)
+				return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
+			}
+			s.followDetailNav.fromBrowseHero = false
+		}
 		if sub, ok := s.subscription(s.EditID); ok {
-			return followHeroTransitions(sub, false)
+			return followHeroTransitions(sub, keyboard)
 		}
 	}
 	if s.DetailReturn == "downloads" {
@@ -545,6 +580,20 @@ func downloadHistoryViewTransition(dir float32, keyboard bool) ui.ElementTransit
 
 func downloadFilterViewTransition(dir float32, keyboard bool) ui.ElementTransition {
 	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func trackerListTitleTransition(key string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Colors:       true,
+		Animation:    anim,
+		Match:        trackerListTitleMatch{key: key},
+		Fly:          true,
+		ScaleContent: true,
+	}
 }
 
 func (s *State) trackerViewTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
@@ -588,12 +637,14 @@ func tactileReorderTransition(resized bool) ui.ElementTransition {
 		return ui.ElementTransition{Colors: true, Shadows: true}
 	}
 	return ui.ElementTransition{
-		Animation: &panelMotion,
-		Position:  true,
-		Colors:    true,
-		Shadows:   true,
-		Enter:     &ui.Motion{Y: 4},
-		Exit:      &ui.Motion{},
+		Animation:    &reflowMotion,
+		ExitDuration: 60 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Position:     true,
+		Colors:       true,
+		Shadows:      true,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
 	}
 }
 
@@ -619,7 +670,7 @@ func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
 	}
 	return ui.ElementTransition{
 		Position:  true,
-		Animation: &panelMotion,
+		Animation: &reflowMotion,
 	}
 }
 
@@ -627,11 +678,17 @@ func (s *State) downloadGroupTransition(c *ui.Context) ui.ElementTransition {
 	if s.windowResized || s.reducedMotion(c) {
 		return ui.ElementTransition{Duration: -1}
 	}
+	anim := &reflowMotion
+	exitDur := 60 * time.Millisecond
+	if s.downloadFilterNav.keyboard {
+		anim = &reflowKeyboardMotion
+		exitDur = 45 * time.Millisecond
+	}
 	return ui.ElementTransition{
 		Position:     true,
 		Colors:       true,
-		Animation:    &panelMotion,
-		ExitDuration: 130 * time.Millisecond,
+		Animation:    anim,
+		ExitDuration: exitDur,
 		ExitEase:     ui.EaseIn,
 		Enter:        &ui.Motion{Y: 6},
 		Exit:         &ui.Motion{},
@@ -699,26 +756,36 @@ func (s *State) modalPanelTransition(c *ui.Context, origin ui.Rect, keyboard boo
 		return ui.ElementTransition{Duration: -1}
 	}
 	anim := &panelMotion
+	exitDur := 180 * time.Millisecond
 	if keyboard {
 		anim = &libraryKeyboardMotion
+		exitDur = 140 * time.Millisecond
 	}
 	if origin.W <= 0 || origin.H <= 0 {
 		tr := dialogTransition
 		tr.Animation = anim
-		tr.ExitDuration = 150 * time.Millisecond
-		tr.ExitEase = ui.EaseIn
+		tr.ExitDuration = exitDur
+		tr.ExitEase = elasticCapsuleCurve
 		return tr
 	}
 	winW, winH := c.Size()
 	originX, originY := origin.X+origin.W/2, origin.Y+origin.H/2
+	pullY := float32(0.60)
+	enterScale, exitScale := float32(0.90), float32(0.92)
+	// Top notice banners expand as mini-bars directly downward into the dialog
+	// without scaling the desktop window.
+	if origin.W >= winW*0.40 && origin.Y < 160 {
+		pullY = 0.68
+		enterScale, exitScale = 0.88, 0.90
+	}
 	dx := max(float32(-240), min(float32(240), (originX-winW/2)*0.6))
-	dy := max(float32(-220), min(float32(220), (originY-winH/2)*0.6))
+	dy := max(float32(-220), min(float32(220), (originY-winH/2)*pullY))
 	return ui.ElementTransition{
 		Animation:    anim,
-		ExitDuration: 150 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{X: dx, Y: dy, Scale: 0.90},
-		Exit:         &ui.Motion{X: dx, Y: dy, Scale: 0.92},
+		ExitDuration: exitDur,
+		ExitEase:     elasticCapsuleCurve,
+		Enter:        &ui.Motion{X: dx, Y: dy, Scale: enterScale},
+		Exit:         &ui.Motion{X: dx, Y: dy, Scale: exitScale},
 	}
 }
 
@@ -754,6 +821,89 @@ func (s *State) applyReducedPageFade(c *ui.Context, page ui.Element) {
 	}
 	page.Opacity(t)
 	c.AnimationFrame()
+}
+
+// dialogBodyOpacity reveals modal interior content once the dialog container
+// has expanded roughly halfway under normal motion. Under reduced motion or
+// resize it returns 1 so the 150 ms container fade drives visibility cleanly.
+func (s *State) dialogBodyOpacity(c *ui.Context, key string, keyboard bool) float32 {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	fullKey := "dialog-body:" + key
+	prev, existed := s.revealFades[fullKey]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return 1
+	}
+	if !existed || prev.lastFrame+1 < s.viewFrame {
+		next.started = c.Now()
+	}
+	s.revealFades[fullKey] = next
+	if next.started.IsZero() {
+		return 1
+	}
+	delay := 70 * time.Millisecond
+	fadeDur := 90 * time.Millisecond
+	if keyboard {
+		delay = 50 * time.Millisecond
+		fadeDur = 75 * time.Millisecond
+	}
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= delay+fadeDur {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return 1
+	}
+	c.AnimationFrame()
+	if elapsed <= delay {
+		return 0
+	}
+	t := float32(elapsed-delay) / float32(fadeDur)
+	return 1 - (1-t)*(1-t)
+}
+
+// paintReducedDialogExit paints a non-blocking 150 ms pure opacity fade-out
+// when a modal dialog closes under reduced motion, keeping the accessibility
+// tree clean immediately while avoiding an abrupt 0 ms vanish.
+func (s *State) paintReducedDialogExit(c *ui.Context, key string, started *time.Time, rect ui.Rect, radius float32) {
+	if started.IsZero() || s.windowResized || !s.reducedMotion(c) || !browseRectVisible(rect) {
+		*started = time.Time{}
+		return
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(*started)
+	if elapsed >= duration {
+		*started = time.Time{}
+		return
+	}
+	if radius <= 0 {
+		radius = radiusDialog
+	}
+	c.After(duration - elapsed)
+	pal := colors(c)
+	ui.Box(c.Key(key + "-reduced-exit")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, viewport ui.Rect) {
+		if started.IsZero() {
+			return
+		}
+		nowElapsed := p.Now().Sub(*started)
+		if nowElapsed >= duration {
+			*started = time.Time{}
+			return
+		}
+		alpha := 1 - float32(nowElapsed)/float32(duration)
+		p.Fill(viewport, pal.scrim.Alpha(alpha), 0)
+		p.Fill(rect, pal.dialogSurface.Alpha(alpha), radius)
+		p.Stroke(rect, pal.outline.Alpha(alpha), radius, 1)
+		p.AnimationFrame()
+	})
 }
 
 // applyReducedDialogFade drives a 150 ms pure opacity fade-in when a modal
@@ -906,14 +1056,20 @@ func indicatorAnim(keyboardFocused bool) *ui.Animation {
 	return &indicatorMotion
 }
 
-func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, _ any, disabled bool, choose func(int)) {
+func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
+	s.glidingSegmentedWithInput(c, key, label, selected, labels, match, disabled, func(idx int, _ bool) {
+		choose(idx)
+	})
+}
+
+func (s *State) glidingSegmentedWithInput(c *ui.Context, key, label string, selected int, labels []string, _ any, disabled bool, choose func(int, bool)) {
 	pal := colors(c)
 	activeIndex := selected
 	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
+	keyboard := parts.Track.FocusVisible()
 	parts.Track.Label(label).Shrink(0).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
 		var activeSeg ui.Element
 		activeKey := ""
-		keyboard := parts.Track.FocusVisible()
 		for index, text := range labels {
 			idx := index
 			active := activeIndex == idx
@@ -935,7 +1091,7 @@ func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int,
 			if active {
 				seg.OnClick(func() {
 					if !disabled {
-						choose(idx)
+						choose(idx, seg.FocusVisible())
 					}
 				})
 			}
@@ -949,7 +1105,7 @@ func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int,
 		}, keyboard)
 	}).OnChange(func() {
 		if !disabled {
-			choose(selected)
+			choose(selected, keyboard)
 		}
 	})
 }

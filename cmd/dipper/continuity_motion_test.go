@@ -4023,7 +4023,7 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected pointer overview -> detail transition to animate mid-flight at 60ms")
 		}
-		fwdMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		fwdMidX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
 		tt.Advance(140 * time.Millisecond)
 		if !tt.FramePending() {
 			t.Fatal("expected pointer 280ms spring navigation to remain active at 200ms")
@@ -4032,9 +4032,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if tt.FramePending() {
 			t.Fatal("expected pointer overview -> detail transition to settle within 800ms")
 		}
-		fwdSettledX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		fwdSettledX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
 		if fwdMidX <= fwdSettledX+2.0 {
-			t.Fatalf("expected forward detail title to enter from the right (+X): midX=%.2f settledX=%.2f", fwdMidX, fwdSettledX)
+			t.Fatalf("expected forward detail view to enter from the right (+X): midX=%.2f settledX=%.2f", fwdMidX, fwdSettledX)
 		}
 		ptrDelta60 := fwdMidX - fwdSettledX
 
@@ -4076,7 +4076,7 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 			t.Fatal("expected keyboard open to focus 返回下载来源")
 		}
 		tt.Advance(60 * time.Millisecond)
-		kbdMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		kbdMidX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
 		tt.Advance(600 * time.Millisecond)
 		if tt.FramePending() {
 			t.Fatal("expected keyboard view transition to settle within 660ms")
@@ -5648,4 +5648,685 @@ func TestUISettingsProxyButtonMatchAndInlineFeedbackCollapse(t *testing.T) {
 	if !tt2.FramePending() {
 		t.Fatal("expected reduced-motion 150ms reveal for transfer limits feedback message")
 	}
+}
+
+func TestUIFollowingFilterContinuousGridReflow(t *testing.T) {
+	newState := func() *State {
+		s := uiFixture(t, "following")
+		s.ReduceEffects = false
+		s.Subscriptions = []Subscription{
+			{ID: "sub-fail-watched", AnimeID: s.Catalog[0].ID, GroupID: "g1", GroupName: "测试组甲", CheckFailed: true, Completed: 1, Unwatched: 0},
+			{ID: "sub-unwatched-1", AnimeID: s.Catalog[1].ID, GroupID: "g2", GroupName: "测试组乙", Completed: 2, Unwatched: 1},
+			{ID: "sub-watched-1", AnimeID: s.Catalog[2].ID, GroupID: "g3", GroupName: "测试组丙", Completed: 1, Unwatched: 0},
+		}
+		s.Downloads = []Download{
+			{ID: "dl-0", AnimeID: s.Catalog[0].ID, Title: "ep1", Episode: "01", Progress: 1, Watched: true},
+			{ID: "dl-1", AnimeID: s.Catalog[1].ID, Title: "ep1", Episode: "01", Progress: 1, Watched: false},
+			{ID: "dl-2", AnimeID: s.Catalog[2].ID, Title: "ep1", Episode: "01", Progress: 1, Watched: true},
+		}
+		return s
+	}
+
+	t.Run("pointer_reflows_surviving_cards_and_interrupts_midflight", func(t *testing.T) {
+		s := newState()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		unwatchedBefore := requireLayoutBound(t, tt, "打开追番 测试组乙", 1320, 860)
+		unwatchedLabel := watchText.filterUnwatched + " 1"
+		if err := tt.Click(unwatchedLabel); err != nil {
+			t.Fatalf("click %q: %v", unwatchedLabel, err)
+		}
+		if s.followGridMotion.active == nil {
+			t.Fatal("expected switching 全部 -> 待看 to drive followGridMotion reflow instead of resetting grid")
+		}
+		if s.followGridMotion.active.duration != gridReflowDuration {
+			t.Fatalf("expected pointer filter reflow duration %v, got %v", gridReflowDuration, s.followGridMotion.active.duration)
+		}
+		if _, hasSurviving := s.followGridMotion.active.from["sub-unwatched-1"]; !hasSurviving {
+			t.Fatal("expected surviving unwatched card to be captured in followGridMotion.active.from")
+		}
+		tt.Advance(100 * time.Millisecond)
+		shown, ok := s.followGridMotion.shown["sub-unwatched-1"]
+		if !ok {
+			t.Fatal("expected surviving card in followGridMotion.shown mid-flight")
+		}
+		unwatchedAfter := requireLayoutBound(t, tt, "打开追番 测试组乙", 1320, 860)
+		if !(shown.box.X < unwatchedBefore.X && shown.box.X > unwatchedAfter.X) {
+			t.Fatalf("expected surviving card to glide horizontally from %.1f to %.1f, mid-flight x=%.1f", unwatchedBefore.X, unwatchedAfter.X, shown.box.X)
+		}
+		// Mid-flight rapid click retargets from current frame without locking input.
+		if err := tt.Click(watchText.filterAll); err != nil {
+			t.Fatalf("rapid click 全部 mid-flight: %v", err)
+		}
+		if s.FollowOnlyUnwatched {
+			t.Fatal("rapid click mid-flight was blocked")
+		}
+		if s.followGridMotion.active == nil {
+			t.Fatal("expected mid-flight interrupt back to 全部 to start retargeted reflow")
+		}
+		tt.Advance(350 * time.Millisecond)
+		if s.followGridMotion.active != nil {
+			t.Fatal("expected followGridMotion to settle after duration")
+		}
+	})
+
+	t.Run("keyboard_uses_faster_180ms_duration", func(t *testing.T) {
+		s := newState()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+		focused := false
+		for i := 0; i < 40; i++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused(watchText.filterAll) {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 全部 via Tab")
+		}
+		tt.Key(0, ui.KeyRight)
+		if !s.FollowOnlyUnwatched {
+			t.Fatal("Right Arrow did not switch to 待看")
+		}
+		if s.followGridMotion.active == nil || s.followGridMotion.active.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard filter switch to use %v, got %+v", gridKeyboardReflowDuration, s.followGridMotion.active)
+		}
+	})
+
+	t.Run("reduced_motion_fades_150ms_and_resize_exempts", func(t *testing.T) {
+		s := newState()
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		if err := tt.Click(watchText.filterUnwatched + " 1"); err != nil {
+			t.Fatalf("click 待看 under reduced motion: %v", err)
+		}
+		if s.followGridMotion.active == nil || !s.followGridMotion.active.reduced || s.followGridMotion.active.duration != gridReducedDuration {
+			t.Fatalf("expected reduced-motion 150ms fade transition, got %+v", s.followGridMotion.active)
+		}
+		// Resize settles immediately without motion.
+		tt.SetSize(1120, 800)
+		tt.Frame()
+		if s.followGridMotion.active != nil {
+			t.Fatal("expected window resize to cancel active followGridMotion immediately")
+		}
+	})
+}
+
+func TestUIDownloadFilterPreservesSharedGroupsContinuously(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = false
+	s.Downloads = []Download{
+		{ID: "dl-p", AnimeID: s.Catalog[0].ID, Title: "暂停任务甲", Episode: "01", Progress: 0.4, Paused: true, Bytes: 200 << 20},
+		{ID: "dl-a", AnimeID: s.Catalog[1].ID, Title: "下载任务乙", Episode: "01", Progress: 0.5, DownSpeed: 2.0, Bytes: 200 << 20},
+	}
+	tt := ui.NewTester(s.view, 1280, 820)
+	tt.Advance(350 * time.Millisecond)
+
+	beforeGen := s.downloadFilterNav.disjointGen
+	if err := tt.Click("下载中"); err != nil {
+		t.Fatalf("click 下载中: %v", err)
+	}
+	if s.downloadFilterNav.disjoint {
+		t.Fatal("expected 全部 -> 下载中 with shared group to stay in-place instead of disjoint swap")
+	}
+	if s.downloadFilterNav.disjointGen != beforeGen {
+		t.Fatalf("expected shared filter switch to keep view generation %d, got %d", beforeGen, s.downloadFilterNav.disjointGen)
+	}
+	tt.Advance(40 * time.Millisecond)
+	midImg := cloneRGBA(tt.Image())
+	tt.Advance(300 * time.Millisecond)
+	settledImg := cloneRGBA(tt.Image())
+	if diffs := countDiffPixels(midImg, settledImg, ui.Rect{X: sidebarWidth, Y: 180, W: 1000, H: 600}, 18); diffs < 80 {
+		t.Fatalf("expected surviving group to glide vertically during shared filter switch, got %d diff pixels", diffs)
+	}
+	uiRequireText(t, tt, "下载任务乙")
+
+	// Disjoint switch (下载中 -> 已暂停) advances disjointGen so directional slide runs.
+	if err := tt.Click("已暂停"); err != nil {
+		t.Fatalf("click 已暂停: %v", err)
+	}
+	if !s.downloadFilterNav.disjoint || s.downloadFilterNav.disjointGen != beforeGen+1 {
+		t.Fatalf("expected disjoint filter switch to increment view generation, got %+v", s.downloadFilterNav)
+	}
+	tt.Advance(320 * time.Millisecond)
+	uiRequireText(t, tt, "暂停任务甲")
+}
+
+func TestUIMenuStaggerHalfwayAndKeyboardInitialFocus(t *testing.T) {
+	t.Run("stagger_waits_for_panel_unfold_and_accelerates_on_keyboard", func(t *testing.T) {
+		s := uiFixture(t, "episodes")
+		s.LibraryID = s.Subscriptions[0].ID
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		if err := tt.Click("更多操作"); err != nil {
+			t.Fatalf("click 更多操作: %v", err)
+		}
+		item0 := requireLayoutBound(t, tt, "查看资源", 1320, 860)
+		// At 60ms (before the 80ms halfway unfold delay), item 0 stays hidden.
+		tt.Advance(60 * time.Millisecond)
+		if early := countNonBackgroundPixels(tt.Image(), item0, lightPalette.surface); early != 0 {
+			t.Fatalf("expected menu item 0 to stay hidden at 60ms before panel unfolds halfway, got %d pixels", early)
+		}
+		// After baseDelay + fade, item 0 is visible.
+		tt.Advance(140 * time.Millisecond)
+		if visible := countNonBackgroundPixels(tt.Image(), item0, lightPalette.surface); visible < 20 {
+			t.Fatalf("expected menu item 0 visible after halfway stagger, got %d pixels", visible)
+		}
+	})
+
+	t.Run("keyboard_open_cascading_menu_highlights_first_item_immediately", func(t *testing.T) {
+		s := uiFixture(t, "episodes")
+		s.LibraryID = s.Subscriptions[0].ID
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		focused := false
+		for i := 0; i < 40; i++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("更多操作") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 更多操作 via Tab")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if !s.LibraryMenuOpen {
+			t.Fatal("Enter on focused 更多操作 did not open cascading menu")
+		}
+		tt.Advance(240 * time.Millisecond)
+		// Pressing Enter immediately activates the first item (查看资源) without needing KeyDown first.
+		tt.Key(0, ui.KeyEnter)
+		if s.Page != "detail" || !s.ViewResources {
+			t.Fatalf("expected immediate Enter after keyboard open to activate first menu item (查看资源), got page=%q viewResources=%v", s.Page, s.ViewResources)
+		}
+	})
+}
+
+func TestUIFollowAndLibraryToDetailHeroAndFocus(t *testing.T) {
+	t.Run("follow_new_resources_focuses_back_and_restores_poster_on_return", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		s.ReduceEffects = false
+		s.Subscriptions[0].NewCount = 2
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		newBtnLabel := fmt.Sprintf("新资源 2 条 %s", s.Subscriptions[0].GroupName)
+		if err := tt.Click(newBtnLabel); err != nil {
+			t.Fatalf("click %q: %v", newBtnLabel, err)
+		}
+		if s.Page != "detail" || !s.ViewResources || s.followDetailNav.subID != s.Subscriptions[0].ID {
+			t.Fatalf("expected followDetailNav on detail entry, got page=%q nav=%+v", s.Page, s.followDetailNav)
+		}
+		if !tt.Focused("返回我的追番") {
+			t.Fatal("expected entering detail from following to focus 返回我的追番")
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Return via Escape / Alt+Left and verify focus returns to the source follow poster tile.
+		tt.Key(ui.Alt, ui.KeyLeft)
+		if s.Page != "following" {
+			t.Fatalf("expected Alt+Left to return to following, got %q", s.Page)
+		}
+		if !s.followDetailNav.keyboard {
+			t.Fatal("expected keyboard return to mark followDetailNav.keyboard=true")
+		}
+		tt.Advance(20 * time.Millisecond)
+		posterLabel := "打开追番 " + s.Subscriptions[0].GroupName
+		if !tt.Focused(posterLabel) {
+			t.Fatalf("expected returning from detail to restore focus to %q", posterLabel)
+		}
+	})
+
+	t.Run("browse_opened_library_to_resources_matches_hero_then_returns_to_following", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		sub := s.Subscriptions[0]
+		s.openLibraryFrom(sub.ID, browseDetailReturn)
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		if err := tt.Click("更多操作"); err != nil {
+			t.Fatalf("click 更多操作: %v", err)
+		}
+		tt.Advance(250 * time.Millisecond)
+		if err := tt.Click("查看资源"); err != nil {
+			t.Fatalf("click 查看资源: %v", err)
+		}
+		if !s.followDetailNav.fromBrowseHero {
+			t.Fatal("expected entering detail from browse-opened library to arm fromBrowseHero match bridge")
+		}
+		if !tt.Focused("返回我的追番") {
+			t.Fatal("expected focus on 返回我的追番 after entering detail from library")
+		}
+		// After the entry hero window completes, fromBrowseHero clears so returning to following matches followCoverMatch.
+		tt.Advance(360 * time.Millisecond)
+		if s.followDetailNav.fromBrowseHero {
+			t.Fatal("expected fromBrowseHero bridge to hand over to followCoverMatch after entry flight")
+		}
+	})
+}
+
+func TestUIScrollTopbarTitleHandoffContinuousWithoutPop(t *testing.T) {
+	// Normal motion: page title and topbar title meet continuously in both opacity
+	// and effective rendered font size at topbarTitleHandoff (no fade-to-0 / 0.45 pop).
+	pageOp, pageScale, _ := topbarHandoffTransform(topbarTitleHandoff-0.0001, false, false)
+	topOp, topScale, _ := topbarHandoffTransform(topbarTitleHandoff, true, false)
+	if math.Abs(float64(pageOp-topOp)) > 0.02 {
+		t.Fatalf("opacity discontinuity at topbar handoff: page=%.3f topbar=%.3f", pageOp, topOp)
+	}
+	if pageOp < 0.85 {
+		t.Fatalf("expected page title to stay solid before handoff instead of disappearing first, got opacity=%.3f", pageOp)
+	}
+	pageEffective := float32(textTitle) * pageScale
+	topEffective := float32(textControl) * topScale
+	if math.Abs(float64(pageEffective-topEffective)) > 0.25 {
+		t.Fatalf("effective font-size jump at topbar handoff: page=%.2f DIP topbar=%.2f DIP", pageEffective, topEffective)
+	}
+
+	// Reduced motion: both meet smoothly at 0 opacity with identity scale and zero Y offset.
+	rPageOp, rPageScale, rPageY := topbarHandoffTransform(topbarTitleHandoff-0.0001, false, true)
+	rTopOp, rTopScale, rTopY := topbarHandoffTransform(topbarTitleHandoff, true, true)
+	if rPageOp > 0.02 || rTopOp > 0.02 {
+		t.Fatalf("reduced-motion handoff should meet at 0 opacity without pop, got page=%.3f topbar=%.3f", rPageOp, rTopOp)
+	}
+	if rPageScale != 1 || rTopScale != 1 || rPageY != 0 || rTopY != 0 {
+		t.Fatalf("reduced-motion handoff must omit scale/translate: page=(%.2f,%.2f) top=(%.2f,%.2f)", rPageScale, rPageY, rTopScale, rTopY)
+	}
+}
+
+func TestUIDetailDisclosuresRotateChevronShiftSiblingsAndReducedFade(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.Editing = false
+	s.Backfill = false
+	s.ViewResources = false
+	s.VersionSetup = true
+	s.TitleSetup = false
+	s.setupVersions()
+
+	tt := ui.NewTester(s.view, 1280, 960)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+
+	// Under reduced motion, expanding 自选集数 / 查看明细 starts a 150ms pure opacity fade.
+	if err := tt.Click("自选集数 / 查看明细 (2) ▾"); err != nil {
+		t.Fatalf("click episode details toggle: %v", err)
+	}
+	if !s.ShowEpisodeDetails {
+		t.Fatal("clicking episode details toggle did not expand panel")
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected reduced-motion 150ms reveal frame pending for episode-details-panel")
+	}
+	if st, ok := s.revealFades["episode-details-panel"]; !ok || st.started.IsZero() {
+		t.Fatalf("expected episode-details-panel reduced reveal timer active, got %+v", st)
+	}
+	tt.Advance(200 * time.Millisecond)
+	if err := tt.Click("收起明细 ▴"); err != nil {
+		t.Fatalf("click collapse details: %v", err)
+	}
+	if s.ShowEpisodeDetails {
+		t.Fatal("clicking 收起明细 did not collapse panel")
+	}
+}
+
+func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
+	t.Run("reduced_motion_dialog_close_fades_out_150ms_without_blocking_accessibility", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+		closedBase := cloneImage(tt.Image())
+
+		if err := tt.Click("追番小指南"); err != nil {
+			t.Fatalf("click 追番小指南: %v", err)
+		}
+		tt.Advance(200 * time.Millisecond)
+		if !tt.HasText("怎么追番") {
+			t.Fatal("help dialog content missing")
+		}
+
+		tt.Key(0, ui.KeyEscape)
+		if s.Help {
+			t.Fatal("Escape did not close help dialog")
+		}
+		if tt.HasText("怎么追番") {
+			t.Fatal("closed dialog should leave accessibility tree immediately under reduced motion")
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion dialog close to fade out over 150ms")
+		}
+		panelProbe := ui.Rect{X: 380, Y: 100, W: 520, H: 600}
+		if midDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 4); midDiff < 200 {
+			t.Fatalf("expected visible reduced-motion dialog fade-out at 60ms, got %d diff pixels", midDiff)
+		}
+		tt.Advance(140 * time.Millisecond)
+		if residual := countDiffPixels(tt.Image(), closedBase, panelProbe, 8); residual != 0 {
+			t.Fatalf("expected clean canvas after 150ms reduced-motion dialog fade-out, got %d residual pixels", residual)
+		}
+	})
+
+	t.Run("top_notice_banner_expands_with_fast_start_slow_settle_exit", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.SoftwareUpdate = softwareUpdate{Available: true, Offer: softwareOffer()}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+		if err := tt.Click(softwareText.notes); err != nil {
+			t.Fatalf("click notice: %v", err)
+		}
+		tr := s.modalPanelTransition(&ui.Context{}, s.softwareDialogNav.origin, false)
+		// Verify ExitEase is fast-start-slow-settle (at t=0.25, progress > 0.45, unlike EaseIn where 0.25^2 = 0.0625).
+		if tr.ExitEase == nil || tr.ExitEase(0.25) < 0.45 {
+			t.Fatalf("expected modal ExitEase to be fast-start-slow-settle cubic-bezier(.32,.72,0,1), got f(0.25)=%v", tr.ExitEase(0.25))
+		}
+	})
+}
+
+func TestUIBrowseFlightLongTitleWrapAndMissingCover(t *testing.T) {
+	// 1. Long title that wraps to 2 lines in poster card (H=48) and 1 line in detail header (H=28.6):
+	// frame 0 must preserve exact source wrap rect and fade out within 0-30%, revealing target wrap after 45%.
+	srcBmp := ui.NewCanvas(160, 48).Bitmap()
+	dstBmp := ui.NewCanvas(320, 29).Bitmap()
+	from := browseFrame{
+		box:        ui.Rect{X: 260, Y: 200, W: 160, H: 220},
+		cover:      ui.Rect{X: 260, Y: 200, W: 160, H: 220},
+		title:      ui.Rect{X: 260, Y: 430, W: 160, H: 48},
+		titleImage: browseImagePart{bitmap: srcBmp, box: ui.Rect{X: 260, Y: 430, W: 160, H: 48}},
+		titleScale: 1,
+		opacity:    1,
+	}
+	to := browseFrame{
+		box:        ui.Rect{X: 900, Y: 64, W: 384, H: 780},
+		cover:      ui.Rect{X: 924, Y: 120, W: 72, H: 100},
+		title:      ui.Rect{X: 1012, Y: 120, W: 240, H: 29},
+		titleImage: browseImagePart{bitmap: dstBmp, box: ui.Rect{X: 1012, Y: 120, W: 240, H: 29}},
+		titleScale: float32(textTitle / textBody),
+		opacity:    1,
+		body:       1,
+	}
+	start := time.Unix(100, 0)
+	flight := &browseFlight{id: "long", started: start, duration: 280 * time.Millisecond, from: from}
+
+	f0 := flight.frame(start, to)
+	if math.Abs(float64(f0.titleOutBox.H-from.title.H)) > 0.5 || f0.titleOutOpacity < 0.99 || f0.titleInOpacity != 0 {
+		t.Fatalf("frame 0 of wrap-mismatched title should match resting source wrap: outBox=%+v outOp=%.2f inOp=%.2f", f0.titleOutBox, f0.titleOutOpacity, f0.titleInOpacity)
+	}
+	fEnd := flight.frame(start.Add(280*time.Millisecond), to)
+	if math.Abs(float64(fEnd.title.H-to.title.H)) > 0.5 || fEnd.titleOutOpacity != 0 || fEnd.titleInOpacity < 0.99 {
+		t.Fatalf("final frame of wrap-mismatched title should match resting target wrap: title=%+v outOp=%.2f inOp=%.2f", fEnd.title, fEnd.titleOutOpacity, fEnd.titleInOpacity)
+	}
+
+	// 2. Single-line title (same wrap): keeps single-bitmap pure font-ratio scaling with zero dual-node fade.
+	fromSingle := from
+	fromSingle.title = ui.Rect{X: 260, Y: 430, W: 140, H: 22}
+	fromSingle.titleImage.box = fromSingle.title
+	flightSingle := &browseFlight{id: "short", started: start, duration: 280 * time.Millisecond, from: fromSingle}
+	fSingleMid := flightSingle.frame(start.Add(140*time.Millisecond), to)
+	if fSingleMid.titleOutImage.bitmap != nil || fSingleMid.titleInOpacity != 1 {
+		t.Fatalf("same-wrap title should stay single-bitmap without crossfade: outBmp=%v inOp=%.2f", fSingleMid.titleOutImage.bitmap != nil, fSingleMid.titleInOpacity)
+	}
+
+	// 3. Missing-cover flight uses procedural vector placeholder without swapping bitmaps mid-flight.
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	s.Catalog[0].Cover = ""
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click("查看 " + s.Catalog[0].Title); err != nil {
+		t.Fatalf("click missing-cover card: %v", err)
+	}
+	tt.Advance(140 * time.Millisecond)
+	tt.Advance(320 * time.Millisecond)
+	if s.browseDetail == nil || s.browseDetail.anime.ID != s.Catalog[0].ID {
+		t.Fatal("missing-cover browse detail did not settle cleanly")
+	}
+}
+
+func TestUITrackerListToDetailSharedTitleFlight(t *testing.T) {
+	s := uiFixture(t, "settings")
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1280, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	uiScrollTo(t, tt, "管理地址")
+	tt.Advance(200 * time.Millisecond)
+	if err := tt.Click("管理地址"); err != nil {
+		t.Fatalf("click 管理地址: %v", err)
+	}
+	tt.Advance(350 * time.Millisecond)
+
+	srcTitle := requireLayoutBound(t, tt, "Dipper 推荐清单", 1280, 860)
+	if err := tt.Click("查看 Dipper 推荐清单"); err != nil {
+		t.Fatalf("click 查看 Dipper 推荐清单: %v", err)
+	}
+	if !tt.Focused("返回下载来源") {
+		t.Fatal("entering tracker list detail did not focus 返回下载来源")
+	}
+	tt.Advance(60 * time.Millisecond)
+	if !tt.FramePending() {
+		t.Fatal("expected tracker list-to-detail shared title flight to animate at 60ms")
+	}
+	tt.Advance(320 * time.Millisecond)
+	dstTitle := requireLayoutBound(t, tt, "Dipper 推荐清单", 1280, 860)
+	if math.Abs(float64(srcTitle.Y-dstTitle.Y)) < 8 {
+		t.Fatalf("expected detail page title to occupy different header position from list row: src=%+v dst=%+v", srcTitle, dstTitle)
+	}
+
+	// Return and verify focus restores to the source row action.
+	if err := tt.Click("返回下载来源"); err != nil {
+		t.Fatalf("click 返回下载来源: %v", err)
+	}
+	tt.Advance(320 * time.Millisecond)
+	if !tt.Focused("查看 Dipper 推荐清单") {
+		t.Fatal("returning from tracker list detail did not restore focus to 查看 Dipper 推荐清单")
+	}
+}
+
+func TestUIListEaseInOutAndEmptyStateToGridExitFade(t *testing.T) {
+	// 1. Same-screen list row reorder uses ease-in-out (non-spring) with 30% exit fade.
+	tr := reorderRowTransition(false)
+	if tr.Animation == nil || tr.Animation.Spring.Duration != 0 || tr.Animation.Duration != 200*time.Millisecond {
+		t.Fatalf("expected same-screen row reorder to use 200ms ease-in-out instead of spring, got %+v", tr.Animation)
+	}
+	if tr.ExitDuration != 60*time.Millisecond {
+		t.Fatalf("expected exiting list rows to fade out in first 30%% (60ms), got %v", tr.ExitDuration)
+	}
+
+	// 2. Clearing browse search from empty state back to matching posters captures the empty
+	// state for 0-30% fade-out and delays entering cards until 45% progress.
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	s.Search = "不存在的番剧名XYZ"
+	s.browseSearchChanged = true
+	tt.Frame()
+	tt.Advance(300 * time.Millisecond)
+	if !tt.HasText("没有找到这部番剧") {
+		t.Fatal("expected empty search state")
+	}
+	if s.browseGridMotion.emptyImage.bitmap == nil {
+		t.Fatal("expected empty search state bitmap to be captured for exit fade")
+	}
+
+	if err := tt.Click("清除筛选"); err != nil {
+		t.Fatalf("click 清除筛选: %v", err)
+	}
+	if s.browseGridMotion.active == nil || s.browseGridMotion.active.fromEmpty.bitmap == nil {
+		t.Fatal("expected clearing empty search to capture fromEmpty for 0-30% fade-out")
+	}
+	// At 30% progress (66ms of 220ms), entering cards should still wait until 45%.
+	if _, visibleAt30 := gridEnteringCard(gridCardCapture{box: ui.Rect{W: 100, H: 100}}, 0.30, s.browseGridMotion.active); visibleAt30 {
+		t.Fatal("expected entering cards after empty-state exit to wait until 45% progress")
+	}
+	if _, visibleAt60 := gridEnteringCard(gridCardCapture{box: ui.Rect{W: 100, H: 100}}, 0.60, s.browseGridMotion.active); !visibleAt60 {
+		t.Fatal("expected entering cards after empty-state exit to fade in past 45% progress")
+	}
+	tt.Advance(320 * time.Millisecond)
+	if !tt.HasText(s.Catalog[0].Title) {
+		t.Fatal("expected catalog cards visible after clearing empty search")
+	}
+}
+
+func TestUIElasticIndicatorAlignmentDuringGroupLayerFade(t *testing.T) {
+	countDarkPixels := func(img *image.RGBA, area ui.Rect, scale float32) int {
+		b := img.Bounds()
+		x0 := max(b.Min.X, int(area.X*scale))
+		y0 := max(b.Min.Y, int(area.Y*scale))
+		x1 := min(b.Max.X, int((area.X+area.W)*scale))
+		y1 := min(b.Max.Y, int((area.Y+area.H)*scale))
+		n := 0
+		for y := y0; y < y1; y++ {
+			for x := x0; x < x1; x++ {
+				px := img.RGBAAt(x, y)
+				if px.R < 170 && px.G < 170 && px.B < 170 {
+					n++
+				}
+			}
+		}
+		return n
+	}
+
+	assertLightCardAligned := func(t *testing.T, tt *ui.Tester, scale float32, stage string) {
+		t.Helper()
+		lightCard, ok := tt.Find(appearanceText.light)
+		if !ok {
+			t.Fatalf("%s: missing light card", stage)
+		}
+		darkCard, ok := tt.Find(appearanceText.dark)
+		if !ok {
+			t.Fatalf("%s: missing dark card", stage)
+		}
+		img := tt.Image()
+		// The 2px accent border must sit on the selected light card's top edge,
+		// not shifted down-right below the dark/system cards.
+		topEdge := ui.Rect{X: lightCard.X + 16, Y: lightCard.Y - 1, W: lightCard.W - 32, H: 4}
+		if onCard := countDarkPixels(img, topEdge, scale); onCard < int(40*scale) {
+			t.Fatalf("%s: expected selected light card top border on lightCard=%+v, got only %d dark pixels", stage, lightCard, onCard)
+		}
+		belowCards := ui.Rect{X: darkCard.X, Y: darkCard.Y + darkCard.H + 8, W: darkCard.W * 2, H: 72}
+		if stray := countDarkPixels(img, belowCards, scale); stray > 0 {
+			t.Fatalf("%s: appearance elastic indicator shifted below dark/system cards (%d stray dark pixels in %+v)", stage, stray, belowCards)
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		scale   float32
+		reduced bool
+	}{
+		{name: "page_enter_scale1", scale: 1},
+		{name: "page_enter_scale125", scale: 1.25},
+		{name: "page_enter_scale150", scale: 1.5},
+		{name: "reduced_motion_fade", scale: 1, reduced: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := uiFixture(t, "browse")
+			s.ReduceEffects = tc.reduced
+			s.Appearance = appearanceLight
+			tt := ui.NewTester(s.view, 1320, 860)
+			if tc.scale != 1 {
+				tt.SetScale(tc.scale)
+			}
+			tt.Advance(350 * time.Millisecond)
+
+			if err := tt.Click("设置"); err != nil {
+				t.Fatalf("click 设置: %v", err)
+			}
+			if tc.reduced {
+				// Mid-fade during the 150ms reduced-motion page opacity transition (groupLayer active).
+				tt.Advance(80 * time.Millisecond)
+				assertLightCardAligned(t, tt, tc.scale, "reduced_mid_fade")
+				tt.Advance(140 * time.Millisecond)
+				assertLightCardAligned(t, tt, tc.scale, "reduced_settled")
+				return
+			}
+			// Advance past the 130ms exiting browse ghost while page-settings is still
+			// fading in via groupLayer (160ms..336ms), then settle.
+			for _, step := range []struct {
+				label string
+				dt    time.Duration
+			}{
+				{"enter_176ms", 176 * time.Millisecond},
+				{"enter_256ms", 80 * time.Millisecond},
+				{"enter_320ms", 64 * time.Millisecond},
+				{"settled", 400 * time.Millisecond},
+			} {
+				tt.Advance(step.dt)
+				assertLightCardAligned(t, tt, tc.scale, step.label)
+			}
+
+			// Verify scrolling and switching active theme cards keep the indicator aligned.
+			s.SettingsScroll.Y = 80
+			tt.Frame()
+			tt.Advance(60 * time.Millisecond)
+			assertLightCardAligned(t, tt, tc.scale, "scrolled")
+
+			if err := tt.Click(appearanceText.dark); err != nil {
+				t.Fatalf("click 夜间: %v", err)
+			}
+			tt.Advance(340 * time.Millisecond)
+			darkCard, ok := tt.Find(appearanceText.dark)
+			if !ok {
+				t.Fatal("missing dark card after switch")
+			}
+			// Dark appearance uses light accent (#efece6); check border sits on darkCard, not below it.
+			img := tt.Image()
+			px := img.RGBAAt(int((darkCard.X+darkCard.W/2)*tc.scale), int((darkCard.Y+1)*tc.scale))
+			if px.R < 180 || px.G < 180 || px.B < 180 {
+				t.Fatalf("expected light accent border on selected dark card at %+v, got pixel %v", darkCard, px)
+			}
+		})
+	}
+
+	t.Run("sibling_segmented_indicator_during_page_enter", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Appearance = appearanceLight
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		if err := tt.Click("下载"); err != nil {
+			t.Fatalf("click 下载: %v", err)
+		}
+		// Mid-enter while page-downloads fades inside groupLayer.
+		tt.Advance(192 * time.Millisecond)
+		midImg := cloneImage(tt.Image())
+		tt.Advance(450 * time.Millisecond)
+		settledImg := cloneImage(tt.Image())
+
+		allSeg, ok := tt.Find("全部")
+		if !ok {
+			t.Fatal("missing download filter 全部 segment")
+		}
+		// At rest the canvas below/right of the segmented track where the (+220, +56)
+		// layer-offset bug would drop the thumb is plain background (or list area).
+		// Check the exact thumb brightness on the active 全部 segment at 192ms vs settled:
+		// without the fix, the thumb is missing from 全部 during the entire groupLayer fade.
+		sampleBg := func(img *image.RGBA, r ui.Rect) color.RGBA {
+			return img.RGBAAt(int(r.X+4), int(r.Y+4))
+		}
+		midPx := sampleBg(midImg, allSeg)
+		settledPx := sampleBg(settledImg, allSeg)
+		// segThumb is bright (#fcfbf8 ~ 252), sunken track is darker (#e7e3da ~ 231).
+		if int(settledPx.R)-int(midPx.R) > 10 {
+			t.Fatalf("download-filter elastic thumb shifted off active segment during page enter: mid=%v settled=%v seg=%+v", midPx, settledPx, allSeg)
+		}
+	})
 }

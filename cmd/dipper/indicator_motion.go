@@ -132,7 +132,8 @@ func (s *State) paintElasticIndicator(c *ui.Context, key string, host ui.Element
 	resized := s.windowResized
 	dark := c.Theme().Dark
 
-	ui.Box(c.Key(key + "-elastic-indicator")).
+	var indicator ui.Element
+	indicator = ui.Box(c.Key(key + "-elastic-indicator")).
 		Absolute().Top(0).Bottom(0).Left(0).Right(0).
 		ZIndex(-1).IgnoreInput(true).AccessHidden(true).
 		Draw(func(p *ui.Painter, hostBounds ui.Rect) {
@@ -146,8 +147,17 @@ func (s *State) paintElasticIndicator(c *ui.Context, key string, host ui.Element
 			if itemBounds.W <= 0 || itemBounds.H <= 0 {
 				return
 			}
+			// Compute target in indicator-local coordinates using both elements'
+			// unshifted LayoutBounds(). When an ancestor paints into an offscreen
+			// group/effect layer, hostBounds is shifted into layer space while
+			// LayoutBounds() stays in layout window coordinates; subtracting them
+			// directly would offset the indicator by the ancestor's window origin.
+			indicatorBounds := indicator.LayoutBounds()
+			if indicatorBounds.W <= 0 || indicatorBounds.H <= 0 {
+				indicatorBounds = hostBounds
+			}
 			now := p.Now()
-			target := elasticIndicatorTarget(hostBounds, itemBounds, style)
+			target := elasticIndicatorTarget(indicatorBounds, itemBounds, style)
 
 			switch {
 			case !st.hasTarget:

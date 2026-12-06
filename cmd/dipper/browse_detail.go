@@ -50,6 +50,9 @@ func (s *State) leaveDetail(keyboard bool) {
 		s.browseDetailNav.keyboard = keyboard
 	} else if s.DetailReturn == "downloads" {
 		s.downloadDetailNav.keyboard = keyboard
+	} else if s.DetailReturn == "following" {
+		s.followDetailNav.keyboard = keyboard
+		s.followDetailNav.fromBrowseHero = false
 	}
 	s.enterPage(s.detailBackPage())
 }
@@ -65,6 +68,11 @@ func (s *State) focusDetailBack(back ui.Element) {
 	}
 	if s.DetailReturn == "downloads" && s.downloadDetailNav.focusBack {
 		s.downloadDetailNav.focusBack = false
+		back.Focus(ui.FocusOptions{PreventScroll: true})
+		return
+	}
+	if s.DetailReturn == "following" && s.followDetailNav.focusBack {
+		s.followDetailNav.focusBack = false
 		back.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }

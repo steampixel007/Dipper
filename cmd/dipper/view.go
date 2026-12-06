@@ -101,6 +101,57 @@ func compactQuiet(c *ui.Context, key, label string, action func()) ui.Element {
 	return tactile(b).Children(func() { ui.Text(c, label) }).OnClick(action)
 }
 
+func (s *State) disclosureToggle(c *ui.Context, key, text, accessLabel string, open, leadingRightArrow bool, textColor ui.Color, action func()) ui.Element {
+	pal := colors(c)
+	b := ui.ButtonBase(c.Key(key)).
+		Label(accessLabel).
+		Expanded(open).
+		Padding(compactPaddingY, compactPaddingX).
+		Radius(radiusSmall).
+		Gap(6).
+		AlignItems(ui.Center).
+		FontSize(textSize(c, textControl)).
+		FontWeight(500).
+		TextColor(textColor).
+		Cursor(ui.CursorPointer)
+	if b.Hovered() {
+		b.Background(pal.chrome)
+	}
+	drawChevron := func() {
+		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			var path ui.Path
+			if leadingRightArrow {
+				path.MoveTo(r.X+r.W*0.3, r.Y+r.H*0.1).LineTo(r.X+r.W*0.7, r.Y+r.H*0.5).LineTo(r.X+r.W*0.3, r.Y+r.H*0.9)
+			} else {
+				path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
+			}
+			p.StrokePath(&path, 1.5, textColor)
+		})
+		targetAngle := float32(180)
+		if leadingRightArrow {
+			targetAngle = 90
+		}
+		if !s.windowResized && !s.reducedMotion(c) {
+			pose := ui.Pose{}
+			if open {
+				pose.Rotate = targetAngle
+			}
+			chev.AnimatePose(pose, tactileMotion)
+		} else if open {
+			chev.Rotate(targetAngle)
+		}
+	}
+	return tactile(b).Children(func() {
+		if leadingRightArrow {
+			drawChevron()
+			ui.Text(c, text).SingleLine()
+		} else {
+			ui.Text(c, text).SingleLine()
+			drawChevron()
+		}
+	}).OnClick(action)
+}
+
 func secondary(c *ui.Context, key, label string, action func()) ui.Element {
 	pal := colors(c)
 	return tactile(ui.Button(c.Key(key), label)).
@@ -310,7 +361,7 @@ func (s *State) view(c *ui.Context) {
 				transition := pageTransition
 				if s.windowResized || s.reducedMotion(c) {
 					transition = ui.ElementTransition{Duration: -1}
-				} else if s.libraryPoster.id != "" || s.browseDetailHeroActive() || s.downloadDetailNav.animeID != "" || (s.Page == "detail" && s.DetailReturn == "downloads") {
+				} else if s.libraryPoster.id != "" || s.browseDetailHeroActive() || s.downloadDetailNav.animeID != "" || s.followDetailNav.subID != "" || (s.Page == "detail" && s.DetailReturn == "downloads") {
 					transition.Enter = &ui.Motion{}
 				} else if s.pageNavDir != 0 {
 					transition = directionalPageTransition(float32(s.pageNavDir), s.sidebarKeyboard)
@@ -563,6 +614,7 @@ const (
 	topbarSubpageCollapseStart float32 = 48
 	topbarSubpageCollapseEnd   float32 = 108
 	topbarTitleHandoff         float32 = 0.20
+	topbarHandoffOpacity       float32 = 0.92
 )
 
 type topbarTitleSpec struct {
@@ -585,22 +637,47 @@ func scrollCollapseProgress(scrollY, start, end float32) float32 {
 	return t * t * (3 - 2*t)
 }
 
-func (s *State) applyTopbarRevealMotion(c *ui.Context, el ui.Element, progress float32) {
+// topbarHandoffTransform computes matched opacity, font-ratio scale, and
+// vertical offset for the page title (topbar=false) and compact topbar title
+// (topbar=true) across scroll progress [0..1]. Under normal motion both sides
+// meet at the same effective visual size (textSection) and opacity at
+// topbarTitleHandoff with zero dual-node overlap; under reduced motion both
+// meet smoothly at 0 opacity without spatial scaling or translation.
+func topbarHandoffTransform(progress float32, topbar, reduced bool) (opacity, scale, translateY float32) {
+	handoffSize := float32(textSection)
+	if !topbar {
+		if progress <= 0.001 {
+			return 1, 1, 0
+		}
+		if progress >= topbarTitleHandoff {
+			return 0, 1, 0
+		}
+		u := browseUnit(progress / topbarTitleHandoff)
+		if reduced {
+			return 1 - u, 1, 0
+		}
+		endScale := handoffSize / float32(textTitle)
+		return 1 - (1-topbarHandoffOpacity)*u, 1 - (1-endScale)*u, -10 * u
+	}
 	if progress < topbarTitleHandoff {
-		el.Opacity(0)
-		return
+		return 0, 1, 0
 	}
 	u := browseUnit((progress - topbarTitleHandoff) / (1 - topbarTitleHandoff))
-	if u < 1 {
-		if s.reducedMotion(c) || s.windowResized {
-			el.Opacity(0.35 + 0.65*u)
-			return
-		}
-		el.Opacity(min(float32(1), 0.45+0.55*u))
-		// Shrink down from larger scale toward 1.0 as the collapsed title rises
-		// into the topbar, preserving single-title font-scale continuity.
-		scale := 1 + 0.22*(1-u)
-		el.TransformOrigin(0, 0.5).Translate(0, (1-u)*8).Scale(scale, scale)
+	if reduced {
+		return u, 1, 0
+	}
+	startScale := handoffSize / float32(textControl)
+	return topbarHandoffOpacity + (1-topbarHandoffOpacity)*u, 1 + (startScale-1)*(1-u), 10 * (1 - u)
+}
+
+func (s *State) applyTopbarRevealMotion(c *ui.Context, el ui.Element, progress float32) {
+	reduced := s.reducedMotion(c) || s.windowResized
+	opacity, scale, ty := topbarHandoffTransform(progress, true, reduced)
+	if opacity < 1 {
+		el.Opacity(opacity)
+	}
+	if !reduced && (scale != 1 || ty != 0) {
+		el.TransformOrigin(0, 0.5).Translate(0, ty).Scale(scale, scale)
 	}
 }
 
@@ -608,15 +685,13 @@ func (s *State) applyScrollCollapsingTitle(c *ui.Context, el ui.Element, progres
 	if progress <= 0.001 {
 		return
 	}
-	if progress >= topbarTitleHandoff {
-		el.Opacity(0)
-		return
+	reduced := s.reducedMotion(c) || s.windowResized
+	opacity, scale, ty := topbarHandoffTransform(progress, false, reduced)
+	if opacity < 1 {
+		el.Opacity(opacity)
 	}
-	u := browseUnit(progress / topbarTitleHandoff)
-	el.Opacity(1 - u)
-	if !s.reducedMotion(c) && !s.windowResized {
-		scale := 1 - 0.18*u
-		el.TransformOrigin(0, 0.5).Translate(0, -6*u).Scale(scale, scale)
+	if !reduced && opacity > 0 && (scale != 1 || ty != 0) {
+		el.TransformOrigin(0, 0.5).Translate(0, ty).Scale(scale, scale)
 	}
 }
 
@@ -1088,6 +1163,12 @@ func (s *State) browseDays(c *ui.Context) {
 				s.SeasonKeyboard = curBtn.FocusVisible()
 				s.currentSeason()
 			}).TextColor(pal.muted)
+			if !s.windowResized && !s.reducedMotion(c) {
+				curBtn.Transition(fadeTransition)
+			}
+			s.applyReducedReveal(c, "current-season-reset", curBtn)
+		} else {
+			s.clearReducedReveal("current-season-reset")
 		}
 	})
 }
@@ -1240,6 +1321,13 @@ func (s *State) enterPage(page string) {
 	} else {
 		s.downloadDetailNav = downloadDetailNavigation{}
 	}
+	if s.Page == "detail" && page == "following" && s.DetailReturn == "following" && s.followDetailNav.subID != "" {
+		s.followDetailNav.focusBack = false
+		s.followDetailNav.restoreFocus = true
+		s.followDetailNav.checkFocusAt = time.Time{}
+	} else {
+		s.followDetailNav = followDetailNavigation{}
+	}
 	s.browseMotion = browseContinuity{}
 	returningToBrowseDetail := page == "browse" && ((s.Page == "detail" && s.DetailReturn == browseDetailReturn) || (s.Page == "episodes" && s.LibraryReturn == browseDetailReturn))
 	if returningToBrowseDetail {
@@ -1379,7 +1467,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
-				if s.browseDetailNav.animeID == a.ID {
+				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
@@ -1442,7 +1530,7 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
-				if s.browseDetailNav.animeID == a.ID {
+				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				if detailUsesPageScroll(c, a) {
@@ -1530,8 +1618,16 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 			heading(c, "可下载资源")
 			ui.Spacer(c)
 			if s.EpisodeFilter != "" {
-				statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
-				compactQuiet(c, "clear-episode-filter", "清除", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+				epBadge := ui.Row(c.Key("episode-filter-bar")).AlignItems(ui.Center).Gap(8).Children(func() {
+					statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
+					compactQuiet(c, "clear-episode-filter", "清除", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+				})
+				if !s.windowResized && !s.reducedMotion(c) {
+					epBadge.Transition(fadeTransition)
+				}
+				s.applyReducedReveal(c, "episode-filter-bar", epBadge)
+			} else {
+				s.clearReducedReveal("episode-filter-bar")
 			}
 			if s.detailReady() && (!s.VersionSetup || !s.TitleSetup) {
 				ui.Checkbox(c.Key("only-matches"), &s.OnlyMatches, "只看匹配")
@@ -1632,12 +1728,15 @@ func (s *State) ruleEditor(c *ui.Context) {
 		}
 		tactile(trigger).Children(func() { ui.Text(c, "添加同义写法") })
 		if s.ShowAliases {
-			aliases.Panel(func() {
+			panel := aliases.Panel(func() {
 				ui.Field(c.Key("alias-field"), "同义写法", func() {
 					ui.TextInput(c.Key("aliases"), &s.AnyDraft).Placeholder("简日内嵌 / CHS").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 				})
 				compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
-			}).Gap(8).Transition(panelCollapseTransition(s.windowResized))
+			}).Gap(8).Transition(s.collapseShiftTransition(c))
+			s.applyReducedReveal(c, "rule-aliases-panel", panel)
+		} else {
+			s.clearReducedReveal("rule-aliases-panel")
 		}
 		compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted).AlignSelf(ui.Start)
 	})
@@ -1760,7 +1859,7 @@ func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) 
 						}
 					}
 					ui.Row(c.Key(fmt.Sprintf("word-body-%s-%d", key, o.choice))).FillWidth().AlignItems(ui.Center).Gap(8).
-						Opacity(menuStaggerOpacity(c, st.openedAt, order, reduced)).Children(func() {
+						Opacity(menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced)).Children(func() {
 						ui.Text(c, o.label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(o.color)
 						ui.Spacer(c)
 						ui.Textf(c, "剩 %d 条", count).FontSize(textSize(c, textMeta)).TextColor(o.color)
@@ -1816,18 +1915,19 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		} else {
 			s.quickFilter(c)
 			if s.ViewResources {
-				toggleLabel := "▸ 临时筛选条件"
-				if s.ShowViewRuleEditor || s.Suggestions {
-					toggleLabel = "▾ 收起临时筛选"
+				expanded := s.ShowViewRuleEditor || s.Suggestions
+				textLabel, accessLabel := "临时筛选条件", "▸ 临时筛选条件"
+				if expanded {
+					textLabel, accessLabel = "收起临时筛选", "▾ 收起临时筛选"
 				}
-				compactQuiet(c, "toggle-view-rule-editor", toggleLabel, func() {
+				s.disclosureToggle(c, "toggle-view-rule-editor", textLabel, accessLabel, expanded, true, pal.muted, func() {
 					if s.Suggestions {
 						s.Suggestions = false
 						s.ShowViewRuleEditor = false
 						return
 					}
 					s.ShowViewRuleEditor = !s.ShowViewRuleEditor
-				}).TextColor(pal.muted).AlignSelf(ui.Start)
+				}).AlignSelf(ui.Start)
 				if s.Suggestions {
 					s.clearReducedReveal("view-rule-editor-panel")
 					panel := ui.Column(c.Key("view-suggestions-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
@@ -2361,7 +2461,10 @@ func (s *State) retryableChecks() []string {
 
 func (s *State) following(c *ui.Context, sidebar ui.Element) {
 	var returnPoster ui.Element
-	defer func() { s.restoreLibraryPosterFocus(c, returnPoster, sidebar) }()
+	defer func() {
+		s.restoreLibraryPosterFocus(c, returnPoster, sidebar)
+		s.restoreFollowDetailFocus(c, returnPoster, sidebar)
+	}()
 	pal := colors(c)
 	insetX := pageInsetX(c)
 	topPad := float32(36)
@@ -2391,7 +2494,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			if s.FollowOnlyUnwatched {
 				filterIdx = 1
 			}
-			s.glidingSegmented(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int) {
+			s.glidingSegmentedWithInput(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int, keyboard bool) {
 				target := idx == 1
 				if s.FollowOnlyUnwatched != target {
 					if target {
@@ -2399,6 +2502,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 					} else {
 						s.FollowFilterDirection = -1
 					}
+					s.followFilterKeyboard = keyboard
 					s.FollowOnlyUnwatched = target
 					s.FollowScroll = ui.ScrollState{}
 				}
@@ -2468,39 +2572,33 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			subIDs[i] = sub.ID
 		}
 		s.followGridMotion.sync(c, gridContextKey{
-			major:     fmt.Sprintf("%t", s.FollowOnlyUnwatched),
+			major:     "following",
 			cols:      cols,
 			cardWidth: int(cardWidth + 0.5),
-		}, subIDs, 0, s.followSearchChanged, false, s.reducedMotion(c))
+		}, subIDs, s.FollowFilterDirection, s.followSearchChanged, s.followFilterKeyboard, s.reducedMotion(c))
 		s.followSearchChanged = false
-	}
-	followDir := float32(s.FollowFilterDirection)
-	followViewTransition := func(el ui.Element) ui.Element {
-		if followDir == 0 {
-			return el
-		}
-		return el.Transition(ui.ElementTransition{
-			Animation: &panelMotion,
-			Enter:     &ui.Motion{X: 16 * followDir},
-			Exit:      &ui.Motion{X: -16 * followDir},
-		})
+		s.followFilterKeyboard = false
 	}
 	renderEmptyFiltered := func() {
-		wrap := ui.Column(c.Key(fmt.Sprintf("following-empty-%t", s.FollowOnlyUnwatched))).Grow(1).FillWidth()
+		wrap := ui.Column(c.Key("following-empty")).Grow(1).FillWidth()
 		s.followGridMotion.emptyFade(wrap)
-		followViewTransition(wrap).Children(func() {
+		wrap.Children(func() {
 			if s.FollowOnlyUnwatched && strings.TrimSpace(s.FollowSearch) == "" {
-				s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
+				var clearBtn ui.Element
+				clearBtn = s.empty(c, watchText.unwatchedEmpty, "", watchText.unwatchedEmptyClear, func() {
 					s.FollowFilterDirection = -1
+					s.followFilterKeyboard = clearBtn.FocusVisible()
 					s.FollowOnlyUnwatched = false
 					s.FollowScroll = ui.ScrollState{}
 				})
 				return
 			}
-			s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
+			var clearBtn ui.Element
+			clearBtn = s.empty(c, "没有找到这部追番", "", "清除搜索", func() {
 				if s.FollowOnlyUnwatched {
 					s.FollowFilterDirection = -1
 				}
+				s.followFilterKeyboard = clearBtn.FocusVisible()
 				s.followSearchChanged = strings.TrimSpace(s.FollowSearch) != ""
 				s.FollowSearch = ""
 				s.FollowOnlyUnwatched = false
@@ -2509,11 +2607,11 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		})
 	}
 	renderPosterGrid := func() {
-		grid := ui.Grid(c.Key(fmt.Sprintf("following-grid-%t", s.FollowOnlyUnwatched))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
-		followViewTransition(grid).Children(func() {
+		grid := ui.Grid(c.Key("following-grid")).Columns(cols).GapX(posterGapX).GapY(posterGapY)
+		grid.Children(func() {
 			for _, sub := range subs {
 				tile := s.followTile(c, sub, cardWidth)
-				if sub.ID == s.libraryPoster.id {
+				if sub.ID == s.libraryPoster.id || sub.ID == s.followDetailNav.subID {
 					returnPoster = tile
 				}
 			}
@@ -2526,7 +2624,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			return
 		}
 		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
-		ui.Column(c.Key("following-content-host")).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
+		ui.Column(c.Key("following-content-host")).FillWidth().
 			Draw(func(_ *ui.Painter, bounds ui.Rect) {
 				if browseRectVisible(enlargedScrollBounds) {
 					s.followGridMotion.viewport = intersectBrowseRects(bounds, enlargedScrollBounds)
@@ -2562,12 +2660,11 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			}
 			caption(c, fmt.Sprintf("%d 部追番", len(subs)))
 			if len(subs) == 0 {
-				ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
+				ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().
 					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
 				return
 			}
 			ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-				ChildExit(ui.Motion{X: -16 * followDir}).
 				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderPosterGrid)
 		})
 	})
@@ -2595,7 +2692,13 @@ func gridColumnsForInner(innerWidth float32) (int, float32) {
 func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.Element {
 	a := s.anime(sub.AnimeID)
 	pal := colors(c)
-	coverTransition, titleTransition := followHeroTransitions(sub, s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard)
+	var coverTransition, titleTransition ui.ElementTransition
+	if s.windowResized || s.reducedMotion(c) {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	} else {
+		heroKeyboard := (s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard) || (s.followDetailNav.subID == sub.ID && s.followDetailNav.keyboard)
+		coverTransition, titleTransition = followHeroTransitions(sub, heroKeyboard)
+	}
 	tile := ui.ButtonBase(c.Key("subscription-" + sub.ID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
 	pose := ui.Pose{}
 	if tile.Hovered() {
@@ -2676,8 +2779,9 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		if sub.NewCount > 0 || completed > 0 {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
-					compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
-						s.viewSubscriptionResources(sub.ID)
+					var newBtn ui.Element
+					newBtn = compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
+						s.viewSubscriptionResourcesWithMotion(sub.ID, newBtn.FocusVisible())
 						s.OnlyNew = true
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
 				}
@@ -2777,7 +2881,8 @@ func (s *State) library(c *ui.Context) {
 				if len(indices) == 0 {
 					s.clearReducedReveal(bodyRevealKey)
 					s.listEmptyHost(c, "episode-list-empty", emptyRevealKey, true, func() {
-						s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResources(sub.ID) })
+						var resBtn ui.Element
+						resBtn = s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResourcesWithMotion(sub.ID, resBtn.FocusVisible()) })
 					})
 					return
 				}
@@ -2797,7 +2902,8 @@ func (s *State) library(c *ui.Context) {
 			if len(indices) == 0 {
 				s.clearReducedReveal(bodyRevealKey)
 				s.listEmptyHost(c, "episode-list-empty", emptyRevealKey, true, func() {
-					s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResources(sub.ID) })
+					var resBtn ui.Element
+					resBtn = s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResourcesWithMotion(sub.ID, resBtn.FocusVisible()) })
 				})
 				return
 			}
@@ -3121,6 +3227,8 @@ type downloadHistoryNavigation struct {
 type downloadFilterNavigation struct {
 	dir         int
 	keyboard    bool
+	disjoint    bool
+	disjointGen int
 	fadePending bool
 	fadeStarted time.Time
 }
@@ -3173,12 +3281,30 @@ func (s *State) selectDownloadFilter(filter DownloadFilter, keyboard bool) {
 	} else if newIdx < oldIdx {
 		dir = -1
 	}
+	shared := false
+	for _, d := range s.Downloads {
+		if !downloadInQueue(d) || !s.downloadSearches(d) {
+			continue
+		}
+		inOld := s.DownloadFilter == downloadsAll || downloadState(d) == s.DownloadFilter
+		inNew := filter == downloadsAll || downloadState(d) == filter
+		if inOld && inNew {
+			shared = true
+			break
+		}
+	}
+	gen := s.downloadFilterNav.disjointGen
+	if !shared {
+		gen++
+	}
 	s.DownloadFilter = filter
 	s.DownloadFilterLast = filter
 	s.DownloadScroll = ui.ScrollState{}
 	s.downloadFilterNav = downloadFilterNavigation{
 		dir:         dir,
 		keyboard:    keyboard,
+		disjoint:    !shared,
+		disjointGen: gen,
 		fadePending: true,
 	}
 }
@@ -3491,23 +3617,27 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 			filterNav.dir = 0
 		}
 		filterDir := float32(filterNav.dir)
+		slideDir := float32(0)
+		if filterNav.disjoint {
+			slideDir = filterDir
+		}
 		filterHost := ui.Box(c.Key("downloads-filter-host")).Grow(1).MinHeight(0).FillWidth().Transition(s.listBodyTransition(c, true))
-		if !s.windowResized && filterDir != 0 {
-			filterHost.ChildExit(ui.Motion{X: -16 * filterDir})
+		if !s.windowResized && slideDir != 0 {
+			filterHost.ChildExit(ui.Motion{X: -16 * slideDir})
 		}
 		s.applyReducedReveal(c, "downloads-filter-host", filterHost)
 		s.fadeDownloadFilterSwitch(c, filterHost)
 		filterHost.Children(func() {
-			filterView := ui.Column(c.Key(fmt.Sprintf("downloads-filter-view-%d", s.DownloadFilter))).Fill().MinHeight(0).Gap(outerGap)
+			filterView := ui.Column(c.Key(fmt.Sprintf("downloads-filter-view-%d", filterNav.disjointGen))).Fill().MinHeight(0).Gap(outerGap)
 			if !s.windowResized {
-				filterView.Transition(downloadFilterViewTransition(filterDir, filterNav.keyboard))
+				filterView.Transition(downloadFilterViewTransition(slideDir, filterNav.keyboard))
 			}
 			filterView.Children(func() {
-				filterKeyPrefix := fmt.Sprintf("downloads-f%d-", s.DownloadFilter)
+				filterKeyPrefix := fmt.Sprintf("downloads-g%d-", filterNav.disjointGen)
 				searchEmptyReveal := filterKeyPrefix + "search-empty"
 				filterEmptyReveal := filterKeyPrefix + "filter-empty"
 				listBodyReveal := filterKeyPrefix + "list-body"
-				inPlace := filterDir == 0
+				inPlace := slideDir == 0
 				if len(visible) == 0 {
 					s.clearReducedReveal(listBodyReveal)
 					for _, d := range s.Downloads {

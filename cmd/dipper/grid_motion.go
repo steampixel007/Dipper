@@ -35,17 +35,19 @@ type gridTransition struct {
 	reduced   bool
 	fromOrder []string
 	from      map[string]gridCardCapture
+	fromEmpty browseImagePart
 }
 
 type gridContinuity struct {
-	hasLast  bool
-	lastCtx  gridContextKey
-	lastIDs  []string
-	viewport ui.Rect
-	previous map[string]gridCardCapture
-	current  map[string]gridCardCapture
-	shown    map[string]gridCardCapture
-	active   *gridTransition
+	hasLast    bool
+	lastCtx    gridContextKey
+	lastIDs    []string
+	viewport   ui.Rect
+	previous   map[string]gridCardCapture
+	current    map[string]gridCardCapture
+	shown      map[string]gridCardCapture
+	emptyImage browseImagePart
+	active     *gridTransition
 }
 
 func (m *gridContinuity) reset() {
@@ -56,6 +58,7 @@ func (m *gridContinuity) reset() {
 	m.previous = nil
 	m.current = nil
 	m.shown = nil
+	m.emptyImage = browseImagePart{}
 	m.active = nil
 }
 
@@ -121,8 +124,11 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 	if !splitChanged && slices.Equal(m.lastIDs, ids) {
 		return
 	}
-	from := m.snapshotFrom(c.Now())
 	prevIDs := m.lastIDs
+	var from map[string]gridCardCapture
+	if len(prevIDs) > 0 {
+		from = m.snapshotFrom(c.Now())
+	}
 	m.lastIDs = slices.Clone(ids)
 	if len(from) == 0 && len(ids) == 0 {
 		m.active = nil
@@ -169,6 +175,13 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 	slices.Sort(extraFrom)
 	fromOrder = append(fromOrder, extraFrom...)
 
+	var fromEmpty browseImagePart
+	if len(from) == 0 && len(ids) > 0 && m.emptyImage.bitmap != nil {
+		fromEmpty = m.emptyImage
+	}
+	if len(ids) > 0 {
+		m.emptyImage = browseImagePart{}
+	}
 	m.active = &gridTransition{
 		started:   c.Now(),
 		duration:  dur,
@@ -177,6 +190,7 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 		reduced:   reduced,
 		fromOrder: fromOrder,
 		from:      from,
+		fromEmpty: fromEmpty,
 	}
 	m.shown = from
 	c.After(dur)
@@ -243,11 +257,9 @@ func (m *gridContinuity) captureCard(element ui.Element, id string) {
 }
 
 func (m *gridContinuity) emptyFade(element ui.Element) {
-	if m.active == nil {
-		return
-	}
 	element.Effect(browseCaptureEffect{
 		paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
+			m.emptyImage = part.retain(p, m.emptyImage)
 			opacity := m.emptyOpacity(p.Now())
 			if opacity > 0 {
 				part.draw(p, part.box, opacity)
@@ -300,6 +312,20 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 			shown := make(map[string]gridCardCapture, len(active.from)+len(m.current))
 
 			p.Clip(clip, 0, func() {
+				// 0. If transitioning from empty state back to matching cards, fade the
+				// captured empty message out within the first 30% (or full 150ms under reduced motion).
+				if active.fromEmpty.bitmap != nil {
+					if active.reduced {
+						if op := 1 - progress; op > 0.001 {
+							active.fromEmpty.draw(p, active.fromEmpty.box, op)
+						}
+					} else if progress < 0.30 {
+						op := 1 - gridEaseIn(browseUnit(progress/0.30))
+						if op > 0.001 {
+							active.fromEmpty.draw(p, active.fromEmpty.box, op)
+						}
+					}
+				}
 				// 1. Exiting cards sit beneath moving cards and fade out within the first 30%
 				// (or 35% with opposite horizontal drift on a disjoint weekday switch).
 				for _, id := range active.fromOrder {
@@ -423,7 +449,7 @@ func gridEnteringCard(to gridCardCapture, progress float32, active *gridTransiti
 		return to, true
 	}
 	enterStart := float32(0.45)
-	if len(active.from) == 0 {
+	if len(active.from) == 0 && active.fromEmpty.bitmap == nil {
 		enterStart = 0
 	}
 	if progress <= enterStart {

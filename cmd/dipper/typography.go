@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
@@ -83,12 +84,15 @@ func rowActionHeight(c *ui.Context) float32 {
 }
 
 type modalDialogNavigation struct {
-	origin       ui.Rect
-	triggerKey   string
-	keyboard     bool
-	wasOpen      bool
-	focusInitial bool
-	restoreFocus bool
+	origin        ui.Rect
+	triggerKey    string
+	keyboard      bool
+	wasOpen       bool
+	focusInitial  bool
+	restoreFocus  bool
+	lastPanelRect ui.Rect
+	lastRadius    float32
+	reducedExitAt time.Time
 }
 
 func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, origin ui.Rect, keyboard bool) {
@@ -101,7 +105,6 @@ func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, 
 }
 
 func (s *State) closeModalDialog(nav *modalDialogNavigation) {
-	nav.wasOpen = false
 	nav.focusInitial = false
 	if nav.triggerKey != "" {
 		nav.restoreFocus = true
@@ -137,14 +140,19 @@ func (s *State) restoreModalDialogFocus(nav *modalDialogNavigation, open bool, t
 func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition)) {
 	if s.windowResized {
 		nav.origin = ui.Rect{}
+		nav.reducedExitAt = time.Time{}
 	}
 	if open && !nav.wasOpen {
 		nav.wasOpen = true
 		nav.focusInitial = true
 		nav.restoreFocus = false
+		nav.reducedExitAt = time.Time{}
 	} else if !open && nav.wasOpen {
 		nav.wasOpen = false
 		nav.focusInitial = false
+		if s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
+			nav.reducedExitAt = c.Now()
+		}
 		if nav.triggerKey != "" {
 			nav.restoreFocus = true
 			c.Invalidate()
@@ -154,6 +162,11 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 		host := ui.Box(c.Key(dialogKey + "-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		if !open {
 			host.IgnoreInput(true).AccessHidden(true)
+			if !nav.reducedExitAt.IsZero() {
+				host.Children(func() {
+					s.paintReducedDialogExit(c, dialogKey, &nav.reducedExitAt, nav.lastPanelRect, nav.lastRadius)
+				})
+			}
 			return
 		}
 		host.Modal()
@@ -164,7 +177,9 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 		host.Children(func() {
 			backdrop := ui.Box(c.Key(dialogKey + "-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(0).OnClick(onClose)
-			panel := ui.Box(c.Key(dialogKey + "-panel")).Role(ui.RoleDialog).ZIndex(1).OnClick(func() {})
+			panel := ui.Box(c.Key(dialogKey + "-panel")).Role(ui.RoleDialog).ZIndex(1).
+				Draw(func(_ *ui.Painter, bounds ui.Rect) { nav.lastPanelRect = bounds }).
+				OnClick(func() {})
 			panel.Children(func() {
 				build(backdrop, panel, panelTransition)
 			})
@@ -198,7 +213,8 @@ func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel u
 		panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
 	}
 	s.applyReducedDialogFade(c, dialogKey, backdrop, panel)
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
+	bodyOpacity := s.dialogBodyOpacity(c, dialogKey, panelTransition.Animation == &libraryKeyboardMotion)
+	ui.Column(c).Grow(1).MinHeight(0).Opacity(bodyOpacity).Children(func() {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 			body(pad)
 		})

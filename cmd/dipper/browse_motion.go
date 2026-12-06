@@ -38,6 +38,10 @@ type browseFrame struct {
 	box, cover, title   ui.Rect
 	coverImage          browseImagePart
 	titleImage          browseImagePart
+	titleOutImage       browseImagePart
+	titleOutBox         ui.Rect
+	titleOutOpacity     float32
+	titleInOpacity      float32
 	panel               browsePanelImage
 	radius, body, scrim float32
 	opacity             float32
@@ -272,7 +276,7 @@ func (panel browsePanelImage) radius() float32 {
 func (panel browsePanelImage) frame() browseFrame {
 	frame := browseFrame{
 		panel: panel, box: panel.box, cover: panel.cover.box, title: panel.title.box,
-		coverImage: panel.cover, titleImage: panel.title,
+		coverImage: panel.cover, titleImage: panel.title, titleInOpacity: 1,
 		radius: panel.radius(), body: 1, opacity: 1, titleScale: float32(textTitle / textBody),
 	}
 	if panel.modal {
@@ -355,7 +359,7 @@ func (flight *browseFlight) frame(now time.Time, to browseFrame) browseFrame {
 	frame := browseFrame{
 		box: mixBrowseRect(from.box, to.box, progress), cover: mixBrowseRect(from.cover, to.cover, progress),
 		title: mixBrowseRect(from.title, to.title, progress), radius: mixBrowseValue(from.radius, to.radius, progress),
-		opacity: 1, scrim: mixBrowseValue(from.scrim, to.scrim, progress),
+		opacity: 1, titleInOpacity: 1, scrim: mixBrowseValue(from.scrim, to.scrim, progress),
 		titleScale: mixBrowseValue(from.titleScale, to.titleScale, progress),
 	}
 	if flight.closing {
@@ -371,24 +375,51 @@ func (flight *browseFlight) frame(now time.Time, to browseFrame) browseFrame {
 		}
 		frame.panel, frame.body = to.panel, mixBrowseValue(start, to.body, browseUnit((progress-.5)/.5))
 	}
-	// Prefer a single high-resolution title bitmap throughout the entire flight
-	// (the detail header's 22 DIP title) scaled directly by font ratio, avoiding
-	// any mid-flight bitmap swap hitch at progress == 0.5.
-	titleEndpoint := to
-	if flight.closing && from.titleImage.bitmap != nil {
-		titleEndpoint = from
-	} else if titleEndpoint.titleImage.bitmap == nil {
-		titleEndpoint = from
+	// Prefer a single high-resolution title bitmap scaled directly by font ratio
+	// when both endpoints wrap to the same line count. When a long title wraps
+	// differently between the narrow poster column and detail header, keep
+	// endpoints pixel-exact by fading out the source wrap within 0-30% and
+	// revealing the target wrap after 45%.
+	wrapMismatch := false
+	if from.titleImage.bitmap != nil && to.titleImage.bitmap != nil &&
+		from.titleScale > 0 && to.titleScale > 0 && from.title.H > 0 && to.title.H > 0 {
+		normFromH := from.title.H / from.titleScale
+		normToH := to.title.H / to.titleScale
+		ratio := normFromH / normToH
+		wrapMismatch = ratio > 1.25 || ratio < 0.80
 	}
+	if wrapMismatch {
+		frame.titleOutImage = from.titleImage
+		fromScale := frame.titleScale / from.titleScale
+		frame.titleOutBox = ui.Rect{
+			X: frame.title.X, Y: frame.title.Y,
+			W: from.title.W * fromScale, H: from.title.H * fromScale,
+		}
+		frame.titleOutOpacity = 1 - browseUnit(progress/.30)
+
+		frame.titleImage = to.titleImage
+		toScale := frame.titleScale / to.titleScale
+		frame.title.W, frame.title.H = to.title.W*toScale, to.title.H*toScale
+		frame.titleInOpacity = browseUnit((progress - .45) / .55)
+	} else {
+		titleEndpoint := to
+		if flight.closing && from.titleImage.bitmap != nil {
+			titleEndpoint = from
+		} else if titleEndpoint.titleImage.bitmap == nil {
+			titleEndpoint = from
+		}
+		frame.titleImage = titleEndpoint.titleImage
+		if titleEndpoint.titleScale > 0 {
+			scale := frame.titleScale / titleEndpoint.titleScale
+			frame.title.W, frame.title.H = titleEndpoint.title.W*scale, titleEndpoint.title.H*scale
+		}
+	}
+	// Keep one consistent cover bitmap across the flight without a midpoint swap.
 	coverEndpoint := from
-	if progress >= .5 || from.coverImage.bitmap == nil {
+	if coverEndpoint.coverImage.bitmap == nil {
 		coverEndpoint = to
 	}
-	frame.coverImage, frame.titleImage = coverEndpoint.coverImage, titleEndpoint.titleImage
-	if titleEndpoint.titleScale > 0 {
-		scale := frame.titleScale / titleEndpoint.titleScale
-		frame.title.W, frame.title.H = titleEndpoint.title.W*scale, titleEndpoint.title.H*scale
-	}
+	frame.coverImage = coverEndpoint.coverImage
 	return frame
 }
 
@@ -422,17 +453,20 @@ func (frame browseFrame) draw(p *ui.Painter, pal *colorPalette, anime Anime) {
 			p.Fill(frame.cover, pal.sunken.Alpha(frame.opacity), coverRadius)
 			p.Image(bitmap, frame.cover, ui.Contain)
 		})
+	} else if anime.Cover == "" && browseRectVisible(frame.cover) {
+		p.Fill(frame.cover, pal.sunken.Alpha(frame.opacity), coverRadius)
+		size := min(frame.cover.W, frame.cover.H) * .54
+		p.Image(brandLogo, ui.Rect{X: frame.cover.X + (frame.cover.W-size)/2, Y: frame.cover.Y + (frame.cover.H-size)/2, W: size, H: size}, ui.Contain)
 	} else if frame.coverImage.bitmap != nil {
 		frame.coverImage.draw(p, frame.cover, frame.opacity)
 	} else if browseRectVisible(frame.cover) {
 		p.Fill(frame.cover, pal.sunken.Alpha(frame.opacity), coverRadius)
-		if anime.Cover == "" {
-			size := min(frame.cover.W, frame.cover.H) * .54
-			p.Image(brandLogo, ui.Rect{X: frame.cover.X + (frame.cover.W-size)/2, Y: frame.cover.Y + (frame.cover.H-size)/2, W: size, H: size}, ui.Contain)
-		}
 	}
-	if frame.titleImage.bitmap != nil && browseRectVisible(frame.titleImage.box) {
-		frame.titleImage.draw(p, frame.title, frame.opacity)
+	if frame.titleOutImage.bitmap != nil && frame.titleOutOpacity > 0 && browseRectVisible(frame.titleOutBox) {
+		frame.titleOutImage.draw(p, frame.titleOutBox, frame.opacity*frame.titleOutOpacity)
+	}
+	if frame.titleImage.bitmap != nil && frame.titleInOpacity > 0 && browseRectVisible(frame.titleImage.box) {
+		frame.titleImage.draw(p, frame.title, frame.opacity*frame.titleInOpacity)
 	}
 }
 

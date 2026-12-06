@@ -541,12 +541,14 @@ func (s *State) abortSoftwareUpdate() {
 }
 
 type softwareDialogNavigation struct {
-	origin       ui.Rect
-	triggerKey   string
-	keyboard     bool
-	wasOpen      bool
-	focusClose   bool
-	restoreFocus bool
+	origin        ui.Rect
+	triggerKey    string
+	keyboard      bool
+	wasOpen       bool
+	focusClose    bool
+	restoreFocus  bool
+	lastPanelRect ui.Rect
+	reducedExitAt time.Time
 }
 
 func (s *State) openSoftwareUpdateDialog(triggerKey string, origin ui.Rect, keyboard bool) {
@@ -561,7 +563,6 @@ func (s *State) openSoftwareUpdateDialog(triggerKey string, origin ui.Rect, keyb
 
 func (s *State) closeSoftwareUpdateDialog() {
 	s.SoftwareUpdate.Dialog = false
-	s.softwareDialogNav.wasOpen = false
 	s.softwareDialogNav.focusClose = false
 	if s.softwareDialogNav.triggerKey != "" {
 		s.softwareDialogNav.restoreFocus = true
@@ -793,15 +794,20 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 	nav := &s.softwareDialogNav
 	if s.windowResized {
 		nav.origin = ui.Rect{}
+		nav.reducedExitAt = time.Time{}
 	}
 	open := s.SoftwareUpdate.Dialog
 	if open && !nav.wasOpen {
 		nav.wasOpen = true
 		nav.focusClose = true
 		nav.restoreFocus = false
+		nav.reducedExitAt = time.Time{}
 	} else if !open && nav.wasOpen {
 		nav.wasOpen = false
 		nav.focusClose = false
+		if s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
+			nav.reducedExitAt = c.Now()
+		}
 		if nav.triggerKey != "" {
 			nav.restoreFocus = true
 			c.Invalidate()
@@ -824,6 +830,11 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		host := ui.Box(c.Key("software-update-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		if !open {
 			host.IgnoreInput(true).AccessHidden(true)
+			if !nav.reducedExitAt.IsZero() {
+				host.Children(func() {
+					s.paintReducedDialogExit(c, "software-update", &nav.reducedExitAt, nav.lastPanelRect, radiusDialog)
+				})
+			}
 			return
 		}
 		host.Modal()
@@ -834,7 +845,9 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		host.Children(func() {
 			backdrop := ui.Box(c.Key("software-update-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(0).OnClick(func() { s.closeSoftwareUpdateDialog() })
-			panel := ui.Box(c.Key("software-update-panel")).Role(ui.RoleDialog).ZIndex(1).OnClick(func() {})
+			panel := ui.Box(c.Key("software-update-panel")).Role(ui.RoleDialog).ZIndex(1).
+				Draw(func(_ *ui.Painter, bounds ui.Rect) { nav.lastPanelRect = bounds }).
+				OnClick(func() {})
 			panel.Children(func() {
 				s.dialogContentWithFooterTransition(c, backdrop, panel, "software-update", "software-update-content", 620, radiusDialog, panelTransition, func() {
 					pageTitle(c, softwareText.title)

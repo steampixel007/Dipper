@@ -220,6 +220,7 @@ type State struct {
 	followSearchChanged             bool
 	FollowOnlyUnwatched             bool
 	FollowFilterDirection           int
+	followFilterKeyboard            bool
 	lastWindowW, lastWindowH        float32
 	windowResized                   bool
 	AnimeID                         string
@@ -296,6 +297,7 @@ type State struct {
 	revealFades                     map[string]revealFadeState
 	downloadHistoryNav              downloadHistoryNavigation
 	downloadDetailNav               downloadDetailNavigation
+	followDetailNav                 followDetailNavigation
 	DownloadFilterLast              DownloadFilter
 	downloadFilterNav               downloadFilterNavigation
 	DownloadSearch                  string
