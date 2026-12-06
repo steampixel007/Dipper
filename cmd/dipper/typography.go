@@ -83,6 +83,10 @@ func rowActionHeight(c *ui.Context) float32 {
 }
 
 func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, body func(pad float32), footer func()) {
+	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, s.dialogPanelTransition(c), body, footer)
+}
+
+func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, panelTransition ui.ElementTransition, body func(pad float32), footer func()) {
 	pal := colors(c)
 	windowWidth, windowHeight := c.Size()
 	pad := float32(40)
@@ -98,7 +102,7 @@ func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element,
 		Background(pal.dialogSurface).
 		Border(1, pal.outline).
 		Shadow(0, 16, 40, 0, pal.popoverShadow).
-		Transition(s.dialogPanelTransition(c)).
+		Transition(panelTransition).
 		Clip()
 	if c.Theme().Dark {
 		panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
@@ -114,7 +118,11 @@ func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element,
 }
 
 func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, content, footer func()) {
-	s.dialogFrameWithFooter(c, backdrop, panel, dialogKey, width, radius, func(pad float32) {
+	s.dialogContentWithFooterTransition(c, backdrop, panel, dialogKey, scrollKey, width, radius, s.dialogPanelTransition(c), content, footer)
+}
+
+func (s *State) dialogContentWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, panelTransition ui.ElementTransition, content, footer func()) {
+	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, panelTransition, func(pad float32) {
 		ui.Scroll(c.Key(scrollKey)).Fill().Children(func() {
 			ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(content)
 		})

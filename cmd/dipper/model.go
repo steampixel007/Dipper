@@ -347,6 +347,7 @@ type State struct {
 	FilesLoading                   bool
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
+	softwareDialogNav              softwareDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
 	SoftwareClient                 softwareClient
 	SoftwareExecutable             func() (string, error)

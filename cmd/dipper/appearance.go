@@ -663,6 +663,32 @@ func (s *State) dialogPanelTransition(c *ui.Context) ui.ElementTransition {
 	return dialogTransition
 }
 
+func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	if origin.W <= 0 || origin.H <= 0 {
+		tr := dialogTransition
+		tr.Animation = anim
+		return tr
+	}
+	winW, winH := c.Size()
+	originX, originY := origin.X+origin.W/2, origin.Y+origin.H/2
+	dx := max(float32(-240), min(float32(240), (originX-winW/2)*0.6))
+	dy := max(float32(-220), min(float32(220), (originY-winH/2)*0.6))
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 150 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{X: dx, Y: dy, Scale: 0.90},
+		Exit:         &ui.Motion{X: dx, Y: dy, Scale: 0.92},
+	}
+}
+
 // applyReducedPageFade drives a 150 ms pure opacity fade-in across all top-level
 // and sub-page transitions when reduced motion is active, without spatial shift
 // or first-frame flash.

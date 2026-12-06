@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
@@ -15,6 +16,7 @@ import (
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
+	"github.com/steampixel007/Dipper/internal/update"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -4464,6 +4466,379 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		}
 		if pendingOnResize {
 			t.Fatal("expected window resize to leave no pending animation frame")
+		}
+	})
+}
+
+func dialogPanelSurfaceCenterY(img, base *image.RGBA, probe, scrimSample ui.Rect) (float64, int) {
+	sampleBounds := image.Rect(int(scrimSample.X), int(scrimSample.Y), int(scrimSample.X+scrimSample.W), int(scrimSample.Y+scrimSample.H)).Intersect(img.Bounds())
+	const scrimLuma = 22.0
+	var baseSum, curSum float64
+	sampleN := 0
+	for y := sampleBounds.Min.Y; y < sampleBounds.Max.Y; y++ {
+		for x := sampleBounds.Min.X; x < sampleBounds.Max.X; x++ {
+			b := color.NRGBAModel.Convert(base.At(x, y)).(color.NRGBA)
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			baseSum += float64(int(b.R)+int(b.G)+int(b.B)) / 3.0
+			curSum += float64(int(c.R)+int(c.G)+int(c.B)) / 3.0
+			sampleN++
+		}
+	}
+	scrimAlpha := 0.0
+	if sampleN > 0 {
+		avgBase := baseSum / float64(sampleN)
+		avgCur := curSum / float64(sampleN)
+		if denom := avgBase - scrimLuma; denom > 1 {
+			scrimAlpha = max(0, min(1, (avgBase-avgCur)/denom))
+		}
+	}
+	bounds := image.Rect(int(probe.X), int(probe.Y), int(probe.X+probe.W), int(probe.Y+probe.H)).Intersect(img.Bounds())
+	firstRow, lastRow := -1, -1
+	totalCount := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		rowHits := 0
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			b := color.NRGBAModel.Convert(base.At(x, y)).(color.NRGBA)
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			baseLuma := float64(int(b.R)+int(b.G)+int(b.B)) / 3.0
+			curLuma := float64(int(c.R)+int(c.G)+int(c.B)) / 3.0
+			expected := baseLuma*(1-scrimAlpha) + scrimLuma*scrimAlpha
+			if math.Abs(curLuma-expected) >= 6 {
+				rowHits++
+			}
+		}
+		if rowHits >= 80 {
+			if firstRow < 0 {
+				firstRow = y
+			}
+			lastRow = y
+			totalCount += rowHits
+		}
+	}
+	if firstRow < 0 {
+		return 0, 0
+	}
+	return float64(firstRow+lastRow) / 2.0, totalCount
+}
+
+func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
+	t.Run("notice_bar_expands_down_and_collapses_back_preserving_page_focus_and_keyboard_speed", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		clearCatalogCovers(s)
+		s.Platform = "windows"
+		s.ReduceEffects = false
+		s.SoftwareUpdate = softwareUpdate{
+			Available: true,
+			Offer:     softwareOffer(),
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+		closedBaseImg := cloneImage(tt.Image())
+
+		panelProbe := ui.Rect{X: 460, Y: 64, W: 400, H: 760}
+		scrimProbe := ui.Rect{X: 1280, Y: 200, W: 30, H: 400}
+
+		// 1. Pointer click on top notice bar "更新说明": keeps current page, expands down from top notice bar, hands focus to "稍后".
+		if err := tt.Click(softwareText.notes); err != nil {
+			t.Fatalf("click notice %q: %v", softwareText.notes, err)
+		}
+		if s.Page != "browse" {
+			t.Fatalf("clicking top notice %q hijacked page to %q, want browse", softwareText.notes, s.Page)
+		}
+		if !s.SoftwareUpdate.Dialog {
+			t.Fatal("clicking top notice did not open software update dialog")
+		}
+		if !tt.Focused(softwareText.installLater) {
+			t.Fatalf("expected focus on %q after opening update dialog", softwareText.installLater)
+		}
+		if s.softwareDialogNav.origin.W <= 0 || s.softwareDialogNav.origin.H <= 0 {
+			t.Fatalf("expected top notice click to record non-empty origin rect, got %+v", s.softwareDialogNav.origin)
+		}
+
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected software update dialog expansion to animate mid-flight at 60ms")
+		}
+		openMidY, openMidCount := dialogPanelSurfaceCenterY(tt.Image(), closedBaseImg, panelProbe, scrimProbe)
+		if openMidCount < 400 {
+			t.Fatalf("expected visible expanding dialog panel at 60ms, got %d surface pixels", openMidCount)
+		}
+
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected software update dialog expansion to settle within 810ms")
+		}
+		settledY, settledCount := dialogPanelSurfaceCenterY(tt.Image(), closedBaseImg, panelProbe, scrimProbe)
+		if settledCount < 1000 {
+			t.Fatalf("expected settled dialog panel pixels, got %d", settledCount)
+		}
+		if openMidY >= settledY-20 {
+			t.Fatalf("expected dialog opened from top notice bar to travel downward from above center: openMidY=%.2f settledY=%.2f", openMidY, settledY)
+		}
+
+		// 2. Close via "稍后": panel ghost contracts upward back toward the top notice bar, then restores focus to "更新说明".
+		if err := tt.Click(softwareText.installLater); err != nil {
+			t.Fatalf("click %q: %v", softwareText.installLater, err)
+		}
+		if s.SoftwareUpdate.Dialog {
+			t.Fatal("clicking close button did not close software update dialog")
+		}
+		if s.Page != "browse" {
+			t.Fatalf("closing dialog changed page to %q, want browse", s.Page)
+		}
+		tt.Advance(90 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected software update dialog close to animate exit back toward notice bar at 90ms")
+		}
+		closeMidImg := cloneImage(tt.Image())
+		tt.Advance(190 * time.Millisecond)
+		closeAfterExitImg := cloneImage(tt.Image())
+		if !tt.Focused(softwareText.notes) {
+			t.Fatalf("expected focus to return to top notice %q after closing dialog", softwareText.notes)
+		}
+		tt.Advance(500 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected software update dialog exit and background hover springs to settle")
+		}
+		if diff := countDiffPixels(closeAfterExitImg, tt.Image(), panelProbe, 12); diff > 60 {
+			t.Fatalf("expected dialog exit ghost to finish within 280ms, got %d changed pixels afterwards", diff)
+		}
+		closeMidY, closeMidCount := dialogPanelSurfaceCenterY(closeMidImg, closedBaseImg, panelProbe, scrimProbe)
+		if closeMidCount < 200 {
+			t.Fatalf("expected leaving dialog ghost to remain visible at 90ms, got %d surface pixels", closeMidCount)
+		}
+		if closeMidY >= settledY-12 {
+			t.Fatalf("expected closing dialog ghost to travel upward back toward top notice bar: closeMidY=%.2f settledY=%.2f", closeMidY, settledY)
+		}
+
+		// 3. Re-open via keyboard Enter on focused "更新说明": uses faster 200ms keyboard spring than 280ms pointer spring.
+		tt.Key(0, ui.KeyEnter)
+		if !s.SoftwareUpdate.Dialog {
+			t.Fatal("keyboard Enter on focused notice button did not reopen dialog")
+		}
+		if !s.softwareDialogNav.keyboard {
+			t.Fatal("expected keyboard activation to mark softwareDialogNav.keyboard=true")
+		}
+		if !tt.Focused(softwareText.installLater) {
+			t.Fatalf("expected focus handoff to %q on keyboard open", softwareText.installLater)
+		}
+		tt.Advance(60 * time.Millisecond)
+		kbMidY, kbMidCount := dialogPanelSurfaceCenterY(tt.Image(), closedBaseImg, panelProbe, scrimProbe)
+		if kbMidCount < 400 {
+			t.Fatalf("expected visible keyboard-opened dialog at 60ms, got %d surface pixels", kbMidCount)
+		}
+		if math.Abs(kbMidY-settledY) >= math.Abs(openMidY-settledY)-4 {
+			t.Fatalf("expected keyboard open (200ms spring) to progress closer to settledY than pointer open (280ms spring): kbMidY=%.2f openMidY=%.2f settledY=%.2f", kbMidY, openMidY, settledY)
+		}
+		tt.Advance(750 * time.Millisecond)
+
+		// 4. Close via Escape: restores focus back to "更新说明".
+		tt.Key(0, ui.KeyEscape)
+		if s.SoftwareUpdate.Dialog {
+			t.Fatal("Escape did not close software update dialog")
+		}
+		tt.Advance(240 * time.Millisecond)
+		if !tt.Focused(softwareText.notes) {
+			t.Fatalf("expected Escape dismissal to restore focus to %q", softwareText.notes)
+		}
+	})
+
+	t.Run("settings_trigger_origin_and_async_release_notes_collapse", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.Platform = "windows"
+		s.ReduceEffects = false
+		ctx, cancel := context.WithCancel(context.Background())
+		s.Ctx = ctx
+		t.Cleanup(func() {
+			s.abortSoftwareUpdate()
+			cancel()
+		})
+		queue := make(chan func(), 8)
+		s.Update = func(fn func()) { queue <- fn }
+		s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
+		s.SoftwareClient = softwareClientFixture{
+			check: func(context.Context) (update.Offer, error) {
+				offer := softwareOffer()
+				offer.Release.Notes = "## 更新亮点\n\n- 通知条与更新面板连续展开\n- 焦点接力与回返"
+				return offer, nil
+			},
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Frame()
+		uiScrollTo(t, tt, softwareText.check)
+		// Scroll slightly further so "立即检查" stays below center yet remains inside
+		// the viewport after the notice banner and status row appear above it.
+		s.SettingsScroll.Y += 160
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+		closedBaseImg := cloneImage(tt.Image())
+
+		checkRect, ok := tt.Find(softwareText.check)
+		if !ok {
+			t.Fatalf("%q button not found on settings page", softwareText.check)
+		}
+		if checkRect.Y+checkRect.H/2 <= 430 {
+			t.Fatalf("expected %q button below vertical center for lower-origin test, got rect=%+v", softwareText.check, checkRect)
+		}
+
+		// Clicking lower-page "立即检查" expands upward from the button's position rather than downward from the top.
+		if err := tt.Click(softwareText.check); err != nil {
+			t.Fatalf("click %q: %v", softwareText.check, err)
+		}
+		if !s.SoftwareUpdate.Dialog || !s.SoftwareUpdate.Busy {
+			t.Fatal("clicking check did not open pending software update dialog")
+		}
+		panelProbe := ui.Rect{X: 460, Y: 64, W: 400, H: 760}
+		scrimProbe := ui.Rect{X: 1280, Y: 200, W: 30, H: 400}
+		tt.Advance(50 * time.Millisecond)
+		midY, midCount := dialogPanelSurfaceCenterY(tt.Image(), closedBaseImg, panelProbe, scrimProbe)
+		if midCount < 300 {
+			t.Fatalf("expected visible dialog panel at 50ms from settings button, got %d pixels", midCount)
+		}
+		tt.Advance(750 * time.Millisecond)
+		settledY, _ := dialogPanelSurfaceCenterY(tt.Image(), closedBaseImg, panelProbe, scrimProbe)
+		if midY <= settledY+8 {
+			t.Fatalf("expected dialog opened from lower settings button to rise from below center: midY=%.2f settledY=%.2f", midY, settledY)
+		}
+
+		// Deliver async check result: release notes block expands smoothly via collapse transition.
+		softwareApply(t, tt, queue)
+		if !tt.HasText("更新亮点") {
+			t.Fatal("async release notes did not render in software update dialog")
+		}
+		tt.Advance(40 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected async release notes arrival to animate smooth expansion at 40ms")
+		}
+		midTagRect, ok := tt.Find("更新亮点")
+		if !ok {
+			t.Fatal("release heading 更新亮点 not found at 40ms")
+		}
+		midCloseRect, ok := tt.Find(softwareText.installLater)
+		if !ok {
+			t.Fatalf("%q not found at 40ms", softwareText.installLater)
+		}
+		midSpan := midCloseRect.Y - midTagRect.Y
+		tt.Advance(750 * time.Millisecond)
+		settledTagRect, ok := tt.Find("更新亮点")
+		if !ok {
+			t.Fatal("settled release heading 更新亮点 not found")
+		}
+		settledCloseRect, _ := tt.Find(softwareText.installLater)
+		settledSpan := settledCloseRect.Y - settledTagRect.Y
+		if midSpan >= settledSpan-12 {
+			t.Fatalf("expected release notes collapse to expand smoothly at 40ms rather than snapping: midSpan=%.2f settledSpan=%.2f", midSpan, settledSpan)
+		}
+
+		// Closing restores focus back to "立即检查".
+		if err := tt.Click(softwareText.installLater); err != nil {
+			t.Fatalf("click %q: %v", softwareText.installLater, err)
+		}
+		tt.Advance(240 * time.Millisecond)
+		if !tt.Focused(softwareText.check) {
+			t.Fatalf("expected focus to return to %q after closing settings-triggered dialog", softwareText.check)
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_150ms_fade_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.Platform = "windows"
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		s.SoftwareUpdate = softwareUpdate{
+			Available: true,
+			Offer:     softwareOffer(),
+		}
+		tt := ui.NewTester(s.view, 1240, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+
+		if err := tt.Click(softwareText.notes); err != nil {
+			t.Fatalf("click %q under reduced motion: %v", softwareText.notes, err)
+		}
+		if s.Page != "browse" || !s.SoftwareUpdate.Dialog {
+			t.Fatalf("expected reduced-motion notice open on browse, got page=%q dialog=%v", s.Page, s.SoftwareUpdate.Dialog)
+		}
+		if !tt.Focused(softwareText.installLater) {
+			t.Fatalf("expected focus handoff to %q under reduced motion", softwareText.installLater)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected 150ms reduced-motion opacity fade on dialog open")
+		}
+		titleStart, ok := tt.Find(softwareText.title)
+		if !ok {
+			t.Fatalf("dialog title %q not found on open", softwareText.title)
+		}
+		titleBand := ui.Rect{X: titleStart.X - 8, Y: titleStart.Y - 8, W: titleStart.W + 16, H: titleStart.H + 16}
+		img0 := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion dialog fade still active at 75ms")
+		}
+		titleMid, _ := tt.Find(softwareText.title)
+		imgMid := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion dialog fade to settle within 175ms")
+		}
+		titleSettled, _ := tt.Find(softwareText.title)
+		imgSettled := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(img0, imgMid, titleBand, 6); d1 < 40 {
+			t.Fatalf("expected reduced-motion opacity progression 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(imgMid, imgSettled, titleBand, 6); d2 < 20 {
+			t.Fatalf("expected reduced-motion opacity progression 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(titleStart.X-titleSettled.X)) > 0.6 || math.Abs(float64(titleStart.Y-titleSettled.Y)) > 0.6 ||
+			math.Abs(float64(titleMid.X-titleSettled.X)) > 0.6 || math.Abs(float64(titleMid.Y-titleSettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion dialog shifted spatially: start=(%.2f,%.2f) mid=(%.2f,%.2f) settled=(%.2f,%.2f)",
+				titleStart.X, titleStart.Y, titleMid.X, titleMid.Y, titleSettled.X, titleSettled.Y)
+		}
+
+		// Close via Escape under reduced motion: restores focus without lingering spatial exit.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(20 * time.Millisecond)
+		if !tt.Focused(softwareText.notes) {
+			t.Fatalf("expected Escape under reduced motion to restore focus to %q", softwareText.notes)
+		}
+
+		// Window resize exemption under normal motion: cancels origin flight and settles immediately.
+		rs := uiFixture(t, "browse")
+		rs.Platform = "windows"
+		rs.Appearance = appearanceDark
+		rs.ReduceEffects = false
+		rs.SoftwareUpdate = softwareUpdate{
+			Available: true,
+			Offer:     softwareOffer(),
+		}
+		rtt := ui.NewTester(rs.view, 1320, 860)
+		rtt.SetDark(true)
+		rtt.Frame()
+		rtt.Advance(750 * time.Millisecond)
+
+		rs.openSoftwareUpdateDialog("open-software-update", ui.Rect{X: 224, Y: 64, W: 1096, H: 48}, false)
+		rtt.SetSize(1180, 760)
+		if rs.softwareDialogNav.origin.W != 0 || rs.softwareDialogNav.origin.H != 0 {
+			t.Fatalf("expected window resize to clear stale dialog origin, got %+v", rs.softwareDialogNav.origin)
+		}
+		if rtt.FramePending() {
+			t.Fatal("expected window resize to exempt dialog transition with no pending frame")
+		}
+		beforeResizeTitle, ok := rtt.Find(softwareText.title)
+		if !ok {
+			t.Fatalf("dialog title %q missing after resize", softwareText.title)
+		}
+		rtt.Advance(750 * time.Millisecond)
+		afterResizeTitle, _ := rtt.Find(softwareText.title)
+		if math.Abs(float64(beforeResizeTitle.X-afterResizeTitle.X)) > 0.6 || math.Abs(float64(beforeResizeTitle.Y-afterResizeTitle.Y)) > 0.6 {
+			t.Fatalf("window resize did not settle dialog immediately: before=(%.2f,%.2f) after=(%.2f,%.2f)",
+				beforeResizeTitle.X, beforeResizeTitle.Y, afterResizeTitle.X, afterResizeTitle.Y)
 		}
 	})
 }
