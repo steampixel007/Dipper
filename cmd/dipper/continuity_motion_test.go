@@ -3562,3 +3562,372 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		}
 	})
 }
+
+func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
+	t.Run("download_group_exit_and_enter_fade_during_search", func(t *testing.T) {
+		s := uiFixture(t, "downloads")
+		clearCatalogCovers(s)
+		s.ReduceEffects = false
+		s.Downloads = []Download{
+			{ID: "grp-a-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
+			{ID: "grp-b-1", AnimeID: s.Catalog[1].ID, Title: "[乙组] 晴空手札 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 420, Progress: 1},
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(450 * time.Millisecond)
+
+		g1Header := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860)
+		g1Row := requireLayoutBound(t, tt, s.Downloads[1].Title, 1320, 860)
+		g1Band := ui.Rect{
+			X: g1Header.X - 8,
+			Y: g1Header.Y - 4,
+			W: 760,
+			H: (g1Row.Y + g1Row.H) - g1Header.Y + 48,
+		}
+		if rest := countNonBackgroundPixels(tt.Image(), g1Band, lightPalette.canvas); rest < 400 {
+			t.Fatalf("expected group 1 content in %+v at rest, got %d pixels", g1Band, rest)
+		}
+
+		// Filter to Anime 0: group 1 leaves with a smooth fade-out rather than snapping away.
+		s.DownloadSearch = s.Catalog[0].Title
+		tt.Frame()
+		if tt.HasText(s.Downloads[1].Title) {
+			t.Fatal("filtered-out group 1 should leave the logical tree immediately")
+		}
+		tt.Advance(40 * time.Millisecond)
+		exitMidPixels := countNonBackgroundPixels(tt.Image(), g1Band, lightPalette.canvas)
+		tt.Advance(220 * time.Millisecond)
+		exitSettledPixels := countNonBackgroundPixels(tt.Image(), g1Band, lightPalette.canvas)
+		if exitMidPixels < 200 {
+			t.Fatalf("expected group 1 to fade out smoothly at 40ms, got only %d pixels in %+v", exitMidPixels, g1Band)
+		}
+		if exitSettledPixels != 0 {
+			t.Fatalf("expected group 1 exit ghost to clear after settle, got %d residual pixels", exitSettledPixels)
+		}
+
+		// Clear search: group 1 fades and glides back in instead of popping at full opacity.
+		s.DownloadSearch = ""
+		tt.Frame()
+		enterStartImg := cloneImage(tt.Image())
+		tt.Advance(360 * time.Millisecond)
+		enterSettledImg := cloneImage(tt.Image())
+		if enterDiff := countDiffPixels(enterStartImg, enterSettledImg, g1Band, 12); enterDiff < 200 {
+			t.Fatalf("expected group 1 to animate on re-entry, got only %d differing pixels between frame 0 and settled", enterDiff)
+		}
+	})
+
+	t.Run("keyed_dividers_glide_with_rows_in_downloads_history_and_episodes", func(t *testing.T) {
+		assertDividerGlidesOnMiddleRowDelete := func(
+			t *testing.T,
+			tt *ui.Tester,
+			row0Label, row1Label, row2Label string,
+			deleteMiddle func(),
+		) {
+			t.Helper()
+			r0 := requireLayoutBound(t, tt, row0Label, 1320, 860)
+			r1 := requireLayoutBound(t, tt, row1Label, 1320, 860)
+			r2 := requireLayoutBound(t, tt, row2Label, 1320, 860)
+			if r1.Y <= r0.Y+30 || r2.Y <= r1.Y+30 {
+				t.Fatalf("unexpected vertical row layout: r0=%+v r1=%+v r2=%+v", r0, r1, r2)
+			}
+
+			// Locate the exact resting Y of sep-1 (between r0 and r1) and sep-2 (between r1 and r2)
+			// inside the 10px left padding strip where only full-width ui.Divider paints pixels.
+			stripX := r0.X - 11
+			findDividerY := func(img *image.RGBA, yMin, yMax float32) (float32, bool) {
+				for y := int(yMin); y < int(yMax); y++ {
+					if countNonBackgroundPixels(img, ui.Rect{X: stripX, Y: float32(y), W: 10, H: 1}, lightPalette.canvas) >= 8 {
+						return float32(y), true
+					}
+				}
+				return 0, false
+			}
+			restImg := tt.Image()
+			sep1Y, ok1 := findDividerY(restImg, r0.Y, r1.Y)
+			sep2Y, ok2 := findDividerY(restImg, r1.Y, r2.Y)
+			if !ok1 || !ok2 || sep2Y <= sep1Y+30 {
+				t.Fatalf("failed to locate resting dividers between rows: sep1=(%.1f,%v) sep2=(%.1f,%v)", sep1Y, ok1, sep2Y, ok2)
+			}
+			corridor := ui.Rect{
+				X: stripX,
+				Y: sep1Y + 8,
+				W: 10,
+				H: (sep2Y - 8) - (sep1Y + 8),
+			}
+			if rest := countNonBackgroundPixels(restImg, corridor, lightPalette.canvas); rest != 0 {
+				t.Fatalf("expected clean divider corridor %+v at rest, got %d pixels", corridor, rest)
+			}
+
+			deleteMiddle()
+			tt.Frame()
+			tt.Advance(55 * time.Millisecond)
+			midDividerPixels := countNonBackgroundPixels(tt.Image(), corridor, lightPalette.canvas)
+			tt.Advance(360 * time.Millisecond)
+			settledDividerPixels := countNonBackgroundPixels(tt.Image(), corridor, lightPalette.canvas)
+
+			if midDividerPixels < 8 {
+				t.Fatalf("expected keyed divider to glide through corridor %+v alongside row 2 at 55ms, got only %d divider pixels", corridor, midDividerPixels)
+			}
+			if settledDividerPixels != 0 {
+				t.Fatalf("expected divider corridor %+v to clear after settle, got %d pixels", corridor, settledDividerPixels)
+			}
+		}
+
+		t.Run("active_downloads", func(t *testing.T) {
+			s := uiFixture(t, "downloads")
+			clearCatalogCovers(s)
+			s.ReduceEffects = false
+			s.Downloads = []Download{
+				{ID: "dl-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
+				{ID: "dl-2", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 02 [1080p].mkv", Episode: "02", Folder: s.Root, MB: 400, Progress: 1},
+				{ID: "dl-3", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 03 [1080p].mkv", Episode: "03", Folder: s.Root, MB: 400, Progress: 1},
+			}
+			tt := ui.NewTester(s.view, 1320, 860)
+			tt.Advance(450 * time.Millisecond)
+			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
+			})
+		})
+
+		t.Run("download_history", func(t *testing.T) {
+			s := uiFixture(t, "downloads")
+			clearCatalogCovers(s)
+			s.ReduceEffects = false
+			s.DownloadHistory = true
+			s.Downloads = []Download{
+				{ID: "hist-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1, Stopped: true},
+				{ID: "hist-2", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 02 [1080p].mkv", Episode: "02", Folder: s.Root, MB: 400, Progress: 1, Stopped: true},
+				{ID: "hist-3", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 03 [1080p].mkv", Episode: "03", Folder: s.Root, MB: 400, Progress: 1, Stopped: true},
+			}
+			tt := ui.NewTester(s.view, 1320, 860)
+			tt.Advance(450 * time.Millisecond)
+			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
+			})
+		})
+
+		t.Run("episode_library", func(t *testing.T) {
+			s := uiFixture(t, "episodes")
+			clearCatalogCovers(s)
+			s.ReduceEffects = false
+			s.LibraryID = s.Subscriptions[0].ID
+			s.Downloads = []Download{
+				{ID: "ep-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
+				{ID: "ep-2", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 02 [1080p].mkv", Episode: "02", Folder: s.Root, MB: 400, Progress: 1},
+				{ID: "ep-3", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 03 [1080p].mkv", Episode: "03", Folder: s.Root, MB: 400, Progress: 1},
+			}
+			tt := ui.NewTester(s.view, 1320, 860)
+			tt.Advance(450 * time.Millisecond)
+			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
+			})
+		})
+	})
+
+	t.Run("empty_state_stagger_in_downloads_and_episodes", func(t *testing.T) {
+		// 1. Downloads search empty: list exits immediately while empty state waits ~80ms then enters.
+		s := uiFixture(t, "downloads")
+		clearCatalogCovers(s)
+		s.ReduceEffects = false
+		s.Downloads = []Download{
+			{ID: "stagger-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(450 * time.Millisecond)
+
+		rowRect := requireLayoutBound(t, tt, s.Downloads[0].Title, 1320, 860)
+		listBand := ui.Rect{X: rowRect.X - 8, Y: rowRect.Y - 8, W: 700, H: rowRect.H + 36}
+
+		s.DownloadSearch = "完全找不到这个任务"
+		tt.Frame()
+		emptyHeading := requireLayoutBound(t, tt, "没有匹配的下载", 1320, 860)
+		emptyBand := ui.Rect{X: emptyHeading.X - 24, Y: emptyHeading.Y - 12, W: emptyHeading.W + 48, H: emptyHeading.H + 24}
+
+		tt.Advance(40 * time.Millisecond)
+		exit40 := countNonBackgroundPixels(tt.Image(), listBand, lightPalette.canvas)
+		empty40 := countNonBackgroundPixels(tt.Image(), emptyBand, lightPalette.canvas)
+
+		tt.Advance(110 * time.Millisecond) // 150ms total: 70ms into empty state's 180ms enter fade.
+		midImg := cloneImage(tt.Image())
+
+		tt.Advance(250 * time.Millisecond) // 400ms total: settled.
+		settledImg := cloneImage(tt.Image())
+		exitSettled := countNonBackgroundPixels(settledImg, listBand, lightPalette.canvas)
+		emptySettled := countNonBackgroundPixels(settledImg, emptyBand, lightPalette.canvas)
+
+		if exit40 < 150 {
+			t.Fatalf("expected outgoing download list to fade out at 40ms, got %d pixels in %+v", exit40, listBand)
+		}
+		if empty40 != 0 {
+			t.Fatalf("expected download empty state to wait behind 80ms stagger delay at 40ms, got %d pixels in %+v", empty40, emptyBand)
+		}
+		if exitSettled != 0 {
+			t.Fatalf("expected outgoing download list ghost to clear after settle, got %d pixels", exitSettled)
+		}
+		if emptySettled < 150 {
+			t.Fatalf("expected settled download empty heading pixels in %+v, got %d", emptyBand, emptySettled)
+		}
+		if midDiff := countDiffPixels(midImg, settledImg, emptyBand, 10); midDiff < 40 {
+			t.Fatalf("expected download empty state still fading/entering at 150ms, got only %d diff pixels vs settled", midDiff)
+		}
+
+		// Clearing search exits empty state immediately (ExitDelay: -1) and brings back the list.
+		if err := tt.Click("清除搜索"); err != nil {
+			t.Fatalf("click 清除搜索: %v", err)
+		}
+		tt.Advance(35 * time.Millisecond)
+		emptyExit35 := countNonBackgroundPixels(tt.Image(), emptyBand, lightPalette.canvas)
+		emptyExitDiff := countDiffPixels(settledImg, tt.Image(), emptyBand, 10)
+		tt.Advance(250 * time.Millisecond)
+		emptyExitSettled := countNonBackgroundPixels(tt.Image(), emptyBand, lightPalette.canvas)
+		if emptyExit35 < 20 || emptyExitDiff < 40 {
+			t.Fatalf("expected empty state to exit immediately without delay at 35ms: pixels=%d diff=%d", emptyExit35, emptyExitDiff)
+		}
+		if emptyExitSettled != 0 {
+			t.Fatalf("expected cleared empty state to leave 0 pixels, got %d", emptyExitSettled)
+		}
+
+		// 2. Episode library removing last episode triggers staggered empty state.
+		es := uiFixture(t, "episodes")
+		clearCatalogCovers(es)
+		es.ReduceEffects = false
+		es.LibraryID = es.Subscriptions[0].ID
+		es.Downloads = []Download{
+			{ID: "ep-only", AnimeID: es.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: es.Root, MB: 400, Progress: 1},
+		}
+		ett := ui.NewTester(es.view, 1320, 860)
+		ett.Advance(450 * time.Millisecond)
+
+		epRow := requireLayoutBound(t, ett, es.Downloads[0].Title, 1320, 860)
+		epBand := ui.Rect{X: epRow.X - 8, Y: epRow.Y - 8, W: 700, H: epRow.H + 16}
+
+		es.Downloads = nil
+		ett.Frame()
+		epEmptyHeading := requireLayoutBound(t, ett, "还没有下载完成的剧集", 1320, 860)
+		epEmptyBand := ui.Rect{X: epEmptyHeading.X - 24, Y: epEmptyHeading.Y - 12, W: epEmptyHeading.W + 48, H: epEmptyHeading.H + 24}
+
+		ett.Advance(40 * time.Millisecond)
+		epExit40 := countNonBackgroundPixels(ett.Image(), epBand, lightPalette.canvas)
+		epEmpty40 := countNonBackgroundPixels(ett.Image(), epEmptyBand, lightPalette.canvas)
+		ett.Advance(360 * time.Millisecond)
+		epEmptySettled := countNonBackgroundPixels(ett.Image(), epEmptyBand, lightPalette.canvas)
+
+		if epExit40 < 150 {
+			t.Fatalf("expected outgoing episode list to fade out at 40ms, got %d pixels", epExit40)
+		}
+		if epEmpty40 != 0 {
+			t.Fatalf("expected episode empty state to wait behind 80ms stagger delay at 40ms, got %d pixels", epEmpty40)
+		}
+		if epEmptySettled < 150 {
+			t.Fatalf("expected settled episode empty state pixels, got %d", epEmptySettled)
+		}
+	})
+
+	t.Run("reduced_motion_150ms_fade_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "downloads")
+		clearCatalogCovers(s)
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		s.Downloads = []Download{
+			{ID: "rm-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
+		}
+		tt := ui.NewTester(s.view, 1280, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Advance(250 * time.Millisecond)
+
+		// 1. Search empty under reduced motion: 150ms pure opacity fade, zero Y shift.
+		s.DownloadSearch = "完全找不到"
+		tt.Frame()
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms fade to schedule frames for download search empty state")
+		}
+		emptyStart := requireLayoutBound(t, tt, "没有匹配的下载", 1280, 860)
+		emptyBand := ui.Rect{X: emptyStart.X - 24, Y: emptyStart.Y - 12, W: emptyStart.W + 48, H: emptyStart.H + 24}
+		img0 := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion download empty fade still active at 75ms")
+		}
+		emptyMid := requireLayoutBound(t, tt, "没有匹配的下载", 1280, 860)
+		imgMid := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion download empty fade to finish within 175ms")
+		}
+		emptySettled := requireLayoutBound(t, tt, "没有匹配的下载", 1280, 860)
+		imgSettled := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(img0, imgMid, emptyBand, 6); d1 < 80 {
+			t.Fatalf("expected reduced-motion empty opacity progression 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(imgMid, imgSettled, emptyBand, 6); d2 < 80 {
+			t.Fatalf("expected reduced-motion empty opacity progression 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(emptyStart.Y-emptySettled.Y)) > 0.6 || math.Abs(float64(emptyMid.Y-emptySettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion empty fade had spatial Y shift: start=%.2f mid=%.2f settled=%.2f", emptyStart.Y, emptyMid.Y, emptySettled.Y)
+		}
+
+		// Clear search -> restore list, then collapse and expand group under reduced motion (150ms pure fade on expand).
+		s.DownloadSearch = ""
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("collapse group under reduced motion: %v", err)
+		}
+		tt.Advance(200 * time.Millisecond)
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatalf("expand group under reduced motion: %v", err)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms pure opacity fade when expanding collapsed download group")
+		}
+		rowStart := requireLayoutBound(t, tt, s.Downloads[0].Title, 1280, 860)
+		rowBand := ui.Rect{X: rowStart.X - 8, Y: rowStart.Y - 8, W: rowStart.W + 16, H: rowStart.H + 16}
+		exp0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		rowMid := requireLayoutBound(t, tt, s.Downloads[0].Title, 1280, 860)
+		expMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion group expand fade to finish within 175ms")
+		}
+		rowSettled := requireLayoutBound(t, tt, s.Downloads[0].Title, 1280, 860)
+		expSettled := cloneImage(tt.Image())
+		if d1 := countDiffPixels(exp0, expMid, rowBand, 6); d1 < 80 {
+			t.Fatalf("expected reduced-motion group expand fade 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(expMid, expSettled, rowBand, 6); d2 < 80 {
+			t.Fatalf("expected reduced-motion group expand fade 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(rowStart.Y-rowSettled.Y)) > 0.6 || math.Abs(float64(rowMid.Y-rowSettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion group expand had spatial Y shift: start=%.2f mid=%.2f settled=%.2f", rowStart.Y, rowMid.Y, rowSettled.Y)
+		}
+
+		// 2. Window resize exemption under normal motion: simultaneous search-empty settles immediately with no pending frames.
+		rs := uiFixture(t, "downloads")
+		clearCatalogCovers(rs)
+		rs.Appearance = appearanceDark
+		rs.ReduceEffects = false
+		rs.Downloads = []Download{
+			{ID: "rs-1", AnimeID: rs.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: rs.Root, MB: 400, Progress: 1},
+		}
+		rtt := ui.NewTester(rs.view, 1120, 760)
+		rtt.SetDark(true)
+		rtt.Advance(450 * time.Millisecond)
+
+		rs.DownloadSearch = "完全找不到"
+		rtt.SetSize(1240, 760)
+		resizeHeading := requireLayoutBound(t, rtt, "没有匹配的下载", 1240, 760)
+		pendingOnResize := rtt.FramePending()
+		rtt.Advance(450 * time.Millisecond)
+		afterHeading := requireLayoutBound(t, rtt, "没有匹配的下载", 1240, 760)
+		if math.Abs(float64(resizeHeading.Y-afterHeading.Y)) > 0.6 {
+			t.Fatalf("window resize did not exempt empty-state transition: resizeY=%.2f afterY=%.2f", resizeHeading.Y, afterHeading.Y)
+		}
+		if pendingOnResize {
+			t.Fatal("expected window resize to exempt download list/empty transition without pending frames")
+		}
+	})
+}

@@ -370,10 +370,21 @@ var (
 		Enter:        &ui.Motion{Collapse: true},
 		Exit:         &ui.Motion{Collapse: true},
 	}
-	groupPositionTransition = ui.ElementTransition{
-		Position:  true,
-		Colors:    true,
-		Animation: &panelMotion,
+	emptyStaggerMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Delay:    80 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	emptyImmediateMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	listBodyMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
 	}
 	posterOverlayTransition = ui.ElementTransition{
 		Animation:    &tactileMotion,
@@ -575,6 +586,52 @@ func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
 	return ui.ElementTransition{
 		Position:  true,
 		Animation: &panelMotion,
+	}
+}
+
+func (s *State) downloadGroupTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return ui.ElementTransition{
+		Position:     true,
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) listEmptyTransition(c *ui.Context, stagger bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	anim := &emptyImmediateMotion
+	if stagger {
+		anim = &emptyStaggerMotion
+	}
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 110 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		ExitDelay:    -1,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) listBodyTransition(c *ui.Context, animate bool) ui.ElementTransition {
+	if !animate || s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return ui.ElementTransition{
+		Animation:    &listBodyMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
 	}
 }
 
