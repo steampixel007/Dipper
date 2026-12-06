@@ -542,6 +542,7 @@ func (s *State) abortSoftwareUpdate() {
 
 func (s *State) softwareNotice(c *ui.Context) {
 	if !s.SoftwareUpdate.Available && s.SoftwareUpdate.StartupError == "" {
+		s.clearReducedReveal("software-notice-banner")
 		return
 	}
 	message := s.SoftwareUpdate.StartupError
@@ -549,11 +550,14 @@ func (s *State) softwareNotice(c *ui.Context) {
 		message = softwareText.available + s.SoftwareUpdate.Offer.Release.Tag
 	}
 	if message == "" {
+		s.clearReducedReveal("software-notice-banner")
 		return
 	}
 	pal := colors(c)
+	banner := ui.Row(c.Key("software-notice-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Padding(12, pageInsetX(c)).Background(pal.accentWash).
+		Transition(s.collapseShiftTransition(c))
 	if s.SoftwarePending != nil && s.softwareRestartReady() {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Padding(12, pageInsetX(c)).Background(pal.accentWash).Children(func() {
+		banner.Children(func() {
 			compactQuiet(c, "restart-software-update", fmt.Sprintf(softwareText.downloadedRestart, s.SoftwareUpdate.Offer.Release.Tag), s.installSoftware).
 				TextColor(pal.accentInk).
 				Disabled(s.Busy || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installing)
@@ -562,24 +566,30 @@ func (s *State) softwareNotice(c *ui.Context) {
 				s.SoftwareUpdate.Dialog = true
 			})
 		})
-		return
-	}
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Padding(12, pageInsetX(c)).Background(pal.accentWash).Children(func() {
-		ui.Text(c, message).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(0)
-		compactQuiet(c, "open-software-update", softwareText.notes, func() {
-			s.Page = "settings"
-			s.SoftwareUpdate.Dialog = true
+	} else {
+		banner.Children(func() {
+			ui.Text(c, message).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(0)
+			compactQuiet(c, "open-software-update", softwareText.notes, func() {
+				s.Page = "settings"
+				s.SoftwareUpdate.Dialog = true
+			})
 		})
-	})
+	}
+	s.applyReducedReveal(c, "software-notice-banner", banner)
 }
 
-func (s *State) softwareUpdateProgress(c *ui.Context) {
+func (s *State) softwareUpdateProgress(c *ui.Context, scope string) {
+	key := "software-update-progress-" + scope
 	if s.SoftwareUpdate.Busy && s.SoftwareUpdate.Total > 0 {
 		progress := float64(s.SoftwareUpdate.Progress) / float64(s.SoftwareUpdate.Total)
-		ui.Row(c).AlignItems(ui.Center).Gap(controlGap).Children(func() {
+		row := ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(controlGap).
+			Transition(s.collapseShiftTransition(c)).Children(func() {
 			ui.Progress(c, progress).Label("更新下载进度").Grow(1)
 			caption(c, fmt.Sprintf("%.0f%%", progress*100))
 		})
+		s.applyReducedReveal(c, key, row)
+	} else {
+		s.clearReducedReveal(key)
 	}
 }
 
@@ -602,13 +612,27 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 			caption(c, softwareText.disabled)
 		}
 		if s.SoftwareUpdate.Status != "" {
-			ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
+			status := ui.Box(c.Key("software-update-status-settings")).FillWidth().
+				Transition(s.collapseShiftTransition(c)).
+				Children(func() {
+					ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
+				})
+			s.applyReducedReveal(c, "software-update-status-settings", status)
+		} else {
+			s.clearReducedReveal("software-update-status-settings")
 		}
 		if s.SoftwareUpdate.StartupError != "" {
-			ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+			startupErr := ui.Box(c.Key("software-update-startup-error-settings")).FillWidth().
+				Transition(s.collapseShiftTransition(c)).
+				Children(func() {
+					ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				})
+			s.applyReducedReveal(c, "software-update-startup-error-settings", startupErr)
+		} else {
+			s.clearReducedReveal("software-update-startup-error-settings")
 		}
-		s.softwareUpdateProgress(c)
-		ui.Row(c).Wrap().Gap(12).Children(func() {
+		s.softwareUpdateProgress(c, "settings")
+		ui.Row(c.Key("software-update-actions")).Wrap().Gap(12).Transition(s.panelPositionTransition(c)).Children(func() {
 			secondary(c, "software-check", softwareText.check, func() { s.checkSoftware(true) }).Disabled(s.Busy || s.SoftwareUpdate.Busy)
 			switch {
 			case s.SoftwareUpdate.Busy:
@@ -625,7 +649,14 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 			}
 		})
 		if s.SoftwareUpdate.Error != "" {
-			ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+			errRow := ui.Box(c.Key("software-update-error-settings")).FillWidth().
+				Transition(s.collapseShiftTransition(c)).
+				Children(func() {
+					ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				})
+			s.applyReducedReveal(c, "software-update-error-settings", errRow)
+		} else {
+			s.clearReducedReveal("software-update-error-settings")
 		}
 	})
 }
@@ -715,18 +746,34 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 				}
 			}
 			if s.SoftwareUpdate.Status != "" {
-				ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
+				status := ui.Box(c.Key("software-update-status-dialog")).FillWidth().
+					Transition(s.collapseShiftTransition(c)).
+					Children(func() {
+						ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
+					})
+				s.applyReducedReveal(c, "software-update-status-dialog", status)
+			} else {
+				s.clearReducedReveal("software-update-status-dialog")
 			}
 			if s.SoftwareUpdate.StartupError != "" {
-				ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				startupErr := ui.Box(c.Key("software-update-startup-error-dialog")).FillWidth().
+					Transition(s.collapseShiftTransition(c)).
+					Children(func() {
+						ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					})
+				s.applyReducedReveal(c, "software-update-startup-error-dialog", startupErr)
+			} else {
+				s.clearReducedReveal("software-update-startup-error-dialog")
 			}
-			s.softwareUpdateProgress(c)
+			s.softwareUpdateProgress(c, "dialog")
 			if s.softwareSelfUpdating(offer) {
 				detail := softwareText.archiveDetail
 				if softwareOfferMode(offer) == update.ModeDebian {
 					detail = softwareText.debianDetail
 				}
-				caption(c, detail)
+				ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+					caption(c, detail)
+				})
 			} else if offer.Available {
 				detail := softwareText.manualWindows
 				if s.Platform == "darwin" {
@@ -734,10 +781,19 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 				} else if s.Platform == "linux" {
 					detail = softwareText.manualLinux
 				}
-				caption(c, detail)
+				ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+					caption(c, detail)
+				})
 			}
 			if s.SoftwareUpdate.Error != "" {
-				ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				errRow := ui.Box(c.Key("software-update-error-dialog")).FillWidth().
+					Transition(s.collapseShiftTransition(c)).
+					Children(func() {
+						ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					})
+				s.applyReducedReveal(c, "software-update-error-dialog", errRow)
+			} else {
+				s.clearReducedReveal("software-update-error-dialog")
 			}
 		}, func() {
 			quiet(c, "software-close", softwareText.installLater, func() { s.SoftwareUpdate.Dialog = false })

@@ -2918,3 +2918,312 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		}
 	})
 }
+
+func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
+	clearCatalogCovers := func(s *State) {
+		for i := range s.Catalog {
+			s.Catalog[i].Cover = ""
+		}
+		for id, a := range s.KnownAnime {
+			a.Cover = ""
+			s.KnownAnime[id] = a
+		}
+	}
+	renderedCenterY := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, minInk int) float64 {
+		t.Helper()
+		box, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("element %q not found; texts=%q", label, tt.Texts())
+		}
+		pad := ui.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}
+		cy, ink := nonBackgroundCenterY(tt.Image(), pad, bg)
+		if ink < minInk {
+			t.Fatalf("element %q at %+v had only %d ink pixels (want >= %d)", label, box, ink, minInk)
+		}
+		return cy
+	}
+
+	t.Run("global_save_error_and_software_notice_push_page_host_smoothly", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		clearCatalogCovers(s)
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 760)
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+
+		beforeY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+
+		// Show SaveError: banner collapses open while page-host glides smoothly downward.
+		s.SaveError = "设置保存失败：磁盘空间不足"
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected SaveError banner and page-host to animate mid-flight at 80ms")
+		}
+		midY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected SaveError banner transition to settle within 830ms")
+		}
+		settledY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		if settledY <= beforeY+25 {
+			t.Fatalf("expected SaveError banner to push page-host down by >25 DIP: beforeY=%.2f settledY=%.2f", beforeY, settledY)
+		}
+		if !(midY > beforeY+3 && midY < settledY-3) {
+			t.Fatalf("expected page-host to glide smoothly mid-flight rather than jump: beforeY=%.2f midY=%.2f settledY=%.2f", beforeY, midY, settledY)
+		}
+
+		// Show softwareNotice below SaveError, then clear SaveError so softwareNotice and page-host glide upward smoothly.
+		s.SoftwareUpdate.Available = true
+		s.SoftwareUpdate.Offer.Release.Tag = "v9.0.0"
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+		twoBannerY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		if twoBannerY <= settledY+25 {
+			t.Fatalf("expected softwareNotice below SaveError to push page-host further down: settledY=%.2f twoBannerY=%.2f", settledY, twoBannerY)
+		}
+
+		s.SaveError = ""
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected dismissing SaveError while softwareNotice remains to animate mid-flight")
+		}
+		dismissMidY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		tt.Advance(750 * time.Millisecond)
+		oneBannerY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		if !(dismissMidY > oneBannerY+3 && dismissMidY < twoBannerY-3) {
+			t.Fatalf("expected page-host to glide upward mid-flight after SaveError dismiss: twoBannerY=%.2f midY=%.2f oneBannerY=%.2f", twoBannerY, dismissMidY, oneBannerY)
+		}
+
+		// Dismiss softwareNotice too: page-host glides back to baseline beforeY.
+		s.SoftwareUpdate.Available = false
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected dismissing softwareNotice to animate mid-flight")
+		}
+		finalMidY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected softwareNotice dismissal to settle within 830ms")
+		}
+		finalY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
+		if math.Abs(finalY-beforeY) > 1.0 {
+			t.Fatalf("expected browse title to return to baseline Y after both banners dismiss: beforeY=%.2f finalY=%.2f", beforeY, finalY)
+		}
+		if !(finalMidY > beforeY+3 && finalMidY < oneBannerY-3) {
+			t.Fatalf("expected page-host to glide smoothly back up on softwareNotice dismiss: beforeY=%.2f midY=%.2f oneBannerY=%.2f", beforeY, finalMidY, oneBannerY)
+		}
+	})
+
+	t.Run("following_notice_pushes_following_body_smoothly", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		clearCatalogCovers(s)
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 760)
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+
+		countLabel := fmt.Sprintf("%d 部追番", len(s.Subscriptions))
+		beforeY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
+
+		s.Notice = "已保存追番，之后会自动检查更新。"
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected following notice and following-body to animate mid-flight at 80ms")
+		}
+		midY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected following notice transition to settle within 830ms")
+		}
+		settledY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
+		if settledY <= beforeY+30 {
+			t.Fatalf("expected following notice to push following-body down >30 DIP: beforeY=%.2f settledY=%.2f", beforeY, settledY)
+		}
+		if !(midY > beforeY+3 && midY < settledY-3) {
+			t.Fatalf("expected following-body to glide smoothly mid-flight: beforeY=%.2f midY=%.2f settledY=%.2f", beforeY, midY, settledY)
+		}
+
+		// Dismiss notice: following-body glides smoothly back up.
+		s.Notice = ""
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected dismissing following notice to animate mid-flight")
+		}
+		exitMidY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
+		tt.Advance(750 * time.Millisecond)
+		finalY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
+		if math.Abs(finalY-beforeY) > 1.0 {
+			t.Fatalf("expected following-body to return to baseline Y: beforeY=%.2f finalY=%.2f", beforeY, finalY)
+		}
+		if !(exitMidY > beforeY+3 && exitMidY < settledY-3) {
+			t.Fatalf("expected following-body to glide smoothly upward on notice dismiss: beforeY=%.2f midY=%.2f settledY=%.2f", beforeY, exitMidY, settledY)
+		}
+	})
+
+	t.Run("settings_notify_silent_and_software_progress_glide_sections", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		s.NotifyDownloadComplete = false
+		tt := ui.NewTester(s.view, 1200, 900)
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+
+		// Scroll settings so 更新提醒, 关闭与退出, and 软件更新 are comfortably in view.
+		notifyHeading, ok := tt.Find(notifyText.sectionTitle)
+		if !ok {
+			t.Fatal("notification settings section heading not found")
+		}
+		s.SettingsScroll.Y = max(0, notifyHeading.Y-140)
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+
+		beforeWinY := renderedCenterY(t, tt, windowText.title, lightPalette.canvas, 25)
+
+		// Enable download notifications -> notify-silent-panel collapses open and settings-section-window glides smoothly down.
+		s.NotifyDownloadComplete = true
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected notify-silent reveal and lower settings sections to animate mid-flight")
+		}
+		midWinY := renderedCenterY(t, tt, windowText.title, lightPalette.canvas, 25)
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected notify-silent expand transition to settle within 830ms")
+		}
+		settledWinY := renderedCenterY(t, tt, windowText.title, lightPalette.canvas, 25)
+		if settledWinY <= beforeWinY+20 {
+			t.Fatalf("expected notify-silent to push window section down >20 DIP: beforeY=%.2f settledY=%.2f", beforeWinY, settledWinY)
+		}
+		if !(midWinY > beforeWinY+2.5 && midWinY < settledWinY-2.5) {
+			t.Fatalf("expected window section below notify-silent to glide smoothly mid-flight: beforeY=%.2f midY=%.2f settledY=%.2f", beforeWinY, midWinY, settledWinY)
+		}
+
+		// Scroll further down so 软件更新 and its action buttons sit comfortably inside the viewport.
+		s.SettingsScroll.Y = s.SettingsScroll.MaxY
+		tt.Frame()
+		tt.Advance(750 * time.Millisecond)
+
+		// Show softwareUpdateProgress + Status: software-update-actions glides smoothly down.
+		beforeCheckY := renderedCenterY(t, tt, softwareText.check, lightPalette.canvas, 40)
+
+		s.SoftwareUpdate.Busy = true
+		s.SoftwareUpdate.Status = softwareText.downloading
+		s.SoftwareUpdate.Progress = 45
+		s.SoftwareUpdate.Total = 100
+		tt.Frame()
+		tt.Advance(80 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected softwareUpdateProgress expand to animate mid-flight")
+		}
+		midCheckY := renderedCenterY(t, tt, softwareText.check, lightPalette.canvas, 40)
+		tt.Advance(750 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected softwareUpdateProgress expand to settle within 830ms")
+		}
+		settledCheckY := renderedCenterY(t, tt, softwareText.check, lightPalette.canvas, 40)
+		if settledCheckY <= beforeCheckY+25 {
+			t.Fatalf("expected softwareUpdateProgress to push actions row down >25 DIP: beforeY=%.2f settledY=%.2f", beforeCheckY, settledCheckY)
+		}
+		if !(midCheckY > beforeCheckY+3 && midCheckY < settledCheckY-3) {
+			t.Fatalf("expected software-update-actions to glide smoothly mid-flight: beforeY=%.2f midY=%.2f settledY=%.2f", beforeCheckY, midCheckY, settledCheckY)
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_150ms_fade_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		clearCatalogCovers(s)
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 760)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		// Trigger SaveError under reduced motion in dark 200% mode:
+		// page-host lands immediately at resting Y (zero spatial shift) while banner fades in over 150ms.
+		s.SaveError = "设置保存失败：权限不足"
+		tt.Frame()
+		if !tt.FramePending() {
+			t.Fatal("expected 150ms reduced-motion opacity fade to schedule animation frames when SaveError appears")
+		}
+		bannerBox, ok := tt.Find(s.SaveError)
+		if !ok {
+			t.Fatal("SaveError text not found under reduced motion")
+		}
+		bannerBand := ui.Rect{X: sidebarWidth, Y: topbarHeight, W: 600, H: bannerBox.H + 24}
+		startImg := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion SaveError fade to still be in progress at 75ms")
+		}
+		midImg := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion SaveError fade to complete within 175ms")
+		}
+		settledImg := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(startImg, midImg, bannerBand, 6); d1 < 200 {
+			t.Fatalf("expected visible opacity fade from 0ms to 75ms in dark 200%% mode, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(midImg, settledImg, bannerBand, 6); d2 < 200 {
+			t.Fatalf("expected visible opacity fade from 75ms to settled in dark 200%% mode, got %d diff pixels", d2)
+		}
+
+		// Zero spatial shift of page-host under reduced motion: browse tab Y is identical at 0ms, 75ms, and settled.
+		tabBox, ok := tt.Find("全部")
+		if !ok {
+			t.Fatal("browse tab not found under reduced motion")
+		}
+		tabBand := ui.Rect{X: tabBox.X - 4, Y: tabBox.Y - 4, W: tabBox.W + 8, H: tabBox.H + 8}
+		startTabY, _ := nonBackgroundCenterY(startImg, tabBand, darkPalette.canvas)
+		midTabY, _ := nonBackgroundCenterY(midImg, tabBand, darkPalette.canvas)
+		settledTabY, _ := nonBackgroundCenterY(settledImg, tabBand, darkPalette.canvas)
+		if math.Abs(startTabY-settledTabY) > 0.6 || math.Abs(midTabY-settledTabY) > 0.6 {
+			t.Fatalf("reduced-motion banner caused spatial shift of page-host: startY=%.2f midY=%.2f settledY=%.2f", startTabY, midTabY, settledTabY)
+		}
+
+		// Window resize exemption under normal motion: banner appearing during resize
+		// lands immediately at full height and resting page-host Y without pending animation.
+		rs := uiFixture(t, "settings")
+		rs.Appearance = appearanceDark
+		rs.ReduceEffects = false
+		rtt := ui.NewTester(rs.view, 1120, 760)
+		rtt.SetDark(true)
+		rtt.Frame()
+		rtt.Advance(750 * time.Millisecond)
+
+		rs.SaveError = "设置保存失败：重试"
+		rtt.SetSize(1200, 760)
+		resizeBannerBox, ok := rtt.Find(rs.SaveError)
+		if !ok {
+			t.Fatal("SaveError text not found on resize frame")
+		}
+		resizeHeadingY := renderedCenterY(t, rtt, "外观与动效", darkPalette.canvas, 25)
+		pendingOnResize := rtt.FramePending()
+		rtt.Advance(750 * time.Millisecond)
+		afterResizeBannerBox, ok := rtt.Find(rs.SaveError)
+		if !ok {
+			t.Fatal("SaveError text not found after resize settle")
+		}
+		afterResizeHeadingY := renderedCenterY(t, rtt, "外观与动效", darkPalette.canvas, 25)
+		if math.Abs(float64(resizeBannerBox.H-afterResizeBannerBox.H)) > 1.0 {
+			t.Fatalf("window resize did not exempt banner collapse: resizeH=%.2f afterH=%.2f", resizeBannerBox.H, afterResizeBannerBox.H)
+		}
+		if math.Abs(resizeHeadingY-afterResizeHeadingY) > 0.6 {
+			t.Fatalf("expected page-host to land at resting Y on resize frame: resizeY=%.2f afterY=%.2f", resizeHeadingY, afterResizeHeadingY)
+		}
+		if pendingOnResize {
+			t.Fatalf("expected window resize to exempt banner and page-host animations (resizeY=%.2f afterY=%.2f)", resizeHeadingY, afterResizeHeadingY)
+		}
+	})
+}

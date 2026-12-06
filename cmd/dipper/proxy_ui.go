@@ -53,7 +53,7 @@ func (s *State) proxySettings(c *ui.Context) {
 			})
 		})
 		if custom {
-			ui.Column(c.Key("proxy-custom-panel")).Gap(12).Transition(collapseTransition).Children(func() {
+			panel := ui.Column(c.Key("proxy-custom-panel")).FillWidth().Gap(12).Transition(panelCollapseTransition(s.windowResized || s.reducedMotion(c))).Children(func() {
 				ui.TextInput(c.Key("proxy-url"), &s.ProxyURL).Label("代理地址").Placeholder("http://127.0.0.1:7890").
 					FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 					OnChange(clearFeedback).OnSubmit(s.saveProxy).Disabled(disabled)
@@ -69,9 +69,19 @@ func (s *State) proxySettings(c *ui.Context) {
 					secondary(c, "save-proxy", "保存", s.saveProxy).Label("保存代理").Disabled(disabled)
 				})
 			})
+			s.applyReducedReveal(c, "proxy-custom-panel", panel)
+		} else {
+			s.clearReducedReveal("proxy-custom-panel")
 		}
 		if s.ProxyFeedback != "" {
-			caption(c, s.ProxyFeedback)
+			feedback := ui.Box(c.Key("proxy-feedback")).FillWidth().
+				Transition(s.collapseShiftTransition(c)).
+				Children(func() {
+					caption(c, s.ProxyFeedback)
+				})
+			s.applyReducedReveal(c, "proxy-feedback", feedback)
+		} else {
+			s.clearReducedReveal("proxy-feedback")
 		}
 	})
 }

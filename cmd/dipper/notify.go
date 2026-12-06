@@ -270,8 +270,15 @@ func (s *State) notificationSettings(c *ui.Context) {
 		ui.Checkbox(c.Key("notify-download-complete"), &enabled, notifyText.enableLabel).
 			OnChange(func() { s.setNotifyDownloadComplete(enabled) }).Disabled(s.Busy)
 		if s.NotifyDownloadComplete {
-			ui.Checkbox(c.Key("notify-silent"), &silent, notifyText.silentLabel).
-				OnChange(func() { s.setNotifySilent(silent) }).Disabled(s.Busy)
+			panel := ui.Box(c.Key("notify-silent-panel")).FillWidth().
+				Transition(s.collapseShiftTransition(c)).
+				Children(func() {
+					ui.Checkbox(c.Key("notify-silent"), &silent, notifyText.silentLabel).
+						OnChange(func() { s.setNotifySilent(silent) }).Disabled(s.Busy)
+				})
+			s.applyReducedReveal(c, "notify-silent-panel", panel)
+		} else {
+			s.clearReducedReveal("notify-silent-panel")
 		}
 	})
 }

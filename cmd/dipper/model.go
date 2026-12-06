@@ -288,6 +288,8 @@ type State struct {
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
 	SettingsScroll                  ui.ScrollState
+	viewFrame                       uint64
+	revealFades                     map[string]revealFadeState
 	downloadHistoryNav              downloadHistoryNavigation
 	DownloadFilterLast              DownloadFilter
 	downloadFilterNav               downloadFilterNavigation

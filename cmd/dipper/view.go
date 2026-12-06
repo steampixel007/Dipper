@@ -271,6 +271,7 @@ func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radi
 }
 
 func (s *State) view(c *ui.Context) {
+	s.viewFrame++
 	loader := &s.coverLoader
 	loader.featured, loader.visible, loader.nearby = loader.featured[:0], loader.visible[:0], loader.nearby[:0]
 	defer s.syncCovers()
@@ -290,10 +291,18 @@ func (s *State) view(c *ui.Context) {
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 			s.topbar(c)
 			if s.SaveError != "" {
-				ui.Text(c, s.SaveError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).Background(pal.errorWash).Padding(12, pageInsetX(c)).LineHeight(1.5)
+				banner := ui.Box(c.Key("save-error-banner")).FillWidth().
+					Background(pal.errorWash).Padding(12, pageInsetX(c)).
+					Transition(s.collapseShiftTransition(c)).
+					Children(func() {
+						ui.Text(c, s.SaveError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					})
+				s.applyReducedReveal(c, "save-error-banner", banner)
+			} else {
+				s.clearReducedReveal("save-error-banner")
 			}
 			s.softwareNotice(c)
-			ui.Box(c.Key("page-host")).Grow(1).MinHeight(0).FillWidth().Children(func() {
+			ui.Box(c.Key("page-host")).Grow(1).MinHeight(0).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
 				transition := pageTransition
 				if s.libraryPoster.id != "" {
 					transition.Enter = &ui.Motion{}
@@ -2277,12 +2286,16 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			secondary(c, "find-more", "添加追番", func() { s.enterPage("browse") })
 		})
 		if s.Notice != "" {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(radiusControl).TextColor(pal.ink).Background(pal.accentWash).Children(func() {
+			notice := ui.Row(c.Key("following-notice-banner")).FillWidth().AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(radiusControl).TextColor(pal.ink).Background(pal.accentWash).
+				Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Text(c, s.Notice).FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
 				if s.UndoSaved != nil {
 					compactQuiet(c, "undo-save", "撤销保存", s.undoSave).TextColor(pal.accentInk).Disabled(s.Busy)
 				}
 			})
+			s.applyReducedReveal(c, "following-notice-banner", notice)
+		} else {
+			s.clearReducedReveal("following-notice-banner")
 		}
 	}
 	var subs []Subscription
@@ -2406,26 +2419,30 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 			Draw(func(_ *ui.Painter, bounds ui.Rect) { enlargedScrollBounds = bounds }).Children(func() {
 			ui.Column(c).Gap(20).Children(func() {
 				renderToolbar()
-				renderGrid()
+				ui.Column(c.Key("following-body")).FillWidth().Gap(20).Transition(s.panelPositionTransition(c)).Children(func() {
+					renderGrid()
+				})
 			})
 		})
 		return
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Padding(topPad, insetX, 0).Gap(20).Children(func() {
 		renderToolbar()
-		if len(s.Subscriptions) == 0 {
-			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
-			return
-		}
-		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
-		if len(subs) == 0 {
-			ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
-				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
-			return
-		}
-		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-			ChildExit(ui.Motion{X: -16 * followDir}).
-			Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderPosterGrid)
+		ui.Column(c.Key("following-body")).Grow(1).MinHeight(0).FillWidth().Gap(20).Transition(s.panelPositionTransition(c)).Children(func() {
+			if len(s.Subscriptions) == 0 {
+				s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
+				return
+			}
+			caption(c, fmt.Sprintf("%d 部追番", len(subs)))
+			if len(subs) == 0 {
+				ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().ChildExit(ui.Motion{X: -16 * followDir}).
+					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
+				return
+			}
+			ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
+				ChildExit(ui.Motion{X: -16 * followDir}).
+				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderPosterGrid)
+		})
 	})
 }
 
@@ -3723,12 +3740,12 @@ func (s *State) settings(c *ui.Context) {
 		ui.Column(c).MaxWidth(800).Gap(40).Children(func() {
 			title := pageTitle(c, "设置")
 			s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.SettingsScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd))
-			ui.Column(c).Gap(16).Children(func() {
+			ui.Column(c.Key("settings-section-appearance")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "外观与动效")
 				s.appearanceSettings(c)
 				ui.Checkbox(c.Key("reduce-effects"), &s.ReduceEffects, "减少动态效果").OnChange(s.save).Disabled(s.Busy)
 			})
-			ui.Column(c).Gap(16).Children(func() {
+			ui.Column(c.Key("settings-section-download")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "下载")
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Text(c, "同时下载任务数").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(textSize(c, textBody) * 10)
@@ -3742,13 +3759,20 @@ func (s *State) settings(c *ui.Context) {
 					})
 				})
 				if s.downloadLimitNotice != "" {
-					if s.downloadLimitError {
-						ui.Text(c, s.downloadLimitNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-					} else {
-						caption(c, s.downloadLimitNotice)
-					}
+					notice := ui.Box(c.Key("download-limit-notice")).FillWidth().
+						Transition(s.collapseShiftTransition(c)).
+						Children(func() {
+							if s.downloadLimitError {
+								ui.Text(c, s.downloadLimitNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+							} else {
+								caption(c, s.downloadLimitNotice)
+							}
+						})
+					s.applyReducedReveal(c, "download-limit-notice", notice)
+				} else {
+					s.clearReducedReveal("download-limit-notice")
 				}
-				ui.Column(c).Gap(8).Children(func() {
+				ui.Column(c.Key("settings-download-location")).FillWidth().Gap(8).Transition(s.panelPositionTransition(c)).Children(func() {
 					ui.Text(c, "下载位置").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 						ui.Text(c, s.Root).FontSize(textSize(c, textMeta)).TextColor(pal.muted).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
@@ -3759,32 +3783,51 @@ func (s *State) settings(c *ui.Context) {
 						}).Disabled(s.Busy || s.PickFolder == nil)
 					})
 				})
-				s.trackerSettings(c)
+				ui.Column(c.Key("settings-download-trackers")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+					s.trackerSettings(c)
+				})
 			})
-			ui.Column(c).Gap(16).Children(func() {
+			ui.Column(c.Key("settings-section-source")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "番剧来源")
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Text(c, "蜜柑计划线路").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1)
 					ui.Select(c.Key("source-route"), &s.SourceRoute, s.routeLabels()).Label("蜜柑计划线路").Width(260).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() { s.switchSourceRoute(s.SourceRoute) }).Disabled(s.Busy || s.SourceTesting)
 				})
-				if s.SourceTesting {
-					caption(c, "正在测试新线路…")
-				} else if s.SourceRouteError != "" {
-					ui.Text(c, s.SourceRouteError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				if s.SourceTesting || s.SourceRouteError != "" {
+					feedback := ui.Box(c.Key("source-route-feedback")).FillWidth().
+						Transition(s.collapseShiftTransition(c)).
+						Children(func() {
+							if s.SourceTesting {
+								caption(c, "正在测试新线路…")
+							} else {
+								ui.Text(c, s.SourceRouteError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+							}
+						})
+					s.applyReducedReveal(c, "source-route-feedback", feedback)
+				} else {
+					s.clearReducedReveal("source-route-feedback")
 				}
 			})
-			ui.Column(c).Gap(16).Children(func() {
+			ui.Column(c.Key("settings-section-transfer")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "上传与分享")
 				s.transferSettings(c)
 			})
-			ui.Column(c).Gap(16).Children(func() {
+			ui.Column(c.Key("settings-section-proxy")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "网络与代理")
 				s.proxySettings(c)
 			})
-			s.playerSettings(c)
-			s.notificationSettings(c)
-			s.windowSettings(c)
-			s.softwareUpdateSettings(c)
+			ui.Column(c.Key("settings-section-player")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+				s.playerSettings(c)
+			})
+			ui.Column(c.Key("settings-section-notify")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+				s.notificationSettings(c)
+			})
+			ui.Column(c.Key("settings-section-window")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+				s.windowSettings(c)
+			})
+			ui.Column(c.Key("settings-section-update")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+				s.softwareUpdateSettings(c)
+			})
 		})
 	})
 }

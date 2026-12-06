@@ -1179,7 +1179,7 @@ func (s *State) playerSettings(c *ui.Context) {
 			})
 		})
 		if mode != player.ModeSystem {
-			ui.Column(c.Key("player-path-panel")).Gap(8).Transition(collapseTransition).Children(func() {
+			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(panelCollapseTransition(s.windowResized || s.reducedMotion(c))).Children(func() {
 				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 					ui.TextInput(c.Key("player-path"), &s.playerPathDraft).
@@ -1197,20 +1197,25 @@ func (s *State) playerSettings(c *ui.Context) {
 					}
 				})
 			})
-		}
-		if s.playerNotice != "" {
-			if s.playerError {
-				ui.Text(c, s.playerNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-			} else {
-				caption(c, s.playerNotice)
-			}
+			s.applyReducedReveal(c, "player-path-panel", panel)
 		} else {
-			statusText, isErr := s.playerStatusText()
-			if isErr {
-				ui.Text(c, statusText).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-			} else {
-				caption(c, statusText)
-			}
+			s.clearReducedReveal("player-path-panel")
 		}
+		ui.Box(c.Key("player-status-row")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+			if s.playerNotice != "" {
+				if s.playerError {
+					ui.Text(c, s.playerNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				} else {
+					caption(c, s.playerNotice)
+				}
+			} else {
+				statusText, isErr := s.playerStatusText()
+				if isErr {
+					ui.Text(c, statusText).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+				} else {
+					caption(c, statusText)
+				}
+			}
+		})
 	})
 }

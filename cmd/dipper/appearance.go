@@ -321,6 +321,7 @@ var (
 		ExitDuration: 130 * time.Millisecond,
 		Ease:         ui.EaseOut,
 		ExitEase:     ui.EaseIn,
+		Colors:       true,
 		Enter:        &ui.Motion{Y: 6},
 		Exit:         &ui.Motion{},
 	}
@@ -532,6 +533,84 @@ func panelCollapseTransition(resized bool) ui.ElementTransition {
 		return ui.ElementTransition{Colors: true}
 	}
 	return collapseTransition
+}
+
+func (s *State) collapseShiftTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	tr := collapseTransition
+	tr.Position = true
+	return tr
+}
+
+func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return ui.ElementTransition{
+		Position:  true,
+		Animation: &panelMotion,
+	}
+}
+
+type revealFadeState struct {
+	present   bool
+	started   time.Time
+	lastFrame uint64
+}
+
+func (s *State) clearReducedReveal(key string) {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	s.revealFades[key] = revealFadeState{
+		present:   false,
+		lastFrame: s.viewFrame,
+	}
+}
+
+// applyReducedReveal drives a 150 ms pure opacity fade-in when a collapsible
+// banner or conditional settings row appears under reduced motion, without any
+// spatial shift or layout reflow.
+func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.Element {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	prev, existed := s.revealFades[key]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	if existed && !prev.present && prev.lastFrame+1 == s.viewFrame {
+		next.started = c.Now()
+	}
+	if next.started.IsZero() {
+		s.revealFades[key] = next
+		return el
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= duration {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	// Quadratic ease-out keeps reduced-motion reveals gentle without spatial motion.
+	opacity := 1 - (1-t)*(1-t)
+	s.revealFades[key] = next
+	c.AnimationFrame()
+	return el.Opacity(opacity)
 }
 
 func directionalViewTransition(dir, offset float32, keyboard bool) ui.ElementTransition {
