@@ -32,10 +32,7 @@ func TestUIDownloadsFinishedAfterUnfollowCanBeManagedFromHistory(t *testing.T) {
 			uiRequireText(t, tester, "当前没有进行中的任务")
 			uiClick(t, tester, "下载记录 1")
 			uiClick(t, tester, "下载记录操作 "+hash)
-			if err := tester.ChooseMenuItem("删除或重新下载"); err != nil {
-				t.Fatal(err)
-			}
-			tester.Frame()
+			uiClick(t, tester, "删除或重新下载")
 			uiRequireText(t, tester, "删除任务和文件？")
 			if action == "cancel" {
 				uiClick(t, tester, "保留任务")
@@ -89,9 +86,7 @@ func TestUIDownloadsHistoryPlaysSelectedFileWithoutFollow(t *testing.T) {
 	tester := ui.NewTester(state.view, 1040, 720)
 	uiClick(t, tester, "下载记录 1")
 	uiClick(t, tester, "下载记录操作 "+state.Downloads[0].ID)
-	if err := tester.ChooseMenuItem("查看文件"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tester, "查看文件")
 	select {
 	case update := <-updates:
 		update()

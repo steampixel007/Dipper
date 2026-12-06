@@ -2509,13 +2509,13 @@ func (s *State) library(c *ui.Context) {
 	})
 }
 
-type episodeMenuOpenKey struct{}
-type episodeMenuOpenedAtKey struct{}
-
 func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight float32, open *bool) {
 	download := s.Downloads[index]
 	pal := colors(c)
 	key := "episode-menu-" + download.ID
+	if s.Busy {
+		*open = false
+	}
 	menu := ui.MenuBase(c.Key(key), open)
 	trigger := menu.Trigger.Label("剧集操作 "+download.ID).Tooltip("查看文件、在文件夹中显示、删除或重新下载").
 		MinHeight(actionHeight).Padding(8, 12, 8, 8).Gap(4).
@@ -2528,57 +2528,32 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 		icon(c, "more")
 		ui.Text(c, "管理").FontSize(textSize(c, textControl)).FontWeight(500).SingleLine()
 	})
-
-	openedAt := ui.Local(trigger, episodeMenuOpenedAtKey{}, func() time.Time { return time.Time{} })
-	if !*open {
-		*openedAt = time.Time{}
-		return
+	watchedLabel := watchText.markWatched
+	if download.Watched {
+		watchedLabel = watchText.markUnwatched
 	}
-	if openedAt.IsZero() {
-		*openedAt = c.Now()
+	revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
+	items := make([]cascadingMenuItem, 0, 8)
+	if download.hasResumePoint() {
+		items = append(items, cascadingMenuItem{Key: "play-from-start", Label: watchText.playFromStart, Disabled: s.Busy, Action: func() { s.playDownloadFromStart(index) }})
 	}
-	menu.Popup(func(panel ui.Element) {
-		panel.AttachTo(trigger, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0)
-		libraryMenuPanelStyle(c)(panel)
-		reduced := s.reducedMotion(c)
-		order := 0
-		addItem := func(item cascadingMenuItem) {
-			c.Key(item.Key)
-			row := menu.Item().Label(item.Label).FillWidth().AlignItems(ui.Center).
-				Cursor(ui.CursorPointer).Disabled(item.Disabled)
-			libraryMenuRowStyle(row)
-			libraryMenuItemContent(c, row, item, key, row.Highlighted() && !item.Disabled, menuStaggerOpacity(c, *openedAt, order, reduced))
-			order++
-			if row.Clicked() && !item.Disabled {
-				item.Action()
-			}
-		}
-		if download.hasResumePoint() {
-			addItem(cascadingMenuItem{Key: "play-from-start", Label: watchText.playFromStart, Disabled: s.Busy, Action: func() { s.playDownloadFromStart(index) }})
-		}
-		watchedLabel := watchText.markWatched
-		if download.Watched {
-			watchedLabel = watchText.markUnwatched
-		}
-		addItem(cascadingMenuItem{Key: "watched", Label: watchedLabel, Disabled: s.Busy, Action: func() { s.setEpisodeWatched(index, !download.Watched) }})
-		addItem(cascadingMenuItem{Key: "watched-up-to", Label: watchText.markWatchedUpTo, Disabled: s.Busy, Action: func() { s.markWatchedUpTo(download.AnimeID, download.ID) }})
-		ui.Divider(c.Key("files-divider")).Background(pal.line).Margin(4, 8)
-		addItem(cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(index) }})
-		revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
-		addItem(cascadingMenuItem{Key: "reveal", Label: "在文件夹中显示", Disabled: revealDisabled, Action: func() { s.revealDownload(index) }})
-		ui.Divider(c.Key("remove-divider")).Background(pal.line).Margin(4, 8)
-		addItem(cascadingMenuItem{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, download.ID }})
-	})
-	if !*open {
-		*openedAt = time.Time{}
-	}
+	items = append(items,
+		cascadingMenuItem{Key: "watched", Label: watchedLabel, Disabled: s.Busy, Action: func() { s.setEpisodeWatched(index, !download.Watched) }},
+		cascadingMenuItem{Key: "watched-up-to", Label: watchText.markWatchedUpTo, Disabled: s.Busy, Action: func() { s.markWatchedUpTo(download.AnimeID, download.ID) }},
+		cascadingMenuItem{Key: "files-divider", Separator: true},
+		cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(index) }},
+		cascadingMenuItem{Key: "reveal", Label: "在文件夹中显示", Disabled: revealDisabled, Action: func() { s.revealDownload(index) }},
+		cascadingMenuItem{Key: "remove-divider", Separator: true},
+		cascadingMenuItem{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, download.ID }},
+	)
+	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items)
 }
 
 func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 	download := s.Downloads[index]
 	pal := colors(c)
 	row := ui.Row(c.Key("episode-"+download.ID)).AlignItems(ui.Center).Gap(12).Padding(16, 12).Radius(radiusControl).Transition(rowTransition)
-	menuOpen := ui.Local(row, episodeMenuOpenKey{}, func() bool { return false })
+	menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
 	if row.Hovered() || *menuOpen {
 		row.Background(pal.chrome)
 	}
@@ -3559,7 +3534,8 @@ func (s *State) downloadHistory(c *ui.Context) {
 						title = d.Title
 					}
 					row := ui.Column(c.Key("download-history-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Transition(rowTransition)
-					if row.Hovered() {
+					menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
+					if row.Hovered() || *menuOpen {
 						row.Background(pal.chrome)
 					}
 					row.Children(func() {
@@ -3569,24 +3545,23 @@ func (s *State) downloadHistory(c *ui.Context) {
 								caption(c, episodeLabel(d.Episode))
 							}
 							ui.Spacer(c)
-							ui.PopoverMenuButton(c.Key("download-history-menu-"+d.ID), "管理", func(menu *ui.Menu) {
-								if menu.Item("查看文件").Disabled(s.Busy).Chosen() {
-									s.openFiles(idx)
-								}
-								if menu.Item("播放").Disabled(s.Busy).Chosen() {
-									s.playDownload(idx)
-								}
-								if menu.Item("打开文件夹").Disabled(s.Busy || s.OpenFolder == nil || d.Folder == "").Chosen() {
-									s.OpenFolder(d.Folder)
-								}
-								if menu.Item("删除或重新下载").Disabled(s.Busy).Chosen() {
-									s.RemovePrompt, s.RemoveID = true, d.ID
-								}
-							}, ui.PopoverMenuButtonOptions{
-								At:    ui.AnchorBottomEnd,
-								Self:  ui.AnchorTopEnd,
-								Panel: menuPanelStyle(c),
-							}).Label("下载记录操作 " + d.ID).FontSize(textSize(c, textControl)).Disabled(s.Busy)
+							s.compactRowActionMenu(
+								c,
+								"download-history-menu-"+d.ID,
+								"管理",
+								"下载记录操作 "+d.ID,
+								menuOpen,
+								s.Busy,
+								ui.AnchorBottomEnd,
+								ui.AnchorTopEnd,
+								[]cascadingMenuItem{
+									{Key: "files", Label: "查看文件", Disabled: s.Busy, Action: func() { s.openFiles(idx) }},
+									{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
+									{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
+									{Key: "remove-divider", Separator: true},
+									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() { s.RemovePrompt, s.RemoveID = true, d.ID }},
+								},
+							)
 						})
 						ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.muted).LineHeight(1.5)
 						caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB))))

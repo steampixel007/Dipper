@@ -450,7 +450,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 						st.activeIdx = idx
 					}
 					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
-					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced))
+					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced), true)
 					if row.Clicked() {
 						if len(it.Submenu) > 0 {
 							st.activeIdx = idx
@@ -521,7 +521,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 							st.focusLevel = 1
 						}
 						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
-						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced))
+						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced), true)
 						if subRow.Clicked() {
 							action := sub.Action
 							*open = false
@@ -544,7 +544,116 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 	})
 }
 
-func libraryMenuItemContent(c *ui.Context, row ui.Element, item cascadingMenuItem, scope string, highlighted bool, opacity float32) {
+type rowMenuOpenKey struct{}
+type rowMenuOpenedAtKey struct{}
+
+// rowActionMenuPopup renders a single-level row action menu popup using the
+// shared panel styling, 25 ms staggered item reveal, sliding highlight pill,
+// reduced-motion 150 ms fade, and window-resize motion exemption.
+func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem) {
+	openedAt := ui.Local(trigger, rowMenuOpenedAtKey{}, func() time.Time { return time.Time{} })
+	if !*open {
+		*openedAt = time.Time{}
+		return
+	}
+	if openedAt.IsZero() {
+		*openedAt = c.Now()
+	}
+	pal := colors(c)
+	reduced := s.reducedMotion(c)
+	resized := s.windowResized
+	itemActed := false
+	pressedOutside := false
+	menu.Popup(func(panel ui.Element) {
+		pressedOutside = panel.PressedOutside()
+		panel.AttachTo(trigger, at, self).Margin(4, 0, 0, 0)
+		libraryMenuPanelStyle(c)(panel)
+		if resized {
+			panel.Transition(ui.ElementTransition{})
+		} else if reduced {
+			const reducedFade = 150 * time.Millisecond
+			elapsed := c.Now().Sub(*openedAt)
+			if elapsed < reducedFade {
+				panel.Opacity(float32(elapsed) / float32(reducedFade))
+				c.AnimationFrame()
+			}
+		}
+		order := 0
+		for _, item := range items {
+			it := item
+			if it.Separator {
+				ui.Divider(c.Key(it.Key)).Background(pal.line).Margin(4, 8)
+				continue
+			}
+			c.Key(it.Key)
+			label := it.AccessLabel
+			if label == "" {
+				label = it.Label
+			}
+			row := menu.Item().Label(label).FillWidth().AlignItems(ui.Center).
+				Cursor(ui.CursorPointer).Disabled(it.Disabled)
+			libraryMenuRowStyle(row)
+			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacity(c, *openedAt, order, reduced), !resized)
+			order++
+			if row.Clicked() && !it.Disabled && it.Action != nil {
+				itemActed = true
+				it.Action()
+			}
+		}
+	})
+	if !*open {
+		*openedAt = time.Time{}
+		if !itemActed && !pressedOutside && !trigger.IsDisabled() {
+			// Restore focus to the menu trigger right away while the exiting
+			// panel plays its transition so a surrounding modal dialog does not
+			// snap focus back to its first control.
+			trigger.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	}
+}
+
+// compactRowActionMenu draws a compact bordered menu trigger with a chevron
+// indicator paired with rowActionMenuPopup so row-level menus share uniform
+// continuity motion while preserving compact button geometry.
+func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel string, open *bool, disabled bool, at, self ui.Anchor, items []cascadingMenuItem) ui.Element {
+	if disabled {
+		*open = false
+	}
+	pal := colors(c)
+	menu := ui.MenuBase(c.Key(key), open)
+	trigger := menu.Trigger.Label(accessLabel).
+		Padding(compactPaddingY, compactPaddingX).
+		Radius(radiusSmall).
+		Gap(6).
+		AlignItems(ui.Center).Justify(ui.Center).
+		FontSize(textSize(c, textControl)).FontWeight(500).
+		Background(pal.surface).Border(1, pal.outline).TextColor(pal.ink).
+		Cursor(ui.CursorPointer).Disabled(disabled)
+	if !disabled && (*open || trigger.Hovered()) {
+		trigger.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+	}
+	tactile(trigger).Children(func() {
+		ui.Text(c, label).SingleLine()
+		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+			var path ui.Path
+			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
+			p.StrokePath(&path, 1.5, pal.muted)
+		})
+		if !s.windowResized && !s.reducedMotion(c) {
+			pose := ui.Pose{}
+			if *open {
+				pose.Rotate = 180
+			}
+			chev.AnimatePose(pose, tactileMotion)
+		} else if *open {
+			chev.Rotate(180)
+		}
+	})
+	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items)
+	return trigger
+}
+
+func libraryMenuItemContent(c *ui.Context, row ui.Element, item cascadingMenuItem, scope string, highlighted bool, opacity float32, animateHighlight bool) {
 	pal := colors(c)
 	textColor := pal.ink
 	if item.Danger {
@@ -555,14 +664,16 @@ func libraryMenuItemContent(c *ui.Context, row ui.Element, item cascadingMenuIte
 	}
 	tactile(row).Children(func() {
 		if highlighted {
-			ui.Box(c.Key("highlight")).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+			hl := ui.Box(c.Key("highlight")).Absolute().Top(0).Bottom(0).Left(0).Right(0).
 				ZIndex(-1).Radius(radiusSmall).Background(pal.chrome).
-				IgnoreInput(true).AccessHidden(true).
-				Transition(ui.ElementTransition{
+				IgnoreInput(true).AccessHidden(true)
+			if animateHighlight {
+				hl.Transition(ui.ElementTransition{
 					Colors:    true,
 					Animation: &menuHighlightMotion,
 					Match:     menuHighlightMatch{scope: scope},
 				})
+			}
 		}
 		ui.Row(c.Key("content")).FillWidth().AlignItems(ui.Center).Gap(8).Opacity(opacity).Children(func() {
 			ui.Text(c, item.Label).TextColor(textColor).Grow(1).MinWidth(0)

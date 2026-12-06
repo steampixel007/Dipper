@@ -5,7 +5,6 @@ import (
 	"net/url"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -77,23 +76,35 @@ func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) 
 				s.manualTrackerEditor(c, draft)
 				continue
 			}
-			key := "tracker-server-" + strconv.Itoa(index)
-			ui.Row(c.Key(key)).Wrap().AlignItems(ui.Center).Gap(12).Padding(8, 0).Children(func() {
-				trackerAddress(c, address)
-				ui.PopoverMenuButton(c.Key(key+"-menu"), "管理", func(menu *ui.Menu) {
-					if menu.Item("编辑").Chosen() {
-						draft.edit("manual", index, address)
-					}
-					if menu.Item("复制地址").Disabled(s.CopyText == nil).Chosen() {
-						s.CopyText(address)
-						draft.message, draft.failed = "已复制地址。", false
-					}
-					if menu.Item("删除").Chosen() {
-						draft.manual = slices.Delete(draft.manual, index, index+1)
-					}
-				}, ui.PopoverMenuButtonOptions{Panel: menuPanelStyle(c)}).Label("管理 " + address).Disabled(locked)
-				if slices.Contains(draft.disabled, address) {
-					compactSecondary(c, "restore", "添加回来", func() { draft.setAddressRemoved(address, false) }).Label("添加回来 " + address).Disabled(locked)
+			idx, addr := index, address
+			key := "tracker-server-" + addr
+			row := ui.Row(c.Key(key)).Wrap().AlignItems(ui.Center).Gap(12).Padding(8, 0)
+			menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
+			row.Children(func() {
+				trackerAddress(c, addr)
+				s.compactRowActionMenu(
+					c,
+					key+"-menu",
+					"管理",
+					"管理 "+addr,
+					menuOpen,
+					locked,
+					ui.AnchorBottomEnd,
+					ui.AnchorTopEnd,
+					[]cascadingMenuItem{
+						{Key: "edit", Label: "编辑", Disabled: locked, Action: func() { draft.edit("manual", idx, addr) }},
+						{Key: "copy", Label: "复制地址", Disabled: locked || s.CopyText == nil, Action: func() {
+							s.CopyText(addr)
+							draft.message, draft.failed = "已复制地址。", false
+						}},
+						{Key: "delete-divider", Separator: true},
+						{Key: "delete", Label: "删除", Disabled: locked, Danger: true, Action: func() {
+							draft.manual = slices.Delete(draft.manual, idx, idx+1)
+						}},
+					},
+				)
+				if slices.Contains(draft.disabled, addr) {
+					compactSecondary(c, "restore", "添加回来", func() { draft.setAddressRemoved(addr, false) }).Label("添加回来 " + addr).Disabled(locked)
 				}
 			})
 		}

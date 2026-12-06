@@ -7,6 +7,7 @@ import (
 	"image/color"
 	"image/png"
 	"math"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -1981,4 +1982,274 @@ func TestUIDownloadFilterAndIndicatorContinuity(t *testing.T) {
 			t.Fatalf("window resize did not cancel filter transition immediately: %+v", s.downloadFilterNav)
 		}
 	})
+}
+
+func TestUIRowActionMenuContinuity(t *testing.T) {
+	newHistoryState := func(t *testing.T) (*State, string) {
+		t.Helper()
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		s.Downloads = s.Downloads[2:3]
+		s.Downloads[0].Stopped = true
+		s.Downloads[0].Progress = 1
+		s.Downloads[0].Folder = filepath.Join(s.Dir, "Anime")
+		return s, s.Downloads[0].ID
+	}
+
+	t.Run("download_history_stagger_sliding_highlight_danger_and_focus", func(t *testing.T) {
+		s, id := newHistoryState(t)
+		openedFolder := ""
+		s.OpenFolder = func(folder string) { openedFolder = folder }
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "下载记录 1")
+		triggerLabel := "下载记录操作 " + id
+		if err := tt.Click(triggerLabel); err != nil {
+			t.Fatalf("open history menu: %v", err)
+		}
+
+		item0 := requireLayoutBound(t, tt, "查看文件", 1280, 820)
+		item1 := requireLayoutBound(t, tt, "播放", 1280, 820)
+		lastItem := requireLayoutBound(t, tt, "删除或重新下载", 1280, 820)
+
+		// At 40ms (before 50ms baseDelay) item 0 has not started revealing yet;
+		// at 115ms item 0 is visibly fading in while item 3 (delay 125ms, danger errorInk) is still hidden.
+		tt.Advance(40 * time.Millisecond)
+		beforeStagger := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		midStagger := cloneImage(tt.Image())
+		if item0Diff := countDiffPixels(beforeStagger, midStagger, item0, 20); item0Diff < 15 {
+			t.Fatalf("expected first history menu item to fade in between 40ms and 115ms, got %d differing pixels", item0Diff)
+		}
+		if earlyLastDanger := countErrorTintPixels(midStagger, lastItem); earlyLastDanger != 0 {
+			t.Fatalf("expected staggered danger item hidden at 115ms, got %d error-tinted pixels", earlyLastDanger)
+		}
+
+		// After stagger and popup enter settle, danger item renders clearly in errorInk.
+		tt.Advance(280 * time.Millisecond)
+		item0 = requireLayoutBound(t, tt, "查看文件", 1280, 820)
+		item1 = requireLayoutBound(t, tt, "播放", 1280, 820)
+		lastItem = requireLayoutBound(t, tt, "删除或重新下载", 1280, 820)
+		if dangerPixels := countColorNearPixels(tt.Image(), lastItem, lightPalette.errorInk, 65); dangerPixels < 15 {
+			t.Fatalf("expected danger menu item to use errorInk after stagger, got only %d matching pixels", dangerPixels)
+		}
+
+		// Keyboard stepping glides the shared highlight pill across the vertical gap between item 0 and item 1.
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(240 * time.Millisecond)
+		gap := verticalGapBetween(item0, item1)
+		if gap.H < 2 || gap.W < 20 {
+			t.Fatalf("unexpected vertical gap between history menu items: item0=%+v item1=%+v gap=%+v", item0, item1, gap)
+		}
+		if restHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); restHl != 0 {
+			t.Fatalf("expected clean gap between menu items at rest, got %d chrome pixels", restHl)
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(40 * time.Millisecond)
+		if midHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 14); midHl < 20 {
+			t.Fatalf("expected sliding highlight pill to cross gap mid-flight, got %d chrome pixels in %+v", midHl, gap)
+		}
+		tt.Advance(240 * time.Millisecond)
+		if settledHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); settledHl != 0 {
+			t.Fatalf("residual highlight pixels in gap after settle: %d", settledHl)
+		}
+
+		// Escape closes the menu and hands focus back to the trigger button.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
+		if _, ok := tt.Find("删除或重新下载"); ok {
+			t.Fatal("Escape did not close download history row menu")
+		}
+		if !tt.Focused(triggerLabel) {
+			t.Fatalf("Escape did not restore focus to %q", triggerLabel)
+		}
+
+		// Keyboard open + mid-stagger Escape interrupt + reopen and invoke action.
+		tt.Key(0, ui.KeyEnter)
+		tt.Advance(60 * time.Millisecond)
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(180 * time.Millisecond)
+		if _, ok := tt.Find("查看文件"); ok {
+			t.Fatal("mid-stagger Escape did not close history menu")
+		}
+		uiClick(t, tt, triggerLabel)
+		uiClick(t, tt, "打开文件夹")
+		if openedFolder != s.Downloads[0].Folder {
+			t.Fatalf("打开文件夹 opened %q, want %q", openedFolder, s.Downloads[0].Folder)
+		}
+	})
+
+	t.Run("manual_tracker_menu_stagger_sliding_highlight_actions_and_lock", func(t *testing.T) {
+		const (
+			addr1 = "udp://manual-1.example:1337/announce"
+			addr2 = "udp://manual-2.example:1337/announce"
+		)
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		s.ExtraTrackers = addr1 + "\n" + addr2
+		copied := ""
+		s.CopyText = func(text string) { copied = text }
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		trigger1 := "管理 " + addr1
+		uiScrollTo(t, tt, trigger1)
+		if err := tt.Click(trigger1); err != nil {
+			t.Fatalf("open manual tracker menu: %v", err)
+		}
+		editItem := requireLayoutBound(t, tt, "编辑", 1280, 820)
+		copyItem := requireLayoutBound(t, tt, "复制地址", 1280, 820)
+		delItem := requireLayoutBound(t, tt, "删除", 1280, 820)
+
+		// At 40ms item 0 has not started revealing; at 95ms item 0 is fading in while item 2 (delay 100ms, danger errorInk) is still hidden.
+		tt.Advance(40 * time.Millisecond)
+		beforeStagger := cloneImage(tt.Image())
+		tt.Advance(55 * time.Millisecond)
+		midStagger := cloneImage(tt.Image())
+		if editDiff := countDiffPixels(beforeStagger, midStagger, editItem, 20); editDiff < 10 {
+			t.Fatalf("expected first manual tracker menu item to fade in between 40ms and 95ms, got %d differing pixels", editDiff)
+		}
+		if earlyDelDanger := countErrorTintPixels(midStagger, delItem); earlyDelDanger != 0 {
+			t.Fatalf("expected staggered danger delete item hidden at 95ms, got %d error-tinted pixels", earlyDelDanger)
+		}
+
+		tt.Advance(260 * time.Millisecond)
+		editItem = requireLayoutBound(t, tt, "编辑", 1280, 820)
+		copyItem = requireLayoutBound(t, tt, "复制地址", 1280, 820)
+		delItem = requireLayoutBound(t, tt, "删除", 1280, 820)
+		if dangerPixels := countColorNearPixels(tt.Image(), delItem, lightPalette.errorInk, 65); dangerPixels < 10 {
+			t.Fatalf("expected manual tracker delete item to use errorInk, got only %d pixels", dangerPixels)
+		}
+
+		// Sliding highlight pill glides across gap between 编辑 and 复制地址.
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(240 * time.Millisecond)
+		gap := verticalGapBetween(editItem, copyItem)
+		if gap.H < 2 || gap.W < 20 {
+			t.Fatalf("unexpected manual tracker menu gap: edit=%+v copy=%+v gap=%+v", editItem, copyItem, gap)
+		}
+		if restHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); restHl != 0 {
+			t.Fatalf("expected clean gap at rest, got %d chrome pixels", restHl)
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(40 * time.Millisecond)
+		if midHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 14); midHl < 20 {
+			t.Fatalf("expected sliding highlight pill in manual tracker menu, got %d chrome pixels", midHl)
+		}
+		tt.Advance(240 * time.Millisecond)
+
+		// Escape closes menu and restores focus to trigger inside the modal dialog.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
+		if _, ok := tt.Find("复制地址"); ok {
+			t.Fatal("Escape did not close manual tracker menu")
+		}
+		if !tt.Focused(trigger1) {
+			t.Fatalf("Escape did not restore focus to %q", trigger1)
+		}
+
+		// Outside click inside the dialog closes menu without stealing focus back to the trigger.
+		uiClick(t, tt, trigger1)
+		headingRect := requireLayoutBound(t, tt, "手动添加的地址", 1280, 820)
+		tt.ClickAt(headingRect.X+10, headingRect.Y+10)
+		tt.Advance(200 * time.Millisecond)
+		if _, ok := tt.Find("复制地址"); ok {
+			t.Fatal("outside click did not close manual tracker menu")
+		}
+		if tt.Focused(trigger1) {
+			t.Fatal("outside click should not snap focus back to trigger")
+		}
+
+		// Copy address action works.
+		uiClick(t, tt, trigger1)
+		uiClick(t, tt, "复制地址")
+		if copied != addr1 || s.trackerManager.message != "已复制地址。" {
+			t.Fatalf("copy action failed: copied=%q msg=%q", copied, s.trackerManager.message)
+		}
+
+		// Edit action enters inline editor and locks other menus; cancel restores rows.
+		uiClick(t, tt, trigger1)
+		uiClick(t, tt, "编辑")
+		uiRequireText(t, tt, "确认编辑")
+		uiClick(t, tt, "取消编辑")
+		uiRequireText(t, tt, addr1, addr2)
+
+		// Delete action removes addr1 cleanly without leaving addr2's menu open.
+		uiClick(t, tt, trigger1)
+		uiClick(t, tt, "删除")
+		if len(s.trackerManager.manual) != 1 || s.trackerManager.manual[0] != addr2 {
+			t.Fatalf("delete did not remove addr1 cleanly: %v", s.trackerManager.manual)
+		}
+		if _, ok := tt.Find("复制地址"); ok {
+			t.Fatal("deleting first row left a menu open on the next row")
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_fade_and_resize_exempt", func(t *testing.T) {
+		s, id := newHistoryState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1080, 840)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		uiClick(t, tt, "下载记录 1")
+		triggerLabel := "下载记录操作 " + id
+		if err := tt.Click(triggerLabel); err != nil {
+			t.Fatalf("open history menu under reduced motion: %v", err)
+		}
+		item0 := requireLayoutBound(t, tt, "查看文件", 1080, 840)
+		item1 := requireLayoutBound(t, tt, "播放", 1080, 840)
+		lastItem := requireLayoutBound(t, tt, "删除或重新下载", 1080, 840)
+		menuArea := ui.Rect{X: item0.X, Y: item0.Y, W: item0.W, H: (lastItem.Y + lastItem.H) - item0.Y}
+
+		// Under reduced motion, panel fades in smoothly over 150ms without stagger delay or highlight glide.
+		tt.Advance(45 * time.Millisecond)
+		midFade := cloneImage(tt.Image())
+		tt.Advance(150 * time.Millisecond)
+		settledFade := cloneImage(tt.Image())
+		if diffs := countDiffPixels(midFade, settledFade, menuArea, 16); diffs < 80 {
+			t.Fatalf("expected reduced-motion 150ms menu fade, got only %d differing pixels", diffs)
+		}
+
+		// Highlight jumps cleanly without gliding across the vertical gap under reduced motion.
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		gap := verticalGapBetween(item0, item1)
+		tt.Key(0, ui.KeyDown)
+		tt.Advance(40 * time.Millisecond)
+		if gap.H >= 2 && gap.W >= 10 {
+			if midHl := countColorNearPixels(tt.Image(), gap, darkPalette.chrome, 12); midHl != 0 {
+				t.Fatalf("expected no highlight glide under reduced motion, got %d chrome pixels", midHl)
+			}
+		}
+
+		// Window resize while open settles cleanly without errors and Escape still restores focus.
+		tt.SetSize(1240, 860)
+		tt.Frame()
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if _, ok := tt.Find("删除或重新下载"); ok {
+			t.Fatal("Escape did not close reduced-motion menu after resize")
+		}
+		if !tt.Focused(triggerLabel) {
+			t.Fatalf("Escape did not restore focus to %q under reduced motion", triggerLabel)
+		}
+	})
+}
+
+func countErrorTintPixels(img *image.RGBA, rect ui.Rect) int {
+	bounds := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(img.Bounds())
+	matches := 0
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			got := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			if int(got.R)-int(got.G) >= 18 && int(got.R)-int(got.B) >= 12 {
+				matches++
+			}
+		}
+	}
+	return matches
 }
