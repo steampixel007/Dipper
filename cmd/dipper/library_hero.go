@@ -98,6 +98,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			if s.libraryPoster.id == sub.ID {
 				title.IgnoreInput(true).ContentTransition(ui.ContentTransition{Morph: true})
 			}
+			if embedded {
+				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.EpisodesScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+			}
 			if sub.GroupName != "" {
 				caption(c, sub.GroupName)
 			}

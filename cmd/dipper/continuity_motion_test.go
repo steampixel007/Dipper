@@ -2623,3 +2623,298 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 		}
 	})
 }
+
+func nonBackgroundCenterY(img image.Image, rect ui.Rect, bg ui.Color) (float64, int) {
+	b := img.Bounds()
+	minX := max(b.Min.X, int(math.Floor(float64(rect.X))))
+	maxX := min(b.Max.X, int(math.Ceil(float64(rect.X+rect.W))))
+	minY := max(b.Min.Y, int(math.Floor(float64(rect.Y))))
+	maxY := min(b.Max.Y, int(math.Ceil(float64(rect.Y+rect.H))))
+	var sumY float64
+	var count int
+	for y := minY; y < maxY; y++ {
+		for x := minX; x < maxX; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			dr := math.Abs(float64(c.R) - float64(bg.R))
+			dg := math.Abs(float64(c.G) - float64(bg.G))
+			db := math.Abs(float64(c.B) - float64(bg.B))
+			if dr+dg+db > 14 {
+				sumY += float64(y)
+				count++
+			}
+		}
+	}
+	if count == 0 {
+		return 0, 0
+	}
+	return sumY / float64(count), count
+}
+
+func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
+	t.Run("settings_scroll_tracking_and_continuous_title_collapse", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 760)
+		tt.Frame()
+
+		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 320, H: topbarHeight}
+		restImg := cloneImage(tt.Image())
+		if ink := countNonBackgroundPixels(restImg, topbarBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("settings topbar should be empty at scroll top, got %d ink pixels", ink)
+		}
+
+		// Real mouse wheel scroll must update SettingsScroll via TrackScroll.
+		tt.Wheel(600, 400, 0, 120)
+		tt.Advance(250 * time.Millisecond)
+		if s.SettingsScroll.Y <= 0 {
+			t.Fatalf("settings scroll did not track wheel input: SettingsScroll=%+v", s.SettingsScroll)
+		}
+		if s.topbarScrollY() != s.SettingsScroll.Y {
+			t.Fatalf("topbarScrollY() = %v, want SettingsScroll.Y %v", s.topbarScrollY(), s.SettingsScroll.Y)
+		}
+
+		// Mid-collapse (progress = 0.5) shows translucent, slightly lowered topbar title.
+		s.SettingsScroll.Y = 40
+		tt.Frame()
+		midImg := cloneImage(tt.Image())
+		midCenterY, midInk := nonBackgroundCenterY(midImg, topbarBand, lightPalette.canvas)
+		if midInk < 20 {
+			t.Fatalf("expected visible mid-collapse topbar title on settings, got only %d ink pixels", midInk)
+		}
+
+		// Settled scroll (progress = 1.0) reaches full opacity and rises to resting Y.
+		s.SettingsScroll.Y = 100
+		tt.Frame()
+		settledImg := cloneImage(tt.Image())
+		settledCenterY, settledInk := nonBackgroundCenterY(settledImg, topbarBand, lightPalette.canvas)
+		if settledInk < 30 {
+			t.Fatalf("expected settled topbar title on settings, got only %d ink pixels", settledInk)
+		}
+		if diffs := countDiffPixels(midImg, settledImg, topbarBand, 12); diffs < 25 {
+			t.Fatalf("expected continuous topbar title transition between mid and settled scroll, got only %d diff pixels", diffs)
+		}
+		if midCenterY <= settledCenterY+1.0 {
+			t.Fatalf("expected normal-motion topbar title to rise from lower Y into place: midCenterY=%.2f settledCenterY=%.2f", midCenterY, settledCenterY)
+		}
+
+		// Returning to top clears the collapsed topbar title again.
+		s.SettingsScroll.Y = 0
+		tt.Frame()
+		backImg := cloneImage(tt.Image())
+		if ink := countNonBackgroundPixels(backImg, topbarBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("settings topbar still showed %d ink pixels after returning to top", ink)
+		}
+	})
+
+	t.Run("detail_and_episodes_scroll_tracking_breadcrumb_suffix_and_reset", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = true
+		s.ChoosingGroup = false
+		s.ShowAllVersions = true
+		s.ShowEpisodeDetails = true
+		for i := 1; i <= 12; i++ {
+			s.ResourceList = append(s.ResourceList, Resource{
+				ID:        fmt.Sprintf("res-scroll-%02d", i),
+				Title:     fmt.Sprintf("[北宇治字幕组] 滚动测试 - %02d [1080p][AVC][MP4][简日内嵌]", i),
+				Episode:   fmt.Sprintf("%02d", i),
+				Published: "2026-04-01",
+				Bytes:     420 * 1000 * 1000,
+			})
+		}
+		s.setupVersions()
+		tt := ui.NewTester(s.view, 1200, 560)
+		tt.Frame()
+
+		crumbRect := requireLayoutBound(t, tt, "浏览番剧 / 开始追番", 1200, 560)
+		suffixBand := ui.Rect{
+			X: crumbRect.X + crumbRect.W + 2,
+			Y: 0,
+			W: 420,
+			H: topbarHeight,
+		}
+		topImg := cloneImage(tt.Image())
+		if ink := countNonBackgroundPixels(topImg, suffixBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("detail topbar should not show anime suffix at scroll top, got %d ink pixels", ink)
+		}
+
+		// Real wheel scroll in focusedDetail updates ResourceScroll and topbarScrollY.
+		tt.Wheel(600, 320, 0, 140)
+		tt.Advance(250 * time.Millisecond)
+		if s.ResourceScroll.Y <= 0 || s.topbarScrollY() != s.ResourceScroll.Y {
+			t.Fatalf("detail scroll not tracked: ResourceScroll=%+v topbarScrollY=%v", s.ResourceScroll, s.topbarScrollY())
+		}
+
+		s.ResourceScroll.Y = 78 // mid-collapse (progress = 0.5)
+		tt.Frame()
+		midImg := cloneImage(tt.Image())
+		midCenterY, midInk := nonBackgroundCenterY(midImg, suffixBand, lightPalette.canvas)
+		if midInk < 20 {
+			t.Fatalf("expected mid-collapse anime title suffix in detail topbar, got %d ink pixels", midInk)
+		}
+
+		s.ResourceScroll.Y = 140 // settled (progress = 1.0)
+		tt.Frame()
+		uiRequireText(t, tt, "浏览番剧 / 开始追番")
+		settledImg := cloneImage(tt.Image())
+		settledCenterY, settledInk := nonBackgroundCenterY(settledImg, suffixBand, lightPalette.canvas)
+		if settledInk < 40 {
+			t.Fatalf("expected settled anime title suffix in detail topbar, got %d ink pixels", settledInk)
+		}
+		if diffs := countDiffPixels(midImg, settledImg, suffixBand, 12); diffs < 25 {
+			t.Fatalf("expected continuous detail topbar suffix reveal, got only %d diff pixels", diffs)
+		}
+		if midCenterY <= settledCenterY+1.0 {
+			t.Fatalf("expected normal-motion detail suffix to rise into topbar: midCenterY=%.2f settledCenterY=%.2f", midCenterY, settledCenterY)
+		}
+
+		// Episodes page tracks EpisodesScroll and reveals anime suffix at enlarged text scale.
+		es := uiFixture(t, "episodes")
+		es.ReduceEffects = false
+		sub := es.Subscriptions[0]
+		es.LibraryID = sub.ID
+		es.Downloads = nil
+		for i := 1; i <= 10; i++ {
+			es.Downloads = append(es.Downloads, Download{
+				ID:       fmt.Sprintf("ep-%02d", i),
+				AnimeID:  sub.AnimeID,
+				Title:    fmt.Sprintf("剧集测试 %02d", i),
+				Episode:  fmt.Sprintf("第 %d 集", i),
+				Folder:   es.Root,
+				Progress: 1,
+				Stopped:  true,
+			})
+		}
+		ett := ui.NewTester(es.view, 1120, 680)
+		ett.SetPreferences(ui.Preferences{TextScale: 2})
+		ett.Frame()
+
+		epCrumb := requireLayoutBound(t, ett, "我的追番 / 剧集库", 1120, 680)
+		epSuffix := ui.Rect{
+			X: epCrumb.X + epCrumb.W + 2,
+			Y: 0,
+			W: 420,
+			H: topbarHeight,
+		}
+		if ink := countNonBackgroundPixels(ett.Image(), epSuffix, lightPalette.canvas); ink != 0 {
+			t.Fatalf("episodes topbar should not show anime suffix at scroll top, got %d ink pixels", ink)
+		}
+		ett.Wheel(600, 420, 0, 140)
+		ett.Advance(250 * time.Millisecond)
+		if es.EpisodesScroll.Y <= 0 || es.topbarScrollY() != es.EpisodesScroll.Y {
+			t.Fatalf("episodes scroll not tracked: EpisodesScroll=%+v topbarScrollY=%v", es.EpisodesScroll, es.topbarScrollY())
+		}
+		es.EpisodesScroll.Y = 140
+		ett.Frame()
+		uiRequireText(t, ett, "我的追番 / 剧集库")
+		if ink := countNonBackgroundPixels(ett.Image(), epSuffix, lightPalette.canvas); ink < 40 {
+			t.Fatalf("expected episodes topbar anime suffix after scrolling hero off at 200%% text scale, got %d ink pixels", ink)
+		}
+		es.openLibraryFrom(sub.ID, "following")
+		if es.EpisodesScroll.Y != 0 {
+			t.Fatalf("openLibraryFrom did not reset EpisodesScroll: %+v", es.EpisodesScroll)
+		}
+	})
+
+	t.Run("pinned_headers_omit_duplicate_title_while_enlarged_following_collapses", func(t *testing.T) {
+		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 320, H: topbarHeight}
+
+		// Browse has a pinned pageTitle outside scroll: no duplicate topbar title.
+		bs := uiFixture(t, "browse")
+		bs.ReduceEffects = false
+		bs.CatalogScroll.Y = 120
+		btt := ui.NewTester(bs.view, 1200, 760)
+		btt.Frame()
+		if ink := countNonBackgroundPixels(btt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("browse topbar should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
+		}
+
+		// Active downloads queue has a pinned pageTitle: no duplicate topbar title.
+		ds := uiFixture(t, "downloads")
+		ds.ReduceEffects = false
+		ds.DownloadScroll.Y = 120
+		dtt := ui.NewTester(ds.view, 1200, 760)
+		dtt.Frame()
+		if ink := countNonBackgroundPixels(dtt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("downloads topbar should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
+		}
+
+		// Following at 100% text scale pins pageTitle outside scroll: no duplicate topbar title.
+		fs := uiFixture(t, "following")
+		fs.ReduceEffects = false
+		fs.FollowScroll.Y = 120
+		ftt := ui.NewTester(fs.view, 1200, 760)
+		ftt.Frame()
+		if ink := countNonBackgroundPixels(ftt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
+			t.Fatalf("following topbar at 100%% should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
+		}
+
+		// Following at 200% text scale scrolls pageTitle inside following-list: topbar collapses 我的追番 cleanly.
+		ftt.SetPreferences(ui.Preferences{TextScale: 2})
+		fs.FollowScroll.Y = 120
+		ftt.Frame()
+		if ink := countNonBackgroundPixels(ftt.Image(), topbarBand, lightPalette.canvas); ink < 40 {
+			t.Fatalf("following topbar at 200%% text scale should show collapsed 我的追番, got %d ink pixels", ink)
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1120, 760)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 360, H: topbarHeight}
+
+		// Reduced motion: opacity fades continuously with scroll, zero vertical shift.
+		s.SettingsScroll.Y = 40
+		tt.Frame()
+		midImg := cloneImage(tt.Image())
+		midCenterY, midInk := nonBackgroundCenterY(midImg, topbarBand, darkPalette.canvas)
+		if midInk < 25 {
+			t.Fatalf("expected reduced-motion mid-scroll topbar title in dark 200%% mode, got %d ink pixels", midInk)
+		}
+
+		s.SettingsScroll.Y = 100
+		tt.Frame()
+		settledImg := cloneImage(tt.Image())
+		settledCenterY, settledInk := nonBackgroundCenterY(settledImg, topbarBand, darkPalette.canvas)
+		if settledInk < 40 {
+			t.Fatalf("expected reduced-motion settled topbar title in dark 200%% mode, got %d ink pixels", settledInk)
+		}
+		if diffs := countDiffPixels(midImg, settledImg, topbarBand, 10); diffs < 25 {
+			t.Fatalf("expected reduced-motion opacity fade in dark 200%% mode, got only %d diff pixels", diffs)
+		}
+		if math.Abs(midCenterY-settledCenterY) > 0.6 {
+			t.Fatalf("reduced-motion topbar title shifted vertically: midCenterY=%.2f settledCenterY=%.2f", midCenterY, settledCenterY)
+		}
+
+		// Window resize exempts spatial translate/scale even under normal motion.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+		s.SettingsScroll.Y = 100
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+		normalSettledCenterY, _ := nonBackgroundCenterY(tt.Image(), topbarBand, darkPalette.canvas)
+
+		s.SettingsScroll.Y = 40
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+		tt.SetSize(1200, 760)
+		if tt.FramePending() {
+			t.Fatal("window resize unexpectedly left a pending animation frame")
+		}
+		if !s.windowResized {
+			t.Fatal("expected settled SetSize to complete on the resize frame")
+		}
+		resizeCenterY, resizeInk := nonBackgroundCenterY(tt.Image(), topbarBand, darkPalette.canvas)
+		if resizeInk < 20 {
+			t.Fatalf("expected visible topbar title on resize frame, got %d ink pixels", resizeInk)
+		}
+		if math.Abs(resizeCenterY-normalSettledCenterY) > 0.6 {
+			t.Fatalf("window resize did not exempt topbar translate/scale: resizeCenterY=%.2f settledCenterY=%.2f", resizeCenterY, normalSettledCenterY)
+		}
+	})
+}

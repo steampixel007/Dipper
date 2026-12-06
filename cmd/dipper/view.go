@@ -534,6 +534,61 @@ func sidebarCount(c *ui.Context, item ui.Element, count, failed int) {
 	})
 }
 
+const (
+	topbarPageCollapseStart    float32 = 12
+	topbarPageCollapseEnd      float32 = 68
+	topbarSubpageCollapseStart float32 = 48
+	topbarSubpageCollapseEnd   float32 = 108
+)
+
+type topbarTitleSpec struct {
+	primary          string
+	primaryKey       string
+	primaryAlways    bool
+	secondary        string
+	secondaryKey     string
+	collapseProgress float32
+}
+
+func scrollCollapseProgress(scrollY, start, end float32) float32 {
+	if end <= start || scrollY <= start {
+		return 0
+	}
+	if scrollY >= end {
+		return 1
+	}
+	t := (scrollY - start) / (end - start)
+	return t * t * (3 - 2*t)
+}
+
+func (s *State) applyTopbarRevealMotion(c *ui.Context, el ui.Element, progress float32) {
+	if progress <= 0.001 {
+		return
+	}
+	if progress < 1 {
+		el.Opacity(progress)
+	}
+	if !s.reducedMotion(c) && !s.windowResized && progress < 1 {
+		scale := float32(0.96) + 0.04*progress
+		el.TransformOrigin(0, 0.5).Translate(0, (1-progress)*6).Scale(scale, scale)
+	}
+}
+
+func (s *State) applyScrollCollapsingTitle(c *ui.Context, el ui.Element, progress float32) {
+	if progress <= 0.001 {
+		return
+	}
+	opacity := 1 - progress
+	if opacity < 0 {
+		opacity = 0
+	}
+	el.Opacity(opacity)
+	if !s.reducedMotion(c) && !s.windowResized && progress < 1 {
+		scale := 1 - 0.04*progress
+		el.TransformOrigin(0, 0.5).Scale(scale, scale)
+	}
+}
+
 func (s *State) topbarScrollY() float32 {
 	switch s.Page {
 	case "browse":
@@ -548,36 +603,99 @@ func (s *State) topbarScrollY() float32 {
 			return s.DownloadHistoryScroll.Y
 		}
 		return s.DownloadScroll.Y
+	case "detail":
+		return s.ResourceScroll.Y
+	case "episodes":
+		return s.EpisodesScroll.Y
+	case "settings":
+		return s.SettingsScroll.Y
 	default:
 		return 0
 	}
 }
 
+func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
+	switch s.Page {
+	case "detail":
+		label := "浏览番剧 / 开始追番"
+		if s.Backfill {
+			if s.ViewResources {
+				switch s.DetailReturn {
+				case browseDetailReturn, "browse":
+					label = "浏览番剧 / 查看资源"
+				case "downloads":
+					label = "下载 / 查看资源"
+				default:
+					label = "我的追番 / 查看资源"
+				}
+			} else {
+				label = "浏览番剧 / 下载已有资源"
+			}
+		}
+		spec := topbarTitleSpec{
+			primary:       label,
+			primaryKey:    "topbar-title-detail",
+			primaryAlways: true,
+		}
+		a := s.anime(s.AnimeID)
+		if a.Title != "" && (s.focusedVersionSetup() || s.ViewResources || detailUsesPageScroll(c, a)) {
+			spec.secondary = a.Title
+			spec.secondaryKey = "topbar-detail-anime-" + a.ID
+			spec.collapseProgress = scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
+		}
+		return spec
+	case "episodes":
+		label := "我的追番 / 剧集库"
+		if s.LibraryReturn == browseDetailReturn {
+			label = "浏览番剧 / 剧集库"
+		}
+		spec := topbarTitleSpec{
+			primary:       label,
+			primaryKey:    "topbar-title-episodes",
+			primaryAlways: true,
+		}
+		if textScale(c) > 1 {
+			if sub, ok := s.subscription(s.LibraryID); ok {
+				if title := s.anime(sub.AnimeID).Title; title != "" {
+					spec.secondary = title
+					spec.secondaryKey = "topbar-episodes-anime-" + sub.AnimeID
+					spec.collapseProgress = scrollCollapseProgress(s.EpisodesScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
+				}
+			}
+		}
+		return spec
+	case "downloads":
+		if s.DownloadHistory {
+			return topbarTitleSpec{
+				primary:       "下载 / 下载记录",
+				primaryKey:    "topbar-title-downloads-history",
+				primaryAlways: true,
+			}
+		}
+		return topbarTitleSpec{}
+	case "following":
+		if textScale(c) > 1 {
+			return topbarTitleSpec{
+				primary:          "我的追番",
+				primaryKey:       "topbar-title-following",
+				collapseProgress: scrollCollapseProgress(s.FollowScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd),
+			}
+		}
+		return topbarTitleSpec{}
+	case "settings":
+		return topbarTitleSpec{
+			primary:          "设置",
+			primaryKey:       "topbar-title-settings",
+			collapseProgress: scrollCollapseProgress(s.SettingsScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd),
+		}
+	default:
+		return topbarTitleSpec{}
+	}
+}
+
 func (s *State) topbar(c *ui.Context) {
 	pal := colors(c)
-	names := map[string]string{"browse": "浏览番剧", "detail": "浏览番剧 / 开始追番", "following": "我的追番", "downloads": "下载", "settings": "设置"}
-	if s.Page == "downloads" && s.DownloadHistory {
-		names["downloads"] = "下载 / 下载记录"
-	}
-	names["episodes"] = "我的追番 / 剧集库"
-	if s.LibraryReturn == browseDetailReturn {
-		names["episodes"] = "浏览番剧 / 剧集库"
-	}
-	if s.Backfill {
-		if s.ViewResources {
-			switch s.DetailReturn {
-			case browseDetailReturn, "browse":
-				names["detail"] = "浏览番剧 / 查看资源"
-			case "downloads":
-				names["detail"] = "下载 / 查看资源"
-			default:
-				names["detail"] = "我的追番 / 查看资源"
-			}
-		} else {
-			names["detail"] = "浏览番剧 / 下载已有资源"
-		}
-	}
-	showTitle := s.Page == "detail" || s.Page == "episodes" || (s.Page == "downloads" && s.DownloadHistory) || s.topbarScrollY() > 16
+	spec := s.topbarSpec(c)
 	bar := c.TitleBar()
 	rightPadding := bar.Right + 24
 	if s.CustomWindowControls {
@@ -586,13 +704,21 @@ func (s *State) topbar(c *ui.Context) {
 	ui.Row(c).MinHeight(topbarHeight).Shrink(0).AlignItems(ui.Center).Padding(0, rightPadding, 0, pageInsetX(c)).Gap(12).
 		Background(pal.canvas).
 		DragWindow().Children(func() {
-		ui.Box(c).MinWidth(0).Grow(1).Children(func() {
-			if showTitle {
-				titleKey := "topbar-title-" + s.Page
-				if s.Page == "downloads" && s.DownloadHistory {
-					titleKey = "topbar-title-downloads-history"
+		ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(6).Clip().Children(func() {
+			if spec.primaryAlways {
+				ui.Text(c.Key(spec.primaryKey), spec.primary).SingleLine().Shrink(0).
+					FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Transition(fadeTransition)
+				if spec.secondary != "" && spec.collapseProgress > 0.001 {
+					suffix := ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Text(c, "·").SingleLine().Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.subtle)
+						ui.Text(c, spec.secondary).SingleLine().MinWidth(0).Grow(1).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
+					})
+					s.applyTopbarRevealMotion(c, suffix, spec.collapseProgress)
 				}
-				ui.Text(c.Key(titleKey), names[s.Page]).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Transition(fadeTransition)
+			} else if spec.primary != "" && spec.collapseProgress > 0.001 {
+				title := ui.Text(c.Key(spec.primaryKey), spec.primary).SingleLine().
+					FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted)
+				s.applyTopbarRevealMotion(c, title, spec.collapseProgress)
 			}
 		})
 		if s.CustomWindowControls {
@@ -1082,7 +1208,7 @@ func (s *State) detail(c *ui.Context) {
 	_, height := c.Size()
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		if detailUsesPageScroll(c, a) {
-			ui.Scroll(c.Key("detail-content")).Grow(1).MinHeight(0).Children(func() {
+			ui.Scroll(c.Key("detail-content")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).Padding(16, insetX, 32).Gap(24).Children(func() {
 					s.detailHeader(c, a)
 					s.detailOptions(c)
@@ -1172,7 +1298,8 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				s.featuredCover(c, a, 56, 76)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
+				title := pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
+				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
 				meta := dayName(a.Day)
 				if s.hasGroup() {
 					meta += " · 字幕组：" + s.Groups[s.Group]
@@ -1233,7 +1360,10 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 				s.featuredCover(c, a, 56, 76)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
+				title := pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
+				if detailUsesPageScroll(c, a) {
+					s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				}
 				caption(c, dayName(a.Day))
 				switch {
 				case s.ViewResources:
@@ -2103,7 +2233,10 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		topPad = 24
 	}
 	renderToolbar := func() {
-		pageTitle(c, "我的追番")
+		title := pageTitle(c, "我的追番")
+		if textScale(c) > 1 {
+			s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.FollowScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd))
+		}
 		unwatchedTotal := s.totalUnwatchedEpisodes()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := ui.SearchField(c.Key("follow-search"), &s.FollowSearch).Label("搜索追番").Placeholder("搜索已追番剧").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
@@ -2491,7 +2624,7 @@ func (s *State) library(c *ui.Context) {
 		}
 	}
 	if textScale(c) > 1 {
-		epScroll := ui.Scroll(c.Key("episode-list")).Grow(1).MinHeight(0)
+		epScroll := ui.Scroll(c.Key("episode-list")).TrackScroll(&s.EpisodesScroll).Grow(1).MinHeight(0)
 		epViewport := epScroll.Bounds()
 		epScroll.Children(func() {
 			renderHeader(true)
@@ -2507,7 +2640,7 @@ func (s *State) library(c *ui.Context) {
 			s.empty(c, "还没有下载完成的剧集", "", "查看资源", func() { s.viewSubscriptionResources(sub.ID) })
 			return
 		}
-		epScroll := ui.Scroll(c.Key("episode-list")).Grow(1).MinHeight(0).Padding(0, insetX, 32)
+		epScroll := ui.Scroll(c.Key("episode-list")).TrackScroll(&s.EpisodesScroll).Grow(1).MinHeight(0).Padding(0, insetX, 32)
 		epViewport := epScroll.Bounds()
 		epScroll.Children(func() {
 			renderEpisodes(epViewport)
@@ -3586,9 +3719,10 @@ func (s *State) settings(c *ui.Context) {
 	if textScale(c) > 1.5 {
 		topPad = 24
 	}
-	ui.Scroll(c.Key("settings-scroll")).Grow(1).MinHeight(0).Padding(topPad, insetX, 48).Children(func() {
+	ui.Scroll(c.Key("settings-scroll")).TrackScroll(&s.SettingsScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 48).Children(func() {
 		ui.Column(c).MaxWidth(800).Gap(40).Children(func() {
-			pageTitle(c, "设置")
+			title := pageTitle(c, "设置")
+			s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.SettingsScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd))
 			ui.Column(c).Gap(16).Children(func() {
 				heading(c, "外观与动效")
 				s.appearanceSettings(c)

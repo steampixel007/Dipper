@@ -1064,7 +1064,8 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 				s.featuredCover(c, a, 52, 72)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
+				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
+				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
 				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
 			})
 		})

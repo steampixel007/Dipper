@@ -565,6 +565,7 @@ func (s *State) openLibraryFrom(id, from string) {
 	s.LibraryID = id
 	s.LibraryReturn = from
 	s.LibraryMenuOpen = false
+	s.EpisodesScroll = ui.ScrollState{}
 	s.Page = "episodes"
 	s.Notice = ""
 }

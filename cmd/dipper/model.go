@@ -283,9 +283,11 @@ type State struct {
 	ResourceScroll                  ui.ScrollState
 	FollowScroll                    ui.ScrollState
 	followGridMotion                gridContinuity
+	EpisodesScroll                  ui.ScrollState
 	DownloadScroll                  ui.ScrollState
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
+	SettingsScroll                  ui.ScrollState
 	downloadHistoryNav              downloadHistoryNavigation
 	DownloadFilterLast              DownloadFilter
 	downloadFilterNav               downloadFilterNavigation
