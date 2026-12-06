@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -2252,4 +2253,373 @@ func countErrorTintPixels(img *image.RGBA, rect ui.Rect) int {
 		}
 	}
 	return matches
+}
+
+func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
+	newFocusedDetailState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = true
+		s.Editing = false
+		s.Backfill = false
+		s.ViewResources = false
+		s.ChoosingGroup = false
+		s.TitleSetup = false
+		s.TitleManualInput = false
+		s.TitleTemplateID = ""
+		s.Groups = []string{"北宇治字幕组", "喵萌奶茶屋", "幻樱字幕组"}
+		s.GroupIDs = []string{"g-kitauji", "g-nekomoe", "g-huanying"}
+		s.GroupCounts = []int{6, 6, 6}
+		s.Group = 0
+		s.VersionLanguage = core.SubtitleUnknown
+		s.VersionPriority = preferQuality
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-2160-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [2160p][HEVC][MKV][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:00",
+				Bytes:     950 * 1000 * 1000,
+			},
+			{
+				ID:        "res-2160-02",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [2160p][HEVC][MKV][简日内嵌]",
+				Episode:   "02",
+				Published: "2026-04-15 22:00",
+				Bytes:     960 * 1000 * 1000,
+			},
+			{
+				ID:        "res-1080-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [1080p][AVC][MP4][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:05",
+				Bytes:     450 * 1000 * 1000,
+			},
+			{
+				ID:        "res-1080-02",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [1080p][AVC][MP4][简日内嵌]",
+				Episode:   "02",
+				Published: "2026-04-15 22:05",
+				Bytes:     440 * 1000 * 1000,
+			},
+			{
+				ID:        "res-720-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [720p][HEVC][MKV][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:10",
+				Bytes:     180 * 1000 * 1000,
+			},
+			{
+				ID:        "res-720-02",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [720p][HEVC][MKV][简日内嵌]",
+				Episode:   "02",
+				Published: "2026-04-15 22:10",
+				Bytes:     175 * 1000 * 1000,
+			},
+		}
+		s.setupVersions()
+		return s
+	}
+
+	clickNow := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v; texts=%q", label, err, tt.Texts())
+		}
+	}
+
+	t.Run("step_navigation_directional_interrupt_and_focus_handoff", func(t *testing.T) {
+		s := newFocusedDetailState(t)
+		tt := ui.NewTester(s.view, 1280, 900)
+		tt.Frame()
+
+		if s.detailStepNav.lastStep != detailStepVersionCard || s.detailStepNav.dir != 0 {
+			t.Fatalf("initial detail step nav = %+v, want version-card with dir 0", s.detailStepNav)
+		}
+
+		// Forward to group picker: dir +1, smooth directional transition, focus on group search.
+		clickNow(t, tt, "更换")
+		if s.detailStepNav.lastStep != detailStepGroupPicker || s.detailStepNav.dir != 1 {
+			t.Fatalf("after clicking 更换: nav = %+v, want group-picker dir=+1", s.detailStepNav)
+		}
+		if !tt.Focused("搜索字幕组") {
+			t.Fatalf("entering group picker did not move focus to 搜索字幕组")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midOpen := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledOpen := cloneImage(tt.Image())
+		searchRect := requireLayoutBound(t, tt, "搜索字幕组", 1280, 900)
+		stepArea := ui.Rect{X: searchRect.X - 24, Y: searchRect.Y - 40, W: searchRect.W + 48, H: 360}
+		if diffs := countDiffPixels(midOpen, settledOpen, stepArea, 18); diffs < 120 {
+			t.Fatalf("expected directional enter transition into group picker, got only %d diff pixels", diffs)
+		}
+
+		// Group picker search smoothly reorders matching row into the first slot.
+		kitaujiBefore := requireLayoutBound(t, tt, "选择字幕组 北宇治字幕组", 1280, 900)
+		huanyingBefore := requireLayoutBound(t, tt, "选择字幕组 幻樱字幕组", 1280, 900)
+		if huanyingBefore.Y <= kitaujiBefore.Y+20 {
+			t.Fatalf("expected 幻樱字幕组 below 北宇治字幕组 before search: %v vs %v", huanyingBefore, kitaujiBefore)
+		}
+		tt.Type("幻樱")
+		tt.Frame()
+		tt.Advance(55 * time.Millisecond)
+		midSearch := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledSearch := cloneImage(tt.Image())
+		searchSlideArea := ui.Rect{
+			X: kitaujiBefore.X,
+			Y: kitaujiBefore.Y,
+			W: kitaujiBefore.W,
+			H: (huanyingBefore.Y + huanyingBefore.H) - kitaujiBefore.Y,
+		}
+		if diffs := countDiffPixels(midSearch, settledSearch, searchSlideArea, 18); diffs < 100 {
+			hyMid, _ := tt.Find("选择字幕组 幻樱字幕组")
+			t.Fatalf("expected smooth row reorder in group picker search, got only %d diff pixels (search=%q hyBefore=%+v hyNow=%+v)", diffs, s.GroupSearch, huanyingBefore, hyMid)
+		}
+		uiClick(t, tt, "清空搜索")
+		tt.Advance(320 * time.Millisecond)
+
+		// Return from group picker: dir -1, focus restores to 更换, then interrupt mid-flight to title setup.
+		clickNow(t, tt, "返回")
+		if s.detailStepNav.lastStep != detailStepVersionCard || s.detailStepNav.dir != -1 {
+			t.Fatalf("after clicking 返回: nav = %+v, want version-card dir=-1", s.detailStepNav)
+		}
+		if !tt.Focused("更换") {
+			t.Fatalf("returning from group picker did not restore focus to 更换")
+		}
+		tt.Advance(60 * time.Millisecond)
+
+		// Mid-flight interrupt into original-title sample picker.
+		clickNow(t, tt, "都不是想要的？按原标题自选")
+		if s.detailStepNav.lastStep != detailStepTitleSample || s.detailStepNav.dir != 1 {
+			t.Fatalf("interrupting into title sample picker: nav = %+v, want title-sample dir=+1", s.detailStepNav)
+		}
+		firstSample := "选择模板 " + s.titleSamples()[0].Title
+		if !tt.Focused(firstSample) {
+			t.Fatalf("entering title sample picker did not focus first sample %q", firstSample)
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Pick a sample -> step 2 rule card (dir +1, focus on 重选一条).
+		clickNow(t, tt, firstSample)
+		if s.detailStepNav.lastStep != detailStepTitleRule || s.detailStepNav.dir != 1 {
+			t.Fatalf("picking sample: nav = %+v, want title-rule dir=+1", s.detailStepNav)
+		}
+		if !tt.Focused("重选一条") {
+			t.Fatalf("entering title rule card from sample did not focus 重选一条")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midRule := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledRule := cloneImage(tt.Image())
+		repickRect := requireLayoutBound(t, tt, "重选一条", 1280, 900)
+		ruleArea := ui.Rect{X: repickRect.X - 420, Y: repickRect.Y - 12, W: 520, H: 240}
+		if diffs := countDiffPixels(midRule, settledRule, ruleArea, 18); diffs < 80 {
+			t.Fatalf("expected directional transition into title rule card, got only %d diff pixels", diffs)
+		}
+
+		// Repick sample -> back to step 1 (dir -1, focus on first sample).
+		clickNow(t, tt, "重选一条")
+		if s.detailStepNav.lastStep != detailStepTitleSample || s.detailStepNav.dir != -1 {
+			t.Fatalf("repicking sample: nav = %+v, want title-sample dir=-1", s.detailStepNav)
+		}
+		if !tt.Focused(firstSample) {
+			t.Fatalf("returning to sample picker did not focus first sample %q", firstSample)
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Manual keyword entry -> step 2 rule card (dir +1, focus on 标题关键词).
+		clickNow(t, tt, "没有想要的？手动输入关键词 ›")
+		if s.detailStepNav.lastStep != detailStepTitleRule || s.detailStepNav.dir != 1 {
+			t.Fatalf("manual keyword entry: nav = %+v, want title-rule dir=+1", s.detailStepNav)
+		}
+		if !tt.Focused("标题关键词") {
+			t.Fatalf("entering manual title setup did not focus 标题关键词")
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Back to version recommendation (dir -1, focus restored to 都不是想要的？按原标题自选).
+		clickNow(t, tt, "← 返回版本推荐")
+		if s.detailStepNav.lastStep != detailStepVersionCard || s.detailStepNav.dir != -1 {
+			t.Fatalf("returning to version card: nav = %+v, want version-card dir=-1", s.detailStepNav)
+		}
+		if !tt.Focused("都不是想要的？按原标题自选") {
+			t.Fatalf("returning to version card did not restore focus to 都不是想要的？按原标题自选")
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Keyboard activation sets keyboard=true for faster 200ms motion.
+		for steps := 0; steps < 25 && !tt.Focused("更换"); steps++ {
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+		}
+		if !tt.Focused("更换") {
+			t.Fatalf("could not Tab to 更换 button")
+		}
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if !s.detailStepNav.keyboard || s.detailStepNav.lastStep != detailStepGroupPicker || !tt.Focused("搜索字幕组") {
+			t.Fatalf("keyboard group-picker activation = %+v, focused=%v", s.detailStepNav, tt.Focused("搜索字幕组"))
+		}
+	})
+
+	t.Run("version_reorder_and_rule_chips_position_continuity", func(t *testing.T) {
+		s := newFocusedDetailState(t)
+		tt := ui.NewTester(s.view, 1280, 900)
+		tt.Frame()
+
+		labelFor := func(opt versionOption, rec bool) string {
+			lbl := versionLabel(opt.ReleaseVersion) + " · " + versionMetricsLabel(opt, false)
+			if rec {
+				lbl = "推荐 · " + lbl
+			}
+			return lbl
+		}
+		label2160 := labelFor(s.Versions[0], true)
+		label1080 := labelFor(s.Versions[1], false)
+		row0Before := requireLayoutBound(t, tt, label2160, 1280, 900)
+		row1Before := requireLayoutBound(t, tt, label1080, 1280, 900)
+		if row1Before.Y <= row0Before.Y+row0Before.H {
+			t.Fatalf("expected 2160p row above 1080p row: %v vs %v", row0Before, row1Before)
+		}
+		gap := verticalGapBetween(row0Before, row1Before)
+		if gap.H < 4 || gap.W < 80 {
+			t.Fatalf("unexpected gap between version rows: %+v", gap)
+		}
+
+		// Switch priority from 画质 to 兼容性 so 1080p MP4 and 2160p MKV swap positions.
+		clickNow(t, tt, "兼容性")
+		tt.Advance(60 * time.Millisecond)
+		midSwap := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledSwap := cloneImage(tt.Image())
+
+		// At rest the gap between row 0 and row 1 is empty canvas; mid-flight the gliding rows cross it.
+		if gapDiffs := countDiffPixels(midSwap, settledSwap, gap, 10); gapDiffs < 80 {
+			r0After, _ := tt.Find(labelFor(s.Versions[0], true))
+			r1After, _ := tt.Find(labelFor(s.Versions[1], false))
+			t.Fatalf("expected version rows to glide physically across the row gap on reorder, got only %d diff pixels in gap %+v (priority=%v v0=%dp v1=%dp r0=%+v r1=%+v wholeDiffs=%d)", gapDiffs, gap, s.VersionPriority, s.Versions[0].Height, s.Versions[1].Height, r0After, r1After, countDiffPixels(midSwap, settledSwap, ui.Rect{X: 0, Y: 0, W: 1280, H: 900}, 10))
+		}
+
+		// Rule chips in focusedTitleRuleCard smoothly glide left when an earlier chip is removed.
+		s.switchVersionMode(true)
+		s.TitleManualInput = true
+		s.Rule = Rule{All: []string{"1080p", "简日内嵌", "MP4"}}
+		tt.Frame()
+		tt.Advance(320 * time.Millisecond)
+
+		chip0 := requireLayoutBound(t, tt, "只要 1080p ×", 1280, 900)
+		chip1 := requireLayoutBound(t, tt, "只要 简日内嵌 ×", 1280, 900)
+		chip2 := requireLayoutBound(t, tt, "只要 MP4 ×", 1280, 900)
+		chipStrip := ui.Rect{
+			X: chip0.X,
+			Y: chip0.Y,
+			W: (chip2.X + chip2.W) - chip0.X,
+			H: max(chip0.H, chip1.H),
+		}
+		clickNow(t, tt, "只要 1080p ×")
+		tt.Advance(60 * time.Millisecond)
+		midChip := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledChip := cloneImage(tt.Image())
+		if chipDiffs := countDiffPixels(midChip, settledChip, chipStrip, 16); chipDiffs < 80 {
+			t.Fatalf("expected remaining rule chips to glide into place on removal, got only %d diff pixels", chipDiffs)
+		}
+	})
+
+	t.Run("original_title_word_panel_collapse_continuity", func(t *testing.T) {
+		s := newFocusedDetailState(t)
+		s.switchVersionMode(true)
+		s.pickTitleSample(s.ResourceList[2]) // 1080p AVC MP4
+		s.TitleManualInput = true
+		tt := ui.NewTester(s.view, 1280, 900)
+		tt.Frame()
+		tt.Advance(320 * time.Millisecond)
+
+		wordBtn := requireLayoutBound(t, tt, "查看标题词「1080p」", 1280, 900)
+		clickNow(t, tt, "查看标题词「1080p」")
+		tt.Advance(45 * time.Millisecond)
+		midExpand := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledExpand := cloneImage(tt.Image())
+		panelBound := requireLayoutBound(t, tt, "包含「1080p」 · 剩 2 条", 1280, 900)
+		panelArea := ui.Rect{
+			X: wordBtn.X - 40,
+			Y: wordBtn.Y + wordBtn.H,
+			W: 520,
+			H: (panelBound.Y + panelBound.H + 36) - (wordBtn.Y + wordBtn.H),
+		}
+		if expandDiffs := countDiffPixels(midExpand, settledExpand, panelArea, 16); expandDiffs < 100 {
+			t.Fatalf("expected smooth collapse expand for originalTitle word panel, got only %d diff pixels", expandDiffs)
+		}
+
+		// Closing the word panel plays a smooth collapse exit.
+		clickNow(t, tt, "查看标题词「1080p」")
+		tt.Advance(50 * time.Millisecond)
+		midCollapse := cloneImage(tt.Image())
+		tt.Advance(250 * time.Millisecond)
+		settledCollapse := cloneImage(tt.Image())
+		if collapseDiffs := countDiffPixels(midCollapse, settledCollapse, panelArea, 16); collapseDiffs < 80 {
+			t.Fatalf("expected smooth collapse exit for originalTitle word panel, got only %d diff pixels (activeWord=%q activeRow=%q wholeDiffs=%d)", collapseDiffs, s.ActiveTitleWord, s.ActiveTitleRow, countDiffPixels(midCollapse, settledCollapse, ui.Rect{X: 0, Y: 0, W: 1280, H: 900}, 16))
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_fade_and_resize_exempt", func(t *testing.T) {
+		s := newFocusedDetailState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1120, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		// Step switch under reduced motion: 150ms fade in place, zero horizontal displacement, focus handoff preserved.
+		clickNow(t, tt, "更换")
+		if !tt.Focused("搜索字幕组") {
+			t.Fatalf("reduced-motion group picker did not focus 搜索字幕组")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midRect := requireLayoutBound(t, tt, "搜索字幕组", 1120, 860)
+		midFade := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		settledRect := requireLayoutBound(t, tt, "搜索字幕组", 1120, 860)
+		settledFade := cloneImage(tt.Image())
+		if midRect != settledRect {
+			t.Fatalf("reduced-motion step transition shifted bounds: mid=%+v settled=%+v", midRect, settledRect)
+		}
+		if diffs := countDiffPixels(midFade, settledFade, settledRect, 14); diffs < 60 {
+			t.Fatalf("expected 150ms reduced-motion fade on detail step switch, got only %d diff pixels", diffs)
+		}
+
+		// Reduced-motion originalTitle word panel fades in over 150ms without displacement.
+		s.ChoosingGroup = false
+		s.switchVersionMode(true)
+		s.pickTitleSample(s.ResourceList[2])
+		s.TitleManualInput = true
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		clickNow(t, tt, "查看标题词「1080p」")
+		tt.Advance(45 * time.Millisecond)
+		wordMidRect := requireLayoutBound(t, tt, "包含「1080p」 · 剩 2 条", 1120, 860)
+		wordMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		wordSettledRect := requireLayoutBound(t, tt, "包含「1080p」 · 剩 2 条", 1120, 860)
+		wordSettled := cloneImage(tt.Image())
+		if wordMidRect != wordSettledRect {
+			t.Fatalf("reduced-motion word panel shifted bounds: mid=%+v settled=%+v", wordMidRect, wordSettledRect)
+		}
+		if diffs := countDiffPixels(wordMid, wordSettled, wordSettledRect, 12); diffs < 40 {
+			t.Fatalf("expected 150ms reduced-motion fade on word panel, got only %d diff pixels", diffs)
+		}
+
+		// Window resize settles active step transition immediately.
+		clickNow(t, tt, "更换")
+		tt.SetSize(1280, 900)
+		tt.Frame()
+		if s.detailStepNav.dir != 0 || !s.detailStepNav.fadeStarted.IsZero() {
+			t.Fatalf("window resize did not clear active detail step motion: %+v", s.detailStepNav)
+		}
+	})
 }

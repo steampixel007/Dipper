@@ -495,6 +495,45 @@ func seasonGridTransition(dir float32, keyboard bool) ui.ElementTransition {
 	return directionalViewTransition(dir, 20, keyboard)
 }
 
+func detailStepTransition(dir float32, animateEnter, keyboard, resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true}
+	}
+	tr := directionalViewTransition(dir, 16, keyboard)
+	if dir == 0 && animateEnter {
+		tr.Enter = &ui.Motion{}
+	}
+	return tr
+}
+
+func reorderRowTransition(resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true}
+	}
+	return rowTransition
+}
+
+func tactileReorderTransition(resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true, Shadows: true}
+	}
+	return ui.ElementTransition{
+		Animation: &panelMotion,
+		Position:  true,
+		Colors:    true,
+		Shadows:   true,
+		Enter:     &ui.Motion{Y: 4},
+		Exit:      &ui.Motion{},
+	}
+}
+
+func panelCollapseTransition(resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true}
+	}
+	return collapseTransition
+}
+
 func directionalViewTransition(dir, offset float32, keyboard bool) ui.ElementTransition {
 	anim := &panelMotion
 	if keyboard {

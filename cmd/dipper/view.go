@@ -1035,6 +1035,8 @@ func (s *State) enterPage(page string) {
 	}
 	s.downloadHistoryNav = downloadHistoryNavigation{}
 	s.downloadFilterNav = downloadFilterNavigation{}
+	s.detailStepNav = detailStepNavigation{}
+	s.wordPanel = wordPanelMotion{}
 	if s.Page == "episodes" && page == "following" && s.libraryPoster.id != "" {
 		s.libraryPoster.focusBack = false
 		s.libraryPoster.restoreFocus = true
@@ -1372,11 +1374,12 @@ func (s *State) ruleEditor(c *ui.Context) {
 				if len(k.words) == 0 {
 					caption(c, "暂不限制")
 				}
+				seenWords := map[string]int{}
 				ui.Row(c).Wrap().Gap(8).Children(func() {
-					for i, word := range k.words {
+					for _, word := range k.words {
 						w := word
-						key := fmt.Sprintf("rule-%s-%d", k.title, i)
-						ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(4).Transition(rowTransition).Children(func() {
+						key := ruleChipKey("rule-"+k.title, w, seenWords)
+						ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(4).Transition(reorderRowTransition(s.windowResized)).Children(func() {
 							s.wordChip(c, key, w)
 							iconButton(c, key+"-remove", "移除条件「"+w+"」", "close", func() { s.setWord(w, wordUnrestricted) }).Size(28, 28).Radius(radiusSmall)
 						})
@@ -1384,13 +1387,16 @@ func (s *State) ruleEditor(c *ui.Context) {
 				})
 			})
 		}
+		seenAliases := map[string]int{}
 		for idx, g := range s.Rule.Any {
-			ui.Column(c).Padding(12, 16).Radius(radiusControl).Background(pal.accentWash).Gap(4).Children(func() {
+			aliasIdx := idx
+			aliasKey := ruleAliasKey("rule-alias", g, seenAliases)
+			ui.Column(c.Key(aliasKey)).Padding(12, 16).Radius(radiusControl).Background(pal.accentWash).Gap(4).Transition(reorderRowTransition(s.windowResized)).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					ui.Text(c, "任意一个写法都可以").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk).Grow(1)
-					iconButton(c, fmt.Sprintf("remove-alias-%d", idx), fmt.Sprintf("移除第%d组写法", idx+1), "close", func() {
+					iconButton(c, aliasKey+"-remove", fmt.Sprintf("移除第%d组写法", aliasIdx+1), "close", func() {
 						rule := cloneRule(s.Rule)
-						rule.Any = slices.Delete(rule.Any, idx, idx+1)
+						rule.Any = slices.Delete(rule.Any, aliasIdx, aliasIdx+1)
 						s.applyRule(rule, "移除任意词组")
 					}).Size(28, 28).Radius(radiusSmall)
 				})
@@ -1417,7 +1423,7 @@ func (s *State) ruleEditor(c *ui.Context) {
 					ui.TextInput(c.Key("aliases"), &s.AnyDraft).Placeholder("简日内嵌 / CHS").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 				})
 				compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")
-			}).Gap(8).Transition(collapseTransition)
+			}).Gap(8).Transition(panelCollapseTransition(s.windowResized))
 		}
 		compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted).AlignSelf(ui.Start)
 	})

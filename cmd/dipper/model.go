@@ -242,6 +242,8 @@ type State struct {
 	TitleManualInput                bool
 	TitleShowAllSamples             bool
 	ActiveTitleWord, ActiveTitleRow string
+	detailStepNav                   detailStepNavigation
+	wordPanel                       wordPanelMotion
 	Checked                         map[string]bool
 	Editing                         bool
 	Keyword, AnyDraft               string
