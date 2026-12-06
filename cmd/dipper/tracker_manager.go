@@ -15,6 +15,23 @@ import (
 	"github.com/steampixel007/Dipper/internal/trackers"
 )
 
+type trackerViewNavigation struct {
+	dir           int
+	keyboard      bool
+	returnListKey string
+	focusBack     bool
+	restoreFocus  bool
+	fadePending   bool
+	fadeStarted   time.Time
+}
+
+type trackerSubViewMotion struct {
+	dir         int
+	keyboard    bool
+	fadePending bool
+	fadeStarted time.Time
+}
+
 type trackerManagerDraft struct {
 	manual          []string
 	lists           []core.TrackerList
@@ -30,6 +47,11 @@ type trackerManagerDraft struct {
 	automaticOff    bool
 	showRemoved     bool
 	disabled        []string
+	mounted         bool
+	nav             trackerViewNavigation
+	removedNav      trackerSubViewMotion
+	editFocusTarget string
+	editReturnKey   string
 }
 
 const (
@@ -37,8 +59,12 @@ const (
 )
 
 type trackerBrowser struct {
-	query string
-	page  int
+	query       string
+	page        int
+	pageDir     int
+	keyboard    bool
+	fadePending bool
+	fadeStarted time.Time
 }
 
 func (s *State) openTrackerManager() {
@@ -52,19 +78,102 @@ func (s *State) openTrackerManager() {
 }
 
 func (draft *trackerManagerDraft) selectList(key string) {
+	draft.selectListWithMotion(key, false)
+}
+
+func (draft *trackerManagerDraft) selectListWithMotion(key string, keyboard bool) {
+	previous := draft.selectedList
 	draft.selectedList = key
 	draft.addressBrowser = trackerBrowser{}
 	draft.showRemoved = false
+	draft.removedNav = trackerSubViewMotion{}
 	draft.report("", false)
+	if previous == key {
+		return
+	}
+	if key != "" {
+		draft.nav = trackerViewNavigation{
+			dir:           1,
+			keyboard:      keyboard,
+			returnListKey: key,
+			focusBack:     true,
+			fadePending:   true,
+		}
+		return
+	}
+	returnKey := draft.nav.returnListKey
+	if returnKey == "" {
+		returnKey = previous
+	}
+	draft.nav = trackerViewNavigation{
+		dir:           -1,
+		keyboard:      keyboard,
+		returnListKey: returnKey,
+		restoreFocus:  true,
+		fadePending:   true,
+	}
+}
+
+func (draft *trackerManagerDraft) toggleShowRemoved(keyboard bool) {
+	draft.showRemoved = !draft.showRemoved
+	draft.addressBrowser = trackerBrowser{}
+	dir := -1
+	if draft.showRemoved {
+		dir = 1
+	}
+	draft.removedNav = trackerSubViewMotion{
+		dir:         dir,
+		keyboard:    keyboard,
+		fadePending: true,
+	}
+}
+
+func (draft *trackerManagerDraft) resetMotion() {
+	draft.nav.dir = 0
+	draft.nav.fadePending = false
+	draft.nav.fadeStarted = time.Time{}
+	draft.removedNav = trackerSubViewMotion{}
+	draft.listBrowser.resetMotion()
+	draft.addressBrowser.resetMotion()
+	draft.previewBrowser.resetMotion()
 }
 
 func (browser *trackerBrowser) matches(text string) bool {
 	return strings.Contains(strings.ToLower(text), strings.ToLower(strings.TrimSpace(browser.query)))
 }
 
+func (browser *trackerBrowser) setPage(page, dir int, keyboard bool) {
+	if page < 0 {
+		page = 0
+	}
+	if page == browser.page {
+		return
+	}
+	browser.page = page
+	browser.pageDir = dir
+	browser.keyboard = keyboard
+	browser.fadePending = true
+	browser.fadeStarted = time.Time{}
+}
+
+func (browser *trackerBrowser) resetMotion() {
+	browser.pageDir = 0
+	browser.keyboard = false
+	browser.fadePending = false
+	browser.fadeStarted = time.Time{}
+}
+
+func (browser *trackerBrowser) resetSearchPage() {
+	browser.page = 0
+	browser.resetMotion()
+}
+
 func (browser *trackerBrowser) bounds(count, size int) (start, end, pages int) {
 	pages = max(1, (count+size-1)/size)
-	browser.page = min(browser.page, pages-1)
+	if browser.page >= pages {
+		browser.page = pages - 1
+		browser.resetMotion()
+	}
 	start = browser.page * size
 	return start, min(count, start+size), pages
 }
@@ -80,9 +189,35 @@ func (draft *trackerManagerDraft) setAddressRemoved(address string, removed bool
 }
 
 func (draft *trackerManagerDraft) edit(kind string, index int, input string) {
+	previousKind := draft.editing
 	draft.editing, draft.editIndex, draft.input = kind, index, input
 	draft.message, draft.failed, draft.preview = "", false, core.TrackerList{}
 	draft.previewBrowser = trackerBrowser{}
+	switch kind {
+	case "manual":
+		draft.editFocusTarget = "tracker-server-input"
+		if index >= 0 && input != "" {
+			draft.editReturnKey = "tracker-server-" + input + "-menu"
+		} else {
+			draft.editReturnKey = "add-tracker-server"
+		}
+	case "list":
+		draft.editFocusTarget = "tracker-list-input"
+		draft.editReturnKey = "add-tracker-list"
+	default:
+		if previousKind != "" {
+			target := draft.editReturnKey
+			if target == "" {
+				if previousKind == "list" {
+					target = "add-tracker-list"
+				} else {
+					target = "add-tracker-server"
+				}
+			}
+			draft.editFocusTarget = target
+			draft.editReturnKey = ""
+		}
+	}
 }
 
 func (draft *trackerManagerDraft) report(message string, failed bool) {
@@ -105,6 +240,7 @@ func (draft *trackerManagerDraft) addManual() {
 	combined := draft.manual
 	if draft.editIndex >= 0 {
 		combined = slices.Replace(combined, draft.editIndex, draft.editIndex+1, urls...)
+		draft.editReturnKey = "tracker-server-" + urls[0] + "-menu"
 	} else {
 		combined = append(combined, urls...)
 	}

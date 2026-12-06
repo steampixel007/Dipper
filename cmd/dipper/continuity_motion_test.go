@@ -14,6 +14,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/source"
+	"github.com/steampixel007/Dipper/internal/trackers"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -3928,6 +3929,541 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 		}
 		if pendingOnResize {
 			t.Fatal("expected window resize to exempt download list/empty transition without pending frames")
+		}
+	})
+}
+
+func nonBackgroundCenterX(img image.Image, rect ui.Rect, bg ui.Color) (float64, int) {
+	b := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(img.Bounds())
+	var sumX float64
+	var count int
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
+			dr := int(c.R) - int(bg.R)
+			dg := int(c.G) - int(bg.G)
+			db := int(c.B) - int(bg.B)
+			if dr < 0 {
+				dr = -dr
+			}
+			if dg < 0 {
+				dg = -dg
+			}
+			if db < 0 {
+				db = -db
+			}
+			if dr > 12 || dg > 12 || db > 12 {
+				sumX += float64(x)
+				count++
+			}
+		}
+	}
+	if count == 0 {
+		return 0, 0
+	}
+	return sumX / float64(count), count
+}
+
+func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
+	renderedCenterX := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, padX float32, minInk int) float64 {
+		t.Helper()
+		box, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("element %q not found; texts=%q", label, tt.Texts())
+		}
+		probe := ui.Rect{X: box.X - padX, Y: box.Y - 2, W: box.W + padX*2, H: box.H + 4}
+		cx, ink := nonBackgroundCenterX(tt.Image(), probe, bg)
+		if ink < minInk {
+			t.Fatalf("element %q at %+v had only %d ink pixels (want >= %d)", label, box, ink, minInk)
+		}
+		return cx
+	}
+	renderedCenterY := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, minInk int) float64 {
+		t.Helper()
+		box, ok := tt.Find(label)
+		if !ok {
+			t.Fatalf("element %q not found; texts=%q", label, tt.Texts())
+		}
+		probe := ui.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}
+		cy, ink := nonBackgroundCenterY(tt.Image(), probe, bg)
+		if ink < minInk {
+			t.Fatalf("element %q at %+v had only %d ink pixels (want >= %d)", label, box, ink, minInk)
+		}
+		return cy
+	}
+
+	t.Run("overview_to_detail_directional_slide_focus_handoff_and_keyboard_speed", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
+		s.TrackerLists = []core.TrackerList{
+			{URL: "https://lists.example/list-01.txt", Trackers: []string{"https://t1.example/announce"}, FetchedAt: time.Now()},
+			{URL: "https://lists.example/list-02.txt", Trackers: []string{"https://t2.example/announce"}, FetchedAt: time.Now()},
+		}
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1120, 780)
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+
+		// Pointer forward navigation: overview -> list-01 detail.
+		if err := tt.Click("查看 https://lists.example/list-01.txt"); err != nil {
+			t.Fatalf("click list-01 details: %v", err)
+		}
+		draft := s.trackerManager
+		if draft.selectedList != "https://lists.example/list-01.txt" || draft.nav.dir != 1 || draft.nav.keyboard {
+			t.Fatalf("expected pointer forward nav dir=1 keyboard=false, got selected=%q nav=%+v", draft.selectedList, draft.nav)
+		}
+		if !tt.Focused("返回下载来源") {
+			t.Fatal("expected focus to hand off to 返回下载来源")
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected pointer overview -> detail transition to animate mid-flight at 60ms")
+		}
+		fwdMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		tt.Advance(140 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected pointer 280ms spring navigation to remain active at 200ms")
+		}
+		tt.Advance(600 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected pointer overview -> detail transition to settle within 800ms")
+		}
+		fwdSettledX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		if fwdMidX <= fwdSettledX+2.0 {
+			t.Fatalf("expected forward detail title to enter from the right (+X): midX=%.2f settledX=%.2f", fwdMidX, fwdSettledX)
+		}
+		ptrDelta60 := fwdMidX - fwdSettledX
+
+		// Pointer backward navigation: list-01 detail -> overview.
+		if err := tt.Click("返回下载来源"); err != nil {
+			t.Fatalf("click back-to-lists: %v", err)
+		}
+		if draft.selectedList != "" || draft.nav.dir != -1 || draft.nav.keyboard {
+			t.Fatalf("expected pointer reverse nav dir=-1 keyboard=false, got selected=%q nav=%+v", draft.selectedList, draft.nav)
+		}
+		if !tt.Focused("查看 https://lists.example/list-01.txt") {
+			t.Fatal("expected focus to restore to triggering list button")
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected pointer detail -> overview transition to animate mid-flight at 60ms")
+		}
+		backMidX := renderedCenterX(t, tt, "查找下载来源", lightPalette.dialogSurface, 20, 30)
+		tt.Advance(740 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected pointer detail -> overview transition to settle within 800ms")
+		}
+		backSettledX := renderedCenterX(t, tt, "查找下载来源", lightPalette.dialogSurface, 20, 30)
+		if backMidX >= backSettledX-2.0 {
+			t.Fatalf("expected reverse overview title to enter from the left (-X): midX=%.2f settledX=%.2f", backMidX, backSettledX)
+		}
+
+		// Keyboard navigation (Tab/Shift+Tab to establish FocusVisible on list-01 button, then Enter): faster 200ms keyboard spring.
+		tt.Key(0, ui.KeyTab)
+		tt.Key(ui.Shift, ui.KeyTab)
+		if !tt.Focused("查看 https://lists.example/list-01.txt") {
+			t.Fatal("expected keyboard focus on list-01 button")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if draft.selectedList != "https://lists.example/list-01.txt" || !draft.nav.keyboard || draft.nav.dir != 1 {
+			t.Fatalf("expected keyboard forward nav dir=1 keyboard=true, got selected=%q nav=%+v", draft.selectedList, draft.nav)
+		}
+		if !tt.Focused("返回下载来源") {
+			t.Fatal("expected keyboard open to focus 返回下载来源")
+		}
+		tt.Advance(60 * time.Millisecond)
+		kbdMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		tt.Advance(600 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected keyboard view transition to settle within 660ms")
+		}
+		kbdDelta60 := kbdMidX - fwdSettledX
+		if kbdDelta60 >= ptrDelta60-0.5 {
+			t.Fatalf("expected faster keyboard spring (200ms) to be closer to settled at 60ms than pointer spring (280ms): kbdDelta=%.2f ptrDelta=%.2f", kbdDelta60, ptrDelta60)
+		}
+
+		// Deleting the opened subscription returns to overview and safely falls back focus to Dipper 推荐清单.
+		if err := tt.Click("删除订阅"); err != nil {
+			t.Fatalf("click remove-list: %v", err)
+		}
+		if draft.selectedList != "" || len(draft.lists) != 1 {
+			t.Fatalf("expected remove-list to return to overview with 1 list left, got selected=%q len=%d", draft.selectedList, len(draft.lists))
+		}
+		if !tt.Focused("查看 Dipper 推荐清单") {
+			t.Fatal("expected focus fallback to Dipper 推荐清单 after deleting subscription")
+		}
+		tt.Advance(400 * time.Millisecond)
+	})
+
+	t.Run("inline_editors_and_preview_collapse_smoothly_with_focus_handoff", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		s.ExtraTrackers = "udp://manual-1.example:1337/announce"
+		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1120, 820)
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+
+		beforeManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+
+		// Open subscription editor: focuses input and smoothly glides manual section downward.
+		if err := tt.Click("订阅清单"); err != nil {
+			t.Fatalf("click add-tracker-list: %v", err)
+		}
+		if !tt.Focused("在线清单链接") {
+			t.Fatal("expected focus to move to 在线清单链接 input")
+		}
+		tt.Advance(70 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected subscription editor collapse expand to animate mid-flight at 70ms")
+		}
+		midManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+		// Focused text inputs keep a blinking caret timer, so settle the spring by advancing 750ms.
+		tt.Advance(750 * time.Millisecond)
+		settledManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+		if settledManualY <= beforeManualY+50 {
+			t.Fatalf("expected subscription editor to push manual section down >50 DIP: before=%.2f settled=%.2f", beforeManualY, settledManualY)
+		}
+		if !(midManualY > beforeManualY+4 && midManualY < settledManualY-4) {
+			t.Fatalf("expected manual section to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", beforeManualY, midManualY, settledManualY)
+		}
+
+		// Preview result expands smoothly and pushes manual section further down.
+		s.trackerManager.preview = core.TrackerList{
+			URL:      "https://lists.example/preview.txt",
+			Trackers: []string{"https://p1.example/announce", "https://p2.example/announce", "https://p3.example/announce"},
+		}
+		tt.Frame()
+		tt.Advance(70 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected subscription preview collapse expand to animate mid-flight at 70ms")
+		}
+		midPreviewY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+		tt.Advance(750 * time.Millisecond)
+		settledPreviewY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+		if settledPreviewY <= settledManualY+40 {
+			t.Fatalf("expected preview block to push manual section further down: before=%.2f settled=%.2f", settledManualY, settledPreviewY)
+		}
+		if !(midPreviewY > settledManualY+4 && midPreviewY < settledPreviewY-4) {
+			t.Fatalf("expected preview block to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", settledManualY, midPreviewY, settledPreviewY)
+		}
+
+		// Cancel subscription editor: restores focus to 订阅清单 and glides manual section back up.
+		if err := tt.Click("取消编辑"); err != nil {
+			t.Fatalf("click cancel-tracker-list: %v", err)
+		}
+		if !tt.Focused("订阅清单") {
+			t.Fatal("expected cancel subscription editor to restore focus to 订阅清单")
+		}
+		tt.Advance(750 * time.Millisecond)
+		restoredManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
+		if math.Abs(restoredManualY-beforeManualY) > 1.5 {
+			t.Fatalf("expected manual section to return to baseline Y: before=%.2f restored=%.2f", beforeManualY, restoredManualY)
+		}
+
+		// Open manual tracker editor: focuses 下载来源地址 textarea and animates collapse open.
+		if err := tt.Click("添加地址"); err != nil {
+			t.Fatalf("click add-tracker-server: %v", err)
+		}
+		if !tt.Focused("下载来源地址") {
+			t.Fatal("expected opening manual editor to focus 下载来源地址")
+		}
+		tt.Advance(50 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected manual editor expand to animate mid-flight at 50ms")
+		}
+		earlyImg := cloneImage(tt.Image())
+		tt.Advance(750 * time.Millisecond)
+		confirmRect, ok := tt.Find("添加到列表")
+		if !ok || confirmRect.W <= 0 || confirmRect.H <= 0 {
+			t.Fatalf("expected settled 添加到列表 button with non-zero bounds, got ok=%v rect=%+v", ok, confirmRect)
+		}
+		confirmBand := ui.Rect{X: confirmRect.X - 4, Y: confirmRect.Y - 4, W: confirmRect.W + 8, H: confirmRect.H + 8}
+		earlyInk := countNonBackgroundPixels(earlyImg, confirmBand, lightPalette.dialogSurface)
+		settledInk := countNonBackgroundPixels(tt.Image(), confirmBand, lightPalette.dialogSurface)
+		if settledInk < 150 || earlyInk >= settledInk/2 {
+			t.Fatalf("expected manual editor bottom button to reveal via smooth height collapse: earlyInk=%d settledInk=%d", earlyInk, settledInk)
+		}
+		if err := tt.Click("取消编辑"); err != nil {
+			t.Fatalf("click cancel-tracker-server: %v", err)
+		}
+		if !tt.Focused("添加地址") {
+			t.Fatal("expected canceling manual editor to restore focus to 添加地址")
+		}
+	})
+
+	t.Run("removed_toggle_row_delete_and_pagination_continuity", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.ReduceEffects = false
+		addresses := make([]string, 12)
+		for i := range addresses {
+			addresses[i] = fmt.Sprintf("https://addr-%02d.example/announce", i+1)
+		}
+		for i := 1; i <= 6; i++ {
+			s.TrackerLists = append(s.TrackerLists, core.TrackerList{
+				URL:       fmt.Sprintf("https://lists.example/list-%02d.txt", i),
+				Trackers:  addresses,
+				FetchedAt: time.Now(),
+			})
+		}
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1120, 860)
+		tt.Frame()
+		tt.Advance(400 * time.Millisecond)
+
+		searchBefore, ok := tt.Find("搜索清单")
+		if !ok {
+			t.Fatal("list search field not found")
+		}
+		uiScrollTo(t, tt, "清单下一页")
+
+		// Overview list pagination forward: list-05.txt enters from right while search stays stationary.
+		if err := tt.Click("清单下一页"); err != nil {
+			t.Fatalf("click next list page: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected list pagination forward to animate mid-flight at 60ms")
+		}
+		listNextMidX := renderedCenterX(t, tt, "list-05.txt", lightPalette.dialogSurface, 20, 20)
+		searchMid, _ := tt.Find("搜索清单")
+		if math.Abs(float64(searchMid.X-searchBefore.X)) > 0.6 {
+			t.Fatalf("expected search field outside page-host to stay stationary: beforeX=%.2f midX=%.2f", searchBefore.X, searchMid.X)
+		}
+		tt.Advance(360 * time.Millisecond)
+		listNextSettledX := renderedCenterX(t, tt, "list-05.txt", lightPalette.dialogSurface, 20, 20)
+		if listNextMidX <= listNextSettledX+2.0 {
+			t.Fatalf("expected next list page to enter from the right (+X): midX=%.2f settledX=%.2f", listNextMidX, listNextSettledX)
+		}
+
+		// Overview list pagination backward: list-01.txt enters from left.
+		if err := tt.Click("清单上一页"); err != nil {
+			t.Fatalf("click previous list page: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected list pagination backward to animate mid-flight at 60ms")
+		}
+		listPrevMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		tt.Advance(360 * time.Millisecond)
+		listPrevSettledX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		if listPrevMidX >= listPrevSettledX-2.0 {
+			t.Fatalf("expected previous list page to enter from the left (-X): midX=%.2f settledX=%.2f", listPrevMidX, listPrevSettledX)
+		}
+
+		// Open list-01 detail and verify address pagination, row delete glide, and removed toggle transition.
+		uiClick(t, tt, "查看 https://lists.example/list-01.txt")
+		tt.Advance(150 * time.Millisecond)
+		uiScrollTo(t, tt, "地址下一页")
+
+		if err := tt.Click("地址下一页"); err != nil {
+			t.Fatalf("click next address page: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected address pagination forward to animate mid-flight at 60ms")
+		}
+		addrNextMidX := renderedCenterX(t, tt, addresses[8], lightPalette.dialogSurface, 20, 25)
+		tt.Advance(360 * time.Millisecond)
+		addrNextSettledX := renderedCenterX(t, tt, addresses[8], lightPalette.dialogSurface, 20, 25)
+		if addrNextMidX <= addrNextSettledX+2.0 {
+			t.Fatalf("expected next address page to enter from the right (+X): midX=%.2f settledX=%.2f", addrNextMidX, addrNextSettledX)
+		}
+
+		uiClick(t, tt, "地址上一页")
+		tt.Advance(150 * time.Millisecond)
+		uiScrollTo(t, tt, "删除 "+addresses[0])
+
+		// Delete first address: removed-toggle appears while second row glides smoothly rather than jumping.
+		beforeRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
+		if err := tt.Click("删除 " + addresses[0]); err != nil {
+			t.Fatalf("delete first address: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected address deletion and neighbor reflow to animate mid-flight at 60ms")
+		}
+		midRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
+		tt.Advance(380 * time.Millisecond)
+		settledRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
+		// Deleting addresses[0] removes a row while adding the removed-toggle bar above, so capture net movement smoothly.
+		if math.Abs(settledRow1Y-beforeRow1Y) > 6 {
+			low, high := min(beforeRow1Y, settledRow1Y), max(beforeRow1Y, settledRow1Y)
+			if !(midRow1Y > low+1.5 && midRow1Y < high-1.5) {
+				t.Fatalf("expected remaining address row to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", beforeRow1Y, midRow1Y, settledRow1Y)
+			}
+		}
+
+		// Delete second address (now removed-toggle is already visible): addresses[2] strictly glides upward!
+		beforeRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
+		if err := tt.Click("删除 " + addresses[1]); err != nil {
+			t.Fatalf("delete second address: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected second address deletion to animate row reflow mid-flight at 60ms")
+		}
+		midRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
+		tt.Advance(380 * time.Millisecond)
+		settledRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
+		if settledRow2Y >= beforeRow2Y-20 {
+			t.Fatalf("expected deleting second address to shift third address up >20 DIP: before=%.2f settled=%.2f", beforeRow2Y, settledRow2Y)
+		}
+		if !(midRow2Y > settledRow2Y+2.0 && midRow2Y < beforeRow2Y-2.0) {
+			t.Fatalf("expected third address row to glide smoothly upward: before=%.2f mid=%.2f settled=%.2f", beforeRow2Y, midRow2Y, settledRow2Y)
+		}
+
+		// Toggle to removed addresses: directional forward slide (+X -> 0).
+		// Sample at 140ms (just after the 130ms exit of the search bar above finishes) so only the entering view is measured.
+		uiScrollTo(t, tt, "已删除的地址（2）")
+		if err := tt.Click("已删除的地址（2）"); err != nil {
+			t.Fatalf("click show-removed: %v", err)
+		}
+		tt.Advance(140 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected removed-addresses view switch to animate mid-flight at 140ms")
+		}
+		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		tt.Advance(650 * time.Millisecond)
+		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		if remMidX <= remSettledX+1.0 {
+			t.Fatalf("expected removed addresses view to enter from the right (+X): midX=%.2f settledX=%.2f", remMidX, remSettledX)
+		}
+
+		// Toggle back to active addresses: directional reverse slide (-X -> 0).
+		// Measure addresses[4], which lies below the 2 exiting removed rows so there is zero overlap at 60ms.
+		if err := tt.Click("查看现有地址"); err != nil {
+			t.Fatalf("click back to active addresses: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected return to active addresses to animate mid-flight at 60ms")
+		}
+		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		tt.Advance(650 * time.Millisecond)
+		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		if actMidX >= actSettledX-2.0 {
+			t.Fatalf("expected active addresses view to enter from the left (-X): midX=%.2f settledX=%.2f", actMidX, actSettledX)
+		}
+	})
+
+	t.Run("dark_text200_reduced_motion_150ms_fade_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		addresses := make([]string, 10)
+		for i := range addresses {
+			addresses[i] = fmt.Sprintf("https://rm-%02d.example/announce", i+1)
+		}
+		s.trackerAutomatic = trackers.List{URLs: addresses}
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1240, 860)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+		tt.Advance(250 * time.Millisecond)
+
+		// 1. Overview -> detail under reduced motion: 150ms pure opacity fade, zero horizontal shift, focus handed off.
+		if err := tt.Click("查看 Dipper 推荐清单"); err != nil {
+			t.Fatalf("click automatic list under reduced motion: %v", err)
+		}
+		if !tt.Focused("返回下载来源") {
+			t.Fatal("expected focus handoff under reduced motion")
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms fade to schedule frames on overview -> detail")
+		}
+		backStart, ok := tt.Find("返回下载来源")
+		if !ok {
+			t.Fatal("返回下载来源 not found on transition start")
+		}
+		backBand := ui.Rect{X: backStart.X - 8, Y: backStart.Y - 8, W: backStart.W + 16, H: backStart.H + 16}
+		img0 := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion detail fade still active at 75ms")
+		}
+		backMid, _ := tt.Find("返回下载来源")
+		imgMid := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion detail fade to settle within 175ms")
+		}
+		backSettled, _ := tt.Find("返回下载来源")
+		imgSettled := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(img0, imgMid, backBand, 6); d1 < 40 {
+			t.Fatalf("expected reduced-motion opacity progression 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(imgMid, imgSettled, backBand, 6); d2 < 25 {
+			t.Fatalf("expected reduced-motion opacity progression 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(backStart.X-backSettled.X)) > 0.6 || math.Abs(float64(backMid.X-backSettled.X)) > 0.6 {
+			t.Fatalf("reduced-motion detail transition shifted horizontally: start=%.2f mid=%.2f settled=%.2f", backStart.X, backMid.X, backSettled.X)
+		}
+
+		// 2. Pagination under reduced motion: 150ms pure opacity fade, zero horizontal shift.
+		uiScrollTo(t, tt, "地址下一页")
+		if err := tt.Click("地址下一页"); err != nil {
+			t.Fatalf("click next address page under reduced motion: %v", err)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms fade on address pagination")
+		}
+		addrStart, ok := tt.Find(addresses[8])
+		if !ok {
+			t.Fatalf("page 2 address %q not found", addresses[8])
+		}
+		addrBand := ui.Rect{X: addrStart.X - 6, Y: addrStart.Y - 6, W: addrStart.W + 12, H: addrStart.H + 12}
+		pImg0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		addrMid, _ := tt.Find(addresses[8])
+		pImgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion pagination fade to finish within 175ms")
+		}
+		addrSettled, _ := tt.Find(addresses[8])
+		pImgSettled := cloneImage(tt.Image())
+		if d1 := countDiffPixels(pImg0, pImgMid, addrBand, 6); d1 < 40 {
+			t.Fatalf("expected reduced-motion pagination opacity progression 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(pImgMid, pImgSettled, addrBand, 6); d2 < 20 {
+			t.Fatalf("expected reduced-motion pagination opacity progression 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(addrStart.X-addrSettled.X)) > 0.6 || math.Abs(float64(addrMid.X-addrSettled.X)) > 0.6 {
+			t.Fatalf("reduced-motion pagination shifted horizontally: start=%.2f mid=%.2f settled=%.2f", addrStart.X, addrMid.X, addrSettled.X)
+		}
+
+		// 3. Window resize exemption under normal motion: cancels navigation immediately with zero horizontal drift.
+		rs := uiFixture(t, "settings")
+		rs.Appearance = appearanceDark
+		rs.ReduceEffects = false
+		rs.trackerAutomatic = trackers.List{URLs: addresses}
+		rs.openTrackerManager()
+		rtt := ui.NewTester(rs.view, 1120, 760)
+		rtt.SetDark(true)
+		rtt.Frame()
+		rtt.Advance(750 * time.Millisecond)
+
+		rs.trackerManager.selectList(automaticTrackerList)
+		rtt.SetSize(1240, 780)
+		if rs.trackerManager.nav.dir != 0 || !rs.trackerManager.nav.fadeStarted.IsZero() {
+			t.Fatalf("expected window resize to cancel tracker view navigation, got nav=%+v", rs.trackerManager.nav)
+		}
+		resizeX := renderedCenterX(t, rtt, "返回下载来源", darkPalette.dialogSurface, 12, 20)
+		pendingOnResize := rtt.FramePending()
+		rtt.Advance(750 * time.Millisecond)
+		afterX := renderedCenterX(t, rtt, "返回下载来源", darkPalette.dialogSurface, 12, 20)
+		if math.Abs(resizeX-afterX) > 0.6 {
+			t.Fatalf("window resize did not exempt tracker view slide: resizeX=%.2f afterX=%.2f", resizeX, afterX)
+		}
+		if pendingOnResize {
+			t.Fatal("expected window resize to leave no pending animation frame")
 		}
 	})
 }

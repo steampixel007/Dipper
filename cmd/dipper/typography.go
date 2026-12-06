@@ -82,7 +82,7 @@ func rowActionHeight(c *ui.Context) float32 {
 	return max(float32(40), textSize(c, textControl)*1.5+16)
 }
 
-func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, content, footer func()) {
+func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, body func(pad float32), footer func()) {
 	pal := colors(c)
 	windowWidth, windowHeight := c.Size()
 	pad := float32(40)
@@ -106,14 +106,20 @@ func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Elemen
 	s.applyReducedDialogFade(c, dialogKey, backdrop, panel)
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
-			ui.Scroll(c.Key(scrollKey)).Fill().Children(func() {
-				ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(content)
-			})
-			bottomScrollEdge(c, pal.dialogSurface)
+			body(pad)
 		})
 		ui.Divider(c).Background(pal.line)
 		ui.Row(c).Padding(footerPadTop, pad, footerPadBottom).Wrap().Justify(ui.End).Gap(12).Children(footer)
 	})
+}
+
+func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, content, footer func()) {
+	s.dialogFrameWithFooter(c, backdrop, panel, dialogKey, width, radius, func(pad float32) {
+		ui.Scroll(c.Key(scrollKey)).Fill().Children(func() {
+			ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(content)
+		})
+		bottomScrollEdge(c, colors(c).dialogSurface)
+	}, footer)
 }
 
 func bottomScrollEdge(c *ui.Context, bg ui.Color) {
