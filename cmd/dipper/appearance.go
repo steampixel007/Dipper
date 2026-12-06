@@ -384,20 +384,21 @@ var (
 )
 
 type (
-	sidebarNavMatch      struct{}
-	seasonThumbMatch     struct{}
-	dayUnderlineMatch    struct{}
-	followFilterMatch    struct{}
-	downloadFilterMatch  struct{}
-	versionLangMatch     struct{}
-	versionPriorityMatch struct{}
-	suggestedChoiceMatch struct{ index int }
-	proxyModeMatch       struct{}
-	posterHeroMatch      struct{ animeID string }
-	animeTitleMatch      struct{ animeID string }
-	followCoverMatch     struct{ subscriptionID string }
-	followTitleMatch     struct{ subscriptionID string }
-	menuHighlightMatch   struct{ scope string }
+	sidebarNavMatch           struct{}
+	seasonThumbMatch          struct{}
+	dayUnderlineMatch         struct{}
+	followFilterMatch         struct{}
+	downloadFilterMatch       struct{}
+	versionLangMatch          struct{}
+	versionPriorityMatch      struct{}
+	suggestedChoiceMatch      struct{ index int }
+	proxyModeMatch            struct{}
+	posterHeroMatch           struct{ animeID string }
+	animeTitleMatch           struct{ animeID string }
+	followCoverMatch          struct{ subscriptionID string }
+	followTitleMatch          struct{ subscriptionID string }
+	downloadHistoryTitleMatch struct{}
+	menuHighlightMatch        struct{ scope string }
 )
 
 func (s *State) reducedMotion(c *ui.Context) bool {
@@ -466,6 +467,37 @@ func (s *State) detailHeroTransitions(animeID string) (cover, title ui.ElementTr
 		}
 	}
 	return heroCoverTransition(animeID), heroTitleTransition(animeID)
+}
+
+func downloadHistoryTitleTransition(keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Colors:       true,
+		Animation:    anim,
+		Match:        downloadHistoryTitleMatch{},
+		Fly:          true,
+		ScaleContent: true,
+	}
+}
+
+func downloadHistoryViewTransition(dir float32, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	tr := ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Exit:         &ui.Motion{X: -16 * dir},
+	}
+	if dir != 0 {
+		tr.Enter = &ui.Motion{X: 16 * dir}
+	}
+	return tr
 }
 
 func tactile(e ui.Element) ui.Element {

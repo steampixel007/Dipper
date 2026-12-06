@@ -1464,3 +1464,254 @@ func TestUIPosterGridContinuityReflow(t *testing.T) {
 		}
 	})
 }
+
+func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
+	newHistoryState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		s.Downloads[2].Stopped = true
+		s.Downloads[2].Progress = 1
+		s.Downloads[2].Title = "[测试字幕组] 一部标题非常长用于检查下载记录换行和过渡对齐的动画第 01 集 [1080p][简繁内封]"
+		return s
+	}
+
+	diffPixelCount := func(a, b *image.RGBA, rect ui.Rect) int {
+		bounds := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(a.Bounds()).Intersect(b.Bounds())
+		diffs := 0
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				ca := a.RGBAAt(x, y)
+				cb := b.RGBAAt(x, y)
+				dr := int(ca.R) - int(cb.R)
+				dg := int(ca.G) - int(cb.G)
+				db := int(ca.B) - int(cb.B)
+				if dr < 0 {
+					dr = -dr
+				}
+				if dg < 0 {
+					dg = -dg
+				}
+				if db < 0 {
+					db = -db
+				}
+				if dr+dg+db > 12 {
+					diffs++
+				}
+			}
+		}
+		return diffs
+	}
+
+	t.Run("pointer_navigation_title_continuity_topbar_and_midflight_interrupt", func(t *testing.T) {
+		s := newHistoryState(t)
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		if tt.HasText("下载 / 下载记录") {
+			t.Fatal("active downloads queue should not show history breadcrumb in topbar")
+		}
+		srcRect := requireLayoutBound(t, tt, "下载记录 1", 1200, 820)
+
+		// Click "下载记录 1" to enter download history.
+		if err := tt.Click("下载记录 1"); err != nil {
+			t.Fatalf("click 下载记录 1: %v", err)
+		}
+		if !s.DownloadHistory {
+			t.Fatal("clicking 下载记录 1 did not enter download history")
+		}
+		if s.downloadHistoryNav.dir != 1 || s.downloadHistoryNav.keyboard {
+			t.Fatalf("expected pointer forward navigation dir=1 keyboard=false, got %+v", s.downloadHistoryNav)
+		}
+		if !tt.HasText("下载 / 下载记录") {
+			t.Fatalf("expected topbar breadcrumb 下载 / 下载记录, texts=%q", tt.Texts())
+		}
+		if !tt.Focused("返回当前下载") {
+			t.Fatal("expected focus to move to 返回当前下载 upon entering history")
+		}
+
+		// Sample mid-flight vs settled frame: subview slide and shared title flight must visibly animate.
+		tt.Advance(50 * time.Millisecond)
+		midImg := cloneRGBA(tt.Image())
+		tt.Advance(400 * time.Millisecond)
+		settledImg := cloneRGBA(tt.Image())
+
+		headerBand := ui.Rect{X: sidebarWidth, Y: topbarHeight, W: 1200 - sidebarWidth, H: 140}
+		if diffs := diffPixelCount(midImg, settledImg, headerBand); diffs < 60 {
+			t.Fatalf("expected visible mid-flight continuity motion in header band %+v, got only %d differing pixels (source button=%+v)", headerBand, diffs, srcRect)
+		}
+
+		// Rapid interrupt mid-return: click 返回当前下载, then immediately re-enter 下载记录 1 at 40ms.
+		if err := tt.Click("返回当前下载"); err != nil {
+			t.Fatalf("click 返回当前下载: %v", err)
+		}
+		if s.DownloadHistory {
+			t.Fatal("clicking 返回当前下载 did not leave download history")
+		}
+		if !tt.Focused("下载记录 1") {
+			t.Fatal("expected focus to return to 下载记录 1 after leaving history")
+		}
+		tt.Advance(40 * time.Millisecond)
+		if err := tt.Click("下载记录 1"); err != nil {
+			t.Fatalf("re-enter history mid-exit: %v", err)
+		}
+		if !s.DownloadHistory {
+			t.Fatal("mid-flight re-entry into download history was blocked")
+		}
+
+		// Return again and settle cleanly.
+		if err := tt.Click("返回当前下载"); err != nil {
+			t.Fatalf("click 返回当前下载 after interrupt: %v", err)
+		}
+		tt.Advance(400 * time.Millisecond)
+		if tt.HasText("下载 / 下载记录") {
+			t.Fatal("topbar still showed history breadcrumb after returning to active downloads")
+		}
+		if !tt.Focused("下载记录 1") {
+			t.Fatal("focus was not restored to 下载记录 1 after settling")
+		}
+	})
+
+	t.Run("keyboard_shortcuts_focus_handoff_and_empty_history_fallback", func(t *testing.T) {
+		s := newHistoryState(t)
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		focused := false
+		for step := 0; step < 40; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("下载记录 1") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 下载记录 1 via Tab")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if !s.DownloadHistory || !s.downloadHistoryNav.keyboard {
+			t.Fatalf("expected keyboard Enter to open history with keyboard=true, got history=%v nav=%+v", s.DownloadHistory, s.downloadHistoryNav)
+		}
+		if !tt.Focused("返回当前下载") {
+			t.Fatal("keyboard entry did not move focus to 返回当前下载")
+		}
+
+		// Escape leaves history with keyboard timing and returns focus to trigger button.
+		tt.Key(0, ui.KeyEscape)
+		if s.DownloadHistory || !s.downloadHistoryNav.keyboard || s.downloadHistoryNav.dir != -1 {
+			t.Fatalf("Escape did not trigger keyboard reverse navigation: history=%v nav=%+v", s.DownloadHistory, s.downloadHistoryNav)
+		}
+		if !tt.Focused("下载记录 1") {
+			t.Fatal("Escape did not return focus to 下载记录 1")
+		}
+
+		// Alt+Left also leaves history cleanly.
+		tt.Key(0, ui.KeyEnter)
+		if !s.DownloadHistory {
+			t.Fatal("could not re-enter history via Enter")
+		}
+		tt.Key(ui.Alt, ui.KeyLeft)
+		if s.DownloadHistory {
+			t.Fatal("Alt+Left did not leave download history")
+		}
+		if !tt.Focused("下载记录 1") {
+			t.Fatal("Alt+Left did not restore focus to 下载记录 1")
+		}
+
+		// Delete the last finished item while in history -> empty state -> return falls back to sidebar focus.
+		tt.Key(0, ui.KeyEnter)
+		s.Downloads = s.Downloads[:2]
+		tt.Frame()
+		uiRequireText(t, tt, "还没有下载记录")
+		tt.Key(0, ui.KeyEscape)
+		if s.DownloadHistory {
+			t.Fatal("Escape from empty history did not return to active downloads")
+		}
+		if _, exists := tt.Find("下载记录 1"); exists {
+			t.Fatal("expected history button to disappear when no finished tasks remain")
+		}
+		if !tt.Focused("下载") {
+			t.Fatal("expected focus to fall back to selected 下载 sidebar item when trigger button is gone")
+		}
+	})
+
+	t.Run("reduced_motion_150ms_fade_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := newHistoryState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		if err := tt.Click("下载记录 1"); err != nil {
+			t.Fatalf("click 下载记录 1 under reduced motion: %v", err)
+		}
+		if !s.DownloadHistory {
+			t.Fatal("reduced motion click did not open history")
+		}
+		if s.downloadHistoryNav.fadeStarted.IsZero() {
+			t.Fatal("expected reduced motion to start 150ms in-place fade")
+		}
+
+		tt.Advance(50 * time.Millisecond)
+		midFade := cloneRGBA(tt.Image())
+		tt.Advance(140 * time.Millisecond)
+		settledFade := cloneRGBA(tt.Image())
+		if !s.downloadHistoryNav.fadeStarted.IsZero() {
+			t.Fatal("reduced motion 150ms fade did not settle after 190ms")
+		}
+
+		contentArea := ui.Rect{X: sidebarWidth, Y: topbarHeight, W: 1200 - sidebarWidth, H: 820 - topbarHeight}
+		if diffs := diffPixelCount(midFade, settledFade, contentArea); diffs < 100 {
+			t.Fatalf("expected reduced motion to fade in place over 150ms instead of 0ms snap, got %d differing pixels", diffs)
+		}
+		uiRequireText(t, tt, "下载 / 下载记录", "返回当前下载")
+
+		// Window resize settles immediately without residual subview transition.
+		if err := tt.Click("返回当前下载"); err != nil {
+			t.Fatalf("click 返回当前下载: %v", err)
+		}
+		tt.SetSize(1040, 720)
+		tt.Frame()
+		if s.downloadHistoryNav.dir != 0 || !s.downloadHistoryNav.fadeStarted.IsZero() {
+			t.Fatalf("window resize did not cancel subview transition immediately: %+v", s.downloadHistoryNav)
+		}
+	})
+
+	t.Run("cross_page_entry_from_library_avoids_subview_slide_and_focuses_back", func(t *testing.T) {
+		s := newHistoryState(t)
+		s.Page = "episodes"
+		s.LibraryID = s.Subscriptions[0].ID
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		s.enterPage("downloads")
+		s.openDownloadHistory(false, false)
+		tt.Frame()
+		if !s.DownloadHistory || s.downloadHistoryNav.dir != 0 {
+			t.Fatalf("cross-page entry should open history with dir=0, got history=%v nav=%+v", s.DownloadHistory, s.downloadHistoryNav)
+		}
+		if !tt.HasText("下载 / 下载记录") {
+			t.Fatal("cross-page entry into history did not show topbar breadcrumb")
+		}
+		if !tt.Focused("返回当前下载") {
+			t.Fatal("cross-page entry into history did not focus 返回当前下载")
+		}
+		// Clicking sidebar "下载" while on history smoothly navigates back to queue.
+		s.enterPage("downloads")
+		tt.Frame()
+		if s.DownloadHistory || s.downloadHistoryNav.dir != -1 {
+			t.Fatalf("sidebar 下载 click while in history should reverse-transition to queue, got history=%v nav=%+v", s.DownloadHistory, s.downloadHistoryNav)
+		}
+	})
+}
+
+func cloneRGBA(src *image.RGBA) *image.RGBA {
+	if src == nil {
+		return nil
+	}
+	dst := image.NewRGBA(src.Bounds())
+	copy(dst.Pix, src.Pix)
+	return dst
+}

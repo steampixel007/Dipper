@@ -221,8 +221,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Disabled: s.Busy,
 				Action: func() {
 					s.enterPage("downloads")
-					s.DownloadHistory = true
-					s.DownloadHistoryScroll = ui.ScrollState{}
+					s.openDownloadHistory(false, false)
 				},
 			},
 		}

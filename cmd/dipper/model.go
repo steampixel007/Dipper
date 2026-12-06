@@ -282,6 +282,7 @@ type State struct {
 	DownloadScroll                  ui.ScrollState
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
+	downloadHistoryNav              downloadHistoryNavigation
 	DownloadFilterLast              DownloadFilter
 	DownloadSearch                  string
 	// CollapsedDownloads hides one anime's download rows on the downloads
