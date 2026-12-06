@@ -33,10 +33,8 @@ func (s *State) groupPicker(c *ui.Context) {
 		}
 	}
 	if len(matches) == 0 {
-		emptyBox := ui.Box(c.Key("group-picker-empty")).FillWidth()
-		if !s.windowResized {
-			emptyBox.Transition(fadeTransition)
-		}
+		emptyBox := ui.Box(c.Key("group-picker-empty")).FillWidth().Transition(s.listEmptyTransition(c, true))
+		s.applyReducedReveal(c, "group-picker-empty", emptyBox)
 		emptyBox.Children(func() {
 			if query != "" {
 				caption(c, "没有找到这个字幕组。")
@@ -46,6 +44,7 @@ func (s *State) groupPicker(c *ui.Context) {
 		})
 		return
 	}
+	s.clearReducedReveal("group-picker-empty")
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		for matchPos, index := range matches {
 			idx := index

@@ -48,13 +48,23 @@ func (s *State) beginBrowseDetailNav(animeID, target string, keyboard bool) {
 func (s *State) leaveDetail(keyboard bool) {
 	if s.DetailReturn == browseDetailReturn {
 		s.browseDetailNav.keyboard = keyboard
+	} else if s.DetailReturn == "downloads" {
+		s.downloadDetailNav.keyboard = keyboard
 	}
 	s.enterPage(s.detailBackPage())
 }
 
 func (s *State) focusDetailBack(back ui.Element) {
-	if s.DetailReturn == browseDetailReturn && s.browseDetailNav.focusBack && back.Valid() {
+	if !back.Valid() {
+		return
+	}
+	if s.DetailReturn == browseDetailReturn && s.browseDetailNav.focusBack {
 		s.browseDetailNav.focusBack = false
+		back.Focus(ui.FocusOptions{PreventScroll: true})
+		return
+	}
+	if s.DetailReturn == "downloads" && s.downloadDetailNav.focusBack {
+		s.downloadDetailNav.focusBack = false
 		back.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }

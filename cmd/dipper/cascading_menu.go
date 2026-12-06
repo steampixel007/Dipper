@@ -31,6 +31,7 @@ type cascadingMenuKey struct {
 
 type cascadingMenuState struct {
 	wasOpen        bool
+	keyboard       bool
 	openedAt       time.Time
 	subOpenedAt    time.Time
 	lastOpenSubIdx int
@@ -54,6 +55,7 @@ type cascadingMenuState struct {
 
 func (st *cascadingMenuState) reset() {
 	st.wasOpen = false
+	st.keyboard = false
 	st.openedAt = time.Time{}
 	st.subOpenedAt = time.Time{}
 	st.lastOpenSubIdx = -1
@@ -160,7 +162,7 @@ func stepMenuItem(items []cascadingMenuItem, cur, delta int) int {
 
 // cascadingMenu draws a desktop menu with 120 ms submenu open delay, 300 ms
 // submenu close delay, safe-triangle pointer protection, and keyboard arrows.
-func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, reduced bool, items []cascadingMenuItem) {
+func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, reduced, resized bool, items []cascadingMenuItem) {
 	st := ui.Local(anchor, cascadingMenuKey{name: key}, func() cascadingMenuState {
 		var init cascadingMenuState
 		init.reset()
@@ -171,11 +173,11 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 	if !*open {
 		if st.wasOpen {
 			st.reset()
-			if !reduced {
+			if !reduced && !resized {
 				st.closingUntil = now.Add(160 * time.Millisecond)
 			}
 		}
-		if !st.closingUntil.IsZero() && now.Before(st.closingUntil) {
+		if !resized && !st.closingUntil.IsZero() && now.Before(st.closingUntil) {
 			c.After(st.closingUntil.Sub(now))
 			ui.Overlay(c, func() {
 				ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).IgnoreInput(true).AccessHidden(true)
@@ -190,6 +192,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		st.reset()
 		st.wasOpen = true
 		st.openedAt = now
+		st.keyboard = anchor.FocusVisible()
 	}
 	pal := colors(c)
 	stylePanel := libraryMenuPanelStyle(c)
@@ -251,6 +254,9 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 			return
 		}
 		*open = false
+		if anchor.Valid() && !anchor.IsDisabled() {
+			anchor.Focus(ui.FocusOptions{PreventScroll: true})
+		}
 	})
 	activateCurrent := func() {
 		if st.focusLevel == 1 && st.openSubIdx >= 0 && st.openSubIdx < len(items) {
@@ -414,11 +420,34 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		// Build parent menu panel A and submenu panel B inside a stable keyed layer
 		// so closing the menu preserves panel exit transitions without intercepting input.
 		var panelA, panelB ui.Element
+		applyReducedPopupFade := func(panel ui.Element, started time.Time) {
+			if resized || !reduced || started.IsZero() {
+				return
+			}
+			const reducedFade = 150 * time.Millisecond
+			elapsed := now.Sub(started)
+			if elapsed < reducedFade {
+				t := float32(elapsed) / float32(reducedFade)
+				if t < 0 {
+					t = 0
+				}
+				panel.Opacity(1 - (1-t)*(1-t))
+				c.AnimationFrame()
+			}
+		}
 		ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).Children(func() {
 			panelA = ui.Column(c.Key(key+"-panel")).
 				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
 				Margin(4, 0, 0, 0)
 			stylePanel(panelA)
+			if resized || reduced {
+				panelA.Transition(ui.ElementTransition{Duration: -1})
+				applyReducedPopupFade(panelA, st.openedAt)
+			} else if st.keyboard {
+				tr := popupTransition
+				tr.Animation = &libraryKeyboardMotion
+				panelA.Transition(tr)
+			}
 
 			if len(st.itemRects) != len(items) {
 				st.itemRects = make([]ui.Rect, len(items))
@@ -451,7 +480,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 						st.activeIdx = idx
 					}
 					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
-					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced), true)
+					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacity(c, st.openedAt, order, reduced), !resized && !reduced)
 					if row.Clicked() {
 						if len(it.Submenu) > 0 {
 							st.activeIdx = idx
@@ -494,7 +523,16 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 					AttachTo(openSubItemEl, ui.AnchorTopEnd, ui.AnchorTopStart).
 					Margin(0, 0, 0, 4)
 				stylePanel(panelB)
-				panelB.Transition(submenuPopupTransition)
+				if resized || reduced {
+					panelB.Transition(ui.ElementTransition{Duration: -1})
+					applyReducedPopupFade(panelB, st.subOpenedAt)
+				} else {
+					subTr := submenuPopupTransition
+					if st.keyboard {
+						subTr.Animation = &libraryKeyboardMotion
+					}
+					panelB.Transition(subTr)
+				}
 				panelB.Children(func() {
 					subOrder := 0
 					for j := range subItems {
@@ -522,7 +560,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 							st.focusLevel = 1
 						}
 						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
-						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced), true)
+						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacity(c, st.subOpenedAt, order, reduced), !resized && !reduced)
 						if subRow.Clicked() {
 							action := sub.Action
 							*open = false

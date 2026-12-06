@@ -129,10 +129,18 @@ func (s *State) transferSettings(c *ui.Context) {
 		caption(c, "下载完成后，"+s.seedStopRule()+"。").Grow(1).MinWidth(0)
 		secondary(c, "save-transfer-limits", "保存限额", s.saveTransferLimits).Disabled(s.Busy || !draft.dirty())
 	})
-	if draft.failed {
-		ui.Text(c, draft.message).FontSize(textSize(c, textMeta)).TextColor(colors(c).errorInk).LineHeight(1.5)
-	} else if draft.message != "" {
-		caption(c, draft.message)
+	if draft.message != "" {
+		msg := ui.Box(c.Key("transfer-limits-message")).FillWidth().
+			Transition(s.collapseShiftTransition(c)).Children(func() {
+			if draft.failed {
+				ui.Text(c, draft.message).FontSize(textSize(c, textMeta)).TextColor(colors(c).errorInk).LineHeight(1.5)
+			} else {
+				caption(c, draft.message)
+			}
+		})
+		s.applyReducedReveal(c, "transfer-limits-message", msg)
+	} else {
+		s.clearReducedReveal("transfer-limits-message")
 	}
 }
 

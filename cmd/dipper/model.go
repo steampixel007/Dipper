@@ -205,6 +205,7 @@ type State struct {
 	Saved
 	Catalog                         []Anime
 	Page                            string
+	pageNavDir                      int
 	sidebarKeyboard                 bool
 	Year                            string
 	Season                          string
@@ -294,6 +295,7 @@ type State struct {
 	pageFadeStarted                 time.Time
 	revealFades                     map[string]revealFadeState
 	downloadHistoryNav              downloadHistoryNavigation
+	downloadDetailNav               downloadDetailNavigation
 	DownloadFilterLast              DownloadFilter
 	downloadFilterNav               downloadFilterNavigation
 	DownloadSearch                  string

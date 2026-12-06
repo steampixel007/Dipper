@@ -170,10 +170,18 @@ func (s *State) windowSettings(c *ui.Context) {
 				})
 			})
 			if !s.TrayAvailable {
-				ui.Text(c, windowText.unavailable).FontSize(textSize(c, textMeta)).TextColor(colors(c).warningInk).LineHeight(1.5)
+				warn := ui.Box(c.Key("window-tray-unavailable")).FillWidth().
+					Transition(s.collapseShiftTransition(c)).Children(func() {
+					ui.Text(c, windowText.unavailable).FontSize(textSize(c, textMeta)).TextColor(colors(c).warningInk).LineHeight(1.5)
+				})
+				s.applyReducedReveal(c, "window-tray-unavailable", warn)
+			} else {
+				s.clearReducedReveal("window-tray-unavailable")
 			}
 		}
-		secondary(c, "quit", windowText.quit, s.exitApp).AlignSelf(ui.Start).Disabled(s.Busy)
+		ui.Box(c.Key("window-quit-row")).Transition(s.panelPositionTransition(c)).Children(func() {
+			secondary(c, "quit", windowText.quit, s.exitApp).AlignSelf(ui.Start).Disabled(s.Busy)
+		})
 	})
 }
 

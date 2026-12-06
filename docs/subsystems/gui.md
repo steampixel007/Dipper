@@ -121,19 +121,27 @@ across cancel, remove, files, help, close, tracker, and software update
 dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
 25 ms staggered option reveals, sliding highlight `Match`, rotating chevron, and
 150 ms reduced-motion fades for browse year and settings route selectors),
-directional `ChildExit` season switches with title `Morph`, rotating
+directional `ChildExit` season switches and top-level sidebar page transitions
+with title `Morph`, download-group-to-detail shared title flights with back
+focus return, single-node non-overlapping scroll-to-topbar title handoffs,
+shared `Match` continuity for the settings proxy test button and elastic
+appearance preview card selection, smooth `Animate` interpolation across follow,
+watch-resume, download, and software-update progress bars, rotating
 download-group disclosure chevrons with `Collapse` enter/exit panels across
-disclosures and conditional settings forms, and
-`ContentTransition{Numeric: true}` for live speeds and counts.
-Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
-while reserving layout space (`Opacity` 0->1 over 130 ms, remaining keyboard
-Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling near the
-container's viewport edge, or active work (such as an open menu). Primary
-actions (`播放`) and failure recovery (`重试`) stay visible at rest. Desktop
-cascading menus (`cascading_menu.go`, used in the episode library hero's `···`
-menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP extended
-safe triangle from the pointer to the open submenu's nearest edges, plus full
-keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`). The
+disclosures and conditional settings forms (including transfer limits and tray
+notices), staggered empty/body reveals across resource previews, group search,
+and the files dialog, and `ContentTransition{Numeric: true}` for live speeds
+and counts. Secondary controls follow controls-on-intent (`intent.go`): hidden
+at rest while reserving layout space (`Opacity` 0->1 over 130 ms, remaining
+keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
+near the container's viewport edge, or active work (such as an open menu).
+Primary actions (`播放`) and failure recovery (`重试`) stay visible at rest.
+Desktop cascading menus (`cascading_menu.go`, used in the episode library hero's
+`···` menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP
+extended safe triangle from the pointer to the open submenu's nearest edges,
+plus full keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`)
+with `Escape` focus restoration back to the menu trigger, window-resize motion
+exemption, and 150 ms reduced-motion fades (shared with `wordPopover`). The
 hero and episode row menus share anchor-corner `AttachedOrigin` scaling,
 directional exit transitions, 25 ms staggered item fades, and a sliding
 highlight (`Match`). Episode row menus use MyGo's `MenuBase` for focus,

@@ -196,7 +196,11 @@ func (s *State) appearanceSettings(c *ui.Context) {
 	pal := colors(c)
 	ui.Text(c, appearanceText.title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 	selected := normalizeAppearance(s.Appearance)
-	ui.Row(c).Wrap().Gap(12).Children(func() {
+	row := ui.Row(c.Key("appearance-cards")).Wrap().Gap(12)
+	row.Children(func() {
+		var activeCard ui.Element
+		activeKey := ""
+		keyboard := false
 		for _, choice := range []struct{ value, label string }{
 			{appearanceLight, appearanceText.light},
 			{appearanceDark, appearanceText.dark},
@@ -210,8 +214,13 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				MinWidth(max(132, textSize(c, textBody)*8)).
 				Background(pal.canvas).Border(1, pal.outline).
 				Cursor(ui.CursorPointer).Disabled(s.Busy)
+			if card.FocusVisible() {
+				keyboard = true
+			}
 			if active {
-				card.Background(pal.accentWash).Border(2, pal.accent)
+				activeCard = card
+				activeKey = ch.value
+				card.Background(ui.Transparent).Border(2, ui.Transparent)
 			} else if card.Hovered() {
 				card.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
 			}
@@ -225,6 +234,12 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				})
 			}).OnClick(func() { s.setAppearance(ch.value) })
 		}
+		s.paintElasticIndicator(c, "appearance-cards", row, activeKey, activeCard, elasticIndicatorStyle{
+			fill:        pal.accentWash,
+			borderColor: pal.accent,
+			borderWidth: 2,
+			radius:      radiusControl,
+		}, keyboard)
 	})
 }
 
@@ -405,6 +420,7 @@ type (
 	versionPriorityMatch      struct{}
 	suggestedChoiceMatch      struct{ index int }
 	proxyModeMatch            struct{}
+	proxyTestButtonMatch      struct{}
 	posterHeroMatch           struct{ animeID string }
 	animeTitleMatch           struct{ animeID string }
 	followCoverMatch          struct{ subscriptionID string }
@@ -501,6 +517,10 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 		if sub, ok := s.subscription(s.EditID); ok {
 			return followHeroTransitions(sub, false)
 		}
+	}
+	if s.DetailReturn == "downloads" {
+		keyboard := s.downloadDetailNav.animeID == animeID && s.downloadDetailNav.keyboard
+		return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
 	}
 	return s.browseDetailHeroTransitions(c, animeID)
 }
@@ -836,6 +856,21 @@ func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.
 	s.revealFades[key] = next
 	c.AnimationFrame()
 	return el.Opacity(opacity)
+}
+
+func directionalPageTransition(dir float32, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Colors:       true,
+		Enter:        &ui.Motion{Y: 12 * dir},
+		Exit:         &ui.Motion{Y: -12 * dir},
+	}
 }
 
 func directionalViewTransition(dir, offset float32, keyboard bool) ui.ElementTransition {

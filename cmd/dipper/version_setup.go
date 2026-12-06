@@ -1426,7 +1426,11 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 			s.focusedResourceRow(c, res, byEpisode[res.Episode].ID == res.ID)
 		}
 		if visible == 0 && len(s.previewResources()) > 0 {
-			s.empty(c, "没有符合筛选的资源", "试试清除筛选，看看这个字幕组的全部资源。", "清除筛选", s.clearPreviewFilters)
+			s.listEmptyHost(c, "focused-episodes-empty", "focused-episodes-empty", true, func() {
+				s.empty(c, "没有符合筛选的资源", "试试清除筛选，看看这个字幕组的全部资源。", "清除筛选", s.clearPreviewFilters)
+			})
+		} else {
+			s.clearReducedReveal("focused-episodes-empty")
 		}
 	})
 }

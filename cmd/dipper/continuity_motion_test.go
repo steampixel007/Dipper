@@ -14,6 +14,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
 	"github.com/steampixel007/Dipper/internal/update"
@@ -5309,4 +5310,342 @@ func TestUIBrowseSplitDrawerReflowsSiblingGridAndKeepsSingleTitle(t *testing.T) 
 			t.Fatalf("expected monotonic title scale shrink on close, early=%+v late=%+v", cEarly.title, cLate.title)
 		}
 	})
+}
+
+func TestUICascadingMenuAndWordPopoverReducedMotionAndFocus(t *testing.T) {
+	t.Run("library_cascading_menu_reduced_motion_150ms_fade_and_escape_focus_return", func(t *testing.T) {
+		s := uiFixture(t, "episodes")
+		s.LibraryID = s.Subscriptions[0].ID
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+
+		if err := tt.Click("更多操作"); err != nil {
+			t.Fatalf("click 更多操作: %v", err)
+		}
+		if !s.LibraryMenuOpen {
+			t.Fatal("library menu did not open")
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected 150ms reduced-motion fade on cascading menu open")
+		}
+		itemRect := requireLayoutBound(t, tt, "查看资源", 1320, 860)
+		img0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		imgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		imgSettled := cloneImage(tt.Image())
+		if d := countDiffPixels(img0, imgMid, itemRect, 6); d < 10 {
+			t.Fatalf("expected reduced-motion cascading menu fade progression 0->75ms, got %d diff pixels", d)
+		}
+		if d := countDiffPixels(imgMid, imgSettled, itemRect, 6); d < 5 {
+			t.Fatalf("expected reduced-motion cascading menu fade progression 75ms->settled, got %d diff pixels", d)
+		}
+
+		// Pressing Escape closes the menu and restores focus back to 更多操作.
+		tt.Key(0, ui.KeyEscape)
+		if s.LibraryMenuOpen {
+			t.Fatal("Escape did not close cascading menu")
+		}
+		if !tt.Focused("更多操作") {
+			t.Fatal("Escape closing cascading menu did not restore focus to 更多操作")
+		}
+	})
+
+	t.Run("word_popover_reduced_motion_150ms_fade_and_escape_focus_return", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.VersionSetup = false
+		s.ViewResources = false
+		s.Backfill = false
+		s.ChoosingGroup = false
+		s.ReduceEffects = false
+		s.ResourceList = []Resource{
+			{ID: "r1", Title: "[组] 番剧 - 01 [1080p][CHS]", Episode: "01", Tokens: []string{"1080p", "CHS"}},
+			{ID: "r2", Title: "[组] 番剧 - 02 [720p][CHT]", Episode: "02", Tokens: []string{"720p", "CHT"}},
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+
+		if err := tt.Click("筛选 1080p"); err != nil {
+			t.Fatalf("open word popover: %v", err)
+		}
+		if !s.WordOpen {
+			t.Fatal("word popover did not open")
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected 150ms reduced-motion fade on word popover open")
+		}
+		popRect := requireLayoutBound(t, tt, "只要包含", 1320, 860)
+		img0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		imgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		imgSettled := cloneImage(tt.Image())
+		if d := countDiffPixels(img0, imgMid, popRect, 6); d < 10 {
+			t.Fatalf("expected reduced-motion word popover fade progression 0->75ms, got %d diff pixels", d)
+		}
+		if d := countDiffPixels(imgMid, imgSettled, popRect, 6); d < 5 {
+			t.Fatalf("expected reduced-motion word popover fade progression 75ms->settled, got %d diff pixels", d)
+		}
+
+		tt.Key(0, ui.KeyEscape)
+		if s.WordOpen {
+			t.Fatal("Escape did not close word popover")
+		}
+		if !tt.Focused("筛选 1080p") {
+			t.Fatal("Escape closing word popover did not restore focus to 筛选 1080p")
+		}
+	})
+}
+
+func TestUIResourceFilesAndGroupFilterContinuity(t *testing.T) {
+	t.Run("files_dialog_loading_to_list_and_empty_reduced_motion_fade", func(t *testing.T) {
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		d := s.Downloads[0]
+		s.FilesOpen = true
+		s.FilesID = d.ID
+		s.FilesLoading = true
+		s.Files = nil
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		s.FilesLoading = false
+		s.Files = []downloader.DownloadedFile{{Path: filepath.Join(d.Folder, "ep01.mkv"), Size: 420 * 1000 * 1000}}
+		tt.Frame()
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms reveal when files dialog transitions from loading to loaded list")
+		}
+		rowRect := requireLayoutBound(t, tt, "ep01.mkv", 1200, 820)
+		img0 := cloneImage(tt.Image())
+		tt.Advance(75 * time.Millisecond)
+		imgMid := cloneImage(tt.Image())
+		tt.Advance(100 * time.Millisecond)
+		imgSettled := cloneImage(tt.Image())
+		if d := countDiffPixels(img0, imgMid, rowRect, 6); d < 10 {
+			t.Fatalf("expected files list reduced-motion fade 0->75ms, got %d diff pixels", d)
+		}
+		if d := countDiffPixels(imgMid, imgSettled, rowRect, 6); d < 5 {
+			t.Fatalf("expected files list reduced-motion fade 75ms->settled, got %d diff pixels", d)
+		}
+	})
+
+	t.Run("group_picker_and_resource_preview_empty_states_use_reduced_reveal", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.VersionSetup = true
+		s.ChoosingGroup = true
+		s.ReduceEffects = false
+		s.Groups = []string{"北宇治字幕组", "喵萌奶茶屋"}
+		s.GroupIDs = []string{"g1", "g2"}
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		s.GroupSearch = "不存在的字幕组"
+		tt.Frame()
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms reveal for empty group search state")
+		}
+		tt.Advance(180 * time.Millisecond)
+		uiRequireText(t, tt, "没有找到这个字幕组。")
+	})
+}
+
+func TestUIScrollTitleCollapseSingleNodeHandoff(t *testing.T) {
+	s := uiFixture(t, "settings")
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1200, 760)
+	tt.Frame()
+
+	// The Settings page title sits inside the main canvas at (sidebarWidth+40, topbarHeight+36).
+	// Avoid Find("设置"), which matches the sidebar nav item first.
+	pageTitleTopY := topbarHeight + 36
+	pageTitleAreaAt := func(scrollY float32) ui.Rect {
+		y := pageTitleTopY - scrollY
+		top := max(topbarHeight+1, y)
+		bottom := y + 30
+		return ui.Rect{
+			X: sidebarWidth + 40,
+			Y: top,
+			W: 120,
+			H: max(0, bottom-top),
+		}
+	}
+	if restInk := countNonBackgroundPixels(tt.Image(), pageTitleAreaAt(0), lightPalette.canvas); restInk < 30 {
+		t.Fatalf("expected visible Settings page title at scroll top, got %d ink pixels", restInk)
+	}
+	topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 320, H: topbarHeight}
+
+	// Early scroll (progress < topbarTitleHandoff): only page title is visible, topbar stays blank.
+	s.SettingsScroll.Y = 20
+	tt.Frame()
+	if ink := countNonBackgroundPixels(tt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
+		t.Fatalf("expected blank topbar before single-node handoff (scrollY=20), got %d ink pixels", ink)
+	}
+	if pageInk := countNonBackgroundPixels(tt.Image(), pageTitleAreaAt(20), lightPalette.canvas); pageInk < 20 {
+		t.Fatalf("expected page title visible before handoff (scrollY=20), got %d ink pixels", pageInk)
+	}
+
+	// Past handoff (scrollY=30, progress≈0.24 > 0.20): topbar title is visible while page title is still inside
+	// the content viewport yet fully invisible (Opacity(0) -> zero dual cross-fade ghosting).
+	s.SettingsScroll.Y = 30
+	tt.Frame()
+	if topInk := countNonBackgroundPixels(tt.Image(), topbarBand, lightPalette.canvas); topInk < 20 {
+		t.Fatalf("expected topbar title visible past handoff (scrollY=30), got %d ink pixels", topInk)
+	}
+	scrolledPageTitleArea := pageTitleAreaAt(30)
+	if pageInk := countNonBackgroundPixels(tt.Image(), scrolledPageTitleArea, lightPalette.canvas); pageInk != 0 {
+		t.Fatalf("expected page title completely hidden once topbar title takes over (no dual-node cross-fade), got %d ink pixels in %+v", pageInk, scrolledPageTitleArea)
+	}
+}
+
+func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
+	t.Run("sidebar_tracks_vertical_page_direction", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		if err := tt.Click("下载"); err != nil {
+			t.Fatalf("click 下载: %v", err)
+		}
+		if s.Page != "downloads" || s.pageNavDir != 1 {
+			t.Fatalf("expected downward sidebar navigation pageNavDir=+1, got page=%q dir=%d", s.Page, s.pageNavDir)
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		if err := tt.Click("浏览番剧"); err != nil {
+			t.Fatalf("click 浏览番剧: %v", err)
+		}
+		if s.Page != "browse" || s.pageNavDir != -1 {
+			t.Fatalf("expected upward sidebar navigation pageNavDir=-1, got page=%q dir=%d", s.Page, s.pageNavDir)
+		}
+	})
+
+	t.Run("download_group_detail_hands_off_and_restores_focus", func(t *testing.T) {
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		detailRect := requireLayoutBound(t, tt, "查看详情", 1280, 820)
+		tt.Move(detailRect.X+detailRect.W/2, detailRect.Y+detailRect.H/2)
+		tt.Advance(160 * time.Millisecond)
+
+		if err := tt.Click("查看详情"); err != nil {
+			t.Fatalf("click 查看详情: %v", err)
+		}
+		if s.Page != "detail" || s.DetailReturn != "downloads" {
+			t.Fatalf("expected detail page returning to downloads, got page=%q return=%q", s.Page, s.DetailReturn)
+		}
+		if !tt.Focused("返回下载") {
+			t.Fatal("entering detail from downloads did not focus 返回下载")
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		tt.Key(ui.Alt, ui.KeyLeft)
+		if s.Page != "downloads" {
+			t.Fatalf("Alt+Left did not return to downloads, got %q", s.Page)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if !tt.Focused("查看详情") {
+			t.Fatal("returning from detail to downloads did not restore focus to 查看详情")
+		}
+	})
+}
+
+func TestUILiveProgressBarsSmoothInterpolation(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	s.Subscriptions = []Subscription{
+		{ID: "sub-prog", AnimeID: s.Catalog[0].ID, GroupID: "g1", GroupName: "测试组", Active: true, Progress: 0.15},
+	}
+	s.Downloads = []Download{
+		{ID: "dl-prog", AnimeID: s.Catalog[0].ID, Title: "ep01", Episode: "01", Progress: 1, WatchPosSec: 120, WatchDurSec: 1440},
+	}
+	tt := ui.NewTester(s.view, 1280, 820)
+	tt.Advance(400 * time.Millisecond)
+
+	// Update follow tile progress from 15% to 85%: must animate smoothly across frames rather than snapping.
+	s.Subscriptions[0].Progress = 0.85
+	tt.Frame()
+	if !tt.FramePending() {
+		t.Fatal("expected follow tile progress bar to interpolate smoothly")
+	}
+	tt.Advance(400 * time.Millisecond)
+
+	// Switch to episode library and update watch resume position: watch progress bar animates smoothly.
+	s.LibraryID = "sub-prog"
+	s.Page = "episodes"
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	s.Downloads[0].WatchPosSec = 1080
+	tt.Frame()
+	if !tt.FramePending() {
+		t.Fatal("expected episode watch resume bar to interpolate smoothly")
+	}
+	tt.Advance(400 * time.Millisecond)
+
+	// Software update progress bar interpolates smoothly.
+	s.Page = "settings"
+	s.SoftwareUpdate = softwareUpdate{Busy: true, Progress: 20, Total: 100}
+	tt.Frame()
+	tt.Advance(400 * time.Millisecond)
+	s.SoftwareUpdate.Progress = 80
+	tt.Frame()
+	if !tt.FramePending() {
+		t.Fatal("expected software update progress bar to interpolate smoothly")
+	}
+}
+
+func TestUISettingsProxyButtonMatchAndInlineFeedbackCollapse(t *testing.T) {
+	s := uiFixture(t, "settings")
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1280, 860)
+	tt.Advance(350 * time.Millisecond)
+
+	// 1. Appearance preview cards glide shared elastic selection frame across the gap between 浅色 and 夜间.
+	lightCard := requireLayoutBound(t, tt, appearanceText.light, 1280, 860)
+	darkCard := requireLayoutBound(t, tt, appearanceText.dark, 1280, 860)
+	gap := horizontalGapBetween(lightCard, darkCard)
+	if err := tt.Click(appearanceText.dark); err != nil {
+		t.Fatalf("click dark appearance card: %v", err)
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected switching appearance card to animate elastic selection frame")
+	}
+	tt.Advance(60 * time.Millisecond)
+	if mid := countColorNearPixels(tt.Image(), gap, darkPalette.accentWash, 32); mid < 4 {
+		t.Fatalf("expected elastic appearance selection frame to cross card gap at 60ms, got %d pixels", mid)
+	}
+	tt.Advance(320 * time.Millisecond)
+
+	// 2. Proxy mode toggle to 自定义 flies the shared 测试 button smoothly.
+	uiScrollTo(t, tt, "自定义")
+	tt.Advance(200 * time.Millisecond)
+	if err := tt.Click("自定义"); err != nil {
+		t.Fatalf("click 自定义 proxy mode: %v", err)
+	}
+	if !tt.FramePending() {
+		t.Fatal("expected switching to custom proxy to animate panel and shared 测试 button")
+	}
+	tt.Advance(360 * time.Millisecond)
+
+	// 3. Transfer limits inline message uses 150ms reduced-motion reveal without jumping.
+	s2 := uiFixture(t, "settings")
+	s2.ReduceEffects = false
+	tt2 := ui.NewTester(s2.view, 1280, 860)
+	tt2.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt2.Frame()
+	tt2.Advance(200 * time.Millisecond)
+	s2.TransferLimits.message = "上传与分享设置已保存。"
+	tt2.Frame()
+	if !tt2.FramePending() {
+		t.Fatal("expected reduced-motion 150ms reveal for transfer limits feedback message")
+	}
 }

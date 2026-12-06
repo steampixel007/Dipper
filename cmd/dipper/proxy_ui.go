@@ -32,6 +32,15 @@ func (s *State) proxySettings(c *ui.Context) {
 	custom := proxyModes[s.ProxyMode] == proxy.ModeCustom
 	disabled := s.Busy || s.ProxyTesting
 	clearFeedback := func() { s.ProxyFeedback = "" }
+	proxyTestTransition := ui.ElementTransition{Duration: -1}
+	if !s.windowResized && !s.reducedMotion(c) {
+		proxyTestTransition = ui.ElementTransition{
+			Colors:    true,
+			Animation: &panelMotion,
+			Match:     proxyTestButtonMatch{},
+			Fly:       true,
+		}
+	}
 	ui.Column(c).Gap(12).Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(textSize(c, textBody) * 10).Gap(4).Children(func() {
@@ -41,7 +50,8 @@ func (s *State) proxySettings(c *ui.Context) {
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 				if !custom {
 					compactSecondary(c, "test-proxy", "测试", s.testProxy).
-						Disabled(disabled || s.Source == nil)
+						Disabled(disabled || s.Source == nil).
+						Transition(proxyTestTransition)
 				}
 				s.glidingSegmented(c, "proxy-mode", "代理模式", s.ProxyMode, []string{"自动", "关闭", "自定义"}, proxyModeMatch{}, disabled, func(index int) {
 					s.ProxyMode = index
@@ -53,7 +63,7 @@ func (s *State) proxySettings(c *ui.Context) {
 			})
 		})
 		if custom {
-			panel := ui.Column(c.Key("proxy-custom-panel")).FillWidth().Gap(12).Transition(panelCollapseTransition(s.windowResized || s.reducedMotion(c))).Children(func() {
+			panel := ui.Column(c.Key("proxy-custom-panel")).FillWidth().Gap(12).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.TextInput(c.Key("proxy-url"), &s.ProxyURL).Label("代理地址").Placeholder("http://127.0.0.1:7890").
 					FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 					OnChange(clearFeedback).OnSubmit(s.saveProxy).Disabled(disabled)
@@ -64,8 +74,9 @@ func (s *State) proxySettings(c *ui.Context) {
 					ui.TextInput(c.Key("proxy-password"), &s.proxyPassword).Label("代理密码").Placeholder("密码（可选）").Password().
 						Grow(1).MinWidth(120).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 						OnChange(clearFeedback).OnSubmit(s.saveProxy).Disabled(disabled)
-					compactSecondary(c, "test-proxy", "测试", s.testProxy).
-						Disabled(disabled || s.Source == nil || strings.TrimSpace(s.ProxyURL) == "")
+					compactSecondary(c, "test-proxy-custom", "测试", s.testProxy).
+						Disabled(disabled || s.Source == nil || strings.TrimSpace(s.ProxyURL) == "").
+						Transition(proxyTestTransition)
 					secondary(c, "save-proxy", "保存", s.saveProxy).Label("保存代理").Disabled(disabled)
 				})
 			})

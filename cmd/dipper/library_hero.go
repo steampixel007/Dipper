@@ -260,6 +260,6 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				},
 			},
 		}
-		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), menuItems)
+		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), s.windowResized, menuItems)
 	})
 }

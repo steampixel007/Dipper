@@ -635,8 +635,12 @@ func (s *State) softwareUpdateProgress(c *ui.Context, scope string) {
 		progress := float64(s.SoftwareUpdate.Progress) / float64(s.SoftwareUpdate.Total)
 		row := ui.Row(c.Key(key)).FillWidth().AlignItems(ui.Center).Gap(controlGap).
 			Transition(s.collapseShiftTransition(c)).Children(func() {
-			ui.Progress(c, progress).Label("更新下载进度").Grow(1)
-			caption(c, fmt.Sprintf("%.0f%%", progress*100))
+			bar := ui.Box(c.Key(key + "-bar")).Grow(1)
+			val := bar.Animate("value", float32(progress), 320*time.Millisecond)
+			bar.Children(func() {
+				ui.Progress(c, float64(val)).Label("更新下载进度").FillWidth()
+			})
+			caption(c, fmt.Sprintf("%.0f%%", progress*100)).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 		})
 		s.applyReducedReveal(c, key, row)
 	} else {
