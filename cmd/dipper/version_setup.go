@@ -1033,17 +1033,15 @@ func (s *State) focusedCard(c *ui.Context, body func()) {
 
 func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 	pal := colors(c)
+	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
 	var back ui.Element
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
-			backPage := "browse"
 			if s.DetailReturn == "following" {
 				backLabel = "返回我的追番"
-				backPage = "following"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
-				backPage = "downloads"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
@@ -1056,15 +1054,19 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 			tactile(back).Children(func() {
 				icon(c, "back")
 				ui.Text(c, backLabel)
-			}).OnClick(func() { s.enterPage(backPage) })
+			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
+			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
 			ui.Box(c.Key("focused-cover-" + a.ID)).Radius(coverRadius).
-				Transition(heroCoverTransition(a.ID)).Children(func() {
+				Transition(coverTransition).Children(func() {
 				s.featuredCover(c, a, 52, 72)
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(heroTitleTransition(a.ID))
+				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(titleTransition)
+				if s.browseDetailNav.animeID == a.ID {
+					title.ContentTransition(ui.ContentTransition{Morph: true})
+				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
 				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
 			})

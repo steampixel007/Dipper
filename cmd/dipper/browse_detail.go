@@ -14,6 +14,76 @@ import (
 
 const browseDetailReturn = "browse-detail"
 
+type browseDetailNavigation struct {
+	animeID      string
+	returnTarget string
+	keyboard     bool
+	focusBack    bool
+	restoreFocus bool
+	checkFocusAt time.Time
+}
+
+func (s *State) browseDetailHeroActive() bool {
+	if s.browseDetailNav.animeID != "" {
+		return true
+	}
+	if s.Page == "detail" && s.DetailReturn == browseDetailReturn {
+		return true
+	}
+	if s.Page == "episodes" && s.LibraryReturn == browseDetailReturn {
+		return true
+	}
+	return false
+}
+
+func (s *State) beginBrowseDetailNav(animeID, target string, keyboard bool) {
+	s.browseDetailNav = browseDetailNavigation{
+		animeID:      animeID,
+		returnTarget: target,
+		keyboard:     keyboard,
+		focusBack:    true,
+	}
+}
+
+func (s *State) leaveDetail(keyboard bool) {
+	if s.DetailReturn == browseDetailReturn {
+		s.browseDetailNav.keyboard = keyboard
+	}
+	s.enterPage(s.detailBackPage())
+}
+
+func (s *State) focusDetailBack(back ui.Element) {
+	if s.DetailReturn == browseDetailReturn && s.browseDetailNav.focusBack && back.Valid() {
+		s.browseDetailNav.focusBack = false
+		back.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
+func (s *State) restoreBrowseDetailFocus(c *ui.Context, target, closeButton ui.Element) {
+	nav := &s.browseDetailNav
+	if !nav.restoreFocus {
+		return
+	}
+	if target.Valid() || closeButton.Valid() {
+		if nav.checkFocusAt.IsZero() {
+			// A build pass can repeat before MyGo lays out the returning detail panel.
+			nav.checkFocusAt = c.Now().Add(time.Millisecond)
+			c.After(time.Millisecond)
+		}
+		if c.Now().Before(nav.checkFocusAt) {
+			return
+		}
+	}
+	nav.restoreFocus = false
+	focusEl := closeButton
+	if target.Valid() && !target.IsDisabled() && target.InView() {
+		focusEl = target
+	}
+	if focusEl.Valid() {
+		focusEl.Focus(ui.FocusOptions{PreventScroll: true})
+	}
+}
+
 type cachedDetail struct {
 	origin string
 	detail source.Detail
@@ -67,6 +137,7 @@ func (s *State) openBrowseDetail(anime Anime) {
 	if detail.anime.ID == anime.ID {
 		return
 	}
+	s.browseDetailNav = browseDetailNavigation{}
 	if detail.cancel != nil {
 		detail.cancel()
 		detail.cancel = nil
@@ -93,6 +164,7 @@ func (s *State) closeBrowseDetail() {
 		s.browseDetail.cancel()
 	}
 	s.browseDetail = nil
+	s.browseDetailNav = browseDetailNavigation{}
 	s.browseMotion.flight = nil
 	s.browseMotion.panel = browsePanelImage{}
 	s.browseMotion.shown = browseFrame{}
@@ -257,10 +329,13 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 	anime := detail.anime
 	subs := s.animeSubscriptions(anime.ID)
 	following := len(subs) > 0
+	coverTransition, titleTransition := s.browseDetailHeroTransitions(c, anime.ID)
+	var closeButton, returnTarget ui.Element
+	defer func() { s.restoreBrowseDetailFocus(c, returnTarget, closeButton) }()
 	ui.Box(c).Fill().MinHeight(0).Clip().Children(func() {
 		ui.Column(c).Fill().MinHeight(0).Children(func() {
 			ui.Row(c).Padding(16, 16, 0).Justify(ui.End).Children(func() {
-				closeButton := iconButton(c, "close-browse-detail", "关闭番剧详情", "close", nil)
+				closeButton = iconButton(c, "close-browse-detail", "关闭番剧详情", "close", nil)
 				closeButton.OnClick(func() { s.dismissBrowseDetail(c, closeButton.FocusVisible()) })
 				if s.browseMotion.focusClose {
 					closeButton.Focus(ui.FocusOptions{PreventScroll: true})
@@ -275,12 +350,15 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 							ui.Box(c.Key("browse-detail-cover-"+anime.ID)).Radius(coverRadius).
 								Shadow(0, 8, 20, -4, pal.cardShadowHover).
 								Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelCover = bounds }).
-								Transition(heroCoverTransition(anime.ID)).Children(func() {
+								Transition(coverTransition).Children(func() {
 								s.featuredCover(c, anime, 72, 100)
 							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-								pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(heroTitleTransition(anime.ID)).
+								title := pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(titleTransition).
 									Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelTitle = bounds })
+								if s.browseDetailNav.animeID == anime.ID {
+									title.ContentTransition(ui.ContentTransition{Morph: true})
+								}
 								meta := dayName(anime.Day)
 								if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
 									meta += " · " + start
@@ -316,8 +394,9 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 									ui.Row(c).Wrap().Gap(8).Children(func() {
 										for _, group := range detail.groups {
 											g := group
+											groupKey := "browse-group-" + g.ID
 											followedGroup := slices.ContainsFunc(subs, func(sub Subscription) bool { return sub.GroupID == g.ID })
-											btn := ui.ButtonBase(c.Key("browse-group-"+g.ID)).
+											btn := ui.ButtonBase(c.Key(groupKey)).
 												Label("选择字幕组 "+g.Name).
 												Tooltip("查看「"+g.Name+"」的资源").
 												Padding(4, 10).Radius(radiusSmall).Cursor(ui.CursorPointer).
@@ -334,8 +413,13 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 											tactile(btn).Children(func() {
 												ui.Text(c, g.Name)
 											}).OnClick(func() {
+												keyboard := btn.FocusVisible()
 												s.openAnimeGroup(anime.ID, g.ID, browseDetailReturn)
+												s.beginBrowseDetailNav(anime.ID, groupKey, keyboard)
 											})
+											if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == groupKey {
+												returnTarget = btn
+											}
 										}
 									})
 								} else {
@@ -380,26 +464,62 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 			compactFooter := following && textScale(c) > 1.5
 			if compactFooter {
 				ui.Row(c).Padding(12, 24, 16).Wrap().Gap(8).Background(pal.dialogSurface).Children(func() {
-					primary(c, "browse-detail-library", "进入剧集库", func() {
+					var libBtn, actionBtn ui.Element
+					libBtn = primary(c, "browse-detail-library", "进入剧集库", func() {
+						keyboard := libBtn.FocusVisible()
 						s.openLibraryFrom(subs[0].ID, browseDetailReturn)
+						if s.Page == "episodes" {
+							s.beginBrowseDetailNav(anime.ID, "browse-detail-library", keyboard)
+						}
 					}).Grow(1)
-					secondary(c, "browse-detail-action", "查看资源", func() {
+					actionBtn = secondary(c, "browse-detail-action", "查看资源", func() {
+						keyboard := actionBtn.FocusVisible()
 						s.openFollowedResources(anime.ID, browseDetailReturn)
+						s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
 					}).Grow(1)
+					if s.browseDetailNav.animeID == anime.ID {
+						switch s.browseDetailNav.returnTarget {
+						case "browse-detail-library":
+							returnTarget = libBtn
+						case "browse-detail-action":
+							returnTarget = actionBtn
+						}
+					}
 				})
 			} else {
 				ui.Column(c).Padding(20, 24, 24).Gap(12).Background(pal.dialogSurface).Children(func() {
 					if following {
-						primary(c, "browse-detail-library", "进入剧集库", func() {
+						var libBtn, actionBtn ui.Element
+						libBtn = primary(c, "browse-detail-library", "进入剧集库", func() {
+							keyboard := libBtn.FocusVisible()
 							s.openLibraryFrom(subs[0].ID, browseDetailReturn)
+							if s.Page == "episodes" {
+								s.beginBrowseDetailNav(anime.ID, "browse-detail-library", keyboard)
+							}
 						}).FillWidth()
-						secondary(c, "browse-detail-action", "查看资源", func() {
+						actionBtn = secondary(c, "browse-detail-action", "查看资源", func() {
+							keyboard := actionBtn.FocusVisible()
 							s.openFollowedResources(anime.ID, browseDetailReturn)
+							s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
 						}).FillWidth()
+						if s.browseDetailNav.animeID == anime.ID {
+							switch s.browseDetailNav.returnTarget {
+							case "browse-detail-library":
+								returnTarget = libBtn
+							case "browse-detail-action":
+								returnTarget = actionBtn
+							}
+						}
 					} else {
-						primary(c, "browse-detail-action", "选择观看版本", func() {
+						var actionBtn ui.Element
+						actionBtn = primary(c, "browse-detail-action", "选择观看版本", func() {
+							keyboard := actionBtn.FocusVisible()
 							s.openFollowedResources(anime.ID, browseDetailReturn)
+							s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
 						}).FillWidth()
+						if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == "browse-detail-action" {
+							returnTarget = actionBtn
+						}
 					}
 				})
 			}

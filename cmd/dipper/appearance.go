@@ -433,18 +433,35 @@ func menuStaggerOpacity(c *ui.Context, openedAt time.Time, order int, reduced bo
 }
 
 func heroCoverTransition(animeID string) ui.ElementTransition {
+	return heroCoverTransitionWithSpeed(animeID, false)
+}
+
+func heroCoverTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
 	return ui.ElementTransition{
-		Shadows:   true,
-		Animation: &panelMotion,
-		Match:     posterHeroMatch{animeID: animeID},
-		Fly:       true,
+		Shadows:      true,
+		Animation:    anim,
+		Match:        posterHeroMatch{animeID: animeID},
+		Fly:          true,
+		ScaleContent: true,
 	}
 }
 
 func heroTitleTransition(animeID string) ui.ElementTransition {
+	return heroTitleTransitionWithSpeed(animeID, false)
+}
+
+func heroTitleTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
 	return ui.ElementTransition{
 		Colors:       true,
-		Animation:    &panelMotion,
+		Animation:    anim,
 		Match:        animeTitleMatch{animeID: animeID},
 		Fly:          true,
 		ScaleContent: true,
@@ -452,22 +469,29 @@ func heroTitleTransition(animeID string) ui.ElementTransition {
 }
 
 func followHeroTransitions(sub Subscription, keyboard bool) (cover, title ui.ElementTransition) {
-	cover, title = heroCoverTransition(sub.AnimeID), heroTitleTransition(sub.AnimeID)
+	cover, title = heroCoverTransitionWithSpeed(sub.AnimeID, keyboard), heroTitleTransitionWithSpeed(sub.AnimeID, keyboard)
 	cover.Match, title.Match = followCoverMatch{sub.ID}, followTitleMatch{sub.ID}
-	cover.ScaleContent = true
-	if keyboard {
-		cover.Animation, title.Animation = &libraryKeyboardMotion, &libraryKeyboardMotion
-	}
 	return cover, title
 }
 
-func (s *State) detailHeroTransitions(animeID string) (cover, title ui.ElementTransition) {
+func (s *State) browseDetailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
+	keyboard := s.browseDetailNav.animeID == animeID && s.browseDetailNav.keyboard
+	return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
+}
+
+func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
 	if s.DetailReturn == "following" {
 		if sub, ok := s.subscription(s.EditID); ok {
 			return followHeroTransitions(sub, false)
 		}
 	}
-	return heroCoverTransition(animeID), heroTitleTransition(animeID)
+	return s.browseDetailHeroTransitions(c, animeID)
 }
 
 func downloadHistoryTitleTransition(keyboard bool) ui.ElementTransition {
@@ -552,6 +576,93 @@ func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
 		Position:  true,
 		Animation: &panelMotion,
 	}
+}
+
+func (s *State) dialogBackdropTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return fadeTransition
+}
+
+func (s *State) dialogPanelTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return dialogTransition
+}
+
+// applyReducedPageFade drives a 150 ms pure opacity fade-in across all top-level
+// and sub-page transitions when reduced motion is active, without spatial shift
+// or first-frame flash.
+func (s *State) applyReducedPageFade(c *ui.Context, page ui.Element) {
+	prevPage := s.lastRenderedPage
+	s.lastRenderedPage = s.Page
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		s.pageFadeStarted = time.Time{}
+		return
+	}
+	if prevPage != "" && prevPage != s.Page {
+		s.pageFadeStarted = c.Now()
+	}
+	if s.pageFadeStarted.IsZero() {
+		return
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(s.pageFadeStarted)
+	if elapsed >= duration {
+		s.pageFadeStarted = time.Time{}
+		return
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	page.Opacity(t)
+	c.AnimationFrame()
+}
+
+// applyReducedDialogFade drives a 150 ms pure opacity fade-in when a modal
+// dialog opens under reduced motion, replacing scale/offset transitions.
+func (s *State) applyReducedDialogFade(c *ui.Context, key string, backdrop, panel ui.Element) {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	fullKey := "dialog:" + key
+	prev, existed := s.revealFades[fullKey]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return
+	}
+	if !existed || prev.lastFrame+1 < s.viewFrame {
+		next.started = c.Now()
+	}
+	if next.started.IsZero() {
+		s.revealFades[fullKey] = next
+		return
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= duration {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	opacity := 1 - (1-t)*(1-t)
+	s.revealFades[fullKey] = next
+	c.AnimationFrame()
+	backdrop.Opacity(opacity)
+	panel.Opacity(opacity)
 }
 
 type revealFadeState struct {

@@ -180,8 +180,7 @@ func (s *State) windowSettings(c *ui.Context) {
 func (s *State) closeDialog(c *ui.Context) {
 	pal := colors(c)
 	ui.DialogBase(c, &s.ClosePrompt, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "close-content", 520, radiusSheet, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "close", "close-content", 520, radiusSheet, func() {
 			pageTitle(c, windowText.question)
 			ui.Column(c).Gap(8).Children(func() {
 				caption(c, windowText.backgroundDetail)

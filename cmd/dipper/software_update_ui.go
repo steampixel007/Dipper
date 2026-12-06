@@ -729,8 +729,7 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 	}
 	pal := colors(c)
 	ui.DialogBase(c, &s.SoftwareUpdate.Dialog, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "software-update-content", 620, radiusDialog, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "software-update", "software-update-content", 620, radiusDialog, func() {
 			pageTitle(c, softwareText.title)
 			offer := s.SoftwareUpdate.Offer
 			if offer.Release.Tag != "" {

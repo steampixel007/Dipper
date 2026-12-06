@@ -279,7 +279,7 @@ func (s *State) view(c *ui.Context) {
 	s.windowResized = s.lastWindowW > 0 && (winW != s.lastWindowW || winH != s.lastWindowH)
 	s.lastWindowW, s.lastWindowH = winW, winH
 	installTheme(c, s.darkAppearance(c.Theme().Dark))
-	if s.reducedMotion(c) {
+	if s.reducedMotion(c) || s.windowResized {
 		c.DisableAnimations()
 	}
 	s.prepareBrowseMotion(c)
@@ -304,11 +304,13 @@ func (s *State) view(c *ui.Context) {
 			s.softwareNotice(c)
 			ui.Box(c.Key("page-host")).Grow(1).MinHeight(0).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
 				transition := pageTransition
-				if s.libraryPoster.id != "" {
+				if s.windowResized || s.reducedMotion(c) {
+					transition = ui.ElementTransition{Duration: -1}
+				} else if s.libraryPoster.id != "" || s.browseDetailHeroActive() {
 					transition.Enter = &ui.Motion{}
 				}
 				page := ui.Column(c.Key("page-" + s.Page)).Fill().Transition(transition)
-				s.fadeLibraryNavigation(c, page)
+				s.applyReducedPageFade(c, page)
 				page.Children(func() {
 					switch s.Page {
 					case "detail":
@@ -364,7 +366,7 @@ func (s *State) view(c *ui.Context) {
 		goBack := func() {
 			switch s.Page {
 			case "detail":
-				s.enterPage(s.detailBackPage())
+				s.leaveDetail(true)
 			case "episodes":
 				s.leaveLibrary(true)
 			case "downloads":
@@ -1176,13 +1178,19 @@ func (s *State) enterPage(page string) {
 		s.libraryPoster.focusBack = false
 		s.libraryPoster.restoreFocus = true
 		s.libraryPoster.checkFocusAt = time.Time{}
-		s.libraryPoster.fadeStarted = time.Time{}
 	} else {
 		s.libraryPoster = libraryPosterNavigation{}
 	}
 	s.browseMotion = browseContinuity{}
 	returningToBrowseDetail := page == "browse" && ((s.Page == "detail" && s.DetailReturn == browseDetailReturn) || (s.Page == "episodes" && s.LibraryReturn == browseDetailReturn))
-	if !returningToBrowseDetail {
+	if returningToBrowseDetail {
+		if s.browseDetail != nil && s.browseDetailNav.animeID == "" {
+			s.browseDetailNav.animeID = s.browseDetail.anime.ID
+		}
+		s.browseDetailNav.focusBack = false
+		s.browseDetailNav.restoreFocus = true
+		s.browseDetailNav.checkFocusAt = time.Time{}
+	} else {
 		s.closeBrowseDetail()
 	}
 	s.Page = page
@@ -1276,17 +1284,14 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 
 func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 	pal := colors(c)
-	coverTransition, titleTransition := s.detailHeroTransitions(a.ID)
+	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
 	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
-			backPage := "browse"
 			if s.DetailReturn == "following" {
 				backLabel = "返回我的追番"
-				backPage = "following"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
-				backPage = "downloads"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
@@ -1299,7 +1304,8 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 			tactile(back).Children(func() {
 				icon(c, "back")
 				ui.Text(c, backLabel)
-			}).OnClick(func() { s.enterPage(backPage) })
+			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
+			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
@@ -1308,6 +1314,9 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
+				if s.browseDetailNav.animeID == a.ID {
+					title.ContentTransition(ui.ContentTransition{Morph: true})
+				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
 				meta := dayName(a.Day)
 				if s.hasGroup() {
@@ -1338,17 +1347,14 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 
 func (s *State) detailHeader(c *ui.Context, a Anime) {
 	pal := colors(c)
-	coverTransition, titleTransition := s.detailHeroTransitions(a.ID)
+	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
 	ui.Column(c).Padding(20, pageInsetX(c), 16).Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
-			backPage := "browse"
 			if s.DetailReturn == "following" {
 				backLabel = "返回我的追番"
-				backPage = "following"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
-				backPage = "downloads"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
@@ -1361,7 +1367,8 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 			tactile(back).Children(func() {
 				icon(c, "back")
 				ui.Text(c, backLabel)
-			}).OnClick(func() { s.enterPage(backPage) })
+			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
+			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			ui.Box(c.Key("detail-cover-" + a.ID)).Radius(coverRadius).
@@ -1370,6 +1377,9 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
+				if s.browseDetailNav.animeID == a.ID {
+					title.ContentTransition(ui.ContentTransition{Morph: true})
+				}
 				if detailUsesPageScroll(c, a) {
 					s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
 				}
@@ -2127,8 +2137,7 @@ func (s *State) cancelDialog(c *ui.Context) {
 	}
 	pal := colors(c)
 	ui.DialogBase(c, &s.CancelPrompt, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "cancel-content", 480, radiusSheet, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "cancel", "cancel-content", 480, radiusSheet, func() {
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -2172,8 +2181,7 @@ func (s *State) removeDialog(c *ui.Context) {
 	}
 	pal := colors(c)
 	ui.DialogBase(c, &s.RemovePrompt, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "remove-content", 480, radiusSheet, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, func() {
 			pageTitle(c, "删除任务和文件？")
 			heading(c, s.anime(d.AnimeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
@@ -3835,8 +3843,7 @@ func (s *State) settings(c *ui.Context) {
 func (s *State) filesDialog(c *ui.Context) {
 	pal := colors(c)
 	ui.DialogBase(c, &s.FilesOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "files-content", 580, radiusDialog, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "files", "files-content", 580, radiusDialog, func() {
 			var d Download
 			for _, v := range s.Downloads {
 				if v.ID == s.FilesID {
@@ -3938,8 +3945,7 @@ func (s *State) copyPath(c *ui.Context, path string) {
 func (s *State) helpDialog(c *ui.Context) {
 	pal := colors(c)
 	ui.DialogBase(c, &s.Help, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "help-content", 520, radiusDialog, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "help", "help-content", 520, radiusDialog, func() {
 			ui.Row(c).AlignItems(ui.Center).Children(func() {
 				pageTitle(c, "怎么追番").Grow(1).MinWidth(0)
 				iconButton(c, "close-help", "关闭指南", "close", func() { s.Help = false })

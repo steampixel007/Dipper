@@ -28,8 +28,7 @@ func (s *State) trackerDialog(c *ui.Context) {
 	pal := colors(c)
 	cancel := func() { s.trackerManagerOpen, s.trackerManager = false, nil }
 	ui.DialogBase(c, &s.trackerManagerOpen, func(backdrop, panel ui.Element) {
-		backdrop.Background(pal.scrim).Transition(fadeTransition)
-		dialogContentWithFooter(c, panel, "tracker-content-"+draft.selectedList, 720, radiusLargeSheet, func() {
+		s.dialogContentWithFooter(c, backdrop, panel, "tracker", "tracker-content-"+draft.selectedList, 720, radiusLargeSheet, func() {
 			if draft.selectedList != "" {
 				s.trackerListDetails(c, draft)
 				return

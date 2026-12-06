@@ -13,7 +13,6 @@ type libraryPosterNavigation struct {
 	focusBack    bool
 	restoreFocus bool
 	checkFocusAt time.Time
-	fadeStarted  time.Time
 }
 
 func (s *State) openLibraryPoster(id string, keyboard bool) {
@@ -26,12 +25,20 @@ func (s *State) openLibraryPoster(id string, keyboard bool) {
 
 func (s *State) leaveLibrary(keyboard bool) {
 	s.libraryPoster.keyboard = keyboard
+	if s.LibraryReturn == browseDetailReturn {
+		s.browseDetailNav.keyboard = keyboard
+	}
 	s.enterPage(s.libraryBackPage())
 }
 
 func (s *State) focusLibraryBack(back ui.Element) {
 	if s.libraryPoster.focusBack {
 		s.libraryPoster.focusBack = false
+		back.Focus(ui.FocusOptions{PreventScroll: true})
+		return
+	}
+	if s.LibraryReturn == browseDetailReturn && s.browseDetailNav.focusBack && back.Valid() {
+		s.browseDetailNav.focusBack = false
 		back.Focus(ui.FocusOptions{PreventScroll: true})
 	}
 }
@@ -59,37 +66,16 @@ func (s *State) restoreLibraryPosterFocus(c *ui.Context, poster, sidebar ui.Elem
 	target.Focus(ui.FocusOptions{PreventScroll: true})
 }
 
-func (s *State) fadeLibraryNavigation(c *ui.Context, page ui.Element) {
-	navigation := &s.libraryPoster
-	if s.Page != "episodes" && s.Page != "following" {
-		return
-	}
-	if !s.reducedMotion(c) || s.windowResized {
-		navigation.fadeStarted = time.Time{}
-		return
-	}
-	if navigation.fadeStarted.IsZero() {
-		if !navigation.focusBack && !navigation.restoreFocus {
-			return
-		}
-		navigation.fadeStarted = c.Now()
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(navigation.fadeStarted)
-	if elapsed >= duration {
-		navigation.fadeStarted = time.Time{}
-		return
-	}
-	page.Opacity(float32(elapsed) / float32(duration))
-	c.AnimationFrame()
-}
-
 func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	anime := s.anime(sub.AnimeID)
 	pal := colors(c)
 	_, height := c.Size()
-	coverTransition, titleTransition := heroCoverTransition(sub.AnimeID), heroTitleTransition(sub.AnimeID)
-	if s.LibraryReturn != browseDetailReturn {
+	var coverTransition, titleTransition ui.ElementTransition
+	if s.LibraryReturn == browseDetailReturn {
+		coverTransition, titleTransition = s.browseDetailHeroTransitions(c, sub.AnimeID)
+	} else if s.windowResized || s.reducedMotion(c) {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	} else {
 		coverTransition, titleTransition = followHeroTransitions(sub, s.libraryPoster.keyboard)
 	}
 	heroContent := func() {
@@ -97,6 +83,8 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			title := pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(titleTransition)
 			if s.libraryPoster.id == sub.ID {
 				title.IgnoreInput(true).ContentTransition(ui.ContentTransition{Morph: true})
+			} else if s.LibraryReturn == browseDetailReturn && s.browseDetailNav.animeID == sub.AnimeID {
+				title.ContentTransition(ui.ContentTransition{Morph: true})
 			}
 			if embedded {
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.EpisodesScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))

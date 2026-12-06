@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/source"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -2919,16 +2920,17 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 	})
 }
 
-func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
-	clearCatalogCovers := func(s *State) {
-		for i := range s.Catalog {
-			s.Catalog[i].Cover = ""
-		}
-		for id, a := range s.KnownAnime {
-			a.Cover = ""
-			s.KnownAnime[id] = a
-		}
+func clearCatalogCovers(s *State) {
+	for i := range s.Catalog {
+		s.Catalog[i].Cover = ""
 	}
+	for id, a := range s.KnownAnime {
+		a.Cover = ""
+		s.KnownAnime[id] = a
+	}
+}
+
+func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 	renderedCenterY := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, minInk int) float64 {
 		t.Helper()
 		box, ok := tt.Find(label)
@@ -3224,6 +3226,339 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		}
 		if pendingOnResize {
 			t.Fatalf("expected window resize to exempt banner and page-host animations (resizeY=%.2f afterY=%.2f)", resizeHeadingY, afterResizeHeadingY)
+		}
+	})
+}
+
+func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
+	const coverName = "browse-detail-hero-continuity.png"
+	registerSolidTestCover(t, coverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+
+	t.Run("browse_detail_to_detail_hero_no_page_y_shift_keyboard_speed_and_focus", func(t *testing.T) {
+		setup := func(t *testing.T) (*State, *ui.Tester, Anime) {
+			t.Helper()
+			s := uiFixture(t, "browse")
+			clearCatalogCovers(s)
+			s.ReduceEffects = false
+			anime := s.Catalog[1]
+			anime.Cover = coverName
+			s.Catalog[1] = anime
+			s.KnownAnime[anime.ID] = anime
+			s.cacheDetail(anime.ID, "", source.Detail{
+				Anime: source.Anime{ID: anime.ID, Title: anime.Title, Cover: coverName, Summary: anime.Summary},
+				Groups: []source.Group{
+					{
+						ID: "g-alpha", Name: "星辰字幕组", Count: 2,
+						Preview: []source.Resource{
+							{ID: "r1", Title: "[星辰字幕组] " + anime.Title + " - 01 [1080p][CHS][HEVC].mkv", Size: 420_000_000},
+							{ID: "r2", Title: "[星辰字幕组] " + anime.Title + " - 02 [1080p][CHS][HEVC].mkv", Size: 430_000_000},
+						},
+					},
+				},
+			})
+			s.openBrowseDetail(anime)
+			tt := ui.NewTester(s.view, 1320, 860)
+			tt.Advance(750 * time.Millisecond)
+			return s, tt, anime
+		}
+
+		// 1. Mouse entry from browseDetail -> detail: no page Y-shift, Hero cover flies across corridor, focus handoff & restore.
+		s, tt, anime := setup(t)
+		startCover := ui.Rect{X: 930, Y: 70, W: 110, H: 140}
+		if px := countSolidGreenPixels(tt.Image(), startCover); px < 500 {
+			t.Fatalf("precondition: browseDetail cover missing green pixels: %d", px)
+		}
+		if err := tt.Click("选择观看版本"); err != nil {
+			t.Fatalf("click 选择观看版本: %v", err)
+		}
+		if s.Page != "detail" || s.AnimeID != anime.ID {
+			t.Fatalf("expected detail page for %s, got page=%q anime=%q", anime.ID, s.Page, s.AnimeID)
+		}
+		if !tt.Focused("返回番剧详情") {
+			t.Fatal("entering detail from browseDetail did not hand focus to 返回番剧详情")
+		}
+		backStart, ok := tt.Find("返回番剧详情")
+		if !ok {
+			t.Fatal("返回番剧详情 missing on frame 0")
+		}
+		tt.Advance(90 * time.Millisecond)
+		backMid, ok := tt.Find("返回番剧详情")
+		if !ok {
+			t.Fatal("返回番剧详情 missing at 90ms")
+		}
+		corridor := ui.Rect{X: 520, Y: 70, W: 390, H: 190}
+		mouseCorridorMid := countSolidGreenPixels(tt.Image(), corridor)
+		tt.Advance(60 * time.Millisecond) // t = 150ms
+		mouseTrailing := countSolidGreenPixels(tt.Image(), ui.Rect{X: 480, Y: 70, W: 440, H: 190})
+		tt.Advance(600 * time.Millisecond)
+		backSettled, ok := tt.Find("返回番剧详情")
+		if !ok {
+			t.Fatal("返回番剧详情 missing after settle")
+		}
+		if math.Abs(float64(backStart.Y-backSettled.Y)) > 0.6 || math.Abs(float64(backMid.Y-backSettled.Y)) > 0.6 {
+			t.Fatalf("pageTransition Y-shift conflicted with Hero flight: startY=%.2f midY=%.2f settledY=%.2f", backStart.Y, backMid.Y, backSettled.Y)
+		}
+		if mouseCorridorMid < 500 {
+			t.Fatalf("expected browseDetail -> detail Hero cover to fly through corridor at 90ms, got %d green pixels", mouseCorridorMid)
+		}
+		if settledCorridor := countSolidGreenPixels(tt.Image(), corridor); settledCorridor != 0 {
+			t.Fatalf("expected corridor cleared after Hero settle, got %d green pixels", settledCorridor)
+		}
+		settledHero := ui.Rect{X: 370, Y: 90, W: 140, H: 180}
+		if heroPx := countSolidGreenPixels(tt.Image(), settledHero); heroPx < 500 {
+			t.Fatalf("expected Hero cover settled in detail header, got %d green pixels", heroPx)
+		}
+
+		// Return via click restores focus to 选择观看版本 without disturbing browseDetail.
+		if err := tt.Click("返回番剧详情"); err != nil {
+			t.Fatalf("click 返回番剧详情: %v", err)
+		}
+		tt.Advance(32 * time.Millisecond)
+		if s.Page != "browse" || s.browseDetail == nil || !tt.Focused("选择观看版本") {
+			t.Fatalf("returning to browseDetail did not restore focus to 选择观看版本 (page=%q)", s.Page)
+		}
+		tt.Advance(750 * time.Millisecond)
+
+		// 2. Keyboard entry via Tab -> Enter uses 200ms libraryKeyboardMotion (faster than 280ms mouse panelMotion)
+		// and Alt+Left restores focus to the original trigger.
+		ks, ktt, _ := setup(t)
+		ktt.UseScreenReader()
+		for step := 0; step < 30 && !ktt.Focused("选择观看版本"); step++ {
+			ktt.Key(0, ui.KeyTab)
+		}
+		if !ktt.Focused("选择观看版本") {
+			t.Fatal("Tab did not reach 选择观看版本")
+		}
+		ktt.Key(0, ui.KeyEnter)
+		if ks.Page != "detail" || !ktt.Focused("返回番剧详情") {
+			t.Fatalf("keyboard Enter did not open detail with focus on 返回番剧详情 (page=%q)", ks.Page)
+		}
+		ktt.Advance(150 * time.Millisecond)
+		keyboardTrailing := countSolidGreenPixels(ktt.Image(), ui.Rect{X: 480, Y: 70, W: 440, H: 190})
+		if mouseTrailing < 500 || keyboardTrailing >= mouseTrailing/2 {
+			t.Fatalf("expected keyboard Hero (200ms) to finish faster than mouse Hero (280ms) at 150ms: mouseTrailing=%d keyboardTrailing=%d", mouseTrailing, keyboardTrailing)
+		}
+		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Advance(32 * time.Millisecond)
+		if ks.Page != "browse" || !ktt.Focused("选择观看版本") {
+			t.Fatalf("Alt+Left did not return to browseDetail with focus on 选择观看版本 (page=%q)", ks.Page)
+		}
+		ktt.Advance(750 * time.Millisecond)
+
+		// 3. Direct subtitle group chip entry hands focus to 返回番剧详情 and restores focus to the group chip on return.
+		const groupLabel = "选择字幕组 星辰字幕组"
+		if err := ktt.Click(groupLabel); err != nil {
+			t.Fatalf("click group chip: %v", err)
+		}
+		if ks.Page != "detail" || !ktt.Focused("返回番剧详情") {
+			t.Fatalf("group chip did not open detail with focus on 返回番剧详情 (page=%q)", ks.Page)
+		}
+		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Advance(32 * time.Millisecond)
+		if ks.Page != "browse" || !ktt.Focused(groupLabel) {
+			t.Fatalf("returning from group detail did not restore focus to %q (page=%q)", groupLabel, ks.Page)
+		}
+		ktt.Advance(750 * time.Millisecond)
+
+		// 4. Fallback focus restoration: when the triggering group chip is gone on return, focus lands on 关闭番剧详情.
+		if err := ktt.Click(groupLabel); err != nil {
+			t.Fatalf("re-click group chip: %v", err)
+		}
+		ks.browseDetail.groups = nil
+		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Advance(32 * time.Millisecond)
+		if ks.Page != "browse" || !ktt.Focused("关闭番剧详情") {
+			t.Fatalf("returning without original trigger did not fall back focus to 关闭番剧详情 (page=%q)", ks.Page)
+		}
+	})
+
+	t.Run("browse_detail_to_episodes_and_resources_hero_and_focus", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		clearCatalogCovers(s)
+		s.ReduceEffects = false
+		anime := s.Catalog[0]
+		anime.Cover = coverName
+		s.Catalog[0] = anime
+		s.KnownAnime[anime.ID] = anime
+		s.cacheDetail(anime.ID, "", source.Detail{
+			Anime: source.Anime{ID: anime.ID, Title: anime.Title, Cover: coverName, Summary: anime.Summary},
+			Groups: []source.Group{
+				{
+					ID: s.GroupIDs[0], Name: s.Groups[0], Count: 1,
+					Preview: []source.Resource{{ID: "r1", Title: "[回归测试组甲] " + anime.Title + " - 01 [1080p][HEVC].mkv", Size: 486_000_000}},
+				},
+			},
+		})
+		s.openBrowseDetail(anime)
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(750 * time.Millisecond)
+
+		// Enter episodes library from browseDetail.
+		if err := tt.Click("进入剧集库"); err != nil {
+			t.Fatalf("click 进入剧集库: %v", err)
+		}
+		if s.Page != "episodes" || s.LibraryReturn != browseDetailReturn {
+			t.Fatalf("expected episodes from browseDetail, got page=%q return=%q", s.Page, s.LibraryReturn)
+		}
+		if !tt.Focused("返回番剧详情") {
+			t.Fatal("entering episodes from browseDetail did not hand focus to 返回番剧详情")
+		}
+		backStart, _ := tt.Find("返回番剧详情")
+		tt.Advance(48 * time.Millisecond)
+		backMid, _ := tt.Find("返回番剧详情")
+		corridor := ui.Rect{X: 520, Y: 70, W: 340, H: 220}
+		midPixels := countSolidGreenPixels(tt.Image(), corridor)
+		tt.Advance(700 * time.Millisecond)
+		backSettled, _ := tt.Find("返回番剧详情")
+		if math.Abs(float64(backStart.Y-backSettled.Y)) > 0.6 || math.Abs(float64(backMid.Y-backSettled.Y)) > 0.6 {
+			t.Fatalf("episodes page Y-shift conflicted with Hero from browseDetail: startY=%.2f midY=%.2f settledY=%.2f", backStart.Y, backMid.Y, backSettled.Y)
+		}
+		if midPixels < 500 {
+			t.Fatalf("expected browseDetail -> episodes Hero cover mid-flight pixels >= 500, got %d", midPixels)
+		}
+		if settledCorridor := countSolidGreenPixels(tt.Image(), corridor); settledCorridor != 0 {
+			t.Fatalf("expected episodes Hero corridor cleared after settle, got %d", settledCorridor)
+		}
+
+		// Escape returns to browseDetail and restores focus to 进入剧集库.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(32 * time.Millisecond)
+		if s.Page != "browse" || !tt.Focused("进入剧集库") {
+			t.Fatalf("Escape from episodes did not restore focus to 进入剧集库 (page=%q)", s.Page)
+		}
+		tt.Advance(750 * time.Millisecond)
+
+		// Enter followed resources view from browseDetail and return.
+		if err := tt.Click("查看资源"); err != nil {
+			t.Fatalf("click 查看资源: %v", err)
+		}
+		if s.Page != "detail" || !s.ViewResources || !tt.Focused("返回番剧详情") {
+			t.Fatalf("查看资源 did not open resources view with focus on 返回番剧详情 (page=%q viewRes=%t)", s.Page, s.ViewResources)
+		}
+		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Advance(32 * time.Millisecond)
+		if s.Page != "browse" || !tt.Focused("查看资源") {
+			t.Fatalf("Alt+Left from resources view did not restore focus to 查看资源 (page=%q)", s.Page)
+		}
+	})
+
+	t.Run("global_reduced_motion_150ms_page_and_dialog_fades_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		clearCatalogCovers(s)
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		tt := ui.NewTester(s.view, 1200, 760)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		// 1. Regular sidebar page switch (browse -> settings) fades purely in 150ms with zero Y shift.
+		if err := tt.Click("设置"); err != nil {
+			t.Fatalf("click 设置: %v", err)
+		}
+		if s.Page != "settings" {
+			t.Fatalf("expected settings page, got %q", s.Page)
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected global reduced-motion 150ms page fade to schedule frames on browse -> settings")
+		}
+		headingStart, ok := tt.Find("外观与动效")
+		if !ok {
+			t.Fatal("外观与动效 missing on settings frame 0")
+		}
+		pageBand := ui.Rect{X: sidebarWidth + 8, Y: topbarHeight + 8, W: 700, H: 400}
+		startImg := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected global reduced-motion page fade still active at 75ms")
+		}
+		headingMid, _ := tt.Find("外观与动效")
+		midImg := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected global reduced-motion page fade to complete within 175ms")
+		}
+		headingSettled, _ := tt.Find("外观与动效")
+		settledImg := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(startImg, midImg, pageBand, 6); d1 < 200 {
+			t.Fatalf("expected visible opacity progression 0ms -> 75ms on page switch, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(midImg, settledImg, pageBand, 6); d2 < 200 {
+			t.Fatalf("expected visible opacity progression 75ms -> settled on page switch, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(headingStart.Y-headingSettled.Y)) > 0.6 || math.Abs(float64(headingMid.Y-headingSettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion page fade had spatial shift: startY=%.2f midY=%.2f settledY=%.2f", headingStart.Y, headingMid.Y, headingSettled.Y)
+		}
+
+		// 2. Modal dialog (helpDialog) fades purely in 150ms with zero spatial/scale shift under reduced motion.
+		if err := tt.Click("追番小指南"); err != nil {
+			t.Fatalf("click 追番小指南: %v", err)
+		}
+		if !s.Help {
+			t.Fatal("expected help dialog open")
+		}
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion 150ms dialog fade to schedule frames on help dialog open")
+		}
+		titleStart, ok := tt.Find("怎么追番")
+		if !ok {
+			t.Fatal("怎么追番 missing on dialog frame 0")
+		}
+		dialogBand := ui.Rect{X: titleStart.X - 40, Y: titleStart.Y - 40, W: 460, H: 360}
+		dlgStartImg := cloneImage(tt.Image())
+
+		tt.Advance(75 * time.Millisecond)
+		if !tt.FramePending() {
+			t.Fatal("expected reduced-motion dialog fade still active at 75ms")
+		}
+		titleMid, _ := tt.Find("怎么追番")
+		dlgMidImg := cloneImage(tt.Image())
+
+		tt.Advance(100 * time.Millisecond)
+		if tt.FramePending() {
+			t.Fatal("expected reduced-motion dialog fade to complete within 175ms")
+		}
+		titleSettled, _ := tt.Find("怎么追番")
+		dlgSettledImg := cloneImage(tt.Image())
+
+		if d1 := countDiffPixels(dlgStartImg, dlgMidImg, dialogBand, 6); d1 < 200 {
+			t.Fatalf("expected visible dialog opacity fade 0ms -> 75ms, got %d diff pixels", d1)
+		}
+		if d2 := countDiffPixels(dlgMidImg, dlgSettledImg, dialogBand, 6); d2 < 200 {
+			t.Fatalf("expected visible dialog opacity fade 75ms -> settled, got %d diff pixels", d2)
+		}
+		if math.Abs(float64(titleStart.X-titleSettled.X)) > 0.6 || math.Abs(float64(titleStart.Y-titleSettled.Y)) > 0.6 ||
+			math.Abs(float64(titleMid.X-titleSettled.X)) > 0.6 || math.Abs(float64(titleMid.Y-titleSettled.Y)) > 0.6 {
+			t.Fatalf("reduced-motion dialog fade had spatial shift: start=%+v mid=%+v settled=%+v", titleStart, titleMid, titleSettled)
+		}
+
+		// 3. Window resize exemption under normal motion: page switch and dialog open on resize frame do not animate.
+		rs := uiFixture(t, "browse")
+		clearCatalogCovers(rs)
+		rs.Appearance = appearanceDark
+		rs.ReduceEffects = false
+		rtt := ui.NewTester(rs.view, 1120, 760)
+		rtt.SetDark(true)
+		rtt.Advance(750 * time.Millisecond)
+
+		rs.Page = "settings"
+		rs.Help = true
+		rtt.SetSize(1200, 760)
+		resizeTitle, ok := rtt.Find("怎么追番")
+		if !ok {
+			t.Fatal("help dialog missing on resize frame")
+		}
+		pendingOnResize := rtt.FramePending()
+		rtt.Advance(750 * time.Millisecond)
+		afterResizeTitle, _ := rtt.Find("怎么追番")
+		if math.Abs(float64(resizeTitle.Y-afterResizeTitle.Y)) > 0.6 {
+			t.Fatalf("window resize did not exempt dialog/page transition: resizeY=%.2f afterY=%.2f", resizeTitle.Y, afterResizeTitle.Y)
+		}
+		if pendingOnResize {
+			t.Fatal("expected window resize to exempt page and dialog transitions without pending frames")
 		}
 	})
 }

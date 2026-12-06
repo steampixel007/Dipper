@@ -278,6 +278,7 @@ type State struct {
 	trackerFetcher                  trackers.Fetcher
 	CatalogScroll                   ui.ScrollState
 	browseDetail                    *browseDetail
+	browseDetailNav                 browseDetailNavigation
 	browseMotion                    browseContinuity
 	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
@@ -289,6 +290,8 @@ type State struct {
 	DownloadHistoryScroll           ui.ScrollState
 	SettingsScroll                  ui.ScrollState
 	viewFrame                       uint64
+	lastRenderedPage                string
+	pageFadeStarted                 time.Time
 	revealFades                     map[string]revealFadeState
 	downloadHistoryNav              downloadHistoryNavigation
 	DownloadFilterLast              DownloadFilter
