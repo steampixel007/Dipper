@@ -1715,3 +1715,270 @@ func cloneRGBA(src *image.RGBA) *image.RGBA {
 	copy(dst.Pix, src.Pix)
 	return dst
 }
+
+func TestUIDownloadFilterAndIndicatorContinuity(t *testing.T) {
+	newFilterState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		s.Downloads = []Download{
+			{ID: "dl-active", AnimeID: s.Catalog[0].ID, Title: "下载中的剧集", Episode: "01", Progress: 0.45, DownSpeed: 2 * 1024 * 1024},
+			{ID: "dl-paused", AnimeID: s.Catalog[0].ID, Title: "暂停中的剧集", Episode: "02", Progress: 0.30, Paused: true},
+			{ID: "dl-stopped", AnimeID: s.Catalog[1].ID, Title: "已停止的剧集", Episode: "01", Progress: 0.15, Stopped: true},
+		}
+		return s
+	}
+
+	t.Run("download_filter_glides_slides_directionally_and_interrupts", func(t *testing.T) {
+		s := newFilterState(t)
+		s.DownloadScroll.Y = 140
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+
+		allRect := requireLayoutBound(t, tt, "全部", 1280, 820)
+		dlRect := requireLayoutBound(t, tt, "下载中", 1280, 820)
+		gap := horizontalGapBetween(allRect, dlRect)
+		if gap.W < 2 || gap.H < 4 {
+			t.Fatalf("unexpected download filter gap between %+v and %+v: %+v", allRect, dlRect, gap)
+		}
+		if rest := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 24); rest != 0 {
+			t.Fatalf("expected clean filter track gap at rest, got %d thumb pixels", rest)
+		}
+
+		listTop := dlRect.Y + dlRect.H + 8
+		listArea := ui.Rect{X: sidebarWidth, Y: listTop, W: 1280 - sidebarWidth, H: 820 - listTop}
+
+		// Click 下载中: capsule glides across gap and list slides from the right.
+		if err := tt.Click("下载中"); err != nil {
+			t.Fatalf("click 下载中: %v", err)
+		}
+		if s.DownloadFilter != downloadsDownloading || s.downloadFilterNav.dir != 1 || s.downloadFilterNav.keyboard {
+			t.Fatalf("unexpected pointer filter nav: filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		if s.DownloadScroll.Y != 0 {
+			t.Fatalf("expected filter switch to reset scroll, got %v", s.DownloadScroll.Y)
+		}
+		tt.Advance(50 * time.Millisecond)
+		midImg := cloneRGBA(tt.Image())
+		if midThumb := countColorNearPixels(midImg, gap, lightPalette.segThumb, 30); midThumb < 4 {
+			t.Fatalf("expected download filter capsule to cross gap mid-flight, got %d pixels", midThumb)
+		}
+		tt.Advance(320 * time.Millisecond)
+		settledImg := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(midImg, settledImg, listArea, 18); diffs < 150 {
+			t.Fatalf("expected directional list transition between 50ms and settled frame, got only %d differing pixels", diffs)
+		}
+		uiRequireText(t, tt, "下载中的剧集")
+		if tt.HasText("暂停中的剧集") {
+			t.Fatal("paused task still shown under 下载中 filter")
+		}
+
+		// Mid-flight rapid interrupt: start forward to empty 失败, then reverse to 已暂停 before completion.
+		if err := tt.Click("失败"); err != nil {
+			t.Fatalf("click 失败: %v", err)
+		}
+		if s.DownloadFilter != downloadsFailed || s.downloadFilterNav.dir != 1 {
+			t.Fatalf("expected forward switch to 失败, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if err := tt.Click("已暂停"); err != nil {
+			t.Fatalf("interrupt with 已暂停: %v", err)
+		}
+		if s.DownloadFilter != downloadsPaused || s.downloadFilterNav.dir != -1 {
+			t.Fatalf("expected mid-flight reverse switch to 已暂停, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		tt.Advance(340 * time.Millisecond)
+		uiRequireText(t, tt, "暂停中的剧集")
+		if tt.HasText("下载中的剧集") || tt.HasText("这个筛选下没有下载") {
+			t.Fatal("interrupted filter switch left stale content")
+		}
+
+		// Empty filter -> 查看全部下载 smoothly returns leftward to 全部.
+		if err := tt.Click("失败"); err != nil {
+			t.Fatalf("click 失败: %v", err)
+		}
+		tt.Advance(340 * time.Millisecond)
+		uiRequireText(t, tt, "这个筛选下没有下载", "查看全部下载")
+		if err := tt.Click("查看全部下载"); err != nil {
+			t.Fatalf("click 查看全部下载: %v", err)
+		}
+		if s.DownloadFilter != downloadsAll || s.downloadFilterNav.dir != -1 {
+			t.Fatalf("expected empty action to return leftward to 全部, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		tt.Advance(340 * time.Millisecond)
+		uiRequireText(t, tt, "下载中的剧集", "暂停中的剧集", "已停止的剧集")
+	})
+
+	t.Run("keyboard_speedups_for_download_filter_sidebar_and_season", func(t *testing.T) {
+		// 1. Download filter keyboard navigation + screen reader.
+		s := newFilterState(t)
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		allRect := requireLayoutBound(t, tt, "全部", 1280, 820)
+		dlRect := requireLayoutBound(t, tt, "下载中", 1280, 820)
+		gap := horizontalGapBetween(allRect, dlRect)
+
+		focused := false
+		for step := 0; step < 50; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("全部") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 全部 download filter via Tab")
+		}
+		tt.Key(0, ui.KeyRight)
+		if s.DownloadFilter != downloadsDownloading || s.downloadFilterNav.dir != 1 || !s.downloadFilterNav.keyboard {
+			t.Fatalf("expected keyboard Right Arrow to switch to 下载中 with keyboard=true, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if midThumb := countColorNearPixels(tt.Image(), gap, lightPalette.segThumb, 30); midThumb < 4 {
+			t.Fatalf("expected keyboard download filter pill to glide across gap, got %d pixels", midThumb)
+		}
+		tt.Advance(220 * time.Millisecond)
+		uiRequireText(t, tt, "下载中的剧集")
+		if tt.HasText("暂停中的剧集") {
+			t.Fatal("paused task still shown under keyboard-selected 下载中 filter")
+		}
+		tt.Key(0, ui.KeyLeft)
+		if s.DownloadFilter != downloadsAll || s.downloadFilterNav.dir != -1 || !s.downloadFilterNav.keyboard {
+			t.Fatalf("expected keyboard Left Arrow to return to 全部 with keyboard=true, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+		tt.Advance(220 * time.Millisecond)
+		if err := tt.Click("已暂停"); err != nil {
+			t.Fatalf("pointer click 已暂停 after keyboard nav: %v", err)
+		}
+		if s.DownloadFilter != downloadsPaused || s.downloadFilterNav.keyboard {
+			t.Fatalf("expected pointer click on download filter to clear keyboard flag, got filter=%d nav=%+v", s.DownloadFilter, s.downloadFilterNav)
+		}
+
+		// 2. Sidebar keyboard navigation sets sidebarKeyboard=true, pointer click clears it.
+		s2 := uiFixture(t, "browse")
+		s2.ReduceEffects = false
+		tt2 := ui.NewTester(s2.view, 1280, 820)
+		tt2.Advance(350 * time.Millisecond)
+
+		sidebarFocused := false
+		for step := 0; step < 20; step++ {
+			tt2.Key(0, ui.KeyTab)
+			if tt2.Focused("浏览番剧") {
+				sidebarFocused = true
+				break
+			}
+		}
+		if !sidebarFocused {
+			t.Fatal("could not focus sidebar via Tab")
+		}
+		tt2.Key(0, ui.KeyDown)
+		if s2.Page != "following" || !s2.sidebarKeyboard {
+			t.Fatalf("expected sidebar KeyDown to navigate to following with sidebarKeyboard=true, got page=%q keyboard=%v", s2.Page, s2.sidebarKeyboard)
+		}
+		tt2.Advance(240 * time.Millisecond)
+		if err := tt2.Click("下载"); err != nil {
+			t.Fatalf("pointer click sidebar 下载: %v", err)
+		}
+		if s2.Page != "downloads" || s2.sidebarKeyboard {
+			t.Fatalf("expected pointer click on sidebar to clear sidebarKeyboard, got page=%q keyboard=%v", s2.Page, s2.sidebarKeyboard)
+		}
+
+		// 3. Season segmented control & prev/next buttons track SeasonKeyboard.
+		s3 := uiFixture(t, "browse")
+		s3.ReduceEffects = false
+		s3.Year, s3.Season = "2026", "春"
+		tt3 := ui.NewTester(s3.view, 1280, 820)
+		tt3.Advance(350 * time.Millisecond)
+
+		springRect := requireLayoutBound(t, tt3, "春季", 1280, 820)
+		summerRect := requireLayoutBound(t, tt3, "夏季", 1280, 820)
+		seasonGap := horizontalGapBetween(springRect, summerRect)
+		if seasonGap.W < 2 || seasonGap.H < 4 {
+			t.Fatalf("unexpected season segment gap: %+v", seasonGap)
+		}
+
+		seasonFocused := false
+		for step := 0; step < 40; step++ {
+			tt3.Key(0, ui.KeyTab)
+			if tt3.Focused("春季") {
+				seasonFocused = true
+				break
+			}
+		}
+		if !seasonFocused {
+			t.Fatal("could not focus 春季 segment via Tab")
+		}
+		tt3.Key(0, ui.KeyRight)
+		if s3.Season != "夏" || s3.SeasonDirection != 1 || !s3.SeasonKeyboard {
+			t.Fatalf("expected keyboard Right Arrow to switch to 夏 with SeasonKeyboard=true, got season=%q dir=%d keyboard=%v", s3.Season, s3.SeasonDirection, s3.SeasonKeyboard)
+		}
+		tt3.Advance(40 * time.Millisecond)
+		if midThumb := countColorNearPixels(tt3.Image(), seasonGap, lightPalette.segThumb, 30); midThumb < 4 {
+			t.Fatalf("expected keyboard season thumb to glide across gap, got %d pixels", midThumb)
+		}
+		tt3.Advance(220 * time.Millisecond)
+		if err := tt3.Click("秋季"); err != nil {
+			t.Fatalf("pointer click 秋季: %v", err)
+		}
+		if s3.Season != "秋" || s3.SeasonDirection != 1 || s3.SeasonKeyboard {
+			t.Fatalf("expected pointer click on 秋季 to clear SeasonKeyboard, got season=%q dir=%d keyboard=%v", s3.Season, s3.SeasonDirection, s3.SeasonKeyboard)
+		}
+	})
+
+	t.Run("reduced_motion_150ms_fade_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := newFilterState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 920, 800)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		allRect := requireLayoutBound(t, tt, "全部", 920, 800)
+		dlRect := requireLayoutBound(t, tt, "下载中", 920, 800)
+		stoppedRect := requireLayoutBound(t, tt, "已停止", 920, 800)
+		if stoppedRect.Y <= allRect.Y {
+			t.Fatalf("expected wrapped download filters at 200%% text scale, got all=%+v stopped=%+v", allRect, stoppedRect)
+		}
+		gap := horizontalGapBetween(allRect, dlRect)
+		listTop := stoppedRect.Y + stoppedRect.H + 8
+		listArea := ui.Rect{X: sidebarWidth, Y: listTop, W: 920 - sidebarWidth, H: 800 - listTop}
+
+		if err := tt.Click("已暂停"); err != nil {
+			t.Fatalf("click 已暂停 under reduced motion: %v", err)
+		}
+		if s.DownloadFilter != downloadsPaused {
+			t.Fatalf("reduced motion filter click left %d", s.DownloadFilter)
+		}
+		if s.downloadFilterNav.fadeStarted.IsZero() {
+			t.Fatal("expected reduced motion filter switch to start 150ms in-place fade")
+		}
+		tt.Advance(50 * time.Millisecond)
+		midFade := cloneRGBA(tt.Image())
+		if gap.W >= 2 && gap.H >= 4 {
+			if thumb := countColorNearPixels(midFade, gap, darkPalette.segThumb, 24); thumb != 0 {
+				t.Fatalf("expected no horizontal pill glide under reduced motion, got %d thumb pixels", thumb)
+			}
+		}
+		tt.Advance(140 * time.Millisecond)
+		settledFade := cloneRGBA(tt.Image())
+		if !s.downloadFilterNav.fadeStarted.IsZero() {
+			t.Fatal("reduced motion 150ms filter fade did not settle after 190ms")
+		}
+		if diffs := countDiffPixels(midFade, settledFade, listArea, 18); diffs < 100 {
+			t.Fatalf("expected reduced motion filter switch to fade over 150ms, got only %d differing pixels", diffs)
+		}
+		uiRequireText(t, tt, "暂停中的剧集")
+
+		// Window resize cancels active filter transition cleanly without stale motion.
+		if err := tt.Click("下载中"); err != nil {
+			t.Fatalf("click 下载中: %v", err)
+		}
+		tt.SetSize(1120, 820)
+		tt.Frame()
+		if s.downloadFilterNav.dir != 0 || !s.downloadFilterNav.fadeStarted.IsZero() {
+			t.Fatalf("window resize did not cancel filter transition immediately: %+v", s.downloadFilterNav)
+		}
+	})
+}

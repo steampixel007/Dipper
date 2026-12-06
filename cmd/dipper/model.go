@@ -205,9 +205,11 @@ type State struct {
 	Saved
 	Catalog                         []Anime
 	Page                            string
+	sidebarKeyboard                 bool
 	Year                            string
 	Season                          string
 	SeasonDirection                 int
+	SeasonKeyboard                  bool
 	Day                             int
 	DayDirection                    int
 	DayKeyboard                     bool
@@ -284,6 +286,7 @@ type State struct {
 	DownloadHistoryScroll           ui.ScrollState
 	downloadHistoryNav              downloadHistoryNavigation
 	DownloadFilterLast              DownloadFilter
+	downloadFilterNav               downloadFilterNavigation
 	DownloadSearch                  string
 	// CollapsedDownloads hides one anime's download rows on the downloads
 	// page; the choice is per-session.

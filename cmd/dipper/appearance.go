@@ -484,6 +484,18 @@ func downloadHistoryTitleTransition(keyboard bool) ui.ElementTransition {
 }
 
 func downloadHistoryViewTransition(dir float32, keyboard bool) ui.ElementTransition {
+	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func downloadFilterViewTransition(dir float32, keyboard bool) ui.ElementTransition {
+	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func seasonGridTransition(dir float32, keyboard bool) ui.ElementTransition {
+	return directionalViewTransition(dir, 20, keyboard)
+}
+
+func directionalViewTransition(dir, offset float32, keyboard bool) ui.ElementTransition {
 	anim := &panelMotion
 	if keyboard {
 		anim = &libraryKeyboardMotion
@@ -492,10 +504,10 @@ func downloadHistoryViewTransition(dir float32, keyboard bool) ui.ElementTransit
 		Animation:    anim,
 		ExitDuration: 130 * time.Millisecond,
 		ExitEase:     ui.EaseIn,
-		Exit:         &ui.Motion{X: -16 * dir},
+		Exit:         &ui.Motion{X: -offset * dir},
 	}
 	if dir != 0 {
-		tr.Enter = &ui.Motion{X: 16 * dir}
+		tr.Enter = &ui.Motion{X: offset * dir}
 	}
 	return tr
 }

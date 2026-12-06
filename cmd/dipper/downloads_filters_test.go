@@ -109,6 +109,36 @@ func TestUIDownloadFiltersWrapAtDoubleTextScale(t *testing.T) {
 	}
 }
 
+func TestUIDownloadFiltersStaySingleRowWhenWide(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.Downloads = []Download{
+		{ID: "d1", AnimeID: s.Catalog[0].ID, Title: "a1", Progress: 0.4},
+		{ID: "d2", AnimeID: s.Catalog[0].ID, Title: "a2", Progress: 0.4},
+		{ID: "d3", AnimeID: s.Catalog[0].ID, Title: "a3", Progress: 0.4},
+		{ID: "q1", AnimeID: s.Catalog[0].ID, Title: "q1", Queued: true},
+		{ID: "q2", AnimeID: s.Catalog[0].ID, Title: "q2", Queued: true},
+		{ID: "q3", AnimeID: s.Catalog[0].ID, Title: "q3", Queued: true},
+		{ID: "q4", AnimeID: s.Catalog[0].ID, Title: "q4", Queued: true},
+		{ID: "q5", AnimeID: s.Catalog[0].ID, Title: "q5", Queued: true},
+	}
+	s.DownloadFilter = downloadsFailed
+	for _, size := range [][2]int{{1304, 891}, {1040, 720}} {
+		tt := ui.NewTester(s.view, size[0], size[1])
+		tt.Frame()
+		first, ok := tt.Find("全部")
+		if !ok {
+			t.Fatalf("%dx%d: missing 全部 filter", size[0], size[1])
+		}
+		last, ok := tt.Find("已停止")
+		if !ok {
+			t.Fatalf("%dx%d: missing 已停止 filter", size[0], size[1])
+		}
+		if last.Y != first.Y {
+			t.Fatalf("%dx%d: download filters wrapped unexpectedly onto a second row: first=%+v last=%+v", size[0], size[1], first, last)
+		}
+	}
+}
+
 func TestUIDownloadFailedPausedOffersOnlyRetry(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = []Download{{ID: "failed-paused", AnimeID: s.AnimeID, Title: "失败资源", Failed: true, Paused: true, Error: "连接超时"}}
