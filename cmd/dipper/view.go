@@ -982,6 +982,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				}
 				scroller.Children(func() {
 					grid := ui.Grid(c.Key(fmt.Sprintf("catalog-grid-%s-%s", s.Year, s.Season))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
+					s.browseGridMotion.measureGrid(grid)
 					if !s.windowResized {
 						grid.Transition(seasonGridTransition(dir, s.SeasonKeyboard))
 					}
@@ -994,6 +995,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 							}
 						}
 					})
+					s.browseGridMotion.keepCardHits(c)
 				})
 			}
 		}
@@ -1198,7 +1200,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 	}
 	captureTitle := inFlight || b.Pressed() || b.Focused()
 	var cover, title ui.Element
-	return b.Children(func() {
+	b.Children(func() {
 		frame := ui.Box(c).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).
 			Transition(ui.ElementTransition{Shadows: true, Animation: &tactileMotion})
@@ -1236,10 +1238,15 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 				caption(c, dayName(a.Day))
 			}
 		})
-	}).OnClick(func() {
-		card := browsePosterCapture{cover: cover.Bounds(), title: title.Bounds()}
-		s.activateBrowsePoster(c, a, card, b.FocusVisible())
 	})
+	open := func(keyboard bool) {
+		card := browsePosterCapture{cover: cover.Bounds(), title: title.Bounds()}
+		s.activateBrowsePoster(c, a, card, keyboard)
+	}
+	if !inFlight {
+		s.browseGridMotion.bindCardHit(a.ID, func() { open(false) }, nil)
+	}
+	return b.OnClick(func() { open(b.FocusVisible()) })
 }
 
 func dayName(d int) string {
@@ -2608,6 +2615,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 	}
 	renderPosterGrid := func() {
 		grid := ui.Grid(c.Key("following-grid")).Columns(cols).GapX(posterGapX).GapY(posterGapY)
+		s.followGridMotion.measureGrid(grid)
 		grid.Children(func() {
 			for _, sub := range subs {
 				tile := s.followTile(c, sub, cardWidth)
@@ -2648,6 +2656,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 					renderGrid()
 				})
 			})
+			s.followGridMotion.keepCardHits(c)
 		})
 		return
 	}
@@ -2665,7 +2674,10 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 				return
 			}
 			ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
-				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderPosterGrid)
+				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(func() {
+				renderPosterGrid()
+				s.followGridMotion.keepCardHits(c)
+			})
 		})
 	})
 }
@@ -2710,6 +2722,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 	}
 	tile.AnimatePose(pose, tactileMotion)
 	s.followGridMotion.captureCard(tile, sub.ID)
+	var openNew func()
 	tile.Children(func() {
 		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).
@@ -2779,11 +2792,18 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		if sub.NewCount > 0 || completed > 0 {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
+					openResources := func(keyboard bool) {
+						s.viewSubscriptionResourcesWithMotion(sub.ID, keyboard)
+						s.OnlyNew = true
+					}
 					var newBtn ui.Element
 					newBtn = compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
-						s.viewSubscriptionResourcesWithMotion(sub.ID, newBtn.FocusVisible())
-						s.OnlyNew = true
+						openResources(newBtn.FocusVisible())
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
+					s.followGridMotion.measureAction(newBtn, sub.ID)
+					if !s.Busy {
+						openNew = func() { openResources(false) }
+					}
 				}
 				if completed > 0 {
 					caption(c, fmt.Sprintf("已完成 %d 个下载", completed))
@@ -2796,6 +2816,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 			})
 		}
 	})
+	s.followGridMotion.bindCardHit(sub.ID, func() { s.openLibraryPoster(sub.ID, false) }, openNew)
 	return tile.OnClick(func() { s.openLibraryPoster(sub.ID, tile.FocusVisible()) })
 }
 

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"slices"
 	"time"
 
@@ -23,8 +22,29 @@ type gridContextKey struct {
 type gridCardCapture struct {
 	box      ui.Rect
 	ownerBox ui.Rect
+	action   ui.Rect
 	image    browseImagePart
 	opacity  float32
+	row      int
+	grid     ui.Rect
+	wrap     gridRowWrap
+}
+
+type gridRowEdge struct {
+	row  int
+	grid ui.Rect
+	y    float32
+	x    float32
+}
+
+type gridRowWrap struct {
+	out, in gridRowEdge
+	dir     float32
+	passed  float32
+}
+
+type gridCardHit struct {
+	card, action ui.Rect
 }
 
 type gridTransition struct {
@@ -35,29 +55,45 @@ type gridTransition struct {
 	reduced   bool
 	fromOrder []string
 	from      map[string]gridCardCapture
+	hits      map[string]gridCardHit
 	fromEmpty browseImagePart
+	splitClip ui.Rect
 }
 
 type gridContinuity struct {
 	hasLast    bool
 	lastCtx    gridContextKey
 	lastIDs    []string
+	rows       map[string]int
 	viewport   ui.Rect
+	grid       ui.Rect
 	previous   map[string]gridCardCapture
 	current    map[string]gridCardCapture
 	shown      map[string]gridCardCapture
+	cards      map[string]ui.Element
+	actions    map[string]ui.Element
+	clicks     map[string]gridClick
 	emptyImage browseImagePart
 	active     *gridTransition
+}
+
+type gridClick struct {
+	card, action func()
 }
 
 func (m *gridContinuity) reset() {
 	m.hasLast = false
 	m.lastCtx = gridContextKey{}
 	m.lastIDs = nil
+	m.rows = nil
 	m.viewport = ui.Rect{}
+	m.grid = ui.Rect{}
 	m.previous = nil
 	m.current = nil
 	m.shown = nil
+	m.cards = nil
+	m.actions = nil
+	m.clicks = nil
 	m.emptyImage = browseImagePart{}
 	m.active = nil
 }
@@ -87,6 +123,9 @@ func (s *State) paintGridMotions(c *ui.Context) {
 }
 
 func (m *gridContinuity) prepare(c *ui.Context, keep, reduced, resized bool) {
+	m.clicks = nil
+	m.cards = nil
+	m.actions = nil
 	if !keep || resized {
 		m.reset()
 		return
@@ -115,7 +154,7 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 	if !m.hasLast || (m.lastCtx != ctx && !splitChanged) {
 		m.hasLast = true
 		m.lastCtx = ctx
-		m.lastIDs = slices.Clone(ids)
+		m.setRows(ids, ctx.cols)
 		m.active = nil
 		m.shown = nil
 		return
@@ -125,11 +164,8 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 		return
 	}
 	prevIDs := m.lastIDs
-	var from map[string]gridCardCapture
-	if len(prevIDs) > 0 {
-		from = m.snapshotFrom(c.Now())
-	}
-	m.lastIDs = slices.Clone(ids)
+	from := m.snapshotFrom(c.Now())
+	m.setRows(ids, ctx.cols)
 	if len(from) == 0 && len(ids) == 0 {
 		m.active = nil
 		m.shown = nil
@@ -182,6 +218,30 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 	if len(ids) > 0 {
 		m.emptyImage = browseImagePart{}
 	}
+	var splitClip ui.Rect
+	if splitChanged && !reduced {
+		splitClip = m.viewport
+	}
+	if m.active != nil && !reduced {
+		splitClip = gridViewportUnion(splitClip, m.active.splitClip)
+	}
+	hits := make(map[string]gridCardHit)
+	for _, id := range prevIDs {
+		if !nextSet[id] {
+			continue
+		}
+		if m.active != nil {
+			if hit, ok := m.active.hits[id]; ok {
+				hits[id] = hit
+				continue
+			}
+		}
+		if card, ok := m.previous[id]; ok {
+			if hit := intersectBrowseRects(card.ownerBox, m.viewport); browseRectVisible(hit) {
+				hits[id] = gridCardHit{card: hit, action: card.action}
+			}
+		}
+	}
 	m.active = &gridTransition{
 		started:   c.Now(),
 		duration:  dur,
@@ -190,10 +250,20 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 		reduced:   reduced,
 		fromOrder: fromOrder,
 		from:      from,
+		hits:      hits,
 		fromEmpty: fromEmpty,
+		splitClip: splitClip,
 	}
 	m.shown = from
 	c.After(dur)
+}
+
+func (m *gridContinuity) setRows(ids []string, cols int) {
+	m.lastIDs = slices.Clone(ids)
+	m.rows = make(map[string]int, len(ids))
+	for i, id := range ids {
+		m.rows[id] = i / cols
+	}
 }
 
 func (m *gridContinuity) snapshotFrom(now time.Time) map[string]gridCardCapture {
@@ -201,18 +271,16 @@ func (m *gridContinuity) snapshotFrom(now time.Time) map[string]gridCardCapture 
 	if len(m.current) > 0 {
 		source = m.current
 	}
-	if m.animatingAt(now) && len(m.shown) > 0 {
+	if m.animatingAt(now) && m.shown != nil {
 		out := make(map[string]gridCardCapture, len(m.shown))
 		for id, card := range m.shown {
-			if card.opacity > 0.02 && card.image.bitmap != nil && browseRectVisible(card.box) {
+			if card.opacity > 0.001 && card.image.bitmap != nil && browseRectVisible(card.box) {
 				out[id] = card
 			}
 		}
-		if len(out) > 0 {
-			return out
-		}
+		return out
 	}
-	if len(source) == 0 {
+	if len(source) == 0 || len(m.lastIDs) == 0 {
 		return nil
 	}
 	out := make(map[string]gridCardCapture, len(source))
@@ -230,6 +298,13 @@ func (m *gridContinuity) snapshotFrom(now time.Time) map[string]gridCardCapture 
 }
 
 func (m *gridContinuity) captureCard(element ui.Element, id string) {
+	row := m.rows[id]
+	if m.active != nil {
+		if m.cards == nil {
+			m.cards = make(map[string]ui.Element)
+		}
+		m.cards[id] = element
+	}
 	element.Effect(browseCaptureEffect{
 		margin: gridCardCaptureMargin,
 		paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
@@ -242,18 +317,81 @@ func (m *gridContinuity) captureCard(element ui.Element, id string) {
 			} else if prev, ok := m.previous[id]; ok {
 				prevImage = prev.image
 			}
+			if active := m.active; active != nil && active.from[id].image.canvas == prevImage.canvas {
+				prevImage = browseImagePart{}
+			}
 			retained := part.retain(p, prevImage)
 			m.current[id] = gridCardCapture{
 				box:      box,
 				ownerBox: box,
+				action:   m.actions[id].LayoutBounds(),
 				image:    retained,
 				opacity:  1,
+				row:      row,
+				grid:     m.grid,
 			}
 			if !m.animatingAt(p.Now()) {
 				part.draw(p, part.box, 1)
 			}
 		},
 	})
+}
+
+func (m *gridContinuity) measureGrid(element ui.Element) {
+	element.Draw(func(_ *ui.Painter, box ui.Rect) { m.grid = box })
+}
+
+func (m *gridContinuity) measureAction(element ui.Element, id string) {
+	if m.actions == nil {
+		m.actions = make(map[string]ui.Element)
+	}
+	m.actions[id] = element
+}
+
+func (m *gridContinuity) bindCardHit(id string, click, action func()) {
+	if m.active == nil || m.active.reduced {
+		return
+	}
+	if _, ok := m.active.hits[id]; !ok {
+		return
+	}
+	if m.clicks == nil {
+		m.clicks = make(map[string]gridClick)
+	}
+	m.clicks[id] = gridClick{card: click, action: action}
+}
+
+func (m *gridContinuity) keepCardHits(c *ui.Context) {
+	active := m.active
+	if len(m.clicks) == 0 {
+		return
+	}
+	for _, id := range m.lastIDs {
+		click, ok := m.clicks[id]
+		if !ok {
+			continue
+		}
+		hit := active.hits[id]
+		alias := func(key string, box ui.Rect, run func(), nested bool) {
+			ui.Box(c.Key(key + id)).Absolute().Top(0).Bottom(0).Left(0).Right(0).
+				AccessHidden(true).Cursor(ui.CursorPointer).HitTest(func(x, y float32, _ ui.Rect) bool {
+				if m.active != active || !box.Contains(x, y) {
+					return false
+				}
+				if !nested && click.action != nil && hit.action.Contains(x, y) {
+					return false
+				}
+				current := m.current[id]
+				// Let an overlapping live control receive the click if it leads to the same action.
+				inAction := click.action != nil && current.action.Contains(x, y)
+				return !current.ownerBox.Contains(x, y) || inAction != nested
+			}).OnClick(run)
+		}
+		alias("grid-card-hit-", hit.card, click.card, false)
+		if actionHit := intersectBrowseRects(hit.card, hit.action); click.action != nil && browseRectVisible(actionHit) {
+			alias("grid-action-hit-", actionHit, click.action, true)
+		}
+	}
 }
 
 func (m *gridContinuity) emptyFade(element ui.Element) {
@@ -305,11 +443,12 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 				return
 			}
 			progress := browseUnit(float32(elapsed) / float32(active.duration))
-			clip := m.viewport
+			clip := gridViewportUnion(m.viewport, active.splitClip)
 			if !browseRectVisible(clip) {
 				clip = viewport
 			}
 			shown := make(map[string]gridCardCapture, len(active.from)+len(m.current))
+			var moving []gridCardCapture
 
 			p.Clip(clip, 0, func() {
 				// 0. If transitioning from empty state back to matching cards, fade the
@@ -336,7 +475,7 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 					if !ok {
 						continue
 					}
-					if _, stays := m.current[id]; stays {
+					if _, stays := m.cards[id]; stays {
 						continue
 					}
 					if vis, ok := gridExitingCard(from, progress, active); ok {
@@ -362,25 +501,42 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 						shown[id] = vis
 					}
 				}
-				// 3. Moving cards paint above stationary/exiting neighbors in deterministic
-				// reverse target order so promoted items glide cleanly in front of demoted ones.
+				// 3. Shared cards move in reverse target order above cards that did not move.
 				for i := len(m.lastIDs) - 1; i >= 0; i-- {
 					id := m.lastIDs[i]
 					if id == excludeID {
-						continue
-					}
-					to, ok := m.current[id]
-					if !ok {
 						continue
 					}
 					from, had := active.from[id]
 					if !had {
 						continue
 					}
-					if vis, ok := gridMovingCard(from, to, progress, active); ok {
-						vis.draw(p)
-						shown[id] = vis
+					to, ok := m.current[id]
+					if !ok {
+						card, mounted := m.cards[id]
+						if !mounted {
+							continue
+						}
+						// Culled cards still have layout bounds even when their effect did not paint.
+						to = from
+						to.box, to.row, to.grid = card.LayoutBounds(), m.rows[id], m.grid
+						to.wrap = gridRowWrap{}
+						if !browseRectVisible(to.box) {
+							continue
+						}
 					}
+					if vis, ok := gridMovingCard(from, to, progress, active); ok {
+						shown[id] = vis
+						if !active.reduced && (from.wrap.dir != 0 || from.box.X != to.box.X ||
+							from.box.Y != to.box.Y || from.box.W != to.box.W || from.row != to.row) {
+							moving = append(moving, vis)
+						} else {
+							vis.draw(p)
+						}
+					}
+				}
+				for _, card := range moving {
+					card.draw(p)
 				}
 			})
 
@@ -390,29 +546,60 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 	})
 }
 
+func gridViewportUnion(a, b ui.Rect) ui.Rect {
+	if !browseRectVisible(a) {
+		return b
+	}
+	if !browseRectVisible(b) {
+		return a
+	}
+	x, y := min(a.X, b.X), min(a.Y, b.Y)
+	return ui.Rect{X: x, Y: y, W: max(a.X+a.W, b.X+b.W) - x, H: max(a.Y+a.H, b.Y+b.H) - y}
+}
+
 func (card gridCardCapture) draw(p *ui.Painter) {
+	if wrap := card.wrap; wrap.dir != 0 {
+		card.box.X = wrap.out.x - card.box.W*(1-wrap.passed)
+		if wrap.dir < 0 {
+			card.box.X = wrap.out.x - card.box.W*wrap.passed
+		}
+		card.box.Y = wrap.out.y
+		card.drawAtEdge(p, wrap.out.x, wrap.dir)
+		card.box.X += wrap.in.x - wrap.out.x
+		card.box.Y = wrap.in.y
+		card.drawAtEdge(p, wrap.in.x, -wrap.dir)
+		return
+	}
+	card.drawImage(p)
+}
+
+func (card gridCardCapture) drawAtEdge(p *ui.Painter, edge, dir float32) {
+	clip := card.imageBounds()
+	if dir > 0 {
+		clip.W = edge - clip.X
+	} else {
+		clip.W -= edge - clip.X
+		clip.X = edge
+	}
+	p.Clip(clip, 0, func() { card.drawImage(p) })
+}
+
+func (card gridCardCapture) drawImage(p *ui.Painter) {
 	if card.image.bitmap == nil || card.opacity <= 0.001 || !browseRectVisible(card.box) {
 		return
 	}
-	dx := card.box.X - card.ownerBox.X
-	dy := card.box.Y - card.ownerBox.Y
-	dst := ui.Rect{
-		X: card.image.box.X + dx,
-		Y: card.image.box.Y + dy,
-		W: card.image.box.W,
-		H: card.image.box.H,
+	card.image.draw(p, card.imageBounds(), card.opacity)
+}
+
+func (card gridCardCapture) imageBounds() ui.Rect {
+	// Grid rows can stretch to fill the viewport without changing the cover's aspect ratio.
+	scale := card.box.W / card.ownerBox.W
+	return ui.Rect{
+		X: card.box.X + (card.image.box.X-card.ownerBox.X)*scale,
+		Y: card.box.Y + (card.image.box.Y-card.ownerBox.Y)*scale,
+		W: card.image.box.W * scale,
+		H: card.image.box.H * scale,
 	}
-	if card.ownerBox.W > 0 && card.ownerBox.H > 0 && (card.box.W != card.ownerBox.W || card.box.H != card.ownerBox.H) {
-		sx := card.box.W / card.ownerBox.W
-		sy := card.box.H / card.ownerBox.H
-		dst = ui.Rect{
-			X: card.box.X + (card.image.box.X-card.ownerBox.X)*sx,
-			Y: card.box.Y + (card.image.box.Y-card.ownerBox.Y)*sy,
-			W: card.image.box.W * sx,
-			H: card.image.box.H * sy,
-		}
-	}
-	card.image.draw(p, dst, card.opacity)
 }
 
 func gridExitingCard(from gridCardCapture, progress float32, active *gridTransition) (gridCardCapture, bool) {
@@ -469,50 +656,95 @@ func gridMovingCard(from, to gridCardCapture, progress float32, active *gridTran
 		to.opacity = 1
 		return to, true
 	}
-	dx := float32(math.Abs(float64(to.box.X - from.box.X)))
-	dy := float32(math.Abs(float64(to.box.Y - from.box.Y)))
-	rowThreshold := max(float32(48), min(from.box.H, to.box.H)*0.4)
-	colThreshold := float32(24)
-
-	// Cross-row travel exits along the old row edge and enters along the new row
-	// edge rather than crossing diagonally through the grid.
-	if dy >= rowThreshold && dx >= colThreshold {
-		step := min(max(from.box.W, to.box.W)*0.55, 110)
-		forward := to.box.Y > from.box.Y
-		const split = float32(0.45)
-		if progress < split {
-			p := gridEaseIn(browseUnit(progress / split))
-			vis := from
-			if forward {
-				vis.box.X += step * p
-			} else {
-				vis.box.X -= step * p
-			}
-			vis.opacity = from.opacity * (1 - p)
-			return vis, vis.opacity > 0.001
-		}
-		p := gridEaseOut(browseUnit((progress - split) / (1 - split)))
-		vis := to
-		if forward {
-			vis.box.X -= step * (1 - p)
-		} else {
-			vis.box.X += step * (1 - p)
-		}
-		vis.opacity = p
-		return vis, vis.opacity > 0.001
+	if progress == 0 {
+		return from, true
 	}
 
 	u := gridEaseInOut(progress)
-	vis := to
-	if vis.image.bitmap == nil {
-		vis = from
+	if from.wrap.dir != 0 {
+		var frame gridCardCapture
+		frame, u = finishGridWrap(from, to, u)
+		if u == 0 {
+			return frame, true
+		}
+		from = frame
 	}
-	vis.box.X = mixBrowseValue(from.box.X, to.box.X, u)
-	vis.box.Y = mixBrowseValue(from.box.Y, to.box.Y, u)
+	vis := to
 	vis.box.W = mixBrowseValue(from.box.W, to.box.W, u)
 	vis.box.H = mixBrowseValue(from.box.H, to.box.H, u)
 	vis.opacity = mixBrowseValue(from.opacity, 1, browseUnit(progress/0.25))
+	if from.row != to.row && browseRectVisible(from.grid) && browseRectVisible(to.grid) {
+		return wrapGridCard(vis, from, to, u), true
+	}
+	vis.box.X = mixBrowseValue(from.box.X, to.box.X, u)
+	vis.box.Y = mixBrowseValue(from.box.Y, to.box.Y, u)
 	return vis, true
+}
+
+func wrapGridCard(vis, from, to gridCardCapture, t float32) gridCardCapture {
+	dir := float32(1)
+	outX, inX := from.grid.X+from.grid.W, to.grid.X
+	outGap, inGap := outX-from.box.X-from.box.W, to.box.X-inX
+	if to.row < from.row {
+		dir = -1
+		outX, inX = from.grid.X, to.grid.X+to.grid.W
+		outGap, inGap = from.box.X-outX, inX-to.box.X-to.box.W
+	}
+	// The distance along the rows includes one whole card width shared across both edges.
+	outGap, inGap = max(0, outGap), max(0, inGap)
+	cardWidth := (from.box.W + to.box.W) / 2
+	travel := t * (outGap + cardWidth + inGap)
+	vis.box.Y = from.box.Y
+	switch {
+	case travel < outGap:
+		vis.box.X = mixBrowseValue(from.box.X, gridEdgeX(outX, vis.box.W, dir), travel/outGap)
+		vis.row, vis.grid = from.row, from.grid
+	case travel < outGap+cardWidth:
+		vis.wrap = gridRowWrap{
+			out:    gridRowEdge{row: from.row, grid: from.grid, y: from.box.Y, x: outX},
+			in:     gridRowEdge{row: to.row, grid: to.grid, y: to.box.Y, x: inX},
+			dir:    dir,
+			passed: (travel - outGap) / cardWidth,
+		}
+	default:
+		vis.box.X = to.box.X
+		if inGap > 0 {
+			vis.box.X = mixBrowseValue(gridEdgeX(inX, vis.box.W, -dir), to.box.X, (travel-outGap-cardWidth)/inGap)
+		}
+		vis.box.Y = to.box.Y
+	}
+	return vis
+}
+
+// An interrupted split already has pixels on both rows. Gather them onto one
+// row along the same edges before taking a new route.
+func finishGridWrap(from, to gridCardCapture, t float32) (gridCardCapture, float32) {
+	wrap := from.wrap
+	edge, dir, end := wrap.in, -wrap.dir, float32(1)
+	if to.row == wrap.out.row || (to.row != wrap.in.row && wrap.passed < 0.5) {
+		edge, dir, end = wrap.out, wrap.dir, 0
+	}
+	remaining := wrap.passed
+	if end == 1 {
+		remaining = 1 - remaining
+	}
+	lead := remaining / 2
+	if t < lead {
+		from.wrap.passed = mixBrowseValue(wrap.passed, end, t/lead)
+		return from, 0
+	}
+	from.box.X = gridEdgeX(edge.x, from.box.W, dir)
+	from.box.Y = edge.y
+	from.row, from.grid = edge.row, edge.grid
+	from.wrap = gridRowWrap{}
+	return from, (t - lead) / (1 - lead)
+}
+
+func gridEdgeX(edge, width, dir float32) float32 {
+	if dir > 0 {
+		return edge - width
+	}
+	return edge
 }
 
 func gridEaseIn(t float32) float32 {

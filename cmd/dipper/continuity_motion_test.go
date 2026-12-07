@@ -1148,6 +1148,120 @@ func TestUICollapsibleDetailsAndSettingsFormsAnimate(t *testing.T) {
 	})
 }
 
+func browseRowWrapFixture(t *testing.T) (*State, *ui.Tester) {
+	t.Helper()
+	const targetCover = "cross-row-visible.jpg"
+	registerSolidTestCover(t, targetCover, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	s.Appearance = appearanceLight
+	s.Day = -1
+	s.Subscriptions = nil
+	s.Catalog = []Anime{
+		{ID: "a", Title: "番剧 A", Day: 2},
+		{ID: "b", Title: "番剧 B", Day: 1},
+		{ID: "c", Title: "番剧 C", Day: 1},
+		{ID: "d", Title: "番剧 D", Day: 2},
+		{ID: "e", Title: "番剧 E", Day: 1, Cover: targetCover},
+	}
+	tt := ui.NewTester(s.view, 1320, 1120)
+	tt.Advance(350 * time.Millisecond)
+	return s, tt
+}
+
+func TestUIBrowseCrossRowPosterStaysVisible(t *testing.T) {
+	_, tt := browseRowWrapFixture(t)
+	frame := ui.Rect{W: 1320, H: 1120}
+	rest := countSolidGreenPixels(tt.Image(), frame)
+	if rest < 10000 {
+		t.Fatalf("expected a fully visible green cover before reflow, got %d pixels", rest)
+	}
+	source := requireLayoutBound(t, tt, "查看 番剧 E", 1320, 1120)
+	topRight := requireLayoutBound(t, tt, "查看 番剧 D", 1320, 1120)
+	leftEdge := ui.Rect{X: source.X, Y: source.Y + 48, W: 65, H: 100}
+	rightEdge := ui.Rect{X: topRight.X + topRight.W - 65, Y: topRight.Y + 48, W: 65, H: 100}
+	if err := tt.Click("周一"); err != nil {
+		t.Fatal(err)
+	}
+	if first := countSolidGreenPixels(tt.Image(), frame); first != rest {
+		t.Errorf("first frame has %d poster pixels, want %d", first, rest)
+	}
+	tt.Advance(108 * time.Millisecond)
+	tt.Frame()
+	mid := tt.Image()
+	if got := countSolidGreenPixels(mid, frame); got < rest*9/10 {
+		t.Errorf("cross-row poster lost its image during the handoff: %d of %d green pixels", got, rest)
+	}
+	left, right := countSolidGreenPixels(mid, leftEdge), countSolidGreenPixels(mid, rightEdge)
+	if left < 1000 || right < 1000 {
+		t.Errorf("expected one split poster at both row edges, got %d left and %d right pixels", left, right)
+	}
+	if err := tt.Click("全部"); err != nil {
+		t.Fatal(err)
+	}
+	interrupted := tt.Image()
+	if l, r := countSolidGreenPixels(interrupted, leftEdge), countSolidGreenPixels(interrupted, rightEdge); l != left || r != right {
+		t.Errorf("interruption changed the painted handoff: got (%d, %d), want (%d, %d)", l, r, left, right)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if got := countSolidGreenPixels(tt.Image(), frame); got != rest {
+		t.Errorf("return settled with %d poster pixels, want %d", got, rest)
+	}
+
+	if err := tt.Click("周一"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(300 * time.Millisecond)
+	if err := tt.Click("全部"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(152 * time.Millisecond)
+	mid = tt.Image()
+	if l, r := countSolidGreenPixels(mid, leftEdge), countSolidGreenPixels(mid, rightEdge); l < 1000 || r < 1000 {
+		t.Errorf("downward reflow should use both row edges in reverse, got %d left and %d right pixels", l, r)
+	}
+}
+
+func TestUIFollowingReflowKeepsOriginalNewResourcesTarget(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	s.Appearance = appearanceDark
+	s.Subscriptions = []Subscription{
+		{ID: "sub-a", AnimeID: s.Catalog[0].ID, GroupID: "g1", GroupName: "组甲"},
+		{ID: "sub-b", AnimeID: s.Catalog[1].ID, GroupID: "g2", GroupName: "组乙", NewCount: 2},
+	}
+	tt := ui.NewTester(s.view, 1320, 940)
+	tt.Advance(350 * time.Millisecond)
+	source := requireLayoutBound(t, tt, "新资源 2 条 组乙", 1320, 940)
+	s.FollowSearch = s.Catalog[1].Title
+	s.followSearchChanged = true
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	tt.ClickAt(source.X+source.W/2, source.Y+source.H/2)
+	if !s.ViewResources || !s.OnlyNew || s.EditID != "sub-b" {
+		t.Errorf("original nested hit target should open only the retained subscription's new resources: page=%s, edit=%s, resources=%v, new=%v", s.Page, s.EditID, s.ViewResources, s.OnlyNew)
+	}
+}
+
+func TestUIBrowseReflowKeepsOriginalPointerTarget(t *testing.T) {
+	s, tt := browseRowWrapFixture(t)
+	tt.UseScreenReader()
+	source := requireLayoutBound(t, tt, "查看 番剧 E", 1320, 1120)
+	if err := tt.Click("周一"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(108 * time.Millisecond)
+	tt.ClickAt(source.X+source.W/2, source.Y+100)
+	if s.browseDetail == nil || s.browseDetail.anime.ID != "e" {
+		t.Fatal("original pointer target no longer opens the retained poster during reflow")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(450 * time.Millisecond)
+	if s.browseDetail != nil || !tt.Focused("查看 番剧 E") {
+		t.Error("Escape during drawer entry should close it and return focus to the real poster")
+	}
+}
+
 func TestUIPosterGridContinuityReflow(t *testing.T) {
 	const greenCover = "grid-reflow-green.jpg"
 	const blueCover = "grid-reflow-blue.jpg"

@@ -110,10 +110,12 @@ thumbs, and suggested-word choice pills), cross-page Hero cover/title flights
 poster-to-detail flights (`browse_motion.go` scaling a single high-resolution
 title bitmap without midpoint swap), poster-grid reflow and directional weekday
 transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms search
-ease-in-out translation for same-row moves, row-edge exit/enter without diagonal
-grid crossing for cross-row moves, concurrent sibling reflow when opening or
-closing the wide browse detail drawer, 0–30% exit fades, 45–100% enter fades,
-mid-flight retargeting with live hit targets, resize/breakpoint exemptions, and
+ease-in-out translation for same-row moves, complementary clips of one card
+snapshot across the measured row edges for cross-row moves, concurrent sibling
+reflow when opening or closing the wide browse detail drawer, 0–30% exit fades,
+45–100% enter fades,
+mid-flight retargeting from the last painted frame, retained pointer targets
+at their original positions until landing, resize/breakpoint exemptions, and
 150 ms in-place fades under reduced motion), persistent-host modal dialogs
 (`typography.go` `modalDialogHost` — trigger-origin growth/return, safe initial
 focus handoff, Escape/backdrop exit preservation, and trigger focus restoration
