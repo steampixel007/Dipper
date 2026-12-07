@@ -15,6 +15,11 @@ Follow [docs/code-standards.md](docs/code-standards.md). The acceptance criteria
 for a change are there, including the rule that a test must fail without the
 change and how to prove it.
 
+## UI/UX design and changes
+
+Follow [DESIGN.md](DESIGN.md) for all UI/UX design and changes: visual tokens,
+layout, interaction patterns, continuity motion, and product copy.
+
 ## By subsystem
 
 Read the page for a subsystem before changing it. Each page names the files that
