@@ -6,8 +6,8 @@ tool github.com/egoist/mygo/cmd/mygo
 
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
-	github.com/anacrolix/generics v0.2.0
-	github.com/anacrolix/torrent v1.63.0
+	github.com/anacrolix/generics v0.3.0
+	github.com/anacrolix/torrent v1.64.0
 	github.com/egoist/mygo v0.10.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
@@ -28,9 +28,9 @@ require (
 	github.com/anacrolix/log v0.17.1-0.20251118025802-918f1157b7bb // indirect
 	github.com/anacrolix/missinggo v1.3.0 // indirect
 	github.com/anacrolix/missinggo/perf v1.0.0 // indirect
-	github.com/anacrolix/missinggo/v2 v2.12.0 // indirect
+	github.com/anacrolix/missinggo/v2 v2.13.0 // indirect
 	github.com/anacrolix/mmsg v1.0.1 // indirect
-	github.com/anacrolix/multiless v0.4.0 // indirect
+	github.com/anacrolix/multiless v0.5.0 // indirect
 	github.com/anacrolix/stm v0.5.0 // indirect
 	github.com/anacrolix/sync v0.5.5-0.20251119100342-d78dd1f686f1 // indirect
 	github.com/anacrolix/upnp v0.1.4 // indirect
@@ -52,7 +52,6 @@ require (
 	github.com/go-logr/stdr v1.2.2 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/google/btree v1.1.2 // indirect
-	github.com/google/go-cmp v0.7.0 // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/huandu/xstrings v1.3.2 // indirect
 	github.com/klauspost/compress v1.18.6 // indirect
