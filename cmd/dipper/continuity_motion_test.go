@@ -2793,8 +2793,8 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 			t.Fatalf("topbarScrollY() = %v, want SettingsScroll.Y %v", s.topbarScrollY(), s.SettingsScroll.Y)
 		}
 
-		// Mid-collapse (progress = 0.5) shows translucent, slightly lowered topbar title.
-		s.SettingsScroll.Y = 40
+		// Sample after the title has crossed the seam and before it settles.
+		s.SettingsScroll.Y = 52
 		tt.Frame()
 		midImg := cloneImage(tt.Image())
 		midCenterY, midInk := nonBackgroundCenterY(midImg, topbarBand, lightPalette.canvas)
@@ -2802,7 +2802,7 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 			t.Fatalf("expected visible mid-collapse topbar title on settings, got only %d ink pixels", midInk)
 		}
 
-		// Settled scroll (progress = 1.0) reaches full opacity and rises to resting Y.
+		// A larger scroll offset reaches the original compact title position.
 		s.SettingsScroll.Y = 100
 		tt.Frame()
 		settledImg := cloneImage(tt.Image())
@@ -2989,16 +2989,29 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 
 		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 360, H: topbarHeight}
 
-		// Reduced motion: opacity fades continuously with scroll, zero vertical shift.
+		pageBand := ui.Rect{X: sidebarWidth + 24, Y: topbarHeight, W: 102, H: 83}
+		pageY, pageInk := nonBackgroundCenterY(tt.Image(), pageBand, darkPalette.canvas)
+		if pageInk < 40 {
+			t.Fatalf("expected large page title in dark 200%% mode, got %d ink pixels", pageInk)
+		}
 		s.SettingsScroll.Y = 40
 		tt.Frame()
+		tt.Advance(37 * time.Millisecond)
+		fadingPageY, fadingPageInk := nonBackgroundCenterY(tt.Image(), pageBand, darkPalette.canvas)
+		if fadingPageInk < 20 || math.Abs(pageY-fadingPageY) > 1 {
+			t.Fatalf("page title did not fade in place: Y %.1f -> %.1f, ink %d", pageY, fadingPageY, fadingPageInk)
+		}
+		if ink := countNonBackgroundPixels(tt.Image(), topbarBand, darkPalette.canvas); ink != 0 {
+			t.Fatalf("compact title overlapped the outgoing page title: %d ink pixels", ink)
+		}
+		tt.Advance(76 * time.Millisecond)
 		midImg := cloneImage(tt.Image())
 		midCenterY, midInk := nonBackgroundCenterY(midImg, topbarBand, darkPalette.canvas)
 		if midInk < 25 {
-			t.Fatalf("expected reduced-motion mid-scroll topbar title in dark 200%% mode, got %d ink pixels", midInk)
+			t.Fatalf("expected reduced-motion compact title to fade in, got %d ink pixels", midInk)
 		}
 
-		s.SettingsScroll.Y = 100
+		tt.Advance(38 * time.Millisecond)
 		tt.Frame()
 		settledImg := cloneImage(tt.Image())
 		settledCenterY, settledInk := nonBackgroundCenterY(settledImg, topbarBand, darkPalette.canvas)
@@ -3010,6 +3023,23 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		}
 		if math.Abs(midCenterY-settledCenterY) > 0.6 {
 			t.Fatalf("reduced-motion topbar title shifted vertically: midCenterY=%.2f settledCenterY=%.2f", midCenterY, settledCenterY)
+		}
+		if tt.FramePending() {
+			t.Fatal("reduced-motion title still animates after 150 ms")
+		}
+
+		s.SettingsScroll.Y = 0
+		tt.Frame()
+		tt.Advance(32 * time.Millisecond)
+		reversing := cloneImage(tt.Image())
+		s.SettingsScroll.Y = 40
+		tt.Frame()
+		if diff := countDiffPixels(reversing, tt.Image(), topbarBand, 2); diff != 0 {
+			t.Fatalf("reversing the fade changed %d compact title pixels", diff)
+		}
+		tt.Advance(40 * time.Millisecond)
+		if diff := countDiffPixels(settledImg, tt.Image(), topbarBand, 2); diff != 0 {
+			t.Fatalf("reversed fade did not recover the compact title: %d pixels differ", diff)
 		}
 
 		// Window resize exempts spatial translate/scale even under normal motion.
@@ -3035,6 +3065,17 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		}
 		if math.Abs(resizeCenterY-normalSettledCenterY) > 0.6 {
 			t.Fatalf("window resize did not exempt topbar translate/scale: resizeCenterY=%.2f settledCenterY=%.2f", resizeCenterY, normalSettledCenterY)
+		}
+		resized := cloneImage(tt.Image())
+		tt.Frame()
+		if diff := countDiffPixels(resized, tt.Image(), topbarBand, 2); diff != 0 {
+			t.Fatalf("an unrelated frame after resize changed %d title pixels", diff)
+		}
+		s.SettingsScroll.Y = 39
+		tt.Frame()
+		resumedCenterY, resumedInk := nonBackgroundCenterY(tt.Image(), topbarBand, darkPalette.canvas)
+		if resumedInk < 20 || math.Abs(resumedCenterY-resizeCenterY) > 2 {
+			t.Fatalf("scroll after resize did not start at the settled title: Y %.2f -> %.2f, ink %d", resizeCenterY, resumedCenterY, resumedInk)
 		}
 	})
 }
@@ -5571,52 +5612,85 @@ func TestUIResourceFilesAndGroupFilterContinuity(t *testing.T) {
 	})
 }
 
-func TestUIScrollTitleCollapseSingleNodeHandoff(t *testing.T) {
+func TestUISettingsTitleFollowsScrollBetweenAnchors(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		width      int
+		inset      float32
+		dark       bool
+		textScale  float32
+		background ui.Color
+	}{
+		{"light", 1200, 40, false, 1, lightPalette.canvas},
+		{"narrow_dark_text200", 1040, 32, true, 2, darkPalette.canvas},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testSettingsTitleScroll(t, tc.width, tc.inset, tc.dark, tc.textScale, tc.background)
+		})
+	}
+}
+
+func testSettingsTitleScroll(t *testing.T, width int, inset float32, dark bool, scale float32, background ui.Color) {
+	t.Helper()
 	s := uiFixture(t, "settings")
 	s.ReduceEffects = false
-	tt := ui.NewTester(s.view, 1200, 760)
-	tt.Frame()
-
-	// The Settings page title sits inside the main canvas at (sidebarWidth+40, topbarHeight+36).
-	// Avoid Find("设置"), which matches the sidebar nav item first.
-	pageTitleTopY := topbarHeight + 36
-	pageTitleAreaAt := func(scrollY float32) ui.Rect {
-		y := pageTitleTopY - scrollY
-		top := max(topbarHeight+1, y)
-		bottom := y + 30
-		return ui.Rect{
-			X: sidebarWidth + 40,
-			Y: top,
-			W: 120,
-			H: max(0, bottom-top),
+	s.CustomWindowControls = true
+	if dark {
+		s.Appearance = appearanceDark
+	}
+	minimized := false
+	s.WindowMinimize = func() { minimized = true }
+	tt := ui.NewTester(s.view, width, 760)
+	tt.SetDark(dark)
+	tt.SetPreferences(ui.Preferences{TextScale: scale})
+	tt.UseScreenReader()
+	tt.Advance(350 * time.Millisecond)
+	firstSection := requireLayoutBound(t, tt, "外观与动效", float32(width), 760)
+	band := ui.Rect{X: sidebarWidth + inset - 2, W: 100, H: topbarHeight + 50}
+	var previousY float64
+	var atSeam *image.RGBA
+	for scroll := float32(12); scroll <= 69; scroll++ {
+		s.SettingsScroll.Y = scroll
+		tt.Frame()
+		sample := band
+		sample.H = firstSection.Y - scroll - 2
+		y, ink := nonBackgroundCenterY(tt.Image(), sample, background)
+		if ink < 20 {
+			t.Errorf("title disappeared at scroll %.0f: %d ink pixels", scroll, ink)
+		}
+		if scroll > 12 && math.Abs(y-previousY) > 6 {
+			t.Errorf("title jumped %.1f DIP over one DIP of scroll at %.0f", y-previousY, scroll)
+		}
+		previousY = y
+		if scroll == 28 {
+			atSeam = cloneImage(tt.Image())
 		}
 	}
-	if restInk := countNonBackgroundPixels(tt.Image(), pageTitleAreaAt(0), lightPalette.canvas); restInk < 30 {
-		t.Fatalf("expected visible Settings page title at scroll top, got %d ink pixels", restInk)
-	}
-	topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 320, H: topbarHeight}
-
-	// Early scroll (progress < topbarTitleHandoff): only page title is visible, topbar stays blank.
-	s.SettingsScroll.Y = 20
+	s.SettingsScroll.Y = 28
 	tt.Frame()
-	if ink := countNonBackgroundPixels(tt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
-		t.Fatalf("expected blank topbar before single-node handoff (scrollY=20), got %d ink pixels", ink)
+	if diff := countDiffPixels(atSeam, tt.Image(), band, 2); diff != 0 {
+		t.Errorf("reversed scroll changed %d pixels at the same offset", diff)
 	}
-	if pageInk := countNonBackgroundPixels(tt.Image(), pageTitleAreaAt(20), lightPalette.canvas); pageInk < 20 {
-		t.Fatalf("expected page title visible before handoff (scrollY=20), got %d ink pixels", pageInk)
+	tt.Advance(100 * time.Millisecond)
+	if diff := countDiffPixels(atSeam, tt.Image(), band, 2); diff != 0 {
+		t.Errorf("title kept moving after scrolling paused: %d pixels", diff)
 	}
-
-	// Past handoff (scrollY=30, progress≈0.24 > 0.20): topbar title is visible while page title is still inside
-	// the content viewport yet fully invisible (Opacity(0) -> zero dual cross-fade ghosting).
-	s.SettingsScroll.Y = 30
-	tt.Frame()
-	if topInk := countNonBackgroundPixels(tt.Image(), topbarBand, lightPalette.canvas); topInk < 20 {
-		t.Fatalf("expected topbar title visible past handoff (scrollY=30), got %d ink pixels", topInk)
+	button := requireLayoutBound(t, tt, "最小化窗口", float32(width), 760)
+	tt.ClickAt(button.X+button.W/2, button.Y+button.H/2)
+	if !minimized {
+		t.Error("moving title blocked the window minimize button")
 	}
-	scrolledPageTitleArea := pageTitleAreaAt(30)
-	if pageInk := countNonBackgroundPixels(tt.Image(), scrolledPageTitleArea, lightPalette.canvas); pageInk != 0 {
-		t.Fatalf("expected page title completely hidden once topbar title takes over (no dual-node cross-fade), got %d ink pixels in %+v", pageInk, scrolledPageTitleArea)
+	for range 48 {
+		tt.Key(0, ui.KeyTab)
+		if tt.Focused("浏览番剧") {
+			tt.Key(0, ui.KeyHome)
+			if s.Page != "browse" {
+				t.Error("keyboard navigation did not leave settings during the title transition")
+			}
+			return
+		}
 	}
+	t.Error("could not tab to the browse navigation button during the title transition")
 }
 
 func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {

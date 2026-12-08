@@ -344,6 +344,7 @@ func (s *State) view(c *ui.Context) {
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
 		sidebar := s.sidebar(c)
+		s.prepareSettingsTitle(c)
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 			s.topbar(c)
 			if s.SaveError != "" {
@@ -402,6 +403,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
+	s.paintSettingsTitle(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
 	s.helpDialog(c)
@@ -793,12 +795,6 @@ func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
 			}
 		}
 		return topbarTitleSpec{}
-	case "settings":
-		return topbarTitleSpec{
-			primary:          "设置",
-			primaryKey:       "topbar-title-settings",
-			collapseProgress: scrollCollapseProgress(s.SettingsScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd),
-		}
 	default:
 		return topbarTitleSpec{}
 	}
@@ -815,7 +811,15 @@ func (s *State) topbar(c *ui.Context) {
 	ui.Row(c).MinHeight(topbarHeight).Shrink(0).AlignItems(ui.Center).Padding(0, rightPadding, 0, pageInsetX(c)).Gap(12).
 		Background(pal.canvas).
 		DragWindow().Children(func() {
-		ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(6).Clip().Children(func() {
+		titles := ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(6).Clip()
+		if s.Page == "settings" {
+			s.settingsTitle.measureTopbar(titles)
+		}
+		titles.Children(func() {
+			if s.Page == "settings" {
+				s.settingsTopbarTitle(c, pal.muted)
+				return
+			}
 			if spec.primaryAlways {
 				ui.Text(c.Key(spec.primaryKey), spec.primary).SingleLine().Shrink(0).
 					FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Transition(fadeTransition)
@@ -4170,10 +4174,11 @@ func (s *State) settings(c *ui.Context) {
 	if textScale(c) > 1.5 {
 		topPad = 24
 	}
-	ui.Scroll(c.Key("settings-scroll")).TrackScroll(&s.SettingsScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 48).Children(func() {
+	scroller := ui.Scroll(c.Key("settings-scroll")).TrackScroll(&s.SettingsScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 48)
+	s.settingsTitle.measurePage(scroller, insetX, topPad)
+	scroller.Children(func() {
 		ui.Column(c).MaxWidth(800).Gap(40).Children(func() {
-			title := pageTitle(c, "设置")
-			s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.SettingsScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd))
+			s.settingsPageTitle(c)
 			ui.Column(c.Key("settings-section-appearance")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "外观与动效")
 				s.appearanceSettings(c)

@@ -291,6 +291,7 @@ type State struct {
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
 	SettingsScroll                  ui.ScrollState
+	settingsTitle                   settingsTitleMotion
 	viewFrame                       uint64
 	lastRenderedPage                string
 	pageFadeStarted                 time.Time

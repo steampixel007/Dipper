@@ -280,9 +280,12 @@ interpolation. Do not animate decoration.
    carry into destination pages via keyed `Match` + `Fly` + `ScaleContent`
    (browse, following, and downloads into detail or episode library) and reverse
    on back navigation. Top-level sidebar switches glide vertically by tab order
-   (`±12 DIP` `ChildExit`). On scroll, the page title compresses to `0` opacity
-   before the topbar title enters (single-node handoff without simultaneous
-   two-title cross-fade ghosting).
+   (`±12 DIP` `ChildExit`). In Settings, one title travels from the scrolled
+   page heading to the compact topbar title across `12–68 DIP` of scroll,
+   using smoothstep progress. It scales around the moving baseline and follows
+   the same path in either scroll direction. Reduced motion fades between the
+   two static positions in about `150 ms`. A resize settles the title directly.
+   Other scroll titles use the existing non-overlapping handoff.
 2. **Card and modal expansion.** Browse posters expand into the right split
    drawer (wide windows) or centered dialog (narrow windows) on an opaque
    `dialogSurface`, scaling a single high-resolution title bitmap without a

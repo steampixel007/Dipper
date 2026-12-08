@@ -19,6 +19,7 @@ components, and interaction conventions are specified in
 | `main.go` | Process start: single instance, data directory, engine and core construction, the window |
 | `model.go` | `State`, `Saved`, the update loop, and the helpers that turn core types into UI types |
 | `view.go` | The pages: browse, detail, following, episodes, downloads, settings |
+| `topbar_title_motion.go` | Scroll-driven Settings title geometry, reduced-motion fades, and resize settlement |
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
@@ -127,7 +128,8 @@ dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
 150 ms reduced-motion fades for browse year and settings route selectors),
 directional `ChildExit` season switches and top-level sidebar page transitions
 with title `Morph`, download-group-to-detail shared title flights with back
-focus return, single-node non-overlapping scroll-to-topbar title handoffs,
+focus return, one scroll-driven Settings title between measured page and
+topbar anchors, non-overlapping handoffs for other scroll titles,
 shared `Match` continuity for the settings proxy test button and elastic
 appearance preview card selection, smooth `Animate` interpolation across follow,
 watch-resume, download, and software-update progress bars, rotating
