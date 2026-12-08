@@ -347,6 +347,7 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 	anime := detail.anime
 	subs := s.animeSubscriptions(anime.ID)
 	following := len(subs) > 0
+	titleFont := pageTitleFont(c)
 	coverTransition, titleTransition := s.browseDetailHeroTransitions(c, anime.ID)
 	var closeButton, returnTarget ui.Element
 	defer func() { s.restoreBrowseDetailFocus(c, returnTarget, closeButton) }()
@@ -373,7 +374,10 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 							})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 								title := pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(titleTransition).
-									Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelTitle = bounds })
+									Draw(func(_ *ui.Painter, bounds ui.Rect) {
+										s.browseMotion.panelTitle = bounds
+										s.browseMotion.panelTitleFont = titleFont
+									})
 								if s.browseDetailNav.animeID == anime.ID {
 									title.ContentTransition(ui.ContentTransition{Morph: true})
 								}

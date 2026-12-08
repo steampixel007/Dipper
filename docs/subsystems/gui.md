@@ -107,8 +107,10 @@ perpendicular compression on the sidebar selection pill, season thumb, weekday
 underline, following filter pill, download filter pill, version/proxy segmented
 thumbs, and suggested-word choice pills), cross-page Hero cover/title flights
 (browse detail, version setup, resource view, follow grid, and episode library),
-poster-to-detail flights (`browse_motion.go` scaling a single high-resolution
-title bitmap without midpoint swap), poster-grid reflow and directional weekday
+poster-to-detail flights (`browse_motion.go` scaling one title bitmap for
+matching line breaks and moving glyph groups between their measured baselines
+when breaks differ, with exact resting captures at both ends and retargeting
+from the painted glyph positions), poster-grid reflow and directional weekday
 transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms search
 ease-in-out translation for same-row moves, complementary clips of one card
 snapshot across the measured row edges for cross-row moves, concurrent sibling

@@ -253,8 +253,13 @@ func ambientCoverBackdrop(c *ui.Context, a Anime, height float32) {
 	})
 }
 
+func pageTitleFont(c *ui.Context) ui.Font {
+	return ui.Font{Family: c.Theme().Font, Size: textSize(c, textTitle), Weight: 700, LineHeight: 1.3}
+}
+
 func pageTitle(c *ui.Context, text string) ui.Element {
-	return ui.Text(c, text).FontSize(textSize(c, textTitle)).FontWeight(700).LineHeight(1.3).TextColor(colors(c).ink)
+	font := pageTitleFont(c)
+	return ui.Text(c, text).FontSize(font.Size).FontWeight(font.Weight).LineHeight(font.LineHeight).TextColor(colors(c).ink)
 }
 
 func heading(c *ui.Context, text string) ui.Element {
@@ -1199,6 +1204,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		s.browseGridMotion.captureCard(b, a.ID)
 	}
 	captureTitle := inFlight || b.Pressed() || b.Focused()
+	titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
 	var cover, title ui.Element
 	b.Children(func() {
 		frame := ui.Box(c).Radius(coverRadius).
@@ -1210,7 +1216,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		frame.Children(func() {
 			cover = s.posterCover(c, b, a, width)
 			if inFlight {
-				motion.capturePosterPart(cover, a.ID, false)
+				motion.capturePosterPart(cover, a.ID, ui.Font{})
 			}
 			if s.isFollowingAnime(a.ID) {
 				posterGlassPill(c, "已追番", pal.glassInk, true).Absolute().Top(8).Left(8)
@@ -1230,9 +1236,9 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 			}
 		})
 		ui.Column(c).Gap(4).Children(func() {
-			title = ui.Text(c, a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink)
+			title = ui.Text(c, a.Title).FontSize(titleFont.Size).FontWeight(titleFont.Weight).LineHeight(titleFont.LineHeight).TextColor(pal.ink)
 			if captureTitle {
-				motion.capturePosterPart(title, a.ID, true)
+				motion.capturePosterPart(title, a.ID, titleFont)
 			}
 			if s.Day == -1 {
 				caption(c, dayName(a.Day))
@@ -1240,7 +1246,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 		})
 	})
 	open := func(keyboard bool) {
-		card := browsePosterCapture{cover: cover.Bounds(), title: title.Bounds()}
+		card := browsePosterCapture{cover: cover.Bounds(), title: title.Bounds(), titleFont: titleFont, titleWidth: title.LayoutBounds().W}
 		s.activateBrowsePoster(c, a, card, keyboard)
 	}
 	if !inFlight {

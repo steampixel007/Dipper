@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -6151,51 +6152,130 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 	})
 }
 
-func TestUIBrowseFlightLongTitleWrapAndMissingCover(t *testing.T) {
-	// 1. Long title that wraps to 2 lines in poster card (H=48) and 1 line in detail header (H=28.6):
-	// frame 0 must preserve exact source wrap rect and fade out within 0-30%, revealing target wrap after 45%.
-	srcBmp := ui.NewCanvas(160, 48).Bitmap()
-	dstBmp := ui.NewCanvas(320, 29).Bitmap()
-	from := browseFrame{
-		box:        ui.Rect{X: 260, Y: 200, W: 160, H: 220},
-		cover:      ui.Rect{X: 260, Y: 200, W: 160, H: 220},
-		title:      ui.Rect{X: 260, Y: 430, W: 160, H: 48},
-		titleImage: browseImagePart{bitmap: srcBmp, box: ui.Rect{X: 260, Y: 430, W: 160, H: 48}},
-		titleScale: 1,
-		opacity:    1,
+func TestUIBrowseWrappedTitleStaysVisible(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	s.Appearance = appearanceLight
+	s.Catalog = s.Catalog[:1]
+	s.Catalog[0].Title = "Dipper 银河铁道：第七观测站与旅人"
+	s.Catalog[0].Cover = ""
+	s.Subscriptions = nil
+	s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+	label := "查看 " + s.Catalog[0].Title
+	tt := ui.NewTester(s.view, 1040, 900)
+	tt.UseScreenReader()
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
 	}
-	to := browseFrame{
-		box:        ui.Rect{X: 900, Y: 64, W: 384, H: 780},
-		cover:      ui.Rect{X: 924, Y: 120, W: 72, H: 100},
-		title:      ui.Rect{X: 1012, Y: 120, W: 240, H: 29},
-		titleImage: browseImagePart{bitmap: dstBmp, box: ui.Rect{X: 1012, Y: 120, W: 240, H: 29}},
-		titleScale: float32(textTitle / textBody),
-		opacity:    1,
-		body:       1,
+	flight := s.browseMotion.flight
+	if flight == nil {
+		t.Fatal("the poster did not start a detail flight")
 	}
-	start := time.Unix(100, 0)
-	flight := &browseFlight{id: "long", started: start, duration: 280 * time.Millisecond, from: from}
+	from, to := flight.from.title, s.browseMotion.panel.title.box
+	if from.H < 40 || to.H > 35 || to.H < 20 {
+		t.Fatalf("fixture must change from a wrapped poster title to one detail line: from=%+v to=%+v", from, to)
+	}
+	first := flight.frame(flight.started, s.browseMotion.panel.frame())
+	if first.titleImage.bitmap == nil || first.title != from || first.titleImage.bitmap != flight.from.titleImage.bitmap {
+		t.Error("the first frame should paint the original poster title")
+	}
+	for elapsed := time.Millisecond; elapsed < flight.duration; elapsed += time.Millisecond {
+		if flight.progress(flight.started.Add(elapsed)) >= .38 {
+			tt.Advance(elapsed)
+			tt.Frame()
+			break
+		}
+	}
+	moving := s.browseMotion.shown.title
+	band := ui.Rect{X: moving.X, Y: moving.Y + 5, W: 90, H: 25}
+	before := tt.Image()
+	if ink := countColorNearPixels(before, band, lightPalette.ink, 40); ink < 30 {
+		t.Errorf("wrapped title disappeared in flight: %d ink pixels in %+v", ink, band)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if diff := countDiffPixels(before, tt.Image(), band, 0); diff != 0 {
+		t.Errorf("Escape changed %d pixels in the moving title's first line", diff)
+	}
+	if s.browseDetail != nil || !tt.Focused(label) {
+		t.Error("Escape during entry should close the detail and restore poster focus")
+	}
+	tt.Advance(350 * time.Millisecond)
+	if s.browseMotion.flight != nil {
+		t.Fatal("the title did not finish its return to the poster")
+	}
+}
 
-	f0 := flight.frame(start, to)
-	if math.Abs(float64(f0.titleOutBox.H-from.title.H)) > 0.5 || f0.titleOutOpacity < 0.99 || f0.titleInOpacity != 0 {
-		t.Fatalf("frame 0 of wrap-mismatched title should match resting source wrap: outBox=%+v outOp=%.2f inOp=%.2f", f0.titleOutBox, f0.titleOutOpacity, f0.titleInOpacity)
+func TestUIBrowseWrappedTitleReflowsAtLargeTextScale(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	s.Appearance = appearanceDark
+	s.Catalog = s.Catalog[:1]
+	s.Catalog[0].Title = "Dipper 银河铁道：第七观测站与旅人"
+	s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+	label := "查看 " + s.Catalog[0].Title
+	tt := ui.NewTester(s.view, 1440, 1120)
+	tt.UseScreenReader()
+	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
 	}
-	fEnd := flight.frame(start.Add(280*time.Millisecond), to)
-	if math.Abs(float64(fEnd.title.H-to.title.H)) > 0.5 || fEnd.titleOutOpacity != 0 || fEnd.titleInOpacity < 0.99 {
-		t.Fatalf("final frame of wrap-mismatched title should match resting target wrap: title=%+v outOp=%.2f inOp=%.2f", fEnd.title, fEnd.titleOutOpacity, fEnd.titleInOpacity)
+	opening := s.browseMotion.flight
+	panel := s.browseMotion.panel.frame()
+	if opening == nil || panel.panel.modal {
+		t.Fatal("expected a poster flight into the wide drawer")
 	}
+	if opening.from.titleLayout.font.Size != 32 || panel.titleLayout.font.Size != 44 {
+		t.Fatalf("title measurements missed doubled text: poster=%v detail=%v", opening.from.titleLayout.font.Size, panel.titleLayout.font.Size)
+	}
+	tt.Advance(85 * time.Millisecond)
+	tt.Frame()
+	moving := s.browseMotion.shown
+	if len(moving.titleGlyphs) == 0 || moving.titleImage.bitmap != nil {
+		t.Fatal("different break positions should use one moving set of glyphs")
+	}
+	changesLine := false
+	runes := []rune(s.Catalog[0].Title)
+	_, fromBreaks := opening.from.titleLayout.glyphs(runes)
+	_, toBreaks := panel.titleLayout.glyphs(runes)
+	for i, step := range opening.titlePath {
+		fromLine, _ := slices.BinarySearch(fromBreaks, step.from.start+1)
+		toLine, _ := slices.BinarySearch(toBreaks, step.to.start+1)
+		if fromLine != toLine {
+			fromY := step.from.origin.Y - opening.titlePath[0].from.origin.Y
+			toY := step.to.origin.Y - opening.titlePath[0].to.origin.Y
+			at := moving.titleGlyphs[i].origin.Y - moving.titleGlyphs[0].origin.Y
+			changesLine = at > min(fromY, toY) && at < max(fromY, toY)
+			break
+		}
+	}
+	if !changesLine {
+		t.Error("a group should be drawn between its original and destination lines")
+	}
+	end := opening.frame(opening.started.Add(opening.duration), panel)
+	if end.title != panel.title || end.titleImage.bitmap != panel.titleImage.bitmap || len(end.titleGlyphs) != 0 {
+		t.Error("the last frame should align with the real detail title")
+	}
+	tt.Advance(350 * time.Millisecond)
+	tt.Key(0, ui.KeyEscape)
+	closing := s.browseMotion.flight
+	if closing == nil || closing.duration != 220*time.Millisecond || !tt.Focused(label) {
+		t.Fatal("keyboard close should start a shorter return and restore focus")
+	}
+	tt.Advance(65 * time.Millisecond)
+	tt.Frame()
+	if len(s.browseMotion.shown.titleGlyphs) == 0 {
+		t.Error("closing should return the same title through the line change")
+	}
+	tt.Key(0, ui.KeyEnter)
+	tt.Advance(350 * time.Millisecond)
+	if !tt.Focused("关闭番剧详情") || s.browseDetail == nil || s.browseMotion.flight != nil {
+		t.Fatal("Enter during the return should reopen and settle the detail")
+	}
+}
 
-	// 2. Single-line title (same wrap): keeps single-bitmap pure font-ratio scaling with zero dual-node fade.
-	fromSingle := from
-	fromSingle.title = ui.Rect{X: 260, Y: 430, W: 140, H: 22}
-	fromSingle.titleImage.box = fromSingle.title
-	flightSingle := &browseFlight{id: "short", started: start, duration: 280 * time.Millisecond, from: fromSingle}
-	fSingleMid := flightSingle.frame(start.Add(140*time.Millisecond), to)
-	if fSingleMid.titleOutImage.bitmap != nil || fSingleMid.titleInOpacity != 1 {
-		t.Fatalf("same-wrap title should stay single-bitmap without crossfade: outBmp=%v inOp=%.2f", fSingleMid.titleOutImage.bitmap != nil, fSingleMid.titleInOpacity)
-	}
-
-	// 3. Missing-cover flight uses procedural vector placeholder without swapping bitmaps mid-flight.
+func TestUIBrowseFlightWithMissingCover(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.ReduceEffects = false
 	s.Catalog[0].Cover = ""

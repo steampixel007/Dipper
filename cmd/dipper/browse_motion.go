@@ -1,7 +1,10 @@
 package main
 
 import (
+	"slices"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -16,32 +19,34 @@ type browseContinuity struct {
 	panelViewport   ui.Rect
 	panelCover      ui.Rect
 	panelTitle      ui.Rect
+	panelTitleFont  ui.Font
 	focusClose      bool
 	focusCard       string
 	focusSearch     bool
 }
 
 type browseFlight struct {
-	id       string
-	anime    Anime
-	started  time.Time
-	duration time.Duration
-	closing  bool
-	keyboard bool
-	reduced  bool
-	restore  bool
-	swapping bool
-	from     browseFrame
+	id          string
+	anime       Anime
+	started     time.Time
+	duration    time.Duration
+	closing     bool
+	keyboard    bool
+	reduced     bool
+	restore     bool
+	swapping    bool
+	from        browseFrame
+	titleTarget browseTitleLayout
+	titlePath   []browseTitleStep
 }
 
 type browseFrame struct {
 	box, cover, title   ui.Rect
 	coverImage          browseImagePart
 	titleImage          browseImagePart
-	titleOutImage       browseImagePart
-	titleOutBox         ui.Rect
-	titleOutOpacity     float32
-	titleInOpacity      float32
+	titleLayout         browseTitleLayout
+	titleGlyphs         []browseTitleGlyph
+	titleClip           ui.Rect
 	panel               browsePanelImage
 	radius, body, scrim float32
 	opacity             float32
@@ -53,12 +58,35 @@ type browsePosterCapture struct {
 	cover, title ui.Rect
 	coverImage   browseImagePart
 	titleImage   browseImagePart
+	titleFont    ui.Font
+	titleWidth   float32
 }
 
 type browsePanelImage struct {
 	whole, cover, title browseImagePart
 	box                 ui.Rect
 	modal               bool
+	titleLayout         browseTitleLayout
+	titleClip           ui.Rect
+}
+
+type browseTitleLayout struct {
+	box   ui.Rect
+	font  ui.Font
+	width float32
+}
+
+type browseTitleGlyph struct {
+	start, end int
+	ink        []ui.Glyph
+	origin     ui.Point
+	size       float32
+	scale      float32
+	line       float32
+}
+
+type browseTitleStep struct {
+	from, to browseTitleGlyph
 }
 
 type browseImagePart struct {
@@ -165,7 +193,9 @@ func (s *State) activateBrowsePoster(c *ui.Context, anime Anime, card browsePost
 	from := browseFrame{
 		box: card.cover, cover: card.cover, title: card.title,
 		coverImage: captured.coverImage, titleImage: captured.titleImage,
-		radius: coverRadius, opacity: 1, titleScale: 1,
+		titleLayout: browseTitleLayout{box: card.title, font: card.titleFont, width: card.titleWidth},
+		titleClip:   motion.catalogViewport,
+		radius:      coverRadius, opacity: 1, titleScale: 1,
 	}
 	swapping := s.browseDetail != nil
 	if motion.flight != nil && browseRectVisible(motion.shown.box) {
@@ -219,15 +249,17 @@ func newBrowseFlight(c *ui.Context, anime Anime, from browseFrame, closing, keyb
 	}
 }
 
-func (motion *browseContinuity) capturePosterPart(element ui.Element, id string, title bool) {
+func (motion *browseContinuity) capturePosterPart(element ui.Element, id string, titleFont ui.Font) {
 	element.Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		if motion.posters == nil {
 			motion.posters = make(map[string]browsePosterCapture)
 		}
 		card := motion.posters[id]
 		flight := motion.flight
-		if title {
+		if titleFont.Size > 0 {
 			card.title, card.titleImage = box, part.retain(p, card.titleImage)
+			card.titleFont = titleFont
+			card.titleWidth = box.W
 		} else {
 			card.cover, card.coverImage = box, part.retain(p, card.coverImage)
 		}
@@ -255,10 +287,18 @@ func (s *State) browsePanelCapture(element ui.Element, modal bool) ui.Element {
 		scale := p.Scale()
 		cover := intersectBrowseRects(motion.panelCover, motion.panelViewport)
 		title := intersectBrowseRects(motion.panelTitle, motion.panelViewport)
+		titleBox := motion.panelTitle
+		titleBox.X += part.box.X
+		titleBox.Y += part.box.Y
+		titleClip := motion.panelViewport
+		titleClip.X += part.box.X
+		titleClip.Y += part.box.Y
 		motion.panel = browsePanelImage{
 			box: box, modal: modal, whole: whole,
-			cover: whole.crop(cover, part.box, scale),
-			title: whole.crop(title, part.box, scale),
+			cover:       whole.crop(cover, part.box, scale),
+			title:       whole.crop(title, part.box, scale),
+			titleLayout: browseTitleLayout{box: titleBox, font: motion.panelTitleFont, width: titleBox.W},
+			titleClip:   titleClip,
 		}
 		if motion.flight == nil {
 			part.draw(p, part.box, 1)
@@ -276,8 +316,9 @@ func (panel browsePanelImage) radius() float32 {
 func (panel browsePanelImage) frame() browseFrame {
 	frame := browseFrame{
 		panel: panel, box: panel.box, cover: panel.cover.box, title: panel.title.box,
-		coverImage: panel.cover, titleImage: panel.title, titleInOpacity: 1,
-		radius: panel.radius(), body: 1, opacity: 1, titleScale: float32(textTitle / textBody),
+		coverImage: panel.cover, titleImage: panel.title, titleLayout: panel.titleLayout,
+		titleClip: panel.titleClip,
+		radius:    panel.radius(), body: 1, opacity: 1, titleScale: float32(textTitle / textBody),
 	}
 	if panel.modal {
 		frame.scrim = 1
@@ -313,7 +354,9 @@ func (s *State) paintBrowseMotion(c *ui.Context) {
 					services.Invalidate()
 				}
 				target = browseFrame{box: card.cover, cover: card.cover, title: card.title,
-					coverImage: card.coverImage, titleImage: card.titleImage, opacity: 1, radius: coverRadius, titleScale: 1}
+					coverImage: card.coverImage, titleImage: card.titleImage, opacity: 1, radius: coverRadius, titleScale: 1,
+					titleLayout: browseTitleLayout{box: card.title, font: card.titleFont, width: card.titleWidth},
+					titleClip:   motion.catalogViewport}
 				if !visible {
 					target = browseFrame{}
 				}
@@ -359,7 +402,7 @@ func (flight *browseFlight) frame(now time.Time, to browseFrame) browseFrame {
 	frame := browseFrame{
 		box: mixBrowseRect(from.box, to.box, progress), cover: mixBrowseRect(from.cover, to.cover, progress),
 		title: mixBrowseRect(from.title, to.title, progress), radius: mixBrowseValue(from.radius, to.radius, progress),
-		opacity: 1, titleInOpacity: 1, scrim: mixBrowseValue(from.scrim, to.scrim, progress),
+		opacity: 1, scrim: mixBrowseValue(from.scrim, to.scrim, progress),
 		titleScale: mixBrowseValue(from.titleScale, to.titleScale, progress),
 	}
 	if flight.closing {
@@ -375,45 +418,7 @@ func (flight *browseFlight) frame(now time.Time, to browseFrame) browseFrame {
 		}
 		frame.panel, frame.body = to.panel, mixBrowseValue(start, to.body, browseUnit((progress-.5)/.5))
 	}
-	// Prefer a single high-resolution title bitmap scaled directly by font ratio
-	// when both endpoints wrap to the same line count. When a long title wraps
-	// differently between the narrow poster column and detail header, keep
-	// endpoints pixel-exact by fading out the source wrap within 0-30% and
-	// revealing the target wrap after 45%.
-	wrapMismatch := false
-	if from.titleImage.bitmap != nil && to.titleImage.bitmap != nil &&
-		from.titleScale > 0 && to.titleScale > 0 && from.title.H > 0 && to.title.H > 0 {
-		normFromH := from.title.H / from.titleScale
-		normToH := to.title.H / to.titleScale
-		ratio := normFromH / normToH
-		wrapMismatch = ratio > 1.25 || ratio < 0.80
-	}
-	if wrapMismatch {
-		frame.titleOutImage = from.titleImage
-		fromScale := frame.titleScale / from.titleScale
-		frame.titleOutBox = ui.Rect{
-			X: frame.title.X, Y: frame.title.Y,
-			W: from.title.W * fromScale, H: from.title.H * fromScale,
-		}
-		frame.titleOutOpacity = 1 - browseUnit(progress/.30)
-
-		frame.titleImage = to.titleImage
-		toScale := frame.titleScale / to.titleScale
-		frame.title.W, frame.title.H = to.title.W*toScale, to.title.H*toScale
-		frame.titleInOpacity = browseUnit((progress - .45) / .55)
-	} else {
-		titleEndpoint := to
-		if flight.closing && from.titleImage.bitmap != nil {
-			titleEndpoint = from
-		} else if titleEndpoint.titleImage.bitmap == nil {
-			titleEndpoint = from
-		}
-		frame.titleImage = titleEndpoint.titleImage
-		if titleEndpoint.titleScale > 0 {
-			scale := frame.titleScale / titleEndpoint.titleScale
-			frame.title.W, frame.title.H = titleEndpoint.title.W*scale, titleEndpoint.title.H*scale
-		}
-	}
+	flight.moveTitle(&frame, to, progress)
 	// Keep one consistent cover bitmap across the flight without a midpoint swap.
 	coverEndpoint := from
 	if coverEndpoint.coverImage.bitmap == nil {
@@ -462,12 +467,166 @@ func (frame browseFrame) draw(p *ui.Painter, pal *colorPalette, anime Anime) {
 	} else if browseRectVisible(frame.cover) {
 		p.Fill(frame.cover, pal.sunken.Alpha(frame.opacity), coverRadius)
 	}
-	if frame.titleOutImage.bitmap != nil && frame.titleOutOpacity > 0 && browseRectVisible(frame.titleOutBox) {
-		frame.titleOutImage.draw(p, frame.titleOutBox, frame.opacity*frame.titleOutOpacity)
+	if len(frame.titleGlyphs) > 0 {
+		paintTitle := func() {
+			for _, glyph := range frame.titleGlyphs {
+				p.Transform(ui.Scaling(glyph.scale, glyph.scale), glyph.origin.X, glyph.origin.Y, func() {
+					p.Glyphs(glyph.ink, glyph.origin.X, glyph.origin.Y, pal.ink.Alpha(frame.opacity))
+				})
+			}
+		}
+		if browseRectVisible(frame.titleClip) {
+			p.Clip(frame.titleClip, 0, paintTitle)
+		} else {
+			paintTitle()
+		}
+	} else if frame.titleImage.bitmap != nil && browseRectVisible(frame.titleImage.box) {
+		frame.titleImage.draw(p, frame.title, frame.opacity)
 	}
-	if frame.titleImage.bitmap != nil && frame.titleInOpacity > 0 && browseRectVisible(frame.titleImage.box) {
-		frame.titleImage.draw(p, frame.title, frame.opacity*frame.titleInOpacity)
+}
+
+func (flight *browseFlight) moveTitle(frame *browseFrame, to browseFrame, progress float32) {
+	from := flight.from
+	if progress == 0 && (from.titleImage.bitmap != nil || len(from.titleGlyphs) > 0) {
+		frame.title, frame.titleImage = from.title, from.titleImage
+		frame.titleLayout, frame.titleGlyphs = from.titleLayout, from.titleGlyphs
+		frame.titleClip = from.titleClip
+		return
 	}
+	if progress == 1 && to.titleImage.bitmap != nil {
+		frame.title, frame.titleImage, frame.titleLayout = to.title, to.titleImage, to.titleLayout
+		frame.titleClip = to.titleClip
+		return
+	}
+	if flight.titleTarget != to.titleLayout {
+		flight.titleTarget = to.titleLayout
+		flight.titlePath = flight.matchTitleGlyphs(to)
+	}
+	if len(flight.titlePath) > 0 {
+		if browseRectVisible(from.titleClip) && browseRectVisible(to.titleClip) {
+			frame.titleClip = mixBrowseRect(from.titleClip, to.titleClip, progress)
+		}
+		anchor := flight.titlePath[0]
+		origin := ui.Point{
+			X: mixBrowseValue(anchor.from.origin.X, anchor.to.origin.X, progress),
+			Y: mixBrowseValue(anchor.from.origin.Y, anchor.to.origin.Y, progress),
+		}
+		frame.titleGlyphs = make([]browseTitleGlyph, len(flight.titlePath))
+		for i, step := range flight.titlePath {
+			frame.titleGlyphs[i] = step.at(anchor, origin, progress)
+		}
+		return
+	}
+	endpoint := to
+	if (flight.closing && from.titleImage.bitmap != nil) || to.titleImage.bitmap == nil {
+		endpoint = from
+	}
+	frame.titleImage = endpoint.titleImage
+	if endpoint.titleScale > 0 {
+		scale := frame.titleScale / endpoint.titleScale
+		frame.title.W, frame.title.H = endpoint.title.W*scale, endpoint.title.H*scale
+	}
+}
+
+func (step browseTitleStep) at(anchor browseTitleStep, origin ui.Point, progress float32) browseTitleGlyph {
+	glyph := step.from
+	if progress >= .5 {
+		glyph = step.to
+	}
+	xProgress, yProgress := progress, progress
+	if step.from.line != step.to.line {
+		// Clear the other line horizontally before joining it from below.
+		early := browseTitleEase(progress / .62)
+		late := browseTitleEase((progress - .38) / .62)
+		if step.from.line > step.to.line {
+			xProgress, yProgress = early, late
+		} else {
+			xProgress, yProgress = late, early
+		}
+	}
+	glyph.origin = ui.Point{
+		X: origin.X + mixBrowseValue(step.from.origin.X-anchor.from.origin.X, step.to.origin.X-anchor.to.origin.X, xProgress),
+		Y: origin.Y + mixBrowseValue(step.from.origin.Y-anchor.from.origin.Y, step.to.origin.Y-anchor.to.origin.Y, yProgress),
+	}
+	size := mixBrowseValue(step.from.size*step.from.scale, step.to.size*step.to.scale, progress)
+	glyph.scale = size / glyph.size
+	glyph.line = mixBrowseValue(step.from.line, step.to.line, yProgress)
+	return glyph
+}
+
+func browseTitleEase(progress float32) float32 {
+	progress = browseUnit(progress)
+	return progress * progress * (3 - 2*progress)
+}
+
+func (flight *browseFlight) matchTitleGlyphs(to browseFrame) []browseTitleStep {
+	if !browseRectVisible(to.title) {
+		return nil
+	}
+	runes := []rune(flight.anime.Title)
+	target, targetBreaks := to.titleLayout.glyphs(runes)
+	from := flight.from.titleGlyphs
+	if len(from) == 0 {
+		var fromBreaks []int
+		from, fromBreaks = flight.from.titleLayout.glyphs(runes)
+		if slices.Equal(fromBreaks, targetBreaks) {
+			return nil
+		}
+	}
+	if len(from) != len(target) {
+		return nil
+	}
+	steps := make([]browseTitleStep, len(from))
+	for i, glyph := range from {
+		if glyph.start != target[i].start || glyph.end != target[i].end {
+			return nil
+		}
+		steps[i] = browseTitleStep{from: glyph, to: target[i]}
+	}
+	return steps
+}
+
+func (layout browseTitleLayout) glyphs(runes []rune) ([]browseTitleGlyph, []int) {
+	if layout.font.Size <= 0 || layout.width <= 0 || !browseRectVisible(layout.box) || len(runes) == 0 {
+		return nil, nil
+	}
+	units := make([]int, len(runes)+1)
+	for i, r := range runes {
+		units[i+1] = units[i] + utf16.RuneLen(r)
+	}
+	scale := layout.box.W / layout.width
+	lines := ui.ShapeText(string(runes), layout.font, layout.width).Lines()
+	breaks := make([]int, 0, len(lines))
+	var groups []browseTitleGlyph
+	for lineIndex, line := range lines {
+		start, _ := slices.BinarySearch(units, line.Start)
+		end, _ := slices.BinarySearch(units, line.End)
+		breaks = append(breaks, end)
+		glyphs := ui.Shape(string(runes[start:end]), layout.font)
+		for len(glyphs) > 0 {
+			first := glyphs[0]
+			n := 1
+			for n < len(glyphs) && glyphs[n].Cluster == first.Cluster {
+				n++
+			}
+			ink := glyphs[:n]
+			glyphs = glyphs[n:]
+			clusterStart, clusterEnd := start+first.Cluster, start+first.Cluster+first.Runes
+			if clusterStart < start || clusterStart >= clusterEnd || clusterEnd > end || unicode.IsSpace(runes[clusterStart]) {
+				continue
+			}
+			for i := range ink {
+				ink[i].X -= first.X
+			}
+			groups = append(groups, browseTitleGlyph{
+				start: clusterStart, end: clusterEnd, ink: ink,
+				origin: ui.Point{X: layout.box.X + (line.Rect.X+first.X)*scale, Y: layout.box.Y + line.Baseline*scale},
+				size:   layout.font.Size, scale: scale, line: float32(lineIndex),
+			})
+		}
+	}
+	slices.SortFunc(groups, func(a, b browseTitleGlyph) int { return a.start - b.start })
+	return groups, breaks
 }
 
 func drawBrowseBody(p *ui.Painter, panel browsePanelImage, opacity float32) {
