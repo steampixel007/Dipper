@@ -255,6 +255,16 @@ Up and Down move within a menu, Right enters a submenu and Left or Escape
 leaves it. Reduced motion removes spatial transitions (using 150 ms in-place
 fades) and keeps the timers.
 
+In the episode library's More Actions menu, both levels grow from their
+attached corner after window-edge placement, then shrink back to it. The
+submenu's corner follows its parent row as the main panel moves. Opening
+uses the 280 ms panel spring (200 ms by keyboard), with item fades staggered
+by 25 ms after the panel starts to unfold. Closing uses the standard
+fast-start curve over 160 ms (120 ms by keyboard). Hit targets use the
+settled layout, and closing panels immediately release input and
+accessibility focus. Left and Escape return focus to the opener of the
+closed level. Resizing settles both levels immediately.
+
 ### Motion
 
 Motion explains spatial continuity between states and settles promptly using

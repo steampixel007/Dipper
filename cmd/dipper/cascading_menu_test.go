@@ -90,8 +90,12 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 			// Leaving again past 300 ms closes submenu.
 			tt.Move(40, 40)
 			tt.Advance(340 * time.Millisecond)
+			if err := tt.Click(subLabel); err == nil {
+				t.Fatalf("reduce=%v: submenu remained interactive past 300 ms close delay", reduce)
+			}
+			tt.Advance(160 * time.Millisecond)
 			if _, ok := tt.Find(subLabel); ok {
-				t.Fatalf("reduce=%v: submenu stayed open past 300 ms close delay", reduce)
+				t.Fatalf("reduce=%v: submenu stayed visible after exit settled", reduce)
 			}
 		}
 	})
@@ -126,7 +130,7 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 
 		// Stopping inside parent menu on cancelItem for > 120 ms lets cancelItem take over.
 		tt.Advance(140 * time.Millisecond)
-		if _, ok := tt.Find(subLabel); ok {
+		if err := tt.Click(subLabel); err == nil {
 			t.Fatal("stopping inside parent menu past open delay did not hand over to hovered item")
 		}
 
@@ -138,7 +142,7 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 		tt.Frame()
 		tt.Move(subTrigger.X+subTrigger.W/2-dir*30, cancelItem.Y+cancelItem.H/2)
 		tt.Frame()
-		if _, ok := tt.Find(subLabel); ok {
+		if err := tt.Click(subLabel); err == nil {
 			t.Fatal("moving outside safe triangle onto sibling did not close submenu immediately")
 		}
 	})
@@ -156,11 +160,14 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 		// Right arrow opens submenu immediately.
 		tt.Key(0, ui.KeyRight)
 		requireLayoutBound(t, tt, subLabel, 1320, 860)
+		if !tt.Focused(subLabel) {
+			t.Fatal("Right arrow did not focus the first submenu item")
+		}
 
 		// Left arrow closes submenu immediately while keeping parent menu open.
 		tt.Key(0, ui.KeyLeft)
-		if _, ok := tt.Find(subLabel); ok {
-			t.Fatal("Left arrow did not close submenu immediately")
+		if !tt.Focused("文件与记录") || tt.Click(subLabel) == nil {
+			t.Fatal("Left arrow did not return focus and release the submenu's input immediately")
 		}
 		if !s.LibraryMenuOpen {
 			t.Fatal("Left arrow closed the entire menu instead of only the submenu")
@@ -177,20 +184,146 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 			t.Fatal("activating a submenu item left the menu open")
 		}
 
-		// Open menu again, open submenu, Escape closes submenu first then second Escape closes menu.
-		uiClick(t, tt, "更多操作")
-		for i := 0; i < 5; i++ {
+		// Reopen with Space from the restored trigger focus.
+		if !tt.Focused("更多操作") {
+			t.Fatal("activating the folder action did not restore trigger focus")
+		}
+		tt.Key(0, ui.KeySpace)
+		if !tt.Focused("查看资源") {
+			t.Fatal("Space on the trigger did not focus the first menu item")
+		}
+		for i := 0; i < 4; i++ {
 			tt.Key(0, ui.KeyDown)
 		}
 		tt.Key(0, ui.KeyRight)
 		requireLayoutBound(t, tt, subLabel, 1320, 860)
 		tt.Key(0, ui.KeyEscape)
-		if _, ok := tt.Find(subLabel); ok || !s.LibraryMenuOpen {
-			t.Fatalf("first Escape should close only submenu: menuOpen=%v", s.LibraryMenuOpen)
+		if !tt.Focused("文件与记录") || !s.LibraryMenuOpen {
+			t.Fatal("first Escape should close only the submenu and return focus to its row")
 		}
 		tt.Key(0, ui.KeyEscape)
-		if s.LibraryMenuOpen {
-			t.Fatal("second Escape did not close parent menu")
+		if s.LibraryMenuOpen || !tt.Focused("更多操作") {
+			t.Fatal("second Escape did not close the parent menu and restore the trigger's focus")
 		}
 	})
+}
+
+func TestUICascadingMenuKeepsFlippedAnchorAndStableHitTargets(t *testing.T) {
+	const width, height = 640, 420
+	var open bool
+	var lastWidth float32
+	acts := 0
+	items := []cascadingMenuItem{
+		{Key: "group", Label: "Files and records", Submenu: []cascadingMenuItem{
+			{Key: "folder", Label: "Show anime folder", Action: func() { acts++ }},
+			{Key: "downloads", Label: "Show downloads"},
+		}},
+		{Key: "last", Label: "Last action"},
+	}
+	tt := ui.NewTester(func(c *ui.Context) {
+		w, h := c.Size()
+		resized := lastWidth != 0 && lastWidth != w
+		lastWidth = w
+		ui.Box(c).Fill().Background(ui.RGB(20, 30, 40)).Children(func() {
+			trigger := ui.ButtonBase(c.Key("trigger")).Label("More actions").
+				Absolute().Left(w-100).Top(h-64).Size(60, 28)
+			if trigger.Clicked() {
+				open = !open
+			}
+			cascadingMenu(c, "menu", trigger, &open, false, resized, items)
+		})
+	}, width, height)
+	tt.Frame()
+
+	if err := tt.Click("More actions"); err != nil {
+		t.Fatal(err)
+	}
+	first := requireLayoutBound(t, tt, "Files and records", width, height)
+	last := requireLayoutBound(t, tt, "Last action", width, height)
+	trigger := requireLayoutBound(t, tt, "More actions", width, height)
+	if last.Y+last.H >= trigger.Y {
+		t.Fatalf("test requires the main menu to flip above its trigger: last=%+v trigger=%+v", last, trigger)
+	}
+	above := ui.Rect{X: last.X + last.W - 42, Y: last.Y + last.H - 4, W: 38, H: 12}
+	far := ui.Rect{X: first.X, Y: first.Y, W: 32, H: 12}
+	surface := lightPalette.surface
+	if countColorNearPixels(tt.Image(), above, surface, 6) != 0 {
+		t.Fatal("the main menu occupied visible area in the opening frame")
+	}
+	tt.Advance(45 * time.Millisecond)
+	if countColorNearPixels(tt.Image(), above, surface, 6) < 50 ||
+		countColorNearPixels(tt.Image(), far, surface, 6) != 0 {
+		t.Fatal("the main menu did not expand from its flipped bottom-right corner")
+	}
+	if got, _ := tt.Find("Files and records"); got != first {
+		t.Fatalf("the main menu's hit target shifted during opening: got %+v, want %+v", got, first)
+	}
+	if countColorNearPixels(tt.Image(), first, surface, 6) != 0 {
+		t.Fatal("fixture requires the submenu trigger to still be outside the painted panel")
+	}
+	if err := tt.Click("Files and records"); err != nil {
+		t.Fatalf("the final row hit target during opening was unavailable: %v", err)
+	}
+	subItem := requireLayoutBound(t, tt, "Show anime folder", width, height)
+	if subItem.X+subItem.W >= first.X {
+		t.Fatalf("test requires the submenu to flip left: submenu=%+v parent=%+v", subItem, first)
+	}
+	tt.Advance(400 * time.Millisecond)
+
+	// Open the submenu again from the settled parent so its own anchor is isolated.
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(160 * time.Millisecond)
+	tt.Key(0, ui.KeyRight)
+	tt.Advance(45 * time.Millisecond)
+	nearSub := ui.Rect{X: subItem.X + subItem.W - 35, Y: subItem.Y, W: 32, H: 12}
+	farSub := ui.Rect{X: subItem.X, Y: subItem.Y, W: 32, H: 12}
+	if countColorNearPixels(tt.Image(), nearSub, surface, 6) < 50 ||
+		countColorNearPixels(tt.Image(), farSub, surface, 6) != 0 {
+		t.Fatal("the submenu did not expand from its flipped right corner")
+	}
+
+	tt.Key(0, ui.KeyLeft)
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	beforeReopen := cloneImage(tt.Image())
+	if err := tt.Click("Show anime folder"); err == nil {
+		t.Fatal("the exiting submenu retained its row's hit target")
+	}
+	tt.Key(0, ui.KeyRight)
+	subArea := ui.Rect{X: subItem.X, Y: subItem.Y - 8, W: subItem.W, H: subItem.H}
+	if diff := countDiffPixels(tt.Image(), beforeReopen, subArea, 14); diff != 0 {
+		t.Fatalf("reversing the submenu changed %d pixels in the same frame", diff)
+	}
+	tt.SetSize(width-20, height)
+	tt.Frame()
+	resized := requireLayoutBound(t, tt, "Show anime folder", width-20, height)
+	// The focused first row uses the highlight color. The second row shows the panel surface.
+	unfocused := requireLayoutBound(t, tt, "Show downloads", width-20, height)
+	if countColorNearPixels(tt.Image(), unfocused, surface, 6) < int(unfocused.W*unfocused.H)/2 {
+		t.Fatalf("resizing did not immediately settle the submenu at its new bounds: before=%+v after=%+v", subItem, resized)
+	}
+	if tt.FramePending() {
+		t.Fatal("resizing left the menu transition running")
+	}
+	if err := tt.Click("Show anime folder"); err != nil || acts != 1 || open {
+		t.Fatalf("submenu action after resize: err=%v acts=%d open=%v", err, acts, open)
+	}
+	tt.Advance(20 * time.Millisecond)
+	tt.Frame()
+	reopenArea := ui.Rect{X: above.X - 20, Y: above.Y + 6, W: above.W, H: 6}
+	beforeMainReopen := cloneImage(tt.Image())
+	if countColorNearPixels(beforeMainReopen, reopenArea, surface, 6) < 50 {
+		t.Fatal("fixture requires a visible region of the closing parent panel")
+	}
+	if err := tt.Click("More actions"); err != nil || !open {
+		t.Fatalf("reopening the exiting main menu failed: err=%v open=%v", err, open)
+	}
+	if diff := countDiffPixels(tt.Image(), beforeMainReopen, reopenArea, 14); diff != 0 {
+		t.Fatalf("reversing the main menu changed %d panel pixels in the same frame", diff)
+	}
+	trigger = requireLayoutBound(t, tt, "More actions", width-20, height)
+	tt.ClickAt(trigger.X+trigger.W/2, trigger.Y+trigger.H/2)
+	if open || !tt.Focused("More actions") {
+		t.Fatal("clicking the open main menu trigger did not close the menu and return focus")
+	}
 }

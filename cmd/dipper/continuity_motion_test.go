@@ -807,10 +807,10 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 		if s.LibraryMenuOpen {
 			t.Fatal("Escape did not close cascading menu")
 		}
-		if _, found := tt.Find("修改条件"); found {
-			t.Fatal("closed menu items should immediately leave accessibility/find tree")
+		if err := tt.Click("修改条件"); err == nil {
+			t.Fatal("closed menu items should immediately stop taking input")
 		}
-		tt.Advance(40 * time.Millisecond)
+		tt.Advance(16 * time.Millisecond)
 		if midExit := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); midExit < 200 {
 			t.Fatalf("expected cascading menu to play smooth exit transition mid-close, got only %d diff pixels", midExit)
 		}
@@ -840,9 +840,17 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 		item0 := requireLayoutBound(t, tt, "查看资源", 1040, 720)
 		lastItem := requireLayoutBound(t, tt, "取消追番", 1040, 720)
 		menuArea := ui.Rect{X: item0.X, Y: item0.Y, W: item0.W, H: (lastItem.Y + lastItem.H) - item0.Y}
+		openFrame := cloneImage(tt.Image())
 		tt.Key(0, ui.KeyEscape)
+		tt.Advance(75 * time.Millisecond)
+		midExit := tt.Image()
+		if countDiffPixels(midExit, beforeOpen, menuArea, 10) == 0 ||
+			countDiffPixels(midExit, openFrame, menuArea, 10) == 0 {
+			t.Fatal("expected an intermediate reduced-motion fade on close")
+		}
+		tt.Advance(75 * time.Millisecond)
 		if rem := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); rem != 0 {
-			t.Fatalf("reduced motion menu did not restore pre-open frame immediately: %d diff pixels", rem)
+			t.Fatalf("reduced motion menu did not restore pre-open frame at 150ms: %d diff pixels", rem)
 		}
 	})
 }

@@ -146,12 +146,16 @@ Desktop cascading menus (`cascading_menu.go`, used in the episode library hero's
 `···` menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP
 extended safe triangle from the pointer to the open submenu's nearest edges,
 plus full keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`)
-with `Escape` focus restoration back to the menu trigger, window-resize motion
-exemption, and 150 ms reduced-motion fades (shared with `wordPopover`). The
-hero and episode row menus share anchor-corner `AttachedOrigin` scaling,
-directional exit transitions, 25 ms staggered item fades, and a sliding
-highlight (`Match`). Episode row menus use MyGo's `MenuBase` for focus,
-keyboard navigation, and dismissal.
+with focus restoration to the parent row or menu trigger when that level
+closes. Both hero panels scale in a paint effect around the corner reported
+by `AttachedAnchors` after layout. The submenu follows the parent's moving row
+when both levels animate. The effect keeps hit targets at their layout bounds.
+Closing panels release input and accessibility immediately and can reverse
+from the current scale and item reveal. Resize settles both levels, and
+reduced motion uses a 150 ms in-place fade. The hero and episode row menus
+share 25 ms staggered item fades and a sliding highlight (`Match`).
+Episode row menus use MyGo's `AttachedOrigin` transitions and `MenuBase` for
+focus, keyboard navigation, and dismissal.
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify

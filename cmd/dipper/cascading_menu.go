@@ -30,13 +30,14 @@ type cascadingMenuKey struct {
 }
 
 type cascadingMenuState struct {
-	wasOpen        bool
 	keyboard       bool
-	openedAt       time.Time
-	subOpenedAt    time.Time
-	lastOpenSubIdx int
+	subKeyboard    bool
+	keyNavigation  bool
+	focusPending   bool
 	activeIdx      int
 	openSubIdx     int
+	drawnSubIdx    int
+	drawnSubActive int
 	subActiveIdx   int
 	focusLevel     int
 	pendingOpenIdx int
@@ -50,17 +51,19 @@ type cascadingMenuState struct {
 	parentRect     ui.Rect
 	subRect        ui.Rect
 	itemRects      []ui.Rect
-	closingUntil   time.Time
+	mainMotion     cascadingPanelMotion
+	subMotion      cascadingPanelMotion
 }
 
 func (st *cascadingMenuState) reset() {
-	st.wasOpen = false
 	st.keyboard = false
-	st.openedAt = time.Time{}
-	st.subOpenedAt = time.Time{}
-	st.lastOpenSubIdx = -1
+	st.subKeyboard = false
+	st.keyNavigation = false
+	st.focusPending = false
 	st.activeIdx = -1
 	st.openSubIdx = -1
+	st.drawnSubIdx = -1
+	st.drawnSubActive = -1
 	st.subActiveIdx = -1
 	st.focusLevel = 0
 	st.pendingOpenIdx = -1
@@ -72,6 +75,123 @@ func (st *cascadingMenuState) reset() {
 	st.parentRect = ui.Rect{}
 	st.subRect = ui.Rect{}
 	st.itemRects = st.itemRects[:0]
+}
+
+type cascadingPanelFrame struct {
+	progress float32
+	reveal   time.Duration
+}
+
+type cascadingPanelMotion struct {
+	open, reduced  bool
+	revealKeyboard bool
+	from           cascadingPanelFrame
+	started        time.Time
+	duration       time.Duration
+	spring         ui.SpringOptions
+}
+
+const cascadingRevealEnd = 355 * time.Millisecond
+
+func (m *cascadingPanelMotion) frame(now time.Time) cascadingPanelFrame {
+	if m.started.IsZero() {
+		return m.from
+	}
+	elapsed := now.Sub(m.started)
+	t := min(1, float32(elapsed)/float32(m.duration))
+	if m.open {
+		progress := ui.EaseOut(t)
+		if !m.reduced && t < 1 {
+			progress = min(1, float32(m.spring.Progress(elapsed)))
+		}
+		return cascadingPanelFrame{
+			progress: m.from.progress + (1-m.from.progress)*progress,
+			reveal:   min(cascadingRevealEnd, m.from.reveal+elapsed),
+		}
+	}
+	exit := elasticCapsuleCurve(t)
+	if m.reduced {
+		exit = ui.EaseIn(t)
+	}
+	return cascadingPanelFrame{
+		progress: m.from.progress * (1 - exit),
+		reveal:   time.Duration(float32(m.from.reveal) * max(0, 1-t/0.3)),
+	}
+}
+
+func (m *cascadingPanelMotion) update(c *ui.Context, open, keyboard, reduced, resized bool, spring ui.SpringOptions) cascadingPanelFrame {
+	now := c.Now()
+	current := m.frame(now)
+	if resized || (m.reduced != reduced && current.progress > 0) {
+		*m = cascadingPanelMotion{open: open, reduced: reduced}
+		if open {
+			m.from = cascadingPanelFrame{progress: 1, reveal: cascadingRevealEnd}
+		}
+		return m.from
+	}
+	if open != m.open {
+		duration := spring.Duration
+		revealKeyboard := m.revealKeyboard
+		if open && current.progress == 0 {
+			revealKeyboard = keyboard
+		}
+		switch {
+		case reduced:
+			duration = 150 * time.Millisecond
+		case !open && keyboard:
+			duration = 120 * time.Millisecond
+		case !open:
+			duration = 160 * time.Millisecond
+		}
+		*m = cascadingPanelMotion{
+			open: open, reduced: reduced, revealKeyboard: revealKeyboard,
+			from: current, started: now, duration: duration, spring: spring,
+		}
+	}
+	if now.Before(m.started.Add(m.duration)) {
+		c.AnimationFrame()
+	}
+	return m.frame(now)
+}
+
+func cascadingCorner(bounds ui.Rect, anchor ui.Anchor) ui.Point {
+	corner := ui.Point{X: bounds.X, Y: bounds.Y}
+	switch anchor {
+	case ui.AnchorTopRight, ui.AnchorBottomRight, ui.AnchorTopEnd, ui.AnchorBottomEnd:
+		corner.X += bounds.W
+	}
+	switch anchor {
+	case ui.AnchorBottomLeft, ui.AnchorBottomRight, ui.AnchorBottomStart, ui.AnchorBottomEnd:
+		corner.Y += bounds.H
+	}
+	return corner
+}
+
+func (f cascadingPanelFrame) apply(panel ui.Element, live, reduced bool, offset func(ui.Anchor) ui.Point) {
+	panel.Transition(ui.ElementTransition{Duration: -1}).IgnoreInput(!live).AccessHidden(!live)
+	if reduced {
+		panel.Opacity(f.progress)
+		return
+	}
+	if f.progress == 1 && offset == nil {
+		return
+	}
+	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+		at, self := panel.AttachedAnchors()
+		pivot := cascadingCorner(bounds, self)
+		target := part.box
+		scale := f.progress
+		target.X = pivot.X + (target.X-pivot.X)*scale
+		target.Y = pivot.Y + (target.Y-pivot.Y)*scale
+		target.W *= scale
+		target.H *= scale
+		if offset != nil {
+			delta := offset(at)
+			target.X += delta.X
+			target.Y += delta.Y
+		}
+		part.draw(p, target, 1)
+	}})
 }
 
 // pointInSafeTriangle reports whether pointer p lies within the triangle formed
@@ -160,429 +280,397 @@ func stepMenuItem(items []cascadingMenuItem, cur, delta int) int {
 	return cur
 }
 
-// cascadingMenu draws a desktop menu with 120 ms submenu open delay, 300 ms
-// submenu close delay, safe-triangle pointer protection, and keyboard arrows.
+func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuItem, ptr ui.Point, overWin bool) {
+	now := c.Now()
+	prevPtr := st.lastPtr
+	hadPrev := st.hasLastPtr
+	moved := false
+	if overWin {
+		moved = !st.hasLastPtr || math.Abs(float64(ptr.X-st.lastPtr.X)) > 0.5 || math.Abs(float64(ptr.Y-st.lastPtr.Y)) > 0.5
+		if moved {
+			st.lastPtr = ptr
+			st.hasLastPtr = true
+			st.ptrMovedAt = now
+		}
+	}
+
+	if st.keyNavigation {
+		if !moved || !hadPrev {
+			return
+		}
+		st.keyNavigation = false
+	}
+
+	// Determine which parent item currently holds the pointer using previous frame bounds.
+	hoveredIdx := -1
+	if overWin && len(st.itemRects) == len(items) {
+		for i, r := range st.itemRects {
+			if rectContainsPoint(r, ptr) {
+				hoveredIdx = i
+				break
+			}
+		}
+	}
+
+	// Update open/close timers and safe-triangle logic.
+	if st.openSubIdx >= 0 && st.openSubIdx < len(items) {
+		var openItemRect ui.Rect
+		if st.openSubIdx < len(st.itemRects) {
+			openItemRect = st.itemRects[st.openSubIdx]
+		}
+		overOpenItem := overWin && rectContainsPoint(openItemRect, ptr)
+		overSub := overWin && rectContainsPoint(st.subRect, ptr)
+		overParent := overWin && rectContainsPoint(st.parentRect, ptr)
+
+		switch {
+		case overOpenItem:
+			st.triAnchor = ptr
+			st.hasTriAnchor = true
+			st.activeIdx = st.openSubIdx
+			st.pendingCloseAt = time.Time{}
+			st.pendingOpenIdx = -1
+			st.pendingOpenAt = time.Time{}
+		case overSub:
+			st.pendingCloseAt = time.Time{}
+			st.pendingOpenIdx = -1
+			st.pendingOpenAt = time.Time{}
+		case overParent && hoveredIdx >= 0 && hoveredIdx != st.openSubIdx && !items[hoveredIdx].Disabled && !items[hoveredIdx].Separator:
+			inTri := st.hasTriAnchor && pointInSafeTriangle(ptr, st.triAnchor, st.subRect, safeTrianglePadding)
+			movingToward := !moved || !hadPrev || towardSubmenuEdge(prevPtr, ptr, st.subRect)
+			dwell := now.Sub(st.ptrMovedAt)
+			stoppedTooLong := !st.ptrMovedAt.IsZero() && dwell >= cascadingOpenDelay
+			if inTri && movingToward && !stoppedTooLong {
+				st.pendingCloseAt = time.Time{}
+				remaining := cascadingOpenDelay - dwell
+				if remaining > 0 {
+					c.After(remaining)
+				}
+			} else {
+				st.activeIdx = hoveredIdx
+				st.openSubIdx = -1
+				st.subActiveIdx = -1
+				st.focusLevel = 0
+				st.pendingCloseAt = time.Time{}
+				st.hasTriAnchor = false
+				if len(items[hoveredIdx].Submenu) > 0 {
+					st.pendingOpenIdx = hoveredIdx
+					st.pendingOpenAt = now.Add(cascadingOpenDelay)
+					c.After(cascadingOpenDelay)
+				} else {
+					st.pendingOpenIdx = -1
+					st.pendingOpenAt = time.Time{}
+				}
+			}
+		default:
+			inGapTri := overWin && st.hasTriAnchor && pointInSafeTriangle(ptr, st.triAnchor, st.subRect, safeTrianglePadding) && (!moved || !hadPrev || towardSubmenuEdge(prevPtr, ptr, st.subRect))
+			if inGapTri && (st.ptrMovedAt.IsZero() || now.Sub(st.ptrMovedAt) < cascadingCloseDelay) {
+				st.pendingCloseAt = time.Time{}
+				c.After(cascadingCloseDelay)
+			} else {
+				if st.pendingCloseAt.IsZero() {
+					st.pendingCloseAt = now.Add(cascadingCloseDelay)
+				}
+				if !now.Before(st.pendingCloseAt) {
+					st.openSubIdx = -1
+					st.subActiveIdx = -1
+					st.focusLevel = 0
+					st.pendingCloseAt = time.Time{}
+					st.hasTriAnchor = false
+				} else {
+					c.After(st.pendingCloseAt.Sub(now))
+				}
+			}
+		}
+	} else if overWin && hoveredIdx >= 0 && !items[hoveredIdx].Disabled && !items[hoveredIdx].Separator {
+		st.activeIdx = hoveredIdx
+		if len(items[hoveredIdx].Submenu) > 0 {
+			if st.pendingOpenIdx != hoveredIdx {
+				st.pendingOpenIdx = hoveredIdx
+				st.pendingOpenAt = now.Add(cascadingOpenDelay)
+				c.After(cascadingOpenDelay)
+			} else if !now.Before(st.pendingOpenAt) {
+				st.openSubIdx = hoveredIdx
+				st.subKeyboard = false
+				st.pendingOpenIdx = -1
+				st.pendingOpenAt = time.Time{}
+				st.pendingCloseAt = time.Time{}
+				st.triAnchor = ptr
+				st.hasTriAnchor = true
+			} else {
+				c.After(st.pendingOpenAt.Sub(now))
+			}
+		} else {
+			st.pendingOpenIdx = -1
+			st.pendingOpenAt = time.Time{}
+		}
+	} else {
+		st.pendingOpenIdx = -1
+		st.pendingOpenAt = time.Time{}
+	}
+}
+
+func cascadingMenuRow(c *ui.Context, key string, item cascadingMenuItem) ui.Element {
+	label := item.AccessLabel
+	if label == "" {
+		label = item.Label
+	}
+	row := ui.ButtonBase(c.Key(key)).Label(label).FillWidth().AlignItems(ui.Center).
+		Cursor(ui.CursorPointer).Disabled(item.Disabled)
+	libraryMenuRowStyle(row)
+	return row
+}
+
 func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, reduced, resized bool, items []cascadingMenuItem) {
 	st := ui.Local(anchor, cascadingMenuKey{name: key}, func() cascadingMenuState {
 		var init cascadingMenuState
 		init.reset()
 		return init
 	})
-	now := c.Now()
-	winW, winH := c.Size()
-	if !*open {
-		if st.wasOpen {
+	if *open && !st.mainMotion.open {
+		if st.mainMotion.frame(c.Now()).progress == 0 {
 			st.reset()
-			if !reduced && !resized {
-				st.closingUntil = now.Add(160 * time.Millisecond)
-			}
 		}
-		if !resized && !st.closingUntil.IsZero() && now.Before(st.closingUntil) {
-			c.After(st.closingUntil.Sub(now))
-			ui.Overlay(c, func() {
-				ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).IgnoreInput(true).AccessHidden(true)
-			})
-		} else {
-			st.closingUntil = time.Time{}
-		}
-		return
-	}
-	st.closingUntil = time.Time{}
-	if !st.wasOpen {
-		st.reset()
-		st.wasOpen = true
-		st.openedAt = now
 		st.keyboard = anchor.FocusVisible()
+		st.keyNavigation = st.keyboard
+		st.focusPending = true
 		if st.keyboard {
 			st.activeIdx = firstEnabledMenuItem(items)
 		}
+	} else if !*open && anchor.Clicked() {
+		st.keyboard = anchor.FocusVisible()
 	}
+	mainSpring := popupTransition.Animation.Spring
+	if st.keyboard {
+		mainSpring = libraryKeyboardMotion.Spring
+	}
+	main := st.mainMotion.update(c, *open, st.keyboard, reduced, resized, mainSpring)
+	if !*open && main.progress == 0 {
+		st.reset()
+		st.subMotion = cascadingPanelMotion{}
+		return
+	}
+
+	focus := func(target ui.Element) {
+		if target.Valid() && !target.IsDisabled() {
+			target.Focus(ui.FocusOptions{PreventScroll: true})
+		}
+	}
+	closeSub := func() {
+		st.openSubIdx, st.subActiveIdx, st.focusLevel = -1, -1, 0
+		st.pendingOpenIdx = -1
+		st.pendingOpenAt, st.pendingCloseAt = time.Time{}, time.Time{}
+		st.hasTriAnchor = false
+	}
+	dismiss := func(keyboard bool, action func()) {
+		st.keyboard = keyboard
+		st.subKeyboard = keyboard
+		*open = false
+		focus(anchor)
+		if action != nil {
+			action()
+		}
+	}
+	openSub := func(idx int, keyboard bool) {
+		st.activeIdx, st.openSubIdx = idx, idx
+		st.pendingOpenIdx = -1
+		st.pendingOpenAt, st.pendingCloseAt = time.Time{}, time.Time{}
+		st.subKeyboard = keyboard
+		if keyboard {
+			st.keyNavigation, st.focusPending = true, true
+			st.focusLevel = 1
+			st.subActiveIdx = firstEnabledMenuItem(items[idx].Submenu)
+		}
+	}
+	leaveSub := func() {
+		if st.openSubIdx >= 0 {
+			st.activeIdx = st.openSubIdx
+			st.subKeyboard = true
+			st.keyNavigation, st.focusPending = true, true
+			closeSub()
+		}
+	}
+	if *open {
+		move := func(dir int) {
+			st.keyNavigation, st.focusPending = true, true
+			st.pendingOpenIdx = -1
+			st.pendingOpenAt, st.pendingCloseAt = time.Time{}, time.Time{}
+			if st.focusLevel == 1 && st.openSubIdx >= 0 {
+				st.subActiveIdx = stepMenuItem(items[st.openSubIdx].Submenu, st.subActiveIdx, dir)
+				return
+			}
+			st.activeIdx = stepMenuItem(items, st.activeIdx, dir)
+			if st.openSubIdx >= 0 && st.activeIdx != st.openSubIdx {
+				closeSub()
+			}
+		}
+		c.OnWindowShortcut(0, ui.KeyDown, func() { move(1) })
+		c.OnWindowShortcut(0, ui.KeyUp, func() { move(-1) })
+		c.OnWindowShortcut(0, ui.KeyRight, func() {
+			if st.focusLevel == 0 && st.activeIdx >= 0 {
+				it := items[st.activeIdx]
+				if !it.Disabled && len(it.Submenu) > 0 {
+					openSub(st.activeIdx, true)
+				}
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyLeft, leaveSub)
+		c.OnWindowShortcut(0, ui.KeyEscape, func() {
+			if st.openSubIdx >= 0 {
+				leaveSub()
+				return
+			}
+			dismiss(true, nil)
+		})
+	} else {
+		closeSub()
+	}
+
 	pal := colors(c)
 	stylePanel := libraryMenuPanelStyle(c)
-
-	// Keyboard navigation (works across parent menu A and submenu B).
-	c.OnShortcut(0, ui.KeyDown, func() {
-		if st.focusLevel == 1 && st.openSubIdx >= 0 && st.openSubIdx < len(items) {
-			st.subActiveIdx = stepMenuItem(items[st.openSubIdx].Submenu, st.subActiveIdx, 1)
-			return
-		}
-		st.activeIdx = stepMenuItem(items, st.activeIdx, 1)
-		if st.openSubIdx >= 0 && st.activeIdx != st.openSubIdx {
-			st.openSubIdx = -1
-			st.subActiveIdx = -1
-			st.pendingCloseAt = time.Time{}
-		}
-	})
-	c.OnShortcut(0, ui.KeyUp, func() {
-		if st.focusLevel == 1 && st.openSubIdx >= 0 && st.openSubIdx < len(items) {
-			st.subActiveIdx = stepMenuItem(items[st.openSubIdx].Submenu, st.subActiveIdx, -1)
-			return
-		}
-		st.activeIdx = stepMenuItem(items, st.activeIdx, -1)
-		if st.openSubIdx >= 0 && st.activeIdx != st.openSubIdx {
-			st.openSubIdx = -1
-			st.subActiveIdx = -1
-			st.pendingCloseAt = time.Time{}
-		}
-	})
-	c.OnShortcut(0, ui.KeyRight, func() {
-		if st.focusLevel == 0 && st.activeIdx >= 0 && st.activeIdx < len(items) {
-			it := items[st.activeIdx]
-			if !it.Disabled && len(it.Submenu) > 0 {
-				st.openSubIdx = st.activeIdx
-				st.focusLevel = 1
-				st.subActiveIdx = firstEnabledMenuItem(it.Submenu)
-				st.pendingOpenIdx = -1
-				st.pendingOpenAt = time.Time{}
-				st.pendingCloseAt = time.Time{}
-			}
-		}
-	})
-	c.OnShortcut(0, ui.KeyLeft, func() {
-		if st.openSubIdx >= 0 {
-			st.openSubIdx = -1
-			st.subActiveIdx = -1
-			st.focusLevel = 0
-			st.pendingCloseAt = time.Time{}
-			st.hasTriAnchor = false
-		}
-	})
-	c.OnShortcut(0, ui.KeyEscape, func() {
-		if st.openSubIdx >= 0 {
-			st.openSubIdx = -1
-			st.subActiveIdx = -1
-			st.focusLevel = 0
-			st.pendingCloseAt = time.Time{}
-			st.hasTriAnchor = false
-			return
-		}
-		*open = false
-		if anchor.Valid() && !anchor.IsDisabled() {
-			anchor.Focus(ui.FocusOptions{PreventScroll: true})
-		}
-	})
-	activateCurrent := func() {
-		if st.focusLevel == 1 && st.openSubIdx >= 0 && st.openSubIdx < len(items) {
-			sub := items[st.openSubIdx].Submenu
-			if st.subActiveIdx >= 0 && st.subActiveIdx < len(sub) && !sub[st.subActiveIdx].Disabled {
-				action := sub[st.subActiveIdx].Action
-				*open = false
-				if action != nil {
-					action()
-				}
-			}
-			return
-		}
-		if st.activeIdx >= 0 && st.activeIdx < len(items) {
-			it := items[st.activeIdx]
-			if it.Disabled || it.Separator {
-				return
-			}
-			if len(it.Submenu) > 0 {
-				st.openSubIdx = st.activeIdx
-				st.focusLevel = 1
-				st.subActiveIdx = firstEnabledMenuItem(it.Submenu)
-				st.pendingOpenIdx = -1
-				st.pendingOpenAt = time.Time{}
-				st.pendingCloseAt = time.Time{}
-				return
-			}
-			action := it.Action
-			*open = false
-			if action != nil {
-				action()
-			}
-		}
-	}
-	c.OnShortcut(0, ui.KeyEnter, activateCurrent)
-	c.OnShortcut(0, ui.KeySpace, activateCurrent)
-
+	winW, winH := c.Size()
 	ui.Overlay(c, func() {
-		tracker := ui.Box(c.Key(key+"-tracker")).Absolute().Top(0).Left(0).Size(winW, winH)
-		px, py, overWin := tracker.PointerPosition()
-		ptr := ui.Point{X: px, Y: py}
-
-		prevPtr := st.lastPtr
-		hadPrev := st.hasLastPtr
-		moved := false
-		if overWin {
-			moved = !st.hasLastPtr || math.Abs(float64(ptr.X-st.lastPtr.X)) > 0.5 || math.Abs(float64(ptr.Y-st.lastPtr.Y)) > 0.5
-			if moved {
-				st.lastPtr = ptr
-				st.hasLastPtr = true
-				st.ptrMovedAt = now
-			}
+		var ptr ui.Point
+		var overWin bool
+		if *open {
+			tracker := ui.Box(c.Key(key+"-tracker")).Absolute().Top(0).Left(0).Size(winW, winH)
+			x, y, inside := tracker.PointerPosition()
+			ptr, overWin = ui.Point{X: x, Y: y}, inside
+			st.trackPointer(c, items, ptr, overWin)
 		}
-
-		// Determine which parent item currently holds the pointer using previous frame bounds.
-		hoveredIdx := -1
-		if overWin && len(st.itemRects) == len(items) {
-			for i, r := range st.itemRects {
-				if rectContainsPoint(r, ptr) {
-					hoveredIdx = i
-					break
-				}
-			}
-		}
-
-		// Update open/close timers and safe-triangle logic.
-		if st.openSubIdx >= 0 && st.openSubIdx < len(items) {
-			var openItemRect ui.Rect
-			if st.openSubIdx < len(st.itemRects) {
-				openItemRect = st.itemRects[st.openSubIdx]
-			}
-			overOpenItem := overWin && rectContainsPoint(openItemRect, ptr)
-			overSub := overWin && rectContainsPoint(st.subRect, ptr)
-			overParent := overWin && rectContainsPoint(st.parentRect, ptr)
-
-			switch {
-			case overOpenItem:
-				st.triAnchor = ptr
-				st.hasTriAnchor = true
-				st.activeIdx = st.openSubIdx
-				st.pendingCloseAt = time.Time{}
-				st.pendingOpenIdx = -1
-				st.pendingOpenAt = time.Time{}
-			case overSub:
-				st.pendingCloseAt = time.Time{}
-				st.pendingOpenIdx = -1
-				st.pendingOpenAt = time.Time{}
-			case overParent && hoveredIdx >= 0 && hoveredIdx != st.openSubIdx && !items[hoveredIdx].Disabled && !items[hoveredIdx].Separator:
-				inTri := st.hasTriAnchor && pointInSafeTriangle(ptr, st.triAnchor, st.subRect, safeTrianglePadding)
-				movingToward := !moved || !hadPrev || towardSubmenuEdge(prevPtr, ptr, st.subRect)
-				dwell := now.Sub(st.ptrMovedAt)
-				stoppedTooLong := !st.ptrMovedAt.IsZero() && dwell >= cascadingOpenDelay
-				if inTri && movingToward && !stoppedTooLong {
-					st.pendingCloseAt = time.Time{}
-					remaining := cascadingOpenDelay - dwell
-					if remaining > 0 {
-						c.After(remaining)
-					}
-				} else {
-					st.activeIdx = hoveredIdx
-					st.openSubIdx = -1
-					st.subActiveIdx = -1
-					st.focusLevel = 0
-					st.pendingCloseAt = time.Time{}
-					st.hasTriAnchor = false
-					if len(items[hoveredIdx].Submenu) > 0 {
-						st.pendingOpenIdx = hoveredIdx
-						st.pendingOpenAt = now.Add(cascadingOpenDelay)
-						c.After(cascadingOpenDelay)
-					} else {
-						st.pendingOpenIdx = -1
-						st.pendingOpenAt = time.Time{}
-					}
-				}
-			default:
-				inGapTri := overWin && st.hasTriAnchor && pointInSafeTriangle(ptr, st.triAnchor, st.subRect, safeTrianglePadding) && (!moved || !hadPrev || towardSubmenuEdge(prevPtr, ptr, st.subRect))
-				if inGapTri && (st.ptrMovedAt.IsZero() || now.Sub(st.ptrMovedAt) < cascadingCloseDelay) {
-					st.pendingCloseAt = time.Time{}
-					c.After(cascadingCloseDelay)
-				} else {
-					if st.pendingCloseAt.IsZero() {
-						st.pendingCloseAt = now.Add(cascadingCloseDelay)
-					}
-					if !now.Before(st.pendingCloseAt) {
-						st.openSubIdx = -1
-						st.subActiveIdx = -1
-						st.focusLevel = 0
-						st.pendingCloseAt = time.Time{}
-						st.hasTriAnchor = false
-					} else {
-						c.After(st.pendingCloseAt.Sub(now))
-					}
-				}
-			}
-		} else if overWin && hoveredIdx >= 0 && !items[hoveredIdx].Disabled && !items[hoveredIdx].Separator {
-			st.activeIdx = hoveredIdx
-			if len(items[hoveredIdx].Submenu) > 0 {
-				if st.pendingOpenIdx != hoveredIdx {
-					st.pendingOpenIdx = hoveredIdx
-					st.pendingOpenAt = now.Add(cascadingOpenDelay)
-					c.After(cascadingOpenDelay)
-				} else if !now.Before(st.pendingOpenAt) {
-					st.openSubIdx = hoveredIdx
-					st.pendingOpenIdx = -1
-					st.pendingOpenAt = time.Time{}
-					st.pendingCloseAt = time.Time{}
-					st.triAnchor = ptr
-					st.hasTriAnchor = true
-				} else {
-					c.After(st.pendingOpenAt.Sub(now))
-				}
-			} else {
-				st.pendingOpenIdx = -1
-				st.pendingOpenAt = time.Time{}
-			}
-		} else {
-			st.pendingOpenIdx = -1
-			st.pendingOpenAt = time.Time{}
-		}
-
-		// Build parent menu panel A and submenu panel B inside a stable keyed layer
-		// so closing the menu preserves panel exit transitions without intercepting input.
-		var panelA, panelB ui.Element
-		applyReducedPopupFade := func(panel ui.Element, started time.Time) {
-			if resized || !reduced || started.IsZero() {
-				return
-			}
-			const reducedFade = 150 * time.Millisecond
-			elapsed := now.Sub(started)
-			if elapsed < reducedFade {
-				t := float32(elapsed) / float32(reducedFade)
-				if t < 0 {
-					t = 0
-				}
-				panel.Opacity(1 - (1-t)*(1-t))
-				c.AnimationFrame()
-			}
-		}
-		ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).Children(func() {
-			panelA = ui.Column(c.Key(key+"-panel")).
-				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).
-				Margin(4, 0, 0, 0)
+		ui.Box(c.Key(key+"-layer")).Absolute().Top(0).Left(0).Size(winW, winH).
+			IgnoreInput(!*open).AccessHidden(!*open).Children(func() {
+			panelA := ui.Column(c.Key(key+"-panel")).
+				AttachTo(anchor, ui.AnchorBottomEnd, ui.AnchorTopEnd).Margin(4, 0, 0, 0)
 			stylePanel(panelA)
-			if resized || reduced {
-				panelA.Transition(ui.ElementTransition{Duration: -1})
-				applyReducedPopupFade(panelA, st.openedAt)
-			} else if st.keyboard {
-				tr := popupTransition
-				tr.Animation = &libraryKeyboardMotion
-				panelA.Transition(tr)
-			}
+			main.apply(panelA, *open, reduced, nil)
 
 			if len(st.itemRects) != len(items) {
 				st.itemRects = make([]ui.Rect, len(items))
 			}
-			var openSubItemEl ui.Element
+			var openSubTrigger, drawnSubTrigger, mainFocus ui.Element
+			mainFocusIdx := st.activeIdx
+			if mainFocusIdx < 0 {
+				mainFocusIdx = firstEnabledMenuItem(items)
+			}
 			panelA.Children(func() {
-				itemOrder := 0
-				for i := range items {
-					idx := i
-					it := items[idx]
-					if it.Separator {
-						ui.Divider(c.Key(key+"-sep-"+it.Key)).Background(pal.line).Margin(4, 8)
+				order := 0
+				for idx, item := range items {
+					if item.Separator {
+						ui.Divider(c.Key(key+"-sep-"+item.Key)).Background(pal.line).Margin(4, 8)
 						st.itemRects[idx] = ui.Rect{}
 						continue
 					}
-					order := itemOrder
-					itemOrder++
-					label := it.AccessLabel
-					if label == "" {
-						label = it.Label
-					}
-					row := ui.ButtonBase(c.Key(key + "-item-" + it.Key)).
-						Label(label).
-						FillWidth().
-						AlignItems(ui.Center).
-						Cursor(ui.CursorPointer).
-						Disabled(it.Disabled)
-					libraryMenuRowStyle(row)
-					if row.Hovered() && !it.Disabled && st.openSubIdx < 0 {
-						st.activeIdx = idx
-					}
-					highlighted := (st.openSubIdx >= 0 && st.openSubIdx == idx) || (st.openSubIdx < 0 && st.activeIdx == idx)
-					libraryMenuItemContent(c, row, it, key+"-parent", highlighted, menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced), !resized && !reduced)
-					if row.Clicked() {
-						if len(it.Submenu) > 0 {
+					row := cascadingMenuRow(c, key+"-item-"+item.Key, item)
+					if *open {
+						if row.Hovered() && !st.keyNavigation && !item.Disabled && st.openSubIdx < 0 {
 							st.activeIdx = idx
-							st.openSubIdx = idx
-							st.pendingOpenIdx = -1
-							st.pendingOpenAt = time.Time{}
-							st.pendingCloseAt = time.Time{}
-							if overWin {
-								st.triAnchor = ptr
-								st.hasTriAnchor = true
-							}
-						} else {
-							action := it.Action
-							*open = false
-							if action != nil {
-								action()
+						}
+						if row.Clicked() {
+							if len(item.Submenu) == 0 {
+								dismiss(row.FocusVisible(), item.Action)
+							} else {
+								openSub(idx, row.FocusVisible())
+								if overWin && !st.subKeyboard {
+									st.triAnchor, st.hasTriAnchor = ptr, true
+								}
 							}
 						}
 					}
+					highlightIdx := st.activeIdx
+					if st.openSubIdx >= 0 {
+						highlightIdx = st.openSubIdx
+					}
+					opacity := menuStaggerOpacityWithSpeed(c, c.Now().Add(-main.reveal), order, st.mainMotion.revealKeyboard, reduced || resized)
+					libraryMenuItemContent(c, row, item, key+"-parent", highlightIdx == idx, opacity, !resized && !reduced)
+					order++
 					st.itemRects[idx] = row.Bounds()
 					if st.openSubIdx == idx {
-						openSubItemEl = row
+						openSubTrigger = row
+					}
+					if st.drawnSubIdx == idx {
+						drawnSubTrigger = row
+					}
+					if mainFocusIdx == idx {
+						mainFocus = row
 					}
 				}
 			})
 			st.parentRect = panelA.Bounds()
+			if *open && st.focusPending && st.focusLevel == 0 {
+				focus(mainFocus)
+				st.focusPending = false
+			}
 
-			// Build submenu panel B when open.
-			if st.openSubIdx != st.lastOpenSubIdx {
-				st.lastOpenSubIdx = st.openSubIdx
-				if st.openSubIdx >= 0 {
-					st.subOpenedAt = now
-				} else {
-					st.subOpenedAt = time.Time{}
+			subOpen := *open && openSubTrigger.Valid()
+			if subOpen {
+				if st.drawnSubIdx != st.openSubIdx {
+					st.subMotion = cascadingPanelMotion{}
+				}
+				st.drawnSubIdx, drawnSubTrigger = st.openSubIdx, openSubTrigger
+				st.drawnSubActive = -1
+				if st.focusLevel == 1 {
+					st.drawnSubActive = st.subActiveIdx
 				}
 			}
-			if st.openSubIdx >= 0 && st.openSubIdx < len(items) && openSubItemEl.Valid() {
-				subItems := items[st.openSubIdx].Submenu
-				panelB = ui.Column(c.Key(key+"-submenu-"+items[st.openSubIdx].Key)).
-					AttachTo(openSubItemEl, ui.AnchorTopEnd, ui.AnchorTopStart).
-					Margin(0, 0, 0, 4)
+			subSpring := submenuPopupTransition.Animation.Spring
+			if st.subKeyboard {
+				subSpring = libraryKeyboardMotion.Spring
+			}
+			sub := st.subMotion.update(c, subOpen, st.subKeyboard, reduced, resized, subSpring)
+			st.subRect = ui.Rect{}
+			var panelB ui.Element
+			if drawnSubTrigger.Valid() && (subOpen || sub.progress > 0) {
+				group := items[st.drawnSubIdx]
+				panelB = ui.Column(c.Key(key+"-submenu-"+group.Key)).
+					AttachTo(drawnSubTrigger, ui.AnchorTopEnd, ui.AnchorTopStart).Margin(0, 0, 0, 4)
 				stylePanel(panelB)
-				if resized || reduced {
-					panelB.Transition(ui.ElementTransition{Duration: -1})
-					applyReducedPopupFade(panelB, st.subOpenedAt)
-				} else {
-					subTr := submenuPopupTransition
-					if st.keyboard {
-						subTr.Animation = &libraryKeyboardMotion
+				var parentOffset func(ui.Anchor) ui.Point
+				if !reduced && main.progress < 1 {
+					parentOffset = func(at ui.Anchor) ui.Point {
+						_, self := panelA.AttachedAnchors()
+						pivot := cascadingCorner(panelA.LayoutBounds(), self)
+						contact := cascadingCorner(drawnSubTrigger.LayoutBounds(), at)
+						distance := main.progress - 1
+						return ui.Point{X: (contact.X - pivot.X) * distance, Y: (contact.Y - pivot.Y) * distance}
 					}
-					panelB.Transition(subTr)
 				}
+				sub.apply(panelB, subOpen, reduced, parentOffset)
 				panelB.Children(func() {
-					subOrder := 0
-					for j := range subItems {
-						subIdx := j
-						sub := subItems[subIdx]
-						if sub.Separator {
-							ui.Divider(c.Key(key+"-subsep-"+sub.Key)).Background(pal.line).Margin(4, 8)
+					order := 0
+					for idx, item := range group.Submenu {
+						if item.Separator {
+							ui.Divider(c.Key(key+"-subsep-"+item.Key)).Background(pal.line).Margin(4, 8)
 							continue
 						}
-						order := subOrder
-						subOrder++
-						label := sub.AccessLabel
-						if label == "" {
-							label = sub.Label
-						}
-						subRow := ui.ButtonBase(c.Key(key + "-subitem-" + sub.Key)).
-							Label(label).
-							FillWidth().
-							AlignItems(ui.Center).
-							Cursor(ui.CursorPointer).
-							Disabled(sub.Disabled)
-						libraryMenuRowStyle(subRow)
-						if subRow.Hovered() && !sub.Disabled {
-							st.subActiveIdx = subIdx
-							st.focusLevel = 1
-						}
-						subHighlighted := st.focusLevel == 1 && st.subActiveIdx == subIdx
-						libraryMenuItemContent(c, subRow, sub, key+"-sub", subHighlighted, menuStaggerOpacityWithSpeed(c, st.subOpenedAt, order, st.keyboard, reduced), !resized && !reduced)
-						if subRow.Clicked() {
-							action := sub.Action
-							*open = false
-							if action != nil {
-								action()
+						row := cascadingMenuRow(c, key+"-subitem-"+item.Key, item)
+						if subOpen && *open {
+							if row.Hovered() && !st.keyNavigation && !item.Disabled {
+								st.focusLevel, st.subActiveIdx, st.drawnSubActive = 1, idx, idx
+							}
+							if st.focusPending && st.focusLevel == 1 && st.subActiveIdx == idx {
+								focus(row)
+								st.focusPending = false
+							}
+							if row.Clicked() {
+								dismiss(row.FocusVisible(), item.Action)
 							}
 						}
+						opacity := menuStaggerOpacityWithSpeed(c, c.Now().Add(-sub.reveal), order, st.subMotion.revealKeyboard, reduced || resized)
+						libraryMenuItemContent(c, row, item, key+"-sub", st.drawnSubActive == idx, opacity, !resized && !reduced)
+						order++
 					}
 				})
-				st.subRect = panelB.Bounds()
+				if subOpen {
+					st.subRect = panelB.Bounds()
+				}
 			} else {
-				st.subRect = ui.Rect{}
+				st.drawnSubIdx = -1
+			}
+
+			if *open && panelA.PressedOutside() && (!subOpen || panelB.PressedOutside()) {
+				dismiss(false, nil)
 			}
 		})
-
-		// Close immediately on a press outside both parent menu A and submenu B.
-		if panelA.PressedOutside() && (!panelB.Valid() || panelB.PressedOutside()) {
-			*open = false
-		}
 	})
 }
 
