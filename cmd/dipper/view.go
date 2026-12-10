@@ -406,6 +406,7 @@ func (s *State) view(c *ui.Context) {
 	s.paintBrowseMotion(c)
 	s.paintLibraryCoverMotion(c)
 	s.paintSettingsTitle(c)
+	s.paintDownloadHistoryTitle(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
 	s.helpDialog(c)
@@ -3271,6 +3272,7 @@ type downloadHistoryNavigation struct {
 	focusBack    bool
 	restoreFocus bool
 	fadeStarted  time.Time
+	title        downloadHistoryTitleMotion
 }
 
 type downloadFilterNavigation struct {
@@ -3393,10 +3395,13 @@ func (s *State) openDownloadHistory(keyboard, slide bool) {
 	s.DownloadHistory = true
 	s.DownloadHistoryScroll = ui.ScrollState{}
 	s.downloadFilterNav = downloadFilterNavigation{}
+	title := s.downloadHistoryNav.title
+	title.begin(keyboard, slide)
 	s.downloadHistoryNav = downloadHistoryNavigation{
 		dir:       dir,
 		keyboard:  keyboard,
 		focusBack: true,
+		title:     title,
 	}
 }
 
@@ -3406,10 +3411,13 @@ func (s *State) closeDownloadHistory(keyboard bool) {
 	}
 	s.DownloadHistory = false
 	s.downloadFilterNav = downloadFilterNavigation{}
+	title := s.downloadHistoryNav.title
+	title.begin(keyboard, true)
 	s.downloadHistoryNav = downloadHistoryNavigation{
 		dir:          -1,
 		keyboard:     keyboard,
 		restoreFocus: true,
+		title:        title,
 	}
 }
 
@@ -3464,11 +3472,8 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 	if s.windowResized {
 		nav.dir = 0
 	}
-	dir := float32(nav.dir)
+	nav.title.prepare(c, s.windowResized || s.reducedMotion(c))
 	host := ui.Box(c.Key("downloads-view-host")).Grow(1).MinHeight(0).FillWidth()
-	if !s.windowResized && dir != 0 {
-		host.ChildExit(ui.Motion{X: -16 * dir})
-	}
 	s.fadeDownloadHistoryNavigation(c, host)
 	host.Children(func() {
 		if s.DownloadHistory {
@@ -3510,15 +3515,18 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 		s.DownloadFilterLast = s.DownloadFilter
 		s.DownloadScroll = ui.ScrollState{}
 	}
-	nav := &s.downloadHistoryNav
-	view := ui.Column(c.Key("downloads-queue-view")).Fill().MinHeight(0).Padding(topPad, insetX, 20).Gap(outerGap)
-	if !s.windowResized {
-		view.Transition(downloadHistoryViewTransition(float32(nav.dir), nav.keyboard))
+	motion := &s.downloadHistoryNav.title
+	if finished == 0 {
+		motion.stop()
 	}
+	view := ui.Column(c.Key("downloads-queue-view")).Fill().MinHeight(0).Padding(topPad, insetX, 20).Gap(outerGap)
 	view.Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(24).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Grow(1).Children(func() {
-				pageTitle(c, "下载")
+				heading := pageTitle(c, "下载")
+				if motion.duration != 0 {
+					heading.Opacity(browseUnit((motion.progress - .5) / .5))
+				}
 				if finished > 0 {
 					btn := ui.ButtonBase(c.Key("download-history")).
 						Label(fmt.Sprintf("下载记录 %d", finished)).
@@ -3533,12 +3541,17 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 					if btn.Hovered() {
 						btn.Background(pal.chrome)
 					}
-					tactile(btn).Children(func() {
-						titleSrc := ui.Text(c.Key("download-history-title-src"), "下载记录").SingleLine().IgnoreInput(true)
-						if !s.windowResized {
-							titleSrc.Transition(downloadHistoryTitleTransition(nav.keyboard))
-						}
-						ui.Text(c, strconv.Itoa(finished)).SingleLine()
+					if motion.duration == 0 {
+						tactile(btn)
+					} else {
+						btn.Transition(hoverTransition)
+					}
+					btn.Children(func() {
+						title := ui.Text(c.Key("download-history-title-src"), downloadHistoryHeading).SingleLine().IgnoreInput(true)
+						motion.measureTitle(c, title, false, pal.accentInk)
+						value := strconv.Itoa(finished)
+						count := ui.Text(c.Key("download-history-count"), value).SingleLine()
+						motion.measureCount(c, count, value, pal.accentInk)
 					}).OnClick(func() {
 						s.openDownloadHistory(btn.FocusVisible(), true)
 					})
@@ -4092,17 +4105,11 @@ func (s *State) downloadHistory(c *ui.Context) {
 			hidden = append(hidden, i)
 		}
 	}
-	nav := &s.downloadHistoryNav
 	view := ui.Column(c.Key("downloads-history-view")).Fill().MinHeight(0).Padding(topPad, insetX, 24).Gap(20)
-	if !s.windowResized {
-		view.Transition(downloadHistoryViewTransition(float32(nav.dir), nav.keyboard))
-	}
 	view.Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-			title := pageTitle(c.Key("download-history-title"), "下载记录").IgnoreInput(true)
-			if !s.windowResized {
-				title.Transition(downloadHistoryTitleTransition(nav.keyboard))
-			}
+			title := pageTitle(c.Key("download-history-title"), downloadHistoryHeading).IgnoreInput(true)
+			s.downloadHistoryNav.title.measureTitle(c, title, true, pal.ink)
 			ui.Spacer(c)
 			var backBtn ui.Element
 			backBtn = compactQuiet(c, "download-history-back", "返回当前下载", func() {

@@ -300,6 +300,13 @@ interpolation. Do not animate decoration.
    the same path in either scroll direction. Reduced motion fades between the
    two static positions in about `150 ms`. A resize settles the title directly.
    Other scroll titles use the existing non-overlapping handoff.
+   In Downloads, the history entry label scales around its baseline into the
+   history heading and retraces the path on return. The drawing starts from the
+   last visible title on interruption. This flight uses
+   `cubic-bezier(.32, .72, 0, 1)` for `240 ms` with the pointer or `180 ms` with
+   the keyboard. The count fades at the queue entry, with the latest count
+   appearing after halfway on return. Both navigation controls land at their
+   final hit targets immediately.
 2. **Card and modal expansion.** Browse posters expand into the right split
    drawer (wide windows) or centered dialog (narrow windows) on an opaque
    `dialogSurface`, scaling a single high-resolution title bitmap without a

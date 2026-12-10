@@ -424,23 +424,22 @@ var (
 )
 
 type (
-	sidebarNavMatch           struct{}
-	seasonThumbMatch          struct{}
-	dayUnderlineMatch         struct{}
-	followFilterMatch         struct{}
-	downloadFilterMatch       struct{}
-	versionLangMatch          struct{}
-	versionPriorityMatch      struct{}
-	suggestedChoiceMatch      struct{ index int }
-	proxyModeMatch            struct{}
-	proxyTestButtonMatch      struct{}
-	posterHeroMatch           struct{ animeID string }
-	animeTitleMatch           struct{ animeID string }
-	followCoverMatch          struct{ subscriptionID string }
-	followTitleMatch          struct{ subscriptionID string }
-	downloadHistoryTitleMatch struct{}
-	trackerListTitleMatch     struct{ key string }
-	menuHighlightMatch        struct{ scope string }
+	sidebarNavMatch       struct{}
+	seasonThumbMatch      struct{}
+	dayUnderlineMatch     struct{}
+	followFilterMatch     struct{}
+	downloadFilterMatch   struct{}
+	versionLangMatch      struct{}
+	versionPriorityMatch  struct{}
+	suggestedChoiceMatch  struct{ index int }
+	proxyModeMatch        struct{}
+	proxyTestButtonMatch  struct{}
+	posterHeroMatch       struct{ animeID string }
+	animeTitleMatch       struct{ animeID string }
+	followCoverMatch      struct{ subscriptionID string }
+	followTitleMatch      struct{ subscriptionID string }
+	trackerListTitleMatch struct{ key string }
+	menuHighlightMatch    struct{ scope string }
 )
 
 func (s *State) reducedMotion(c *ui.Context) bool {
@@ -558,24 +557,6 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 		return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
 	}
 	return s.browseDetailHeroTransitions(c, animeID)
-}
-
-func downloadHistoryTitleTransition(keyboard bool) ui.ElementTransition {
-	anim := &panelMotion
-	if keyboard {
-		anim = &libraryKeyboardMotion
-	}
-	return ui.ElementTransition{
-		Colors:       true,
-		Animation:    anim,
-		Match:        downloadHistoryTitleMatch{},
-		Fly:          true,
-		ScaleContent: true,
-	}
-}
-
-func downloadHistoryViewTransition(dir float32, keyboard bool) ui.ElementTransition {
-	return directionalViewTransition(dir, 16, keyboard)
 }
 
 func downloadFilterViewTransition(dir float32, keyboard bool) ui.ElementTransition {

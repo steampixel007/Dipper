@@ -1595,6 +1595,108 @@ func TestUIPosterGridContinuityReflow(t *testing.T) {
 	})
 }
 
+func TestUIDownloadHistoryTitlePaintsOneCopy(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = false
+	s.Appearance = appearanceLight
+	for i := range 9 {
+		d := s.Downloads[2]
+		d.ID = fmt.Sprintf("history-flight-%d", i)
+		d.Stopped, d.Progress = true, 1
+		s.Downloads = append(s.Downloads, d)
+	}
+	tt := ui.NewTester(s.view, 1200, 820)
+	tt.Advance(350 * time.Millisecond)
+	source := requireLayoutBound(t, tt, "下载记录", 1200, 820)
+	count := requireLayoutBound(t, tt, "9", 1200, 820)
+	queue := cloneRGBA(tt.Image())
+	s.openDownloadHistory(false, true)
+	tt.Frame()
+	first := cloneRGBA(tt.Image())
+	tt.Advance(80 * time.Millisecond)
+	tt.Frame()
+	mid := cloneRGBA(tt.Image())
+	tt.Advance(159 * time.Millisecond)
+	tt.Frame()
+	nearEnd := cloneRGBA(tt.Image())
+	tt.Advance(time.Millisecond)
+	tt.Frame()
+	settled := cloneRGBA(tt.Image())
+	tt.Advance(160 * time.Millisecond)
+	target := requireLayoutBound(t, tt, "下载记录", 1200, 820)
+	left := ui.Rect{X: target.X, Y: target.Y, W: source.X - target.X - 1, H: target.H}
+	canvas := lightPalette.canvas
+	wantBackground := (int(left.X+left.W) - int(left.X)) * (int(left.Y+left.H) - int(left.Y))
+	if pixels := countColorNearPixels(first, left, canvas, 0); pixels != wantBackground {
+		t.Fatalf("first flight frame already paints at the history heading position: %d background pixels in %+v", pixels, left)
+	}
+	if diffs := countDiffPixels(queue, first, source, 0) + countDiffPixels(queue, first, count, 0); diffs != 0 {
+		t.Fatalf("first flight frame changed %d pixels in the original title and count", diffs)
+	}
+	if diffs := countDiffPixels(first, mid, count, 5); diffs < 8 {
+		t.Fatalf("the entry count did not fade in the first 30%%, %d pixels changed", diffs)
+	}
+	if ink := countNonBackgroundPixels(mid, count, canvas); ink != 0 {
+		t.Fatalf("the count region still has %d visible ink pixels after the fade-out", ink)
+	}
+	tail := ui.Rect{X: source.X + source.W*.75, Y: source.Y, W: source.W * .25, H: source.H}
+	if ink := countNonBackgroundPixels(mid, tail, canvas); ink != 0 {
+		t.Fatalf("a second copy of the button title still paints %d pixels at the origin", ink)
+	}
+	if diffs := countDiffPixels(nearEnd, settled, target, 12); diffs > 8 {
+		t.Fatalf("title jumps at the handoff to the real heading: %d pixels changed", diffs)
+	}
+
+	s.closeDownloadHistory(false)
+	tt.Frame()
+	tt.Advance(40 * time.Millisecond)
+	tt.Frame()
+	beforeReverse := cloneRGBA(tt.Image())
+	if err := tt.Click("下载记录 9"); err != nil {
+		t.Fatalf("click the queue button at its destination during the flight: %v", err)
+	}
+	afterReverse := cloneRGBA(tt.Image())
+	if diffs := countDiffPixels(beforeReverse, afterReverse, left, 12); diffs > 8 {
+		t.Fatalf("rapid re-entry moved the title away from its last painted position: %d pixels changed", diffs)
+	}
+
+	latest := s.Downloads[len(s.Downloads)-1]
+	latest.ID = "history-flight-10"
+	s.Downloads = append(s.Downloads, latest)
+	tt.Frame()
+	tt.Move(800, 100)
+	tt.Advance(250 * time.Millisecond)
+	s.closeDownloadHistory(false)
+	tt.Frame()
+	updatedCount := requireLayoutBound(t, tt, "10", 1200, 820)
+	returnFirst := cloneRGBA(tt.Image())
+	tt.Advance(119 * time.Millisecond)
+	returnEarly := cloneRGBA(tt.Image())
+	if diffs := countDiffPixels(returnFirst, returnEarly, updatedCount, 5); diffs != 0 {
+		t.Fatalf("the new two-digit count appeared before half the return flight: %d pixels changed", diffs)
+	}
+	tt.Advance(75 * time.Millisecond)
+	if diffs := countDiffPixels(returnEarly, tt.Image(), updatedCount, 5); diffs < 8 {
+		t.Fatalf("the new two-digit count did not fade in at its layout position: %d pixels changed", diffs)
+	}
+	tt.Advance(46 * time.Millisecond)
+	if !tt.Focused("下载记录 10") {
+		t.Fatal("return did not restore focus to the entry with the updated count")
+	}
+
+	s.openDownloadHistory(false, true)
+	tt.Frame()
+	tt.Advance(45 * time.Millisecond)
+	tt.SetSize(1040, 720)
+	tt.Frame()
+	resized := cloneRGBA(tt.Image())
+	resizedTitle := requireLayoutBound(t, tt, "下载记录", 1040, 720)
+	tt.Advance(260 * time.Millisecond)
+	if diffs := countDiffPixels(resized, tt.Image(), resizedTitle, 0); diffs != 0 {
+		t.Fatalf("resize left a moving title at the history heading: %d pixels changed", diffs)
+	}
+}
+
 func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 	newHistoryState := func(t *testing.T) *State {
 		t.Helper()
@@ -1635,8 +1737,20 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 
 	t.Run("pointer_navigation_title_continuity_topbar_and_midflight_interrupt", func(t *testing.T) {
 		s := newHistoryState(t)
+		for i := range 12 {
+			d := s.Downloads[0]
+			d.ID = fmt.Sprintf("queue-scroll-%d", i)
+			d.AnimeID = d.ID
+			s.Downloads = append(s.Downloads, d)
+		}
 		tt := ui.NewTester(s.view, 1200, 820)
 		tt.Advance(350 * time.Millisecond)
+		tt.Scroll(760, 440, 0, 280)
+		tt.Advance(350 * time.Millisecond)
+		queueScroll := s.DownloadScroll.Y
+		if queueScroll <= 0 {
+			t.Fatal("queue fixture must scroll before opening history")
+		}
 
 		if tt.HasText("下载 / 下载记录") {
 			t.Fatal("active downloads queue should not show history breadcrumb in topbar")
@@ -1660,7 +1774,7 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 			t.Fatal("expected focus to move to 返回当前下载 upon entering history")
 		}
 
-		// Sample mid-flight vs settled frame: subview slide and shared title flight must visibly animate.
+		// Sample the moving title before it hands off to the settled heading.
 		tt.Advance(50 * time.Millisecond)
 		midImg := cloneRGBA(tt.Image())
 		tt.Advance(400 * time.Millisecond)
@@ -1699,6 +1813,9 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 		}
 		if !tt.Focused("下载记录 1") {
 			t.Fatal("focus was not restored to 下载记录 1 after settling")
+		}
+		if s.DownloadScroll.Y != queueScroll {
+			t.Fatalf("history navigation changed the queue scroll from %v to %v", queueScroll, s.DownloadScroll.Y)
 		}
 	})
 

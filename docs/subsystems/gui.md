@@ -265,8 +265,15 @@ the downloads page. It lists every hidden finished task regardless of whether
 its subscription still exists and keeps its own scroll position; management
 uses the same file, playback, deletion, and redownload handlers as the queue and
 episode library. The back action restores the current queue, while entering the
-downloads page from navigation always returns to it. Batch download controls
-appear only when there is a download to pause or a task to resume. Batch pause
+downloads page from navigation always returns to it. Within Downloads,
+`download_history_motion.go` paints one title between the queue entry and the
+history heading using their measured baselines. The count fades in place and
+uses the current queue layout on return. The real controls keep their layout
+and receive focus on navigation. If the entry disappears, return settles
+immediately and restores focus to the Downloads sidebar control. Reduced motion
+uses the existing `150 ms` in-place fade, and resizing settles directly.
+Batch download controls appear only when there is a download to pause or a task
+to resume. Batch pause
 also pauses queued tasks, which have their own 排队中 filter and badge.
 Settings → Download accepts a whole number from 1 to 10 for simultaneous
 tasks and defaults to 3. Enter or Save applies a valid count independently
