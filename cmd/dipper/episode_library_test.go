@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -166,6 +167,118 @@ func TestUIEpisodeLibraryFlightUsesActivatedPoster(t *testing.T) {
 				t.Fatal("the cover did not fly back toward the activated poster")
 			}
 		})
+	}
+}
+
+func TestUIEpisodeLibraryFlightKeepsOneCoverWhenArtworkRefreshes(t *testing.T) {
+	const name = "library-refresh-flight.png"
+	pattern := image.NewNRGBA(image.Rect(0, 0, 160, 120))
+	for y := 0; y < 120; y++ {
+		for x := 0; x < 160; x++ {
+			green := uint8(218)
+			if (x/10+y/10)%2 == 0 {
+				green = 176
+			}
+			pattern.SetNRGBA(x, y, color.NRGBA{R: 18, G: green, B: 36, A: 255})
+		}
+	}
+	const updated = "library-refresh-updated.png"
+	registerSolidTestCover(t, updated, color.NRGBA{R: 224, G: 19, B: 156, A: 255})
+	updatedColor := ui.RGB(224, 19, 156)
+	setCover := func(bitmap *ui.Bitmap) {
+		coversMu.Lock()
+		defer coversMu.Unlock()
+		covers[name] = bitmap
+	}
+	setCover(ui.NewBitmap(pattern))
+	t.Cleanup(func() {
+		coversMu.Lock()
+		defer coversMu.Unlock()
+		delete(covers, name)
+	})
+
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = name
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "other", AnimeID: s.Catalog[1].ID, GroupName: "第一组"},
+		{ID: "selected", AnimeID: anime.ID, GroupName: "第二组"},
+	}
+	refreshed := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		if s.Page == "episodes" && !refreshed {
+			setCover(cachedCover(updated))
+			refreshed = true
+		}
+		s.view(c)
+	}, 1320, 860)
+	const poster = "打开追番 第二组"
+	origin := requireLayoutBound(t, tt, poster, 1320, 860)
+	for i := 0; i < 30 && !tt.Focused(poster); i++ {
+		tt.Key(0, ui.KeyTab)
+	}
+	if !tt.Focused(poster) {
+		t.Fatal("Tab did not reach the poster")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if s.Page != "episodes" || s.LibraryID != "selected" {
+		t.Fatal("the selected poster did not open its own episode library")
+	}
+	tt.Advance(55 * time.Millisecond)
+	coverArea := ui.Rect{X: 250, Y: 105, W: origin.X + origin.W - 250, H: 350}
+	first := countSolidGreenPixels(tt.Image(), coverArea)
+	if first < 2000 || countColorNearPixels(tt.Image(), coverArea, updatedColor, 12) > 60 {
+		t.Fatalf("the moving cover did not keep the source artwork at 55 ms (green pixels: %d)", first)
+	}
+	tt.Key(0, ui.KeyEscape)
+	second := countSolidGreenPixels(tt.Image(), coverArea)
+	if second < first*9/10 || second > first*11/10 {
+		t.Fatalf("a mid-flight return changed the number of painted cover pixels from %d to %d", first, second)
+	}
+	tt.Advance(420 * time.Millisecond)
+	if s.Page != "following" || !tt.Focused(poster) ||
+		countColorNearPixels(tt.Image(), origin, updatedColor, 12) < 500 {
+		t.Fatal("the updated artwork did not settle into the original focused poster")
+	}
+}
+
+func TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize(t *testing.T) {
+	const name = "library-resize-flight.png"
+	registerSolidTestCover(t, name, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = name
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "first", AnimeID: s.Catalog[1].ID, GroupName: "第一组"},
+		{ID: "second", AnimeID: anime.ID, GroupName: "第二组", Paused: true},
+	}
+	tt := ui.NewTester(s.view, 1320, 860)
+	const poster = "打开追番 第二组"
+	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
+	if err := tt.Click(poster); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(32 * time.Millisecond)
+	corridor := ui.Rect{X: 396, Y: 110, W: posterBounds.X + posterBounds.W - 396, H: 320}
+	if countSolidGreenPixels(tt.Image(), corridor) < 500 {
+		t.Fatal("the cover was not in flight before resize")
+	}
+	tt.SetSize(1020, 740)
+	hero := ui.Rect{X: 230, Y: 90, W: 200, H: 212}
+	widePage := ui.Rect{X: 430, Y: 90, W: 580, H: 360}
+	onResize := cloneImage(tt.Image())
+	atHero := countSolidGreenPixels(onResize, hero)
+	awayFromHero := countSolidGreenPixels(onResize, widePage)
+	if atHero < 5000 || awayFromHero > 60 {
+		t.Fatalf("resize did not put the cover directly into the header: hero=%d elsewhere=%d", atHero, awayFromHero)
+	}
+	tt.Advance(400 * time.Millisecond)
+	if diff := countDiffPixels(onResize, tt.Image(), ui.Rect{X: 275, Y: 130, W: 75, H: 90}, 2); diff > 0 {
+		t.Fatalf("the settled cover changed %d pixels after resize", diff)
 	}
 }
 

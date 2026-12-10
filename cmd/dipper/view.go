@@ -274,12 +274,12 @@ func statusPill(c *ui.Context, text string, col, bg ui.Color) ui.Element {
 	return ui.Text(c, text).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(col).Background(bg).Radius(radiusSmall).Padding(4, 8)
 }
 
-func (s *State) featuredCover(c *ui.Context, a Anime, w, h float32) {
+func (s *State) featuredCover(c *ui.Context, a Anime, w, h float32) ui.Element {
 	key := coverURL(a.Cover)
 	if key != "" {
 		s.coverLoader.featured = append(s.coverLoader.featured, key)
 	}
-	drawCover(c, cachedCover(key), key != "", coverCanLoad(s.coverLoader.stages[key]), w, h, coverRadius)
+	return drawCover(c, cachedCover(key), key != "", coverCanLoad(s.coverLoader.stages[key]), w, h, coverRadius)
 }
 
 func (s *State) posterCover(c *ui.Context, tile ui.Element, a Anime, width float32) ui.Element {
@@ -339,6 +339,7 @@ func (s *State) view(c *ui.Context) {
 		c.DisableAnimations()
 	}
 	s.prepareBrowseMotion(c)
+	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
@@ -403,6 +404,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
+	s.paintLibraryCoverMotion(c)
 	s.paintSettingsTitle(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
@@ -2721,6 +2723,9 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		heroKeyboard := (s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard) || (s.followDetailNav.subID == sub.ID && s.followDetailNav.keyboard)
 		coverTransition, titleTransition = followHeroTransitions(sub, heroKeyboard)
 	}
+	if s.libraryCover.navigation == sub.ID {
+		coverTransition = ui.ElementTransition{Duration: -1}
+	}
 	tile := ui.ButtonBase(c.Key("subscription-" + sub.ID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
 	pose := ui.Pose{}
 	if tile.Hovered() {
@@ -2740,49 +2745,10 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		if tile.Hovered() {
 			frame.NoShadow().Shadow(0, 14, 28, -6, pal.cardShadowHover)
 		}
+		s.trackLibraryCover(c, frame, frame, sub, false, tile.Hovered(), tile.Hovered() || tile.FocusVisible())
 		frame.Children(func() {
 			s.posterCover(c, tile, a, width)
-			unwatched := s.subUnwatched(sub)
-			ui.Column(c).Absolute().Top(8).Left(8).Right(8).Gap(4).AlignItems(ui.Start).Children(func() {
-				if sub.CheckFailed {
-					posterGlassPill(c, "检查失败", darkPalette.warningInk, true)
-				}
-				if unwatched > 0 {
-					posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true)
-				}
-				if sub.Paused {
-					posterGlassPill(c, "已暂停", pal.muted, true)
-				} else if sub.Active {
-					label := "下载中"
-					if sub.Progress > 0 {
-						label = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
-					}
-					posterGlassPill(c, label, pal.glassInk, true)
-				} else if sub.Queued {
-					posterGlassPill(c, "排队中", pal.muted, true)
-				}
-			})
-			if sub.Active && sub.Progress > 0 {
-				bar := ui.Box(c.Key("follow-progress-" + sub.ID)).Absolute().Bottom(0).Left(0).Right(0).Height(4).Background(ui.RGBA(0, 0, 0, .42)).Clip()
-				val := bar.Animate("value", float32(sub.Progress), 320*time.Millisecond)
-				bar.Children(func() {
-					ui.Progress(c, float64(val)).Height(4).Radius(0).TextColor(pal.glassInk).Background(ui.Transparent)
-				})
-			}
-			if tile.Hovered() || tile.FocusVisible() {
-				bottomOffset := float32(8)
-				if sub.Active && sub.Progress > 0 {
-					bottomOffset = 12
-				}
-				ui.Row(c.Key("follow-hover-cta-"+sub.ID)).Absolute().Bottom(bottomOffset).Left(8).Right(8).Center().Gap(4).
-					Padding(8, 12).Radius(radiusSmall).
-					Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
-					Border(1, pal.glassBorder).TextColor(pal.glassInk).
-					Transition(posterOverlayTransition).Children(func() {
-					ui.Text(c, "进入剧集库").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.glassInk)
-					icon(c, "next")
-				})
-			}
+			s.followCoverDetails(c, sub, tile.Hovered() || tile.FocusVisible(), true)
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink).
@@ -2828,6 +2794,57 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 	})
 	s.followGridMotion.bindCardHit(sub.ID, func() { s.openLibraryPoster(sub.ID, false) }, openNew)
 	return tile.OnClick(func() { s.openLibraryPoster(sub.ID, tile.FocusVisible()) })
+}
+
+func (s *State) followCoverDetails(c *ui.Context, sub Subscription, showCTA, animate bool) {
+	pal := colors(c)
+	unwatched := s.subUnwatched(sub)
+	ui.Column(c).Absolute().Top(8).Left(8).Right(8).Gap(4).AlignItems(ui.Start).Children(func() {
+		if sub.CheckFailed {
+			posterGlassPill(c, "检查失败", darkPalette.warningInk, true)
+		}
+		if unwatched > 0 {
+			posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true)
+		}
+		if sub.Paused {
+			posterGlassPill(c, "已暂停", pal.muted, true)
+		} else if sub.Active {
+			label := "下载中"
+			if sub.Progress > 0 {
+				label = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
+			}
+			posterGlassPill(c, label, pal.glassInk, true)
+		} else if sub.Queued {
+			posterGlassPill(c, "排队中", pal.muted, true)
+		}
+	})
+	if sub.Active && sub.Progress > 0 {
+		bar := ui.Box(c.Key("follow-progress-" + sub.ID)).Absolute().Bottom(0).Left(0).Right(0).Height(4).Background(ui.RGBA(0, 0, 0, .42)).Clip()
+		val := float32(sub.Progress)
+		if animate {
+			val = bar.Animate("value", val, 320*time.Millisecond)
+		}
+		bar.Children(func() {
+			ui.Progress(c, float64(val)).Height(4).Radius(0).TextColor(pal.glassInk).Background(ui.Transparent)
+		})
+	}
+	if showCTA {
+		bottomOffset := float32(8)
+		if sub.Active && sub.Progress > 0 {
+			bottomOffset = 12
+		}
+		cta := ui.Row(c.Key("follow-hover-cta-"+sub.ID)).Absolute().Bottom(bottomOffset).Left(8).Right(8).Center().Gap(4).
+			Padding(8, 12).Radius(radiusSmall).
+			Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
+			Border(1, pal.glassBorder).TextColor(pal.glassInk)
+		if animate {
+			cta.Transition(posterOverlayTransition)
+		}
+		cta.Children(func() {
+			ui.Text(c, "进入剧集库").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.glassInk)
+			icon(c, "next")
+		})
+	}
 }
 
 func (s *State) libraryEpisodes(animeID string) []int {
@@ -2905,6 +2922,7 @@ func (s *State) library(c *ui.Context) {
 	}
 	if textScale(c) > 1 {
 		epScroll := ui.Scroll(c.Key("episode-list")).TrackScroll(&s.EpisodesScroll).Grow(1).MinHeight(0)
+		s.libraryCover.heroScroll = epScroll
 		epViewport := epScroll.Bounds()
 		epScroll.Children(func() {
 			renderHeader(true)

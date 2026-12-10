@@ -289,7 +289,11 @@ interpolation. Do not animate decoration.
 1. **Page navigation and scroll-to-topbar handoff.** Shared covers and titles
    carry into destination pages via keyed `Match` + `Fly` + `ScaleContent`
    (browse, following, and downloads into detail or episode library) and reverse
-   on back navigation. Top-level sidebar switches glide vertically by tab order
+   on back navigation. From a Following poster to the episode library, the
+   cover uses one image held for the full flight. Its frame and corner radius
+   interpolate between the measured endpoints for that subscription. Returning
+   to a filtered, deleted, or offscreen poster settles without a cover flight.
+   Top-level sidebar switches glide vertically by tab order
    (`±12 DIP` `ChildExit`). In Settings, one title travels from the scrolled
    page heading to the compact topbar title across `12–68 DIP` of scroll,
    using smoothstep progress. It scales around the moving baseline and follows
@@ -398,8 +402,8 @@ for disclosures and conditional forms, `AttachedOrigin` popovers/menus
 (`cascading_menu.go`), persistent `modalDialogHost` overlays (`typography.go`,
 avoiding `DialogBase` teardown before exit transitions finish), and
 `Draw`/`Effect`/`LayoutBounds()` composited capture/painting
-(`browse_motion.go`, `grid_motion.go`, `indicator_motion.go`) for zero-reflow
-flight and elastic indicators.
+(`browse_motion.go`, `grid_motion.go`, `library_cover_motion.go`,
+`indicator_motion.go`) for zero-reflow flight and elastic indicators.
 
 ### Behavior that stays
 

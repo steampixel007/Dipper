@@ -282,6 +282,7 @@ type State struct {
 	browseDetail                    *browseDetail
 	browseDetailNav                 browseDetailNavigation
 	browseMotion                    browseContinuity
+	libraryCover                    libraryCoverMotion
 	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
 	FollowScroll                    ui.ScrollState

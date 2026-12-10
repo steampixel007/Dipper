@@ -114,6 +114,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	} else {
 		coverTransition, titleTransition = followHeroTransitions(sub, s.libraryPoster.keyboard)
 	}
+	if s.libraryCover.navigation == sub.ID {
+		coverTransition = ui.ElementTransition{Duration: -1}
+	}
 	heroContent := func() {
 		ui.Column(c).Gap(12).Children(func() {
 			title := pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(titleTransition)
@@ -179,14 +182,22 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		})
 	}
 	ui.Row(c).Padding(16, pageInsetX(c), 24).Gap(24).AlignItems(ui.Start).Children(func() {
-		cover := ui.Box(c.Key("library-hero-cover-"+sub.AnimeID)).Radius(coverRadius).
-			Shadow(0, 10, 24, -4, pal.cardShadowHover).
+		cover := ui.Box(c.Key("library-hero-cover-" + sub.AnimeID)).Radius(coverRadius).
 			Transition(coverTransition)
 		if s.libraryPoster.id == sub.ID {
-			cover.IgnoreInput(true)
+			cover.IgnoreInput(true).Draw(func(p *ui.Painter, box ui.Rect) {
+				if !s.hideLibraryCover(sub.ID, true, p.Now()) {
+					p.Shadow(box, coverRadius, 0, 10, 24, -4, pal.cardShadowHover)
+				}
+			})
+		} else {
+			cover.Shadow(0, 10, 24, -4, pal.cardShadowHover)
 		}
 		cover.Children(func() {
-			s.featuredCover(c, anime, 96, 132)
+			art := s.featuredCover(c, anime, 96, 132)
+			if s.libraryPoster.id == sub.ID {
+				s.trackLibraryCover(c, cover, art, sub, true, false, false)
+			}
 		})
 		if embedded {
 			ui.Column(c).Grow(1).MinWidth(0).Children(heroContent)

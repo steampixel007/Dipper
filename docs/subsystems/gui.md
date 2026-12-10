@@ -36,6 +36,7 @@ components, and interaction conventions are specified in
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
 | `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
+| `library_cover_motion.go` | Single-image cover flight between a Following poster and the episode library |
 | `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, full-anime mpv playlists and in-player switch routing, watched marking, and the playback settings section |
 | `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
 | `proxy_ui.go` | The settings-page proxy section and connection test controls |
@@ -466,11 +467,16 @@ watching goes through the library's episode list.
 
 From a follow tile, the shared cover and title move to the library header
 using the subscription ID, so groups for the same anime retain separate
-origins. The spring is 280 ms for pointer navigation and 200 ms for keyboard
-navigation. Reduced motion uses a 150 ms fade at the destination. Focus moves
-to `返回我的追番` on entry. The back button, Escape and Alt+Left return focus
-to the same visible tile without scrolling, or to the selected `我的追番`
-sidebar entry when the tile is outside the viewport or absent.
+origins. The cover keeps the artwork or placeholder from the departure frame
+through the flight. Its frame, shadow, and radius follow the measured geometry,
+with poster-only details fading apart from the cover. An interrupted return
+or reopen uses the last painted cover frame. The spring is 280 ms for pointer
+navigation and 200 ms for keyboard navigation. Reduced motion uses a 150 ms
+fade at the destination. Resize settles directly at the current page.
+Focus moves to `返回我的追番` on entry. The back button, Escape and Alt+Left
+return focus to the same visible tile without scrolling. An offscreen or
+absent poster settles without a flight and falls back to the selected
+`我的追番` sidebar entry.
 
 The episode library (`episodes` page) is a follow's watch view with a compact header
 (poster, title, follow status, completed-download count, a direct 打开文件夹
