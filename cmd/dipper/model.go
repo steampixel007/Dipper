@@ -223,6 +223,7 @@ type State struct {
 	followFilterKeyboard            bool
 	lastWindowW, lastWindowH        float32
 	windowResized                   bool
+	downloadListMotion              downloadListMotion
 	AnimeID                         string
 	Group                           int
 	ChoosingGroup                   bool
@@ -355,9 +356,11 @@ type State struct {
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
 	softwareDialogNav              softwareDialogNavigation
+	softwareNoticeMotion           attachedPanelMotion
 	cancelDialogNav                modalDialogNavigation
 	removeDialogNav                modalDialogNavigation
 	filesDialogNav                 modalDialogNavigation
+	filesPanelMotion               attachedPanelMotion
 	helpDialogNav                  modalDialogNavigation
 	closeDialogNav                 modalDialogNavigation
 	trackerDialogNav               modalDialogNavigation

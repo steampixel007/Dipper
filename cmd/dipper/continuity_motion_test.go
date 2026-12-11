@@ -1055,6 +1055,7 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 		if tt.HasText(s.Downloads[0].Title) {
 			t.Fatal("collapsed group rows must leave logical/accessibility tree immediately")
 		}
+		committedY := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860).Y
 		tt.Advance(45 * time.Millisecond)
 		midCollapseImg := cloneImage(tt.Image())
 
@@ -1062,6 +1063,9 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 		tt.Advance(350 * time.Millisecond)
 		settledCollapsedImg := cloneImage(tt.Image())
 		group2Collapsed := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860)
+		if settledY := group2Collapsed.Y; committedY != settledY {
+			t.Fatalf("collapse animated layout: next header started at %.1f and settled at %.1f", committedY, settledY)
+		}
 		if group2Collapsed.Y >= group2Open.Y-60 {
 			t.Fatalf("group 2 did not move up after group 1 collapsed: open=%.1f collapsed=%.1f", group2Open.Y, group2Collapsed.Y)
 		}
@@ -1085,9 +1089,196 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 		if expandDiff := countDiffPixels(midExpandImg, settledExpandedImg, sweepBand, 18); expandDiff < 300 {
 			t.Fatalf("expected smooth expand transition mid-flight, got only %d diff pixels vs settled expanded state", expandDiff)
 		}
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+		shown := s.downloadListMotion.shown.bodies[s.Catalog[0].ID]
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		if s.CollapsedDownloads[s.Catalog[0].ID] || s.downloadListMotion.from.bodies[s.Catalog[0].ID] != shown {
+			t.Fatalf("reopening did not take over the partially clipped task panel: got=%+v want=%+v", s.downloadListMotion.from.bodies[s.Catalog[0].ID], shown)
+		}
 	})
 
-	t.Run("reduced_motion_dark_and_text200_collapses_immediately", func(t *testing.T) {
+	t.Run("following_group_crosses_the_scroll_edge_in_both_directions", func(t *testing.T) {
+		s := newTwoGroupDownloads()
+		s.Appearance = appearanceLight
+		first := s.Downloads[0]
+		second := s.Downloads[1]
+		for i := 0; i < 7; i++ {
+			first.ID = fmt.Sprintf("edge-task-%d", i)
+			first.Episode = fmt.Sprint(i + 2)
+			s.Downloads = append(s.Downloads, first)
+		}
+		firstID := s.Catalog[0].ID
+		s.CollapsedDownloads = map[string]bool{firstID: true}
+		tt := ui.NewTester(s.view, 1160, 680)
+		tt.Advance(400 * time.Millisecond)
+
+		nextHeader := "header-" + second.AnimeID
+		collapsedY := s.downloadListMotion.current.pieces[nextHeader].box.Y
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+		motion := &s.downloadListMotion
+		if motion.duration != 300*time.Millisecond {
+			t.Fatalf("eight-task pointer expansion took %s, want 300ms", motion.duration)
+		}
+		if _, visible := motion.current.pieces[nextHeader]; visible {
+			t.Fatal("fixture needs the next title's expanded position below the viewport")
+		}
+		exiting, ok := motion.shown.pieces[nextHeader]
+		if !ok || exiting.opacity != 1 || exiting.box.Y <= collapsedY || exiting.box.Y >= motion.viewport.Y+motion.viewport.H {
+			t.Fatalf("next title disappeared before sliding below the viewport: drawn=%+v start=%.1f origin=%+v target=%+v viewport=%+v opacity=%.2f", exiting.box, collapsedY, motion.from.boxes[nextHeader], motion.current.boxes[nextHeader], motion.viewport, exiting.opacity)
+		}
+		if ink := countColorNearPixels(tt.Image(), exiting.box, lightPalette.ink, 70); ink < 40 {
+			t.Fatalf("next title had only %d visible text pixels while sliding out", ink)
+		}
+
+		tt.Advance(300 * time.Millisecond)
+		tt.Scroll(760, 440, 0, 8)
+		tt.Advance(300 * time.Millisecond)
+		if s.DownloadScroll.Y == 0 {
+			t.Fatal("fixture needs a scroll offset before collapsing")
+		}
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(217 * time.Millisecond)
+		tt.Frame()
+		entering, ok := motion.shown.pieces[nextHeader]
+		target := motion.current.pieces[nextHeader].box
+		if !ok || entering.opacity != 1 || entering.box.Y <= target.Y || entering.box.Y >= motion.viewport.Y+motion.viewport.H {
+			t.Fatalf("next title did not slide into view from below: drawn=%+v final=%+v opacity=%v", entering.box, target, entering.opacity)
+		}
+		if ink := countColorNearPixels(tt.Image(), entering.box, lightPalette.ink, 70); ink < 40 {
+			t.Fatalf("next title had only %d visible text pixels while sliding in", ink)
+		}
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		if resumed := motion.from.pieces[nextHeader]; resumed.box != entering.box || resumed.opacity != 1 {
+			t.Fatalf("reversal lost the next title's painted position: got=%+v want=%+v", resumed.box, entering.box)
+		}
+		tt.Advance(350 * time.Millisecond)
+		if s.CollapsedDownloads[firstID] || motion.duration != 0 {
+			t.Fatal("interrupted group animation did not settle expanded")
+		}
+	})
+
+	t.Run("chevron_reveal_and_following_group_share_progress", func(t *testing.T) {
+		s := newTwoGroupDownloads()
+		firstID := s.Catalog[0].ID
+		firstHeader := "header-" + firstID
+		nextHeader := "header-" + s.Catalog[1].ID
+		s.CollapsedDownloads = map[string]bool{firstID: true}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(400 * time.Millisecond)
+
+		assertProgress := func() {
+			t.Helper()
+			m := &s.downloadListMotion
+			angleFrom, angleTo := m.from.pieces[firstHeader].angle, float32(90)
+			if s.CollapsedDownloads[firstID] {
+				angleTo = 0
+			}
+			angle := m.shown.pieces[firstHeader].angle
+			angleProgress := (angle - angleFrom) / (angleTo - angleFrom)
+			heightFrom, heightTo := m.from.bodies[firstID].H, m.current.bodies[firstID].H
+			bodyProgress := (m.shown.bodies[firstID].H - heightFrom) / (heightTo - heightFrom)
+			yFrom, yTo := m.from.boxes[nextHeader].Y, m.current.boxes[nextHeader].Y
+			neighborProgress := (m.shown.pieces[nextHeader].box.Y - yFrom) / (yTo - yFrom)
+			if !(angleProgress > 0 && angleProgress < 1) ||
+				math.Abs(float64(bodyProgress-angleProgress)) > .001 ||
+				math.Abs(float64(neighborProgress-angleProgress)) > .001 {
+				t.Fatalf("chevron %.3f, task reveal %.3f and next group %.3f did not move together", angleProgress, bodyProgress, neighborProgress)
+			}
+		}
+
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		m := &s.downloadListMotion
+		if m.duration != 240*time.Millisecond {
+			t.Fatalf("short pointer expansion took %s, want 240ms", m.duration)
+		}
+		tt.Advance(70 * time.Millisecond)
+		tt.Frame()
+		assertProgress()
+		angle := m.shown.pieces[firstHeader].angle
+		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		if from := m.from.pieces[firstHeader].angle; from != angle {
+			t.Fatalf("reversing the chevron started at %.2f degrees, last painted at %.2f", from, angle)
+		}
+		tt.Advance(55 * time.Millisecond)
+		tt.Frame()
+		assertProgress()
+		tt.Advance(350 * time.Millisecond)
+
+		title := "展开 " + s.Catalog[0].Title
+		for range 40 {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused(title) {
+				break
+			}
+		}
+		if !tt.Focused(title) {
+			t.Fatal("could not tab to the group title")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if m.duration != 180*time.Millisecond {
+			t.Fatalf("keyboard expansion took %s, want 180ms", m.duration)
+		}
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+		assertProgress()
+	})
+
+	t.Run("visible_rows_refresh_during_the_reveal", func(t *testing.T) {
+		s := newTwoGroupDownloads()
+		s.Appearance = appearanceLight
+		group := s.Catalog[0].ID
+		task := "task-" + s.Downloads[0].ID
+		s.CollapsedDownloads = map[string]bool{group: true}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.Advance(400 * time.Millisecond)
+		if err := tt.Click("展开 " + s.Catalog[0].Title); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(195 * time.Millisecond)
+		tt.Frame()
+
+		m := &s.downloadListMotion
+		box := m.shown.pieces[task].box
+		band := ui.Rect{X: box.X + 12, Y: box.Y + 14, W: 550, H: 34}
+		before := cloneImage(tt.Image())
+		s.Downloads[0].Title = "[字幕组] 下载任务已更新 - 01"
+		tt.Key(0, ui.KeyTab)
+		tt.Frame()
+		if m.duration == 0 || m.shown.pieces[task].box != box {
+			t.Fatal("fixture must compare the same visible row bounds during motion")
+		}
+		if !tt.HasText(s.Downloads[0].Title) || countDiffPixels(before, tt.Image(), band, 30) < 100 {
+			t.Fatal("the row did not paint the updated task title during the reveal")
+		}
+
+		// A pointer move can update the row while its destination stays put.
+		tt.Move(box.X+box.W-24, box.Y+18)
+		tt.Frame()
+		corner := tt.Image().RGBAAt(int(box.X)+10, int(box.Y)+10)
+		if corner.R != lightPalette.chrome.R || corner.G != lightPalette.chrome.G || corner.B != lightPalette.chrome.B {
+			t.Fatalf("hover did not repaint the cached row background: got %v", corner)
+		}
+	})
+
+	t.Run("reduced_motion_dark_and_text200_fades_in_place", func(t *testing.T) {
 		s := newTwoGroupDownloads()
 		s.Appearance = appearanceDark
 		tt := ui.NewTester(s.view, 1040, 720)
@@ -1098,10 +1289,24 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
 			t.Fatalf("collapse under reduced motion: %v", err)
 		}
+		followingTitle := "收起 " + s.Catalog[1].Title
 		frame0 := cloneImage(tt.Image())
-		tt.Advance(300 * time.Millisecond)
-		if diff := countDiffPixels(frame0, tt.Image(), ui.Rect{X: 224, Y: 64, W: 816, H: 656}, 18); diff != 0 {
-			t.Fatalf("reduced motion collapse kept animating after frame 0: %d diff pixels", diff)
+		initial, found := tt.Find(followingTitle)
+		if !found {
+			t.Fatal("following group disappeared at 200% text size")
+		}
+		tt.Advance(160 * time.Millisecond)
+		settled := cloneImage(tt.Image())
+		if final, ok := tt.Find(followingTitle); !ok || final.Y != initial.Y {
+			t.Fatalf("reduced motion moved the next group from %.1f to %.1f", initial.Y, final.Y)
+		}
+		region := ui.Rect{X: 224, Y: 64, W: 816, H: 656}
+		if diff := countDiffPixels(frame0, settled, region, 18); diff == 0 {
+			t.Fatal("reduced motion dropped the task content without a fade")
+		}
+		tt.Advance(160 * time.Millisecond)
+		if diff := countDiffPixels(settled, tt.Image(), region, 18); diff != 0 {
+			t.Fatalf("reduced motion did not settle within 160 ms: %d diff pixels", diff)
 		}
 	})
 }
@@ -4832,6 +5037,181 @@ func dialogPanelSurfaceCenterY(img, base *image.RGBA, probe, scrimSample ui.Rect
 	return float64(firstRow+lastRow) / 2.0, totalCount
 }
 
+func TestUIFilesDialogExpandsFromMeasuredTrigger(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = false
+	s.Downloads = s.Downloads[2:3]
+	s.Engine = &filesTestEngine{}
+	updates := make(chan func(), 2)
+	s.Update = func(fn func()) { updates <- fn }
+	s.Appearance = appearanceLight
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	closed := cloneImage(tt.Image())
+	trigger := requireLayoutBound(t, tt, "查看文件", 1320, 860)
+	if err := tt.Click("查看文件"); err != nil {
+		t.Fatal(err)
+	}
+	if !s.FilesOpen || !tt.Focused("关闭文件列表") {
+		t.Fatal("file dialog did not open and move focus to its close button")
+	}
+	first := cloneImage(tt.Image())
+	tt.Advance(350 * time.Millisecond)
+	panel := s.filesDialogNav.lastPanelRect
+	probe := ui.Rect{X: 430, Y: 388, W: 80, H: 48}
+	if count := countColorNearPixels(tt.Image(), probe, lightPalette.dialogSurface, 8); count < 2200 {
+		t.Fatalf("test probe missed the settled dialog: %d pixels (panel %+v), center %v", count, panel, tt.Image().At(470, 412))
+	}
+	if count := countDiffPixels(first, closed, probe, 18); count > 100 {
+		t.Fatalf("opening changed the final interior on the first frame: %d pixels (trigger %+v)", count, trigger)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if s.FilesOpen || !tt.Focused("查看文件") {
+		t.Fatal("Escape did not close the file list and return focus to its trigger")
+	}
+	tt.Advance(75 * time.Millisecond)
+	closing := s.filesPanelMotion.shown.box
+	if closing.W <= trigger.W || closing.W >= panel.W {
+		t.Fatalf("closing dialog did not travel between the panel and trigger: frame %+v, panel %+v, trigger %+v", closing, panel, trigger)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if !s.FilesOpen || s.filesPanelMotion.shown.box != closing || !tt.Focused("关闭文件列表") {
+		t.Fatalf("reopening did not use the visible closing frame at %+v", closing)
+	}
+}
+
+func TestUIFilesDialogKeepsItsPositionWhenResultsArriveDuringOpening(t *testing.T) {
+	tt, s, deliver := openFilesDialogWithPendingResults(t, false)
+	tt.Advance(200 * time.Millisecond)
+	before := visibleFilesPanelBox(s)
+	deliver()
+	tt.Frame()
+	if after := visibleFilesPanelBox(s); after != before {
+		t.Fatalf("file results moved the opening dialog on arrival: before %+v, after %+v", before, after)
+	}
+	tt.Advance(17 * time.Millisecond)
+	if after := visibleFilesPanelBox(s); after.H < before.H || after.H-before.H > 55 {
+		t.Fatalf("the next frame jumped toward the loaded height: before %+v, after %+v", before, after)
+	}
+	checkSettledFilesPanel(t, tt, s, before)
+}
+
+func TestUIFilesDialogKeepsItsPositionWhenResultsArriveAfterOpening(t *testing.T) {
+	tt, s, deliver := openFilesDialogWithPendingResults(t, false)
+	tt.Advance(420 * time.Millisecond)
+	before := visibleFilesPanelBox(s)
+	loading := cloneImage(tt.Image())
+	deliver()
+	tt.Frame()
+	if after := visibleFilesPanelBox(s); after != before {
+		t.Fatalf("file results resized the settled loading dialog on arrival: before %+v, after %+v", before, after)
+	}
+	interior := ui.Rect{X: before.X + 30, Y: before.Y + 30, W: before.W - 60, H: before.H - 60}
+	if changed := countDiffPixels(loading, tt.Image(), interior, 16); changed > 30 {
+		t.Fatalf("file results replaced the loading panel pixels on arrival: %d changed inside the panel", changed)
+	}
+	tt.Advance(80 * time.Millisecond)
+	after := visibleFilesPanelBox(s)
+	if after.H <= before.H || after.H >= s.filesPanelMotion.panel.box.H {
+		t.Fatalf("file dialog did not grow between the loading and loaded heights: before %+v, during %+v", before, after)
+	}
+	footer := ui.Rect{X: after.X + after.W - 100, Y: after.Y + after.H - 70, W: 40, H: 27}
+	if pixels := countColorNearPixels(tt.Image(), footer, lightPalette.ink, 75); pixels < 18 {
+		t.Fatalf("the persistent Close button disappeared during result reflow: %d text pixels", pixels)
+	}
+	checkSettledFilesPanel(t, tt, s, before)
+}
+
+func TestUIFilesDialogClosesFromTheVisibleResultFrame(t *testing.T) {
+	tt, s, deliver := openFilesDialogWithPendingResults(t, false)
+	tt.Advance(420 * time.Millisecond)
+	deliver()
+	tt.Frame()
+	tt.Advance(160 * time.Millisecond)
+	before := visibleFilesPanelBox(s)
+	tt.Key(0, ui.KeyEscape)
+	if s.FilesOpen || !tt.Focused("查看文件") || visibleFilesPanelBox(s) != before {
+		t.Fatalf("closing did not continue from the visible file dialog at %+v with focus restored", before)
+	}
+	tt.Advance(65 * time.Millisecond)
+	closing := visibleFilesPanelBox(s)
+	tt.Key(0, ui.KeyEnter)
+	if !s.FilesOpen || !tt.Focused("关闭文件列表") || visibleFilesPanelBox(s) != closing {
+		t.Fatalf("reopening did not continue from the visible file dialog at %+v", closing)
+	}
+}
+
+func TestUIFilesDialogReducedMotionRevealsResultsInPlace(t *testing.T) {
+	tt, s, deliver := openFilesDialogWithPendingResults(t, true)
+	tt.Advance(200 * time.Millisecond)
+	deliver()
+	tt.Frame()
+	first := cloneImage(tt.Image())
+	finalBox := s.filesPanelMotion.panel.box
+	if visibleFilesPanelBox(s) != finalBox {
+		t.Fatal("reduced motion file results did not adopt the final dialog position immediately")
+	}
+	task := ui.Rect{X: finalBox.X + 45, Y: finalBox.Y + 132, W: 130, H: 29}
+	tt.Advance(75 * time.Millisecond)
+	middle := cloneImage(tt.Image())
+	if visibleFilesPanelBox(s) != finalBox {
+		t.Fatal("reduced motion moved the dialog after the result arrived")
+	}
+	tt.Advance(100 * time.Millisecond)
+	if firstToMiddle := countDiffPixels(first, middle, task, 15); firstToMiddle < 30 {
+		t.Fatalf("reduced motion did not begin fading in the filename: %d pixels changed", firstToMiddle)
+	}
+	if middleToEnd := countDiffPixels(middle, tt.Image(), task, 15); middleToEnd < 30 {
+		t.Fatalf("reduced motion did not finish fading in the filename: %d pixels changed", middleToEnd)
+	}
+}
+
+func openFilesDialogWithPendingResults(t *testing.T, reduced bool) (*ui.Tester, *State, func()) {
+	t.Helper()
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = reduced
+	s.Appearance = appearanceLight
+	s.Downloads = s.Downloads[2:3]
+	files := make([]downloader.DownloadedFile, 8)
+	for i := range files {
+		files[i] = downloader.DownloadedFile{
+			Path: filepath.Join(s.Downloads[0].Folder, fmt.Sprintf("Episode %02d.mkv", i+1)),
+		}
+	}
+	s.Engine = &filesTestEngine{files: files}
+	updates := make(chan func(), 2)
+	s.Update = func(fn func()) { updates <- fn }
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	if err := tt.Click("查看文件"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case deliver := <-updates:
+		return tt, s, deliver
+	case <-time.After(5 * time.Second):
+		t.Fatal("file lookup did not return")
+		return nil, nil, nil
+	}
+}
+
+func visibleFilesPanelBox(s *State) ui.Rect {
+	if box := s.filesPanelMotion.shown.box; browseRectVisible(box) {
+		return box
+	}
+	return s.filesPanelMotion.panel.box
+}
+
+func checkSettledFilesPanel(t *testing.T, tt *ui.Tester, s *State, before ui.Rect) {
+	t.Helper()
+	tt.Advance(400 * time.Millisecond)
+	after := visibleFilesPanelBox(s)
+	if after.H <= before.H || !tt.Focused("关闭文件列表") {
+		t.Fatalf("loaded dialog did not settle with focus in place: box %+v, initially %+v", after, before)
+	}
+	uiRequireText(t, tt, "Episode 01.mkv")
+}
+
 func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 	t.Run("notice_bar_expands_down_and_collapses_back_preserving_page_focus_and_keyboard_speed", func(t *testing.T) {
 		s := uiFixture(t, "browse")
@@ -4842,10 +5222,20 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 			Available: true,
 			Offer:     softwareOffer(),
 		}
+		s.Appearance = appearanceLight
 		tt := ui.NewTester(s.view, 1320, 860)
 		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 		closedBaseImg := cloneImage(tt.Image())
+		tag := s.SoftwareUpdate.Offer.Release.Tag
+		messageBox := requireLayoutBound(t, tt, softwareText.available+tag, 1320, 860)
+		font := ui.Font{Family: uiFontFamily, Size: float32(textControl), Weight: 500, LineHeight: 1.5}
+		prefixWidth, _ := ui.ShapeText(softwareText.available, font, 0).Size()
+		tagWidth, _ := ui.ShapeText(tag, font, 0).Size()
+		tagProbe := ui.Rect{X: messageBox.X + prefixWidth + 2, Y: messageBox.Y, W: tagWidth - 2, H: messageBox.H}
+		if count := countColorNearPixels(closedBaseImg, tagProbe, lightPalette.ink, 40); count < 12 {
+			t.Fatalf("notice tag probe found only %d text pixels", count)
+		}
 
 		panelProbe := ui.Rect{X: 460, Y: 64, W: 400, H: 760}
 		scrimProbe := ui.Rect{X: 1280, Y: 200, W: 30, H: 400}
@@ -4866,8 +5256,18 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		if s.softwareDialogNav.origin.W <= 0 || s.softwareDialogNav.origin.H <= 0 {
 			t.Fatalf("expected top notice click to record non-empty origin rect, got %+v", s.softwareDialogNav.origin)
 		}
+		if changes := countDiffPixels(closedBaseImg, tt.Image(), ui.Rect{X: 430, Y: 290, W: 380, H: 260}, 18); changes > 100 {
+			t.Fatalf("the dialog painted away from the notice on its first frame: %d changed pixels", changes)
+		}
 
 		tt.Advance(60 * time.Millisecond)
+		if count := countColorNearPixels(tt.Image(), tagProbe, lightPalette.ink, 40); count > 8 {
+			t.Fatalf("version tag stayed behind in the notice during expansion: %d ink pixels", count)
+		}
+		motion := &s.softwareNoticeMotion
+		if label := motion.shown.label; !browseRectVisible(label) || label.Y <= tagProbe.Y || label.Y >= motion.panel.title.box.Y {
+			t.Fatalf("the tag did not move between the two headings: source=%+v moving=%+v target=%+v", tagProbe, label, motion.panel.title.box)
+		}
 		if !tt.FramePending() {
 			t.Fatal("expected software update dialog expansion to animate mid-flight at 60ms")
 		}

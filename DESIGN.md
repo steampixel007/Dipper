@@ -320,12 +320,21 @@ interpolation. Do not animate decoration.
    shrinking back to the originating poster on close. General modal dialogs use
    a persistent overlay host (`modalDialogHost`) so panels grow from and return
    to the trigger's bounds and preserve backdrop/panel exit transitions when
-   state clears on confirm, cancel, or Escape.
+   state clears on confirm, cancel, or Escape. The file list measures its entry
+   control and final dialog bounds, and its surface returns to the surviving
+   button when the entry was a menu item. The update notice expands from the
+   banner's full bounds, carrying the version into the release notes heading.
+   Both reveal the dialog body after halfway and reverse from the last painted
+   frame. Reduced motion fades the rendered dialog in place over `150 ms`.
 3. **Search, filtering, and list reveals.** Filtering and search keep toolbars
    anchored, translate retained items from old to new bounds (`ease-in-out`),
    fade departing items out early (`0–30%`), fade arriving items in late
    (`45–100%`), and stagger empty, loading, error, and body state reveals in
-   place.
+   place. Download search moves the matching group headings and task rows for
+   `220 ms` and reveals new results from halfway. When no opaque item remains
+   visible, part of the departing content stays visible into the reveal
+   to avoid exposing an empty list. A new query retargets from the last painted
+   frame.
 4. **Control-anchored panels.** Cascading menus (`···`), row action menus,
    `glidingSelect` dropdowns, and word popovers unfold from the trigger's corner
    (`AttachedOrigin`), stagger internal items by `25 ms` (after a `50 ms` open
@@ -346,7 +355,13 @@ interpolation. Do not animate decoration.
 6. **Layout reflow.** Poster-grid changes (weekday switches, search filtering,
    and opening or closing the wide browse split drawer) and collapsible panels
    (`Collapse` with rotating chevrons) move every retained element from its old
-   coordinate to its new coordinate. Cross-row grid items exit past their old
+   coordinate to its new coordinate. Download groups commit the new layout
+   immediately. Chevron rotation, the task reveal beneath the header, and the
+   translation of following groups share one `ease-in-out` progress and
+   reverse from the last painted frame. Pointer transitions take `240 ms`,
+   or `300 ms` for groups with six or more tasks. Keyboard transitions take
+   `180 ms`. Reduced motion uses a `150 ms` in-place task fade.
+   Cross-row grid items exit past their old
    row's trailing edge and enter from the next row's leading edge rather than
    crossing diagonally over the grid.
 7. **Live data and inline state.** Progress bars (follow tiles, episode watch

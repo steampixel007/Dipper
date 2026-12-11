@@ -22,6 +22,7 @@ type cascadingMenuItem struct {
 	Danger      bool
 	Separator   bool
 	Action      func()
+	ActionFrom  func(ui.Element)
 	Submenu     []cascadingMenuItem
 }
 
@@ -775,9 +776,14 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 			libraryMenuRowStyle(row)
 			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced), !resized && !reduced)
 			order++
-			if row.Clicked() && !it.Disabled && it.Action != nil {
-				itemActed = true
-				it.Action()
+			if row.Clicked() && !it.Disabled {
+				if it.ActionFrom != nil {
+					itemActed = true
+					it.ActionFrom(row)
+				} else if it.Action != nil {
+					itemActed = true
+					it.Action()
+				}
 			}
 		}
 	})

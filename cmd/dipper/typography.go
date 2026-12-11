@@ -137,7 +137,11 @@ func (s *State) restoreModalDialogFocus(nav *modalDialogNavigation, open bool, t
 // so backdrop and dialog panel exit transitions play back toward their trigger
 // origin instead of being dropped when the dialog closes, while coordinating
 // Escape dismissal, resize exemption, and focus restoration.
-func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition)) {
+func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition), measured ...*attachedPanelMotion) {
+	var motion *attachedPanelMotion
+	if len(measured) > 0 && measured[0].prepare(c, open, nav.origin, measured[0].returnTo, nav.keyboard, s.reducedMotion(c), s.windowResized, 320*time.Millisecond, 225*time.Millisecond) {
+		motion = measured[0]
+	}
 	if s.windowResized {
 		nav.origin = ui.Rect{}
 		nav.reducedExitAt = time.Time{}
@@ -150,7 +154,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 	} else if !open && nav.wasOpen {
 		nav.wasOpen = false
 		nav.focusInitial = false
-		if s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
+		if motion == nil && s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
 			nav.reducedExitAt = c.Now()
 		}
 		if nav.triggerKey != "" {
@@ -162,7 +166,9 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 		host := ui.Box(c.Key(dialogKey + "-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		if !open {
 			host.IgnoreInput(true).AccessHidden(true)
-			if !nav.reducedExitAt.IsZero() {
+			if motion != nil {
+				host.Children(func() { motion.paint(c, dialogKey, colors(c).chrome, radiusSmall) })
+			} else if !nav.reducedExitAt.IsZero() {
 				host.Children(func() {
 					s.paintReducedDialogExit(c, dialogKey, &nav.reducedExitAt, nav.lastPanelRect, nav.lastRadius)
 				})
@@ -174,6 +180,9 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 			onClose()
 		}
 		panelTransition := s.modalPanelTransition(c, nav.origin, nav.keyboard)
+		if motion != nil {
+			panelTransition = ui.ElementTransition{Duration: -1}
+		}
 		host.Children(func() {
 			backdrop := ui.Box(c.Key(dialogKey + "-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(0).OnClick(onClose)
@@ -183,6 +192,9 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 			panel.Children(func() {
 				build(backdrop, panel, panelTransition)
 			})
+			if motion != nil {
+				motion.mount(c, dialogKey, backdrop, panel, colors(c).chrome, radiusSmall)
+			}
 		})
 	})
 }
@@ -191,14 +203,26 @@ func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element,
 	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, s.dialogPanelTransition(c), body, footer)
 }
 
-func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, panelTransition ui.ElementTransition, body func(pad float32), footer func()) {
+func compactDialog(c *ui.Context) bool {
+	_, height := c.Size()
+	return textScale(c) > 1.5 || height <= 720
+}
+
+func dialogFooterTopPadding(c *ui.Context) float32 {
+	if compactDialog(c) {
+		return 16
+	}
+	return 20
+}
+
+func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, panelTransition ui.ElementTransition, body func(pad float32), footer func(), measured ...bool) {
 	pal := colors(c)
 	windowWidth, windowHeight := c.Size()
 	pad := float32(40)
-	footerPadTop, footerPadBottom := float32(20), float32(32)
-	if textScale(c) > 1.5 || windowHeight <= 720 {
+	footerPadBottom := float32(32)
+	if compactDialog(c) {
 		pad = 32
-		footerPadTop, footerPadBottom = 16, 24
+		footerPadBottom = 24
 	}
 	backdrop.Background(pal.scrim).Transition(s.dialogBackdropTransition(c))
 	panel.Width(min(windowWidth-48, width*max(1, min(textScale(c), 1.5)))).
@@ -212,14 +236,17 @@ func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel u
 	if c.Theme().Dark {
 		panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
 	}
-	s.applyReducedDialogFade(c, dialogKey, backdrop, panel)
-	bodyOpacity := s.dialogBodyOpacity(c, dialogKey, panelTransition.Animation == &libraryKeyboardMotion)
+	bodyOpacity := float32(1)
+	if len(measured) == 0 || !measured[0] {
+		s.applyReducedDialogFade(c, dialogKey, backdrop, panel)
+		bodyOpacity = s.dialogBodyOpacity(c, dialogKey, panelTransition.Animation == &libraryKeyboardMotion)
+	}
 	ui.Column(c).Grow(1).MinHeight(0).Opacity(bodyOpacity).Children(func() {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 			body(pad)
 		})
 		ui.Divider(c).Background(pal.line)
-		ui.Row(c).Padding(footerPadTop, pad, footerPadBottom).Wrap().Justify(ui.End).Gap(12).Children(footer)
+		ui.Row(c).Padding(dialogFooterTopPadding(c), pad, footerPadBottom).Wrap().Justify(ui.End).Gap(12).Children(footer)
 	})
 }
 
@@ -227,13 +254,13 @@ func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Elemen
 	s.dialogContentWithFooterTransition(c, backdrop, panel, dialogKey, scrollKey, width, radius, s.dialogPanelTransition(c), content, footer)
 }
 
-func (s *State) dialogContentWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, panelTransition ui.ElementTransition, content, footer func()) {
+func (s *State) dialogContentWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, panelTransition ui.ElementTransition, content, footer func(), measured ...bool) {
 	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, panelTransition, func(pad float32) {
 		ui.Scroll(c.Key(scrollKey)).Fill().Children(func() {
 			ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(content)
 		})
 		bottomScrollEdge(c, colors(c).dialogSurface)
-	}, footer)
+	}, footer, measured...)
 }
 
 func bottomScrollEdge(c *ui.Context, bg ui.Color) {

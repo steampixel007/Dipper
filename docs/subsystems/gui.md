@@ -132,12 +132,16 @@ with title `Morph`, download-group-to-detail shared title flights with back
 focus return, one scroll-driven Settings title between measured page and
 topbar anchors, a scroll-driven title for View Resources, non-overlapping
 handoffs for the remaining scroll titles,
+220 ms download search transitions that move retained headings and task rows,
+fade departing items early, and reveal new items from halfway with an
+overlapping fade when there is no opaque retained content,
 shared `Match` continuity for the settings proxy test button and elastic
 appearance preview card selection, smooth `Animate` interpolation across follow,
 watch-resume, download, and software-update progress bars, rotating
-download-group disclosure chevrons with `Collapse` enter/exit panels across
-disclosures and conditional settings forms (including transfer limits and tray
-notices), staggered empty/body reveals across resource previews, group search,
+download-group chevrons with a clipped task reveal and composited translations
+for following groups, `Collapse` enter/exit panels across other disclosures and
+conditional settings forms (including transfer limits and tray notices),
+staggered empty/body reveals across resource previews, group search,
 and the files dialog, and `ContentTransition{Numeric: true}` for live speeds
 and counts. Secondary controls follow controls-on-intent (`intent.go`): hidden
 at rest while reserving layout space (`Opacity` 0->1 over 130 ms, remaining
@@ -190,6 +194,8 @@ update dialog renders non-empty release notes with MyGo's `ui/markdown` view
 styled to the active palette and text scale, scrolling `#` heading anchors in
 place, routing external links through `openExternalURL`, and keeping remote
 images unrequested.
+The top-bar notice carries its version label and measured banner surface into
+the release notes dialog. The notice's restart action still installs directly.
 
 `software_update_pending.go` restores completed portable downloads at startup,
 before the automatic-check and daily-throttle gates. It checks the version,
@@ -230,6 +236,9 @@ terminal state with its own copy — an empty list must never leave the dialog
 reading forever. `TestUIFilesDialogScopesResultsToTask`,
 `TestUIFilesDialogClearsStaleEntriesOnOpen` and
 `TestUIFilesDialogEmptyResultIsTerminal` check the three states.
+`attached_panel_motion.go` paints the transition over the live dialog layout
+and retains the last visible frame for reversal. On close, focus returns to
+the file button or the menu's surviving trigger.
 
 ## Pages
 

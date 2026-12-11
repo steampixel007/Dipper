@@ -586,6 +586,15 @@ func (s *State) restoreSoftwareDialogFocus(c *ui.Context, triggerKey string, tar
 }
 
 func (s *State) softwareNotice(c *ui.Context) {
+	motion := &s.softwareNoticeMotion
+	motion.returnTo = ui.Rect{}
+	tag := s.SoftwareUpdate.Offer.Release.Tag
+	if !s.SoftwareUpdate.Available {
+		tag = ""
+	}
+	if tag != motion.labelText {
+		motion.labelText, motion.sourceLabel = tag, attachedPanelLabel{}
+	}
 	if !s.SoftwareUpdate.Available && s.SoftwareUpdate.StartupError == "" {
 		s.clearReducedReveal("software-notice-banner")
 		return
@@ -601,6 +610,10 @@ func (s *State) softwareNotice(c *ui.Context) {
 	pal := colors(c)
 	banner := ui.Row(c.Key("software-notice-banner")).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Padding(12, pageInsetX(c)).Background(pal.accentWash).
 		Transition(s.collapseShiftTransition(c))
+	if banner.InView() {
+		motion.returnTo = banner.Bounds()
+	}
+	font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
 	openFromNotice := func(btn ui.Element) {
 		origin := banner.Bounds()
 		if origin.W <= 0 || origin.H <= 0 {
@@ -611,16 +624,25 @@ func (s *State) softwareNotice(c *ui.Context) {
 	var openBtn ui.Element
 	if s.SoftwarePending != nil && s.softwareRestartReady() {
 		banner.Children(func() {
-			compactQuiet(c, "restart-software-update", fmt.Sprintf(softwareText.downloadedRestart, s.SoftwareUpdate.Offer.Release.Tag), s.installSoftware).
+			restartText := fmt.Sprintf(softwareText.downloadedRestart, s.SoftwareUpdate.Offer.Release.Tag)
+			restart := compactQuiet(c, "restart-software-update", restartText, s.installSoftware).
 				TextColor(pal.accentInk).
 				Disabled(s.Busy || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installing)
+			if !restart.Hovered() {
+				restart.Background(pal.accentWash)
+			}
+			motion.captureSourceLabel(restart, restartText, tag, font, compactPaddingX, compactPaddingY)
 			openBtn = compactQuiet(c, "open-software-update", softwareText.notes, func() {
 				openFromNotice(openBtn)
 			})
 		})
 	} else {
 		banner.Children(func() {
-			ui.Text(c, message).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(0)
+			text := ui.Text(c, message).FontSize(font.Size).FontWeight(font.Weight).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(0)
+			font.LineHeight = 1.5
+			if tag != "" {
+				motion.captureSourceLabel(text.Background(pal.accentWash), message, tag, font, 0, 0)
+			}
 			openBtn = compactQuiet(c, "open-software-update", softwareText.notes, func() {
 				openFromNotice(openBtn)
 			})
@@ -797,6 +819,14 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		nav.reducedExitAt = time.Time{}
 	}
 	open := s.SoftwareUpdate.Dialog
+	motion := &s.softwareNoticeMotion
+	measured := false
+	if nav.triggerKey == "open-software-update" {
+		measured = motion.prepare(c, open, nav.origin, motion.returnTo, nav.keyboard, s.reducedMotion(c), s.windowResized, 280*time.Millisecond, 200*time.Millisecond)
+	} else if motion.open || motion.duration > 0 {
+		motion.open, motion.managed, motion.duration = false, false, 0
+		motion.panel, motion.shown = browsePanelImage{}, attachedPanelFrame{}
+	}
 	if open && !nav.wasOpen {
 		nav.wasOpen = true
 		nav.focusClose = true
@@ -805,7 +835,7 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 	} else if !open && nav.wasOpen {
 		nav.wasOpen = false
 		nav.focusClose = false
-		if s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
+		if !measured && s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
 			nav.reducedExitAt = c.Now()
 		}
 		if nav.triggerKey != "" {
@@ -830,7 +860,9 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		host := ui.Box(c.Key("software-update-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
 		if !open {
 			host.IgnoreInput(true).AccessHidden(true)
-			if !nav.reducedExitAt.IsZero() {
+			if measured {
+				host.Children(func() { motion.paint(c, "software-update", pal.accentWash, 0) })
+			} else if !nav.reducedExitAt.IsZero() {
 				host.Children(func() {
 					s.paintReducedDialogExit(c, "software-update", &nav.reducedExitAt, nav.lastPanelRect, radiusDialog)
 				})
@@ -842,6 +874,10 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 			s.closeSoftwareUpdateDialog()
 		}
 		panelTransition := s.softwareUpdatePanelTransition(c, nav.origin, nav.keyboard)
+		if measured {
+			panelTransition = ui.ElementTransition{Duration: -1}
+			motion.labelBox = ui.Rect{}
+		}
 		host.Children(func() {
 			backdrop := ui.Box(c.Key("software-update-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(0).OnClick(func() { s.closeSoftwareUpdateDialog() })
@@ -856,7 +892,12 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 						releaseBody := ui.Column(c.Key("software-update-release-body")).FillWidth().Gap(16).
 							Transition(s.listBodyTransition(c, true)).
 							Children(func() {
-								heading(c, offer.Release.Tag)
+								tag := heading(c, offer.Release.Tag)
+								if measured && motion.labelText == offer.Release.Tag {
+									motion.measurePanelLabel(tag, offer.Release.Tag, ui.Font{
+										Family: c.Theme().Font, Size: textSize(c, textSection), Weight: 600, LineHeight: 1.35,
+									})
+								}
 								if offer.Available {
 									ui.Text(c, softwareText.available+updateVersionLabel(version)+" → "+offer.Release.Tag).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink)
 								}
@@ -949,8 +990,11 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 							}
 						}).Disabled(s.SoftwareUpdate.Busy)
 					}
-				})
+				}, measured)
 			})
+			if measured {
+				motion.mount(c, "software-update", backdrop, panel, pal.accentWash, 0)
+			}
 		})
 	})
 }
