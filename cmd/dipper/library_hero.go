@@ -116,7 +116,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	}
 	if s.libraryCover.navigation == sub.ID {
 		coverTransition = ui.ElementTransition{Duration: -1}
+		titleTransition = ui.ElementTransition{Duration: -1}
 	}
+	titleScroll := s.libraryCover.heroScroll
 	heroContent := func() {
 		ui.Column(c).Gap(12).Children(func() {
 			title := pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(titleTransition)
@@ -127,6 +129,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			}
 			if embedded {
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.EpisodesScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+			}
+			if s.LibraryReturn == "following" {
+				s.trackLibraryTitle(c, title, sub.ID, pageTitleFont(c), true, titleScroll)
 			}
 			if sub.GroupName != "" {
 				caption(c, sub.GroupName)
@@ -202,7 +207,8 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		if embedded {
 			ui.Column(c).Grow(1).MinWidth(0).Children(heroContent)
 		} else {
-			ui.Scroll(c.Key("library-hero")).Grow(1).MinWidth(0).MaxHeight(height * .4).Children(heroContent)
+			titleScroll = ui.Scroll(c.Key("library-hero")).Grow(1).MinWidth(0).MaxHeight(height * .4)
+			titleScroll.Children(heroContent)
 		}
 		folder := sub.Folder
 		var more ui.Element

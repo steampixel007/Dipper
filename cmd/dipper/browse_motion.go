@@ -71,9 +71,10 @@ type browsePanelImage struct {
 }
 
 type browseTitleLayout struct {
-	box   ui.Rect
-	font  ui.Font
-	width float32
+	box        ui.Rect
+	font       ui.Font
+	width      float32
+	singleLine bool
 }
 
 type browseTitleGlyph struct {
@@ -467,11 +468,15 @@ func (frame browseFrame) draw(p *ui.Painter, pal *colorPalette, anime Anime) {
 	} else if browseRectVisible(frame.cover) {
 		p.Fill(frame.cover, pal.sunken.Alpha(frame.opacity), coverRadius)
 	}
+	frame.drawTitle(p, pal.ink)
+}
+
+func (frame browseFrame) drawTitle(p *ui.Painter, ink ui.Color) {
 	if len(frame.titleGlyphs) > 0 {
 		paintTitle := func() {
 			for _, glyph := range frame.titleGlyphs {
 				p.Transform(ui.Scaling(glyph.scale, glyph.scale), glyph.origin.X, glyph.origin.Y, func() {
-					p.Glyphs(glyph.ink, glyph.origin.X, glyph.origin.Y, pal.ink.Alpha(frame.opacity))
+					p.Glyphs(glyph.ink, glyph.origin.X, glyph.origin.Y, ink.Alpha(frame.opacity))
 				})
 			}
 		}
@@ -595,7 +600,11 @@ func (layout browseTitleLayout) glyphs(runes []rune) ([]browseTitleGlyph, []int)
 		units[i+1] = units[i] + utf16.RuneLen(r)
 	}
 	scale := layout.box.W / layout.width
-	lines := ui.ShapeText(string(runes), layout.font, layout.width).Lines()
+	wrapWidth := layout.width
+	if layout.singleLine {
+		wrapWidth = 0
+	}
+	lines := ui.ShapeText(string(runes), layout.font, wrapWidth).Lines()
 	breaks := make([]int, 0, len(lines))
 	var groups []browseTitleGlyph
 	for lineIndex, line := range lines {

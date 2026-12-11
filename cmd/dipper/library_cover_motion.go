@@ -15,6 +15,8 @@ type libraryCoverMotion struct {
 	navigation string
 	posterSize ui.Point
 	heroScroll ui.Element
+	titles     map[string]browseFrame
+	titleShown browseFrame
 }
 
 type libraryCoverEndpoint struct {
@@ -46,6 +48,7 @@ type libraryCoverFlight struct {
 	started time.Time
 	spring  ui.SpringOptions
 	from    libraryCoverFrame
+	title   browseFlight
 }
 
 func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
@@ -75,7 +78,17 @@ func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
 				if s.libraryPoster.keyboard {
 					spring = libraryKeyboardMotion.Spring
 				}
-				next.flight = &libraryCoverFlight{id: id, started: c.Now(), spring: spring, from: from}
+				title := m.titles[id]
+				if interrupted && browseRectVisible(m.titleShown.title) {
+					title = m.titleShown
+				} else if m.page == "following" {
+					title = s.libraryTitleFromGrid(id, title)
+				}
+				sub, _ := s.subscription(id)
+				next.flight = &libraryCoverFlight{
+					id: id, started: c.Now(), spring: spring, from: from,
+					title: browseFlight{from: title, anime: s.anime(sub.AnimeID), closing: s.Page == "following"},
+				}
 			}
 		}
 		*m = next
@@ -85,7 +98,7 @@ func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
 	if flight := m.flight; flight != nil {
 		remaining := flight.spring.Duration - c.Now().Sub(flight.started)
 		if remaining <= 0 {
-			m.flight, m.shown = nil, libraryCoverFrame{}
+			m.flight, m.shown, m.titleShown = nil, libraryCoverFrame{}, browseFrame{}
 			m.navigation = ""
 		} else {
 			c.After(remaining)
@@ -93,6 +106,66 @@ func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
 	}
 	clear(m.endpoints)
 	m.heroScroll = ui.Element{}
+}
+
+func (s *State) libraryTitleFromGrid(id string, title browseFrame) browseFrame {
+	card, ok := s.followGridMotion.shown[id]
+	if !ok || !browseRectVisible(card.ownerBox) {
+		return title
+	}
+	scale := card.box.W / card.ownerBox.W
+	box := title.title
+	box.X = card.box.X + (box.X-card.ownerBox.X)*scale
+	box.Y = card.box.Y + (box.Y-card.ownerBox.Y)*scale
+	box.W *= scale
+	box.H *= scale
+	title.title, title.titleLayout.box = box, box
+	title.titleScale *= scale
+	return title
+}
+
+func (s *State) trackLibraryTitle(c *ui.Context, title ui.Element, subID string, font ui.Font, featured bool, scroll ui.Element) {
+	m := &s.libraryCover
+	if s.reducedMotion(c) {
+		return
+	}
+	frame := s.viewFrame
+	title.Effect(browseCaptureEffect{paint: func(p *ui.Painter, local ui.Rect, part browseImagePart) {
+		if frame == s.viewFrame && title.Valid() {
+			box, layout := title.Bounds(), title.LayoutBounds()
+			clip := ui.Rect{X: sidebarWidth, W: s.lastWindowW - sidebarWidth, H: s.lastWindowH}
+			if scroll.Valid() {
+				clip = intersectBrowseRects(clip, scroll.Bounds())
+			} else if !featured && browseRectVisible(s.followGridMotion.viewport) {
+				clip = intersectBrowseRects(clip, s.followGridMotion.viewport)
+			}
+			if browseRectVisible(intersectBrowseRects(box, clip)) && layout.W > 0 {
+				if m.titles == nil {
+					m.titles = make(map[string]browseFrame)
+				}
+				old := m.titles[subID]
+				snapshot := part.retain(p, old.titleImage)
+				snapshot.box.X += box.X - local.X
+				snapshot.box.Y += box.Y - local.Y
+				m.titles[subID] = browseFrame{
+					title: box, titleClip: clip, titleImage: snapshot,
+					titleLayout: browseTitleLayout{box: box, font: font, width: layout.W},
+					titleScale:  (font.Size / textSize(c, textBody)) * box.W / layout.W,
+					opacity:     1,
+				}
+			} else {
+				delete(m.titles, subID)
+			}
+		}
+		flight := m.flight
+		moving := flight != nil && flight.id == subID &&
+			browseRectVisible(flight.title.from.title) && p.Now().Sub(flight.started) < flight.spring.Duration
+		departed := s.libraryPoster.id == subID && s.LibraryReturn == "following" &&
+			((featured && s.Page == "following") || (!featured && s.Page == "episodes"))
+		if !departed && !(moving && browseRectVisible(m.titles[subID].title)) {
+			part.draw(p, part.box, 1)
+		}
+	}})
 }
 
 func (s *State) libraryCoverFromGrid(id string, from libraryCoverFrame) libraryCoverFrame {
@@ -222,6 +295,23 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 			progress := browseUnit(float32(flight.spring.Progress(elapsed) / flight.spring.Progress(flight.spring.Duration)))
 			m.shown = flight.frame(to, progress, viewport)
 			m.shown.draw(p, pal)
+			from := flight.title.from
+			if progress == 0 {
+				if browseRectVisible(from.titleClip) {
+					p.Clip(from.titleClip, 0, func() { from.drawTitle(p, pal.ink) })
+					m.titleShown = from
+				}
+			} else if target := m.titles[flight.id]; browseRectVisible(target.title) && browseRectVisible(from.title) {
+				title := browseFrame{
+					title:      mixBrowseRect(from.title, target.title, progress),
+					titleClip:  mixBrowseRect(from.titleClip, target.titleClip, progress),
+					titleScale: mixBrowseValue(from.titleScale, target.titleScale, progress),
+					opacity:    1,
+				}
+				flight.title.moveTitle(&title, target, progress)
+				p.Clip(title.titleClip, 0, func() { title.drawTitle(p, pal.ink) })
+				m.titleShown = title
+			}
 			p.AnimationFrame()
 		})
 		if sub, ok := s.subscription(flight.id); ok && m.posterSize.X > 0 && m.posterSize.Y > 0 {

@@ -680,15 +680,42 @@ type rowMenuOpenedAtKey struct{}
 type rowMenuMotionState struct {
 	openedAt time.Time
 	keyboard bool
+	fade     cascadingPanelMotion
+	snapshot browseImagePart
+}
+
+func (st *rowMenuMotionState) fadeOut(c *ui.Context, key string, resized bool) {
+	frame := st.fade.update(c, false, st.keyboard, true, resized, ui.SpringOptions{})
+	if frame.progress <= 0 || st.snapshot.bitmap == nil {
+		st.snapshot = browseImagePart{}
+		return
+	}
+	ui.Overlay(c, func() {
+		ui.Box(c.Key(key + "-closing")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+			st.snapshot.draw(p, st.snapshot.box, frame.progress)
+		})
+	})
 }
 
 // rowActionMenuPopup renders a single-level row action menu popup using the
 // shared panel styling, 25 ms staggered item reveal, sliding highlight pill,
 // reduced-motion 150 ms fade, and window-resize motion exemption.
-func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem) {
+func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem, fadeOnClose bool) {
 	st := ui.Local(trigger, rowMenuOpenedAtKey{}, func() rowMenuMotionState { return rowMenuMotionState{} })
+	reduced := s.reducedMotion(c)
+	resized := s.windowResized
+	fadeBothWays := fadeOnClose && reduced
+	if fadeOnClose && !reduced {
+		st.fade, st.snapshot = cascadingPanelMotion{}, browseImagePart{}
+	}
 	if !*open {
-		*st = rowMenuMotionState{}
+		if fadeBothWays {
+			st.fadeOut(c, key, resized)
+			st.openedAt = time.Time{}
+		} else {
+			*st = rowMenuMotionState{}
+		}
 		return
 	}
 	if st.openedAt.IsZero() {
@@ -696,15 +723,23 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		st.keyboard = trigger.FocusVisible()
 	}
 	pal := colors(c)
-	reduced := s.reducedMotion(c)
-	resized := s.windowResized
 	itemActed := false
 	pressedOutside := false
-	menu.Popup(func(panel ui.Element) {
+	panel := menu.Popup(func(panel ui.Element) {
 		pressedOutside = panel.PressedOutside()
 		panel.AttachTo(trigger, at, self).Margin(4, 0, 0, 0)
 		libraryMenuPanelStyle(c)(panel)
-		if resized || reduced {
+		if fadeBothWays {
+			frame := st.fade.update(c, true, st.keyboard, true, resized, ui.SpringOptions{})
+			panel.Transition(ui.ElementTransition{Duration: -1})
+			panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+				part.draw(p, part.box, frame.progress)
+				st.snapshot = part.retain(p, st.snapshot)
+				global := panel.Bounds()
+				st.snapshot.box.X += global.X - bounds.X
+				st.snapshot.box.Y += global.Y - bounds.Y
+			}})
+		} else if resized || reduced {
 			panel.Transition(ui.ElementTransition{Duration: -1})
 			if !resized && reduced {
 				const reducedFade = 150 * time.Millisecond
@@ -747,7 +782,13 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		}
 	})
 	if !*open {
-		*st = rowMenuMotionState{}
+		if fadeBothWays {
+			panel.Opacity(0).IgnoreInput(true).AccessHidden(true)
+			st.fadeOut(c, key, resized)
+			st.openedAt = time.Time{}
+		} else {
+			*st = rowMenuMotionState{}
+		}
 		if !itemActed && !pressedOutside && !trigger.IsDisabled() {
 			// Restore focus to the menu trigger right away while the exiting
 			// panel plays its transition so a surrounding modal dialog does not
@@ -794,7 +835,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 			chev.Rotate(180)
 		}
 	})
-	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items)
+	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, false)
 	return trigger
 }
 

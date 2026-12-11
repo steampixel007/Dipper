@@ -19,7 +19,7 @@ components, and interaction conventions are specified in
 | `main.go` | Process start: single instance, data directory, engine and core construction, the window |
 | `model.go` | `State`, `Saved`, the update loop, and the helpers that turn core types into UI types |
 | `view.go` | The pages: browse, detail, following, episodes, downloads, settings |
-| `topbar_title_motion.go` | Scroll-driven Settings title geometry, reduced-motion fades, and resize settlement |
+| `topbar_title_motion.go` | Scroll-driven Settings and View Resources titles, reduced-motion fades, and resize settlement |
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
@@ -36,7 +36,7 @@ components, and interaction conventions are specified in
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
 | `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
-| `library_cover_motion.go` | Single-image cover flight between a Following poster and the episode library |
+| `library_cover_motion.go` | Shared cover and title flight between a Following poster and the episode library |
 | `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, full-anime mpv playlists and in-player switch routing, watched marking, and the playback settings section |
 | `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
 | `proxy_ui.go` | The settings-page proxy section and connection test controls |
@@ -130,7 +130,8 @@ dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
 directional `ChildExit` season switches and top-level sidebar page transitions
 with title `Morph`, download-group-to-detail shared title flights with back
 focus return, one scroll-driven Settings title between measured page and
-topbar anchors, non-overlapping handoffs for other scroll titles,
+topbar anchors, a scroll-driven title for View Resources, non-overlapping
+handoffs for the remaining scroll titles,
 shared `Match` continuity for the settings proxy test button and elastic
 appearance preview card selection, smooth `Animate` interpolation across follow,
 watch-resume, download, and software-update progress bars, rotating
@@ -156,7 +157,10 @@ from the current scale and item reveal. Resize settles both levels, and
 reduced motion uses a 150 ms in-place fade. The hero and episode row menus
 share 25 ms staggered item fades and a sliding highlight (`Match`).
 Episode row menus use MyGo's `AttachedOrigin` transitions and `MenuBase` for
-focus, keyboard navigation, and dismissal.
+focus, keyboard navigation, and dismissal. In reduced motion, the episode
+management menu keeps its last painted frame for a 150 ms exit fade. The
+retained frame has no input or accessibility targets, and reopening starts
+at the current opacity.
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify

@@ -285,6 +285,7 @@ type State struct {
 	libraryCover                    libraryCoverMotion
 	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
+	resourceTitle                   resourceTitleMotion
 	FollowScroll                    ui.ScrollState
 	followGridMotion                gridContinuity
 	EpisodesScroll                  ui.ScrollState

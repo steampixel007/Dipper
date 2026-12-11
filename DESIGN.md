@@ -291,15 +291,21 @@ interpolation. Do not animate decoration.
    (browse, following, and downloads into detail or episode library) and reverse
    on back navigation. From a Following poster to the episode library, the
    cover uses one image held for the full flight. Its frame and corner radius
-   interpolate between the measured endpoints for that subscription. Returning
-   to a filtered, deleted, or offscreen poster settles without a cover flight.
+   interpolate between the measured endpoints for that subscription. One title
+   travels with the cover, moving glyph groups between baselines if wrapping
+   differs. Both reverse from the last painted frame. Returning to a filtered,
+   deleted, or offscreen poster settles directly.
    Top-level sidebar switches glide vertically by tab order
    (`±12 DIP` `ChildExit`). In Settings, one title travels from the scrolled
    page heading to the compact topbar title across `12–68 DIP` of scroll,
    using smoothstep progress. It scales around the moving baseline and follows
    the same path in either scroll direction. Reduced motion fades between the
    two static positions in about `150 ms`. A resize settles the title directly.
-   Other scroll titles use the existing non-overlapping handoff.
+   View Resources carries the anime title into the compact topbar beside its
+   breadcrumb across `48–108 DIP` of scroll. A wrapped title brings its
+   visible prefix into the single-line slot, and reduced motion fades the
+   two positions in place in about `150 ms`. Other scroll titles use the
+   existing non-overlapping handoff.
    In Downloads, the history entry label scales around its baseline into the
    history heading and retraces the path on return. The drawing starts from the
    last visible title on interruption. This flight uses
@@ -325,7 +331,10 @@ interpolation. Do not animate decoration.
    (`AttachedOrigin`), stagger internal items by `25 ms` (after a `50 ms` open
    settle), and slide a shared `Match` highlight (`180 ms` spring) under pointer
    or keyboard selection. Inserting, removing, or reordering rows shifts
-   siblings smoothly into place without jumping.
+   siblings smoothly into place without jumping. With reduced motion, the
+   episode row's management menu fades in place over `150 ms` in either
+   direction, releasing focus and input immediately on close. Reopening
+   continues from the current opacity.
 5. **Elastic shared-capsule indicators.** The sidebar selection pill, season and
    version/proxy segmented thumbs, weekday underline, following and download
    filter pills, suggested-word choice pills, and appearance preview frames

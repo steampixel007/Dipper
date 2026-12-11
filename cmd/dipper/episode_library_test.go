@@ -244,6 +244,55 @@ func TestUIEpisodeLibraryFlightKeepsOneCoverWhenArtworkRefreshes(t *testing.T) {
 	}
 }
 
+func TestUIEpisodeLibraryTitleFollowsCoverAndReverses(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Title = "一部很长的番剧标题用来检查剧集库打开和返回时文字怎样移动"
+	anime.Cover = ""
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "first", AnimeID: anime.ID, GroupName: "首项"},
+		{ID: "second", AnimeID: anime.ID, GroupName: "末项"},
+	}
+	tt := ui.NewTester(s.view, 1320, 860)
+	const poster = "打开追番 末项"
+	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
+	tt.Image()
+	before := s.libraryCover.titles["second"].title
+	if err := tt.Click(poster); err != nil {
+		t.Fatal(err)
+	}
+	tt.Image()
+	motion := &s.libraryCover
+	if motion.flight == nil || !browseRectVisible(motion.titleShown.title) {
+		t.Fatalf("the activated poster's title is absent from the cover flight: before=%+v target=%+v flight=%t page=%s",
+			before, motion.titles["second"].title, motion.flight != nil, s.Page)
+	}
+	start := motion.titleShown.title
+	if start.X < posterBounds.X-4 || start.X >= posterBounds.X+posterBounds.W || start.Y <= posterBounds.Y+100 {
+		t.Fatalf("the title started at %+v instead of under the selected poster %+v", start, posterBounds)
+	}
+	tt.Advance(45 * time.Millisecond)
+	tt.Image()
+	moving := motion.titleShown
+	if moving.title.Y >= start.Y || moving.title.Y <= motion.titles["second"].title.Y || len(moving.titleGlyphs) == 0 {
+		t.Fatalf("the wrapped title missed the in-flight position: start=%+v moving=%+v destination=%+v, moving glyphs=%d",
+			start, moving.title, motion.titles["second"].title, len(moving.titleGlyphs))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Image()
+	if s.Page != "following" || motion.titleShown.title != moving.title ||
+		len(motion.titleShown.titleGlyphs) != len(moving.titleGlyphs) ||
+		motion.titleShown.titleGlyphs[0].origin != moving.titleGlyphs[0].origin {
+		t.Fatalf("return did not start at the painted title: before=%+v after=%+v", moving.title, motion.titleShown.title)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if motion.flight != nil || !tt.Focused(poster) {
+		t.Fatal("return left the title in flight or lost focus on the selected poster")
+	}
+}
+
 func TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize(t *testing.T) {
 	const name = "library-resize-flight.png"
 	registerSolidTestCover(t, name, color.NRGBA{R: 24, G: 220, B: 48, A: 255})

@@ -10,6 +10,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -901,6 +902,7 @@ func TestUIEpisodeManageMenuContinuity(t *testing.T) {
 			}
 			tester.Advance(250 * time.Millisecond)
 
+			settledMenu := cloneImage(tester.Image())
 			tester.Key(0, ui.KeyEscape)
 			if state.Page != "episodes" {
 				t.Error("Escape must close the menu before leaving the episode library")
@@ -908,10 +910,37 @@ func TestUIEpisodeManageMenuContinuity(t *testing.T) {
 			if _, found := tester.Find(watchText.markWatched); found {
 				t.Error("dismissed menu items must immediately leave the interactive tree")
 			}
+			if reduced && !tester.Focused(trigger) {
+				t.Fatal("the exiting menu did not return keyboard focus immediately")
+			}
+			if reduced {
+				if diff := countDiffPixels(tester.Image(), settledMenu, menuArea, 3); diff != 0 {
+					t.Fatalf("the first closing frame changed %d pixels inside the menu", diff)
+				}
+			}
 			tester.Advance(40 * time.Millisecond)
 			closing := countDiffPixels(tester.Image(), beforeOpen, menuArea, 18)
-			if reduced && closing != 0 || !reduced && closing < 200 {
+			if closing < 200 {
 				t.Errorf("menu exit has %d changed pixels at 40 ms with reduced motion %t", closing, reduced)
+			}
+			if reduced {
+				tester.Advance(50 * time.Millisecond)
+				fading := cloneImage(tester.Image())
+				if diff := countDiffPixels(fading, settledMenu, menuArea, 18); diff < 80 {
+					t.Fatalf("the closing menu did not fade: %d changed pixels", diff)
+				}
+				tester.Key(0, ui.KeyEnter)
+				if _, found := tester.Find(watchText.markWatched); !found {
+					t.Fatal("the menu did not reopen before its exit finished")
+				}
+				if ink := countDiffPixels(tester.Image(), beforeOpen, menuArea, 18); ink < 200 {
+					t.Fatalf("reopening restarted from zero opacity: %d changed pixels", ink)
+				}
+				if reopened := requireLayoutBound(t, tester, watchText.markWatched, 1320, 860); reopened != first {
+					t.Fatalf("reopening moved the first item: was %+v, now %+v", first, reopened)
+				}
+				tester.Advance(180 * time.Millisecond)
+				tester.Key(0, ui.KeyEscape)
 			}
 			tester.Advance(200 * time.Millisecond)
 			if remaining := countDiffPixels(tester.Image(), beforeOpen, menuArea, 18); remaining != 0 {
@@ -5751,6 +5780,128 @@ func TestUISettingsTitleFollowsScrollBetweenAnchors(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			testSettingsTitleScroll(t, tc.width, tc.inset, tc.dark, tc.textScale, tc.background)
+		})
+	}
+}
+
+func resourceTitleScrollFixture(t *testing.T, title string) *State {
+	t.Helper()
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.ViewResources = true
+	s.DetailReturn = "following"
+	anime := s.Catalog[0]
+	anime.Title = title
+	anime.Cover = ""
+	s.KnownAnime[anime.ID] = anime
+	for i := range 14 {
+		resource := s.ResourceList[0]
+		resource.ID = fmt.Sprintf("scroll-title-%d", i)
+		s.ResourceList = append(s.ResourceList, resource)
+	}
+	return s
+}
+
+func TestUIResourceTitleMovesIntoTopbarWithScroll(t *testing.T) {
+	s := resourceTitleScrollFixture(t, "星海旅记剧集资料")
+	hideMovingTitle := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		s.view(c)
+		if hideMovingTitle {
+			s.resourceTitle.viewport = ui.Element{}
+		}
+	}, 1200, 680)
+	tt.Advance(350 * time.Millisecond)
+	m := &s.resourceTitle
+	var previousY float64
+	var middle *image.RGBA
+	corridor := ui.Rect{X: sidebarWidth, W: 600, H: 150}
+	for _, scroll := range []float32{49, 56, 64, 72, 80, 88, 96, 104, 107} {
+		s.ResourceScroll.Y = scroll
+		hideMovingTitle = false
+		tt.Frame()
+		visible := cloneImage(tt.Image())
+		hideMovingTitle = true
+		tt.Frame()
+		without := tt.Image()
+		var ink, sumY int
+		for y := int(corridor.Y); y < int(corridor.Y+corridor.H); y++ {
+			for x := int(corridor.X); x < int(corridor.X+corridor.W); x++ {
+				painted, background := visible.RGBAAt(x, y), without.RGBAAt(x, y)
+				if int(background.R)-int(painted.R) > 14 {
+					ink++
+					sumY += y
+				}
+			}
+		}
+		y := float64(sumY) / float64(max(1, ink))
+		if ink < 20 || (previousY != 0 && y > previousY+2) {
+			t.Fatalf("resource title vanished or moved downward at scroll %.0f: %d pixels at %.1f after %.1f", scroll, ink, y, previousY)
+		}
+		if scroll == 80 {
+			middle = visible
+		}
+		previousY = y
+	}
+	hideMovingTitle = false
+	s.ResourceScroll.Y = 80
+	tt.Frame()
+	if diff := countDiffPixels(middle, tt.Image(), corridor, 2); diff > 0 {
+		t.Fatalf("scrolling back to the same position changed %d title pixels", diff)
+	}
+	tt.SetSize(1100, 680)
+	if m.progress > 0 && m.progress < 1 {
+		t.Fatal("resizing left the title between its two resting positions")
+	}
+	s.ResourceScroll.Y = 0
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt.Frame()
+	s.ResourceScroll.Y = 100
+	tt.Frame()
+	tt.Advance(110 * time.Millisecond)
+	if m.progress != 0 || m.barOpacity <= 0 || m.barOpacity >= 1 {
+		t.Fatalf("reduced motion did not fade the title at its resting bounds: progress=%v opacity=%v", m.progress, m.barOpacity)
+	}
+	tt.Advance(55 * time.Millisecond)
+	tt.Frame()
+	if m.barOpacity != 1 {
+		t.Fatalf("the reduced-motion title did not settle: opacity=%v, goal=%v, scroll=%v", m.barOpacity, m.fade.fadeGoal, s.ResourceScroll.Y)
+	}
+}
+
+func TestUIResourceTitleTopbarHandoffMatchesRest(t *testing.T) {
+	for _, tc := range []struct {
+		name, title string
+		w, h        int
+		scale       float32
+		dark        bool
+	}{
+		{"short_light", "星海旅记", 1320, 860, 1, false},
+		{"wrapped_dark_200", strings.Repeat("星海旅记连续动画与长标题", 5), 1040, 720, 2, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := resourceTitleScrollFixture(t, tc.title)
+			if tc.dark {
+				s.Appearance = appearanceDark
+			}
+			tt := ui.NewTester(s.view, tc.w, tc.h)
+			tt.SetDark(tc.dark)
+			tt.SetPreferences(ui.Preferences{TextScale: tc.scale})
+			tt.UseScreenReader()
+			tt.Advance(350 * time.Millisecond)
+			s.ResourceScroll.Y = 107.99
+			tt.Frame()
+			lastMoving := cloneImage(tt.Image())
+			s.ResourceScroll.Y = 108
+			tt.Frame()
+			title, found := tt.Find(tc.title)
+			if !found || title.Y >= topbarHeight {
+				t.Fatalf("compact title missing from the topbar: %+v", title)
+			}
+			band := ui.Rect{X: title.X, W: title.W, H: topbarHeight}
+			if diff := countDiffPixels(lastMoving, tt.Image(), band, 0); diff != 0 {
+				t.Fatalf("handing off the title to the topbar changed %d pixels", diff)
+			}
 		})
 	}
 }

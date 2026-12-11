@@ -1,7 +1,10 @@
 package main
 
 import (
+	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -199,4 +202,231 @@ func (m *settingsTitleMotion) shape(page, bar ui.Font) {
 	m.barInk = ui.Shape(settingsTitle, bar)
 	page.Weight = 600
 	m.mediumInk = ui.Shape(settingsTitle, page)
+}
+
+type resourceTitleMotion struct {
+	active                  bool
+	animeID                 string
+	progress                float32
+	pageOpacity, barOpacity float32
+	fade                    settingsTitleMotion
+	resizeStart, resizeEnd  float32
+	body, bar, barHost      ui.Element
+	viewport                ui.Element
+}
+
+func (s *State) prepareResourceTitle(c *ui.Context) {
+	m := &s.resourceTitle
+	if s.Page != "detail" || !s.ViewResources || s.focusedVersionSetup() {
+		*m = resourceTitleMotion{}
+		return
+	}
+	a := s.anime(s.AnimeID)
+	if a.Title == "" {
+		*m = resourceTitleMotion{}
+		return
+	}
+	if m.animeID != a.ID {
+		*m = resourceTitleMotion{animeID: a.ID}
+	}
+	m.active = true
+	m.body, m.bar, m.barHost, m.viewport = ui.Element{}, ui.Element{}, ui.Element{}, ui.Element{}
+	m.progress, m.pageOpacity, m.barOpacity = 0, 0, 0
+	y := s.ResourceScroll.Y
+	progress := scrollCollapseProgress(y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
+	showTopbar := progress >= topbarTitleHandoff
+	reduced := s.reducedMotion(c)
+	if reduced {
+		goal := float32(-1)
+		if showTopbar {
+			goal = 1
+		}
+		m.fade.updateFade(c, goal, s.windowResized)
+		m.fade.fadePage = m.fade.fade < 0 && goal > 0
+		m.fade.reduced, m.fade.scroll = true, y
+		m.pageOpacity, m.barOpacity = max(0, -m.fade.fade), max(0, m.fade.fade)
+		if m.fade.fadePage {
+			m.pageOpacity = 0
+		}
+		return
+	}
+	m.fade.reduced = false
+	m.fade.fadePage = false
+	if progress == 0 || progress == 1 {
+		m.resizeStart, m.resizeEnd = 0, 0
+	} else if s.windowResized {
+		if showTopbar {
+			m.resizeStart, m.resizeEnd = topbarSubpageCollapseStart, y
+		} else {
+			m.resizeStart, m.resizeEnd = y, topbarSubpageCollapseEnd
+		}
+	}
+	if m.resizeEnd != 0 {
+		progress = scrollCollapseProgress(y, m.resizeStart, m.resizeEnd)
+	}
+	// Use native text rasterization once the remaining movement is subpixel.
+	const rasterHandoff = 0.0005
+	if progress < rasterHandoff {
+		progress = 0
+	} else if progress > 1-rasterHandoff {
+		progress = 1
+	}
+	m.progress = progress
+	if progress == 0 {
+		m.pageOpacity = 1
+	} else if progress == 1 {
+		m.barOpacity = 1
+	}
+}
+
+func (s *State) resourcePageTitle(title ui.Element) {
+	m := &s.resourceTitle
+	if !m.active {
+		return
+	}
+	m.body = title
+	if m.progress > 0 && m.progress < 1 {
+		title.TextColor(ui.Transparent).AccessHidden(m.progress >= .5)
+	} else {
+		title.Opacity(m.pageOpacity).AccessHidden(m.barOpacity > 0)
+	}
+}
+
+func (s *State) resourceTopbarTitle(c *ui.Context, host ui.Element, spec topbarTitleSpec) {
+	m := &s.resourceTitle
+	if m.progress == 0 && m.barOpacity == 0 {
+		return
+	}
+	m.barHost = host
+	pal := colors(c)
+	ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+		dotOpacity := m.barOpacity
+		if m.progress > 0 && m.progress < 1 {
+			dotOpacity = browseUnit((m.progress - .5) * 2)
+		}
+		ui.Text(c, "·").SingleLine().Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).
+			TextColor(pal.subtle).Opacity(dotOpacity)
+		m.bar = ui.Text(c, spec.secondary).SingleLine().MinWidth(0).Grow(1).
+			FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
+		if m.progress > 0 && m.progress < 1 {
+			m.bar.TextColor(ui.Transparent).AccessHidden(m.progress < .5)
+		} else {
+			m.bar.Opacity(m.barOpacity)
+		}
+	})
+}
+
+func (s *State) paintResourceTitle(c *ui.Context) {
+	m := &s.resourceTitle
+	moving := m.progress > 0 && m.progress < 1
+	if (!moving && !m.fade.fadePage) || !m.body.Valid() {
+		return
+	}
+	title := s.anime(m.animeID).Title
+	pageFont := pageTitleFont(c)
+	barFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
+	ink := colors(c).ink
+	ui.Overlay(c, func() {
+		ui.Box(c.Key("resource-title-motion")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+			body, viewport := m.body.Bounds(), m.viewport.Bounds()
+			if m.fade.fadePage {
+				layout := ui.ShapeText(title, pageFont, body.W)
+				p.Clip(viewport, 0, func() {
+					p.TextLayout(layout, body.X, body.Y+m.fade.scroll-m.fade.fadeScroll, ink.Alpha(-m.fade.fade))
+				})
+				return
+			}
+			bar, host := m.bar.Bounds(), m.barHost.Bounds()
+			if !browseRectVisible(body) || !browseRectVisible(bar) || !browseRectVisible(viewport) {
+				return
+			}
+			from := browseTitleLayout{box: body, font: pageFont, width: body.W}
+			to := browseTitleLayout{box: bar, font: barFont, width: bar.W, singleLine: true}
+			runes := []rune(title)
+			fromInk, _ := from.glyphs(runes)
+			// Enter the topbar above its title slot, clear of the breadcrumb.
+			horizontal := browseTitleEase(m.progress / .72)
+			dx := (bar.X - body.X) * (horizontal - m.progress)
+			if compact := resourceCompactTitle(title, barFont, bar.W); compact != title {
+				draw := func() { paintTruncatedResourceTitle(p, fromInk, to, compact, m.progress, dx, ink) }
+				clipResourceTitle(p, viewport, host, bar, m.progress, draw)
+				return
+			}
+			flight := browseFlight{anime: Anime{Title: title}, from: browseFrame{title: body, titleGlyphs: fromInk}}
+			frame := browseFrame{opacity: 1}
+			flight.moveTitle(&frame, browseFrame{title: bar, titleLayout: to}, m.progress)
+			for i := range frame.titleGlyphs {
+				frame.titleGlyphs[i].origin.X += dx
+			}
+			draw := func() { frame.drawTitle(p, ink) }
+			if len(frame.titleGlyphs) == 0 {
+				x := mixBrowseValue(body.X, bar.X, horizontal)
+				y := mixBrowseValue(body.Y, bar.Y, m.progress)
+				scale := mixBrowseValue(1, barFont.Size/pageFont.Size, m.progress)
+				layout := ui.ShapeText(title, pageFont, body.W)
+				draw = func() {
+					p.Transform(ui.Scaling(scale, scale), x, y, func() { p.TextLayout(layout, x, y, ink) })
+				}
+			}
+			clipResourceTitle(p, viewport, host, bar, m.progress, draw)
+		})
+	})
+}
+
+func clipResourceTitle(p *ui.Painter, viewport, host, bar ui.Rect, progress float32, draw func()) {
+	left := mixBrowseValue(viewport.X, bar.X, progress)
+	p.Clip(viewport, 0, draw)
+	p.Clip(ui.Rect{X: left, W: host.X + host.W - left, H: viewport.Y}, 0, draw)
+}
+
+func resourceCompactTitle(title string, font ui.Font, width float32) string {
+	line, _, more := strings.Cut(title, "\n")
+	layout := ui.ShapeText(line, font, 0)
+	w, _ := layout.Size()
+	if !more && w <= width {
+		return title
+	}
+	runes := []rune(line)
+	cut, units := 0, 0
+	for i, r := range runes {
+		units += utf16.RuneLen(r)
+		if layout.NextBoundary(units-1) != units {
+			continue
+		}
+		candidate := string(runes[:i+1]) + "…"
+		w, _ := ui.ShapeText(candidate, font, 0).Size()
+		if w > width {
+			break
+		}
+		cut = i + 1
+	}
+	return strings.TrimRightFunc(string(runes[:cut]), unicode.IsSpace) + "…"
+}
+
+func paintTruncatedResourceTitle(p *ui.Painter, from []browseTitleGlyph, to browseTitleLayout, compact string, progress, dx float32, ink ui.Color) {
+	target, _ := to.glyphs([]rune(compact))
+	cut := len([]rune(compact)) - 1
+	initial := browseFrame{opacity: 1 - browseUnit(progress/.3)}
+	moving := browseFrame{opacity: 1}
+	final := browseFrame{opacity: browseUnit((progress - .5) * 2)}
+	if len(from) > 0 && len(target) > 0 {
+		anchor := browseTitleStep{from: from[0], to: target[0]}
+		origin := ui.Point{X: mixBrowseValue(anchor.from.origin.X, anchor.to.origin.X, progress) + dx,
+			Y: mixBrowseValue(anchor.from.origin.Y, anchor.to.origin.Y, progress)}
+		j := 0
+		for _, glyph := range from {
+			if j < len(target) && glyph.end <= cut && glyph.start == target[j].start && glyph.end == target[j].end {
+				step := browseTitleStep{from: glyph, to: target[j]}
+				moving.titleGlyphs = append(moving.titleGlyphs, step.at(anchor, origin, progress))
+				j++
+			} else {
+				initial.titleGlyphs = append(initial.titleGlyphs, glyph)
+			}
+		}
+		final.titleGlyphs = target[j:]
+	}
+	initial.drawTitle(p, ink)
+	moving.drawTitle(p, ink)
+	final.drawTitle(p, ink)
 }

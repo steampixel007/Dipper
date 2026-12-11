@@ -341,6 +341,7 @@ func (s *State) view(c *ui.Context) {
 	s.prepareBrowseMotion(c)
 	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
+	s.prepareResourceTitle(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
@@ -406,6 +407,7 @@ func (s *State) view(c *ui.Context) {
 	s.paintBrowseMotion(c)
 	s.paintLibraryCoverMotion(c)
 	s.paintSettingsTitle(c)
+	s.paintResourceTitle(c)
 	s.paintDownloadHistoryTitle(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
@@ -826,7 +828,9 @@ func (s *State) topbar(c *ui.Context) {
 			if spec.primaryAlways {
 				ui.Text(c.Key(spec.primaryKey), spec.primary).SingleLine().Shrink(0).
 					FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Transition(fadeTransition)
-				if spec.secondary != "" && spec.collapseProgress >= topbarTitleHandoff {
+				if spec.secondary != "" && s.resourceTitle.active {
+					s.resourceTopbarTitle(c, titles, spec)
+				} else if spec.secondary != "" && spec.collapseProgress >= topbarTitleHandoff {
 					suffix := ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
 						ui.Text(c, "·").SingleLine().Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.subtle)
 						ui.Text(c, spec.secondary).SingleLine().MinWidth(0).Grow(1).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
@@ -1434,6 +1438,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 			sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Fill()
+			s.resourceTitle.viewport = sc
 			sc.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(840).Gap(24).Children(func() {
@@ -1490,7 +1495,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
-				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				s.resourcePageTitle(title)
 				meta := dayName(a.Day)
 				if s.hasGroup() {
 					meta += " · 字幕组：" + s.Groups[s.Group]
@@ -2726,6 +2731,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 	}
 	if s.libraryCover.navigation == sub.ID {
 		coverTransition = ui.ElementTransition{Duration: -1}
+		titleTransition = ui.ElementTransition{Duration: -1}
 	}
 	tile := ui.ButtonBase(c.Key("subscription-" + sub.ID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
 	pose := ui.Pose{}
@@ -2752,8 +2758,10 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 			s.followCoverDetails(c, sub, tile.Hovered() || tile.FocusVisible(), true)
 		})
 		ui.Column(c).Gap(4).Children(func() {
-			ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.5).TextColor(pal.ink).
+			titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
+			title := ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(titleFont.Size).FontWeight(titleFont.Weight).LineHeight(titleFont.LineHeight).TextColor(pal.ink).
 				IgnoreInput(true).Transition(titleTransition).ContentTransition(ui.ContentTransition{Morph: true})
+			s.trackLibraryTitle(c, title, sub.ID, titleFont, false, ui.Element{})
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -3012,7 +3020,7 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 			s.RemovePrompt, s.RemoveID = true, download.ID
 		}},
 	)
-	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items)
+	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items, true)
 	s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, key, trigger)
 	s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, trigger)
 }
