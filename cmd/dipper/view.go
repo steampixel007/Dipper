@@ -329,6 +329,7 @@ func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radi
 func (s *State) view(c *ui.Context) {
 	s.viewFrame++
 	s.filesPanelMotion.returnTo = ui.Rect{}
+	s.removePanelMotion.returnTo = ui.Rect{}
 	loader := &s.coverLoader
 	loader.featured, loader.visible, loader.nearby = loader.featured[:0], loader.visible[:0], loader.nearby[:0]
 	defer s.syncCovers()
@@ -342,6 +343,7 @@ func (s *State) view(c *ui.Context) {
 	if s.reducedMotion(c) || s.windowResized {
 		c.DisableAnimations()
 	}
+	s.prepareVersionHero(c)
 	s.prepareBrowseMotion(c)
 	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
@@ -419,11 +421,16 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
+	s.paintVersionHero(c)
 	s.paintLibraryCoverMotion(c)
 	s.settingsTitle.paint(c, "settings-title-motion", settingsTitle)
 	s.followingTitle.paint(c, "following-title-motion", followingTitle)
 	if s.groupListMotion.frame != s.viewFrame {
 		s.groupListMotion = downloadListMotion{}
+	}
+	if s.resourceListMotion.frame != s.viewFrame {
+		s.resourceListMotion = downloadListMotion{}
+		s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = "", "", ""
 	}
 	s.paintResourceTitle(c)
 	s.paintDownloadHistoryTitle(c)
@@ -1467,6 +1474,10 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			if s.resourceListMotion.frame == s.viewFrame {
+				s.resourceListMotion.measureViewport(sc)
+				s.resourceListMotion.paint(c, "resource-list-motion", false)
+			}
 			if !embeddedFooter {
 				bottomScrollEdge(c, pal.canvas)
 			}
@@ -1677,7 +1688,12 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 			if s.EpisodeFilter != "" {
 				epBadge := ui.Row(c.Key("episode-filter-bar")).AlignItems(ui.Center).Gap(8).Children(func() {
 					statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
-					compactQuiet(c, "clear-episode-filter", "清除", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+					var clear ui.Element
+					clear = compactQuiet(c, "clear-episode-filter", "清除", func() {
+						s.resourceFilterKeyboard = clear.FocusVisible()
+						s.resourceFilterFocus = s.resourceEpisodeAnchor
+						s.toggleEpisodeFilter(s.EpisodeFilter)
+					}).TextColor(pal.accentInk)
 				})
 				if !s.windowResized && !s.reducedMotion(c) {
 					epBadge.Transition(fadeTransition)
@@ -2063,36 +2079,64 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 	})
 	var resourceViewport ui.Rect
 	renderRows := func() {
-		ui.Column(c).Gap(0).Children(func() {
-			visible := 0
-			for _, r := range s.previewResources() {
-				res := r
-				ok, _ := matchResource(res, s.Rule)
-				if !manual && s.OnlyMatches && !ok {
-					continue
-				}
-				if s.EpisodeFilter != "" && res.Episode != s.EpisodeFilter {
-					continue
-				}
-				if choice, exists := byEpisode[res.Episode]; exists && s.EpisodeFilter == "" &&
-					!s.OnlyDownloaded && choice.ID != res.ID {
-					continue
-				}
-				if s.OnlyDownloaded {
-					if _, _, found := s.downloadForResource(res); !found {
-						continue
-					}
-				}
-				if s.OnlyNew && s.ViewResources && s.EditID != "" && !s.isNewRelease(res.Title) {
-					continue
-				}
-				visible++
-				s.resourceRow(c, res, byEpisode[res.Episode].ID == res.ID, resourceViewport)
+		var visible []Resource
+		var ids []string
+		list := s.previewResources()
+		for _, res := range list {
+			ok, _ := matchResource(res, s.Rule)
+			if !manual && s.OnlyMatches && !ok {
+				continue
 			}
-			if visible == 0 && len(s.previewResources()) > 0 {
-				s.listEmptyHost(c, "detail-preview-empty", "detail-preview-empty", true, func() {
+			if s.EpisodeFilter != "" && res.Episode != s.EpisodeFilter {
+				continue
+			}
+			if choice, exists := byEpisode[res.Episode]; exists && s.EpisodeFilter == "" &&
+				!s.OnlyDownloaded && choice.ID != res.ID {
+				continue
+			}
+			if s.OnlyDownloaded {
+				if _, _, found := s.downloadForResource(res); !found {
+					continue
+				}
+			}
+			if s.OnlyNew && s.ViewResources && s.EditID != "" && !s.isNewRelease(res.Title) {
+				continue
+			}
+			visible = append(visible, res)
+			ids = append(ids, res.ID)
+		}
+		var motion *downloadListMotion
+		if s.ViewResources && embedded {
+			motion = &s.resourceListMotion
+			if (motion.frame != s.viewFrame && motion.frame+1 != s.viewFrame) || s.resourceListAnimeID != s.AnimeID {
+				*motion = downloadListMotion{}
+				s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = s.AnimeID, "", ""
+			}
+			duration := gridSearchDuration
+			if s.resourceFilterKeyboard {
+				duration = gridKeyboardReflowDuration
+			}
+			motion.sync(c, s.viewFrame, s.EpisodeFilter, 0, ids, duration, 0, s.reducedMotion(c), s.windowResized)
+			s.resourceFilterKeyboard = false
+		}
+		ui.Column(c).Gap(0).Children(func() {
+			for _, res := range visible {
+				s.resourceRow(c, res, byEpisode[res.Episode].ID == res.ID, resourceViewport, motion)
+			}
+			if motion != nil {
+				s.resourceFilterFocus = ""
+			}
+			if len(visible) == 0 && len(list) > 0 {
+				empty := func() {
 					s.empty(c, "没有符合筛选的资源", "清除筛选查看全部资源。", "清除筛选", s.clearPreviewFilters)
-				})
+				}
+				if motion != nil {
+					host := ui.Column(c.Key("detail-preview-empty")).Grow(1).FillWidth()
+					motion.capture("empty", "", host, nil)
+					host.Children(empty)
+				} else {
+					s.listEmptyHost(c, "detail-preview-empty", "detail-preview-empty", true, empty)
+				}
 			} else {
 				s.clearReducedReveal("detail-preview-empty")
 			}
@@ -2161,12 +2205,20 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 	return Download{}, 0, false
 }
 
-func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewport ui.Rect) {
+func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewport ui.Rect, motion *downloadListMotion) {
 	pal := colors(c)
 	ok, reason := matchResource(r, s.Rule)
 	on := s.Checked[r.ID] && ok
 	working := on || s.ActiveTitleRow == r.ID || (s.WordOpen && strings.HasPrefix(s.WordAnchor, "tag-"+r.ID+"-"))
-	row := ui.Column(c.Key("resource-"+r.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).BorderWidth(0, 0, 1, 0).BorderColor(pal.line).Transition(reorderRowTransition(s.windowResized))
+	transition := reorderRowTransition(s.windowResized)
+	if motion != nil && motion.duration > 0 {
+		transition = ui.ElementTransition{Duration: -1}
+	}
+	row := ui.Column(c.Key("resource-"+r.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).BorderWidth(0, 0, 1, 0).BorderColor(pal.line).Transition(transition)
+	if motion != nil {
+		row.Background(pal.canvas)
+		motion.capture(r.ID, "", row, nil)
+	}
 	if row.Hovered() {
 		row.Background(pal.chrome)
 	}
@@ -2196,7 +2248,24 @@ func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewp
 					}
 				}
 				if !s.selectsOnePerEpisode() || episodeChoice {
-					compactQuiet(c, "filter-episode-"+r.ID, label, func() { s.toggleEpisodeFilter(ep) }).TextColor(fg).Background(bg).Padding(4, 8)
+					var filter ui.Element
+					key := "filter-episode-" + r.ID
+					toggle := func() {
+						if motion != nil {
+							s.resourceEpisodeAnchor = r.ID
+							s.resourceFilterKeyboard = filter.FocusVisible()
+							s.resourceFilterFocus = r.ID
+						}
+						s.toggleEpisodeFilter(ep)
+					}
+					filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
+					if motion != nil {
+						motion.bindAction(key, filter, toggle)
+						if s.resourceFilterFocus == r.ID {
+							filter.Focus(ui.FocusOptions{PreventScroll: true})
+							s.resourceFilterFocus = ""
+						}
+					}
 				}
 			}
 			if d, idx, found := s.downloadForResource(r); found {
@@ -2448,6 +2517,10 @@ func (s *State) removeDialog(c *ui.Context) {
 		}
 	}
 	open := s.RemovePrompt && found
+	var measured measuredModalPanel
+	if strings.HasPrefix(s.removeDialogNav.triggerKey, "remove-") {
+		measured = measuredModalPanel{&s.removePanelMotion, panelMotion.Spring.Duration, libraryKeyboardMotion.Spring.Duration}
+	}
 	pal := colors(c)
 	dismiss := func() {
 		s.RemovePrompt = false
@@ -2474,8 +2547,8 @@ func (s *State) removeDialog(c *ui.Context) {
 				s.closeModalDialog(&s.removeDialogNav)
 				s.removeDownload(d.ID, false)
 			}).Label("确认删除任务和文件").TextColor(pal.errorInk).Disabled(s.Busy)
-		})
-	})
+		}, measured.motion != nil && measured.motion.managed)
+	}, measured)
 }
 
 func resourceSizes(resources []Resource) string {
@@ -2970,6 +3043,7 @@ func (s *State) library(c *ui.Context) {
 	if textScale(c) > 1 {
 		epScroll := ui.Scroll(c.Key("episode-list")).TrackScroll(&s.EpisodesScroll).Grow(1).MinHeight(0)
 		s.libraryCover.heroScroll = epScroll
+		s.resourceTitle.viewport = epScroll
 		epViewport := epScroll.Bounds()
 		epScroll.Children(func() {
 			renderHeader(true)
@@ -3533,10 +3607,15 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 }
 
 func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
-	var historyBtn, returnDetailBtn ui.Element
+	var historyBtn, returnDetailBtn, search ui.Element
 	defer func() {
 		s.restoreDownloadHistoryFocus(historyBtn, sidebar)
 		s.restoreDownloadDetailFocus(c, returnDetailBtn, sidebar)
+		nav := &s.removeDialogNav
+		if !s.RemovePrompt && nav.restoreFocus && strings.HasPrefix(nav.triggerKey, "remove-") && search.Valid() {
+			nav.restoreFocus = false
+			search.Focus(ui.FocusOptions{PreventScroll: true})
+		}
 	}()
 	pal := colors(c)
 	insetX := pageInsetX(c)
@@ -3632,6 +3711,7 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 			sf := ui.SearchField(c.Key("download-search"), &s.DownloadSearch).Label("搜索下载").Placeholder("搜索番剧或任务").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.DownloadScroll = ui.ScrollState{}
 			})
+			search = sf
 			if s.focusSearch {
 				sf.Focus()
 				s.focusSearch = false
@@ -3706,32 +3786,49 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 				s.selectDownloadFilter(options[selected].filter, filterKeyboard)
 			})
 		}
-		if len(s.Downloads) == 0 {
-			*listMotion = downloadListMotion{}
-			s.clearReducedReveal("downloads-idle-empty")
-			s.clearReducedReveal("downloads-filter-host")
-			s.listEmptyHost(c, "downloads-empty", "downloads-empty", true, func() {
-				s.empty(c, "还没有下载任务", "", "浏览番剧", func() { s.enterPage("browse") })
-			})
-			return
+		ids := make([]string, 0, len(visible))
+		for _, index := range visible {
+			ids = append(ids, s.Downloads[index].ID)
 		}
+		reflowDuration := gridReflowDuration
+		if s.downloadReflowKeyboard {
+			reflowDuration = gridKeyboardReflowDuration
+		}
+		if !s.Busy {
+			s.downloadReflowKeyboard = false
+		}
+		listMotion.sync(c, s.viewFrame, query, s.DownloadFilter, ids, gridSearchDuration, reflowDuration, s.reducedMotion(c), s.windowResized)
 		if queued == 0 {
-			*listMotion = downloadListMotion{}
-			s.clearReducedReveal("downloads-empty")
+			key, title, message, action := "downloads-idle-empty", "当前没有进行中的任务", "已结束的任务可在上方「下载记录」中查看。", "我的追番"
+			page := "following"
+			if len(s.Downloads) == 0 {
+				key, title, message, action = "downloads-empty", "还没有下载任务", "", "浏览番剧"
+				page = "browse"
+			}
+			otherKey := "downloads-empty"
+			if key == otherKey {
+				otherKey = "downloads-idle-empty"
+			}
+			s.clearReducedReveal(otherKey)
 			s.clearReducedReveal("downloads-filter-host")
-			s.listEmptyHost(c, "downloads-idle-empty", "downloads-idle-empty", true, func() {
-				s.empty(c, "当前没有进行中的任务", "已结束的任务可在上方「下载记录」中查看。", "我的追番", func() { s.enterPage("following") })
+			host := ui.Column(c.Key(key)).Grow(1).FillWidth()
+			if listMotion.duration == 0 {
+				host.Transition(s.listEmptyTransition(c, true))
+				s.applyReducedReveal(c, key, host)
+			} else {
+				delete(s.revealFades, key)
+			}
+			listMotion.measureViewport(host)
+			listMotion.capture(key, "", host, nil)
+			host.Children(func() {
+				s.empty(c, title, message, action, func() { s.enterPage(page) })
 			})
+			listMotion.paint(c, "download-list-motion", false)
 			return
 		}
 		s.clearReducedReveal("downloads-empty")
 		s.clearReducedReveal("downloads-idle-empty")
 		filterNav := &s.downloadFilterNav
-		ids := make([]string, 0, len(visible))
-		for _, index := range visible {
-			ids = append(ids, s.Downloads[index].ID)
-		}
-		listMotion.sync(c, s.viewFrame, query, s.DownloadFilter, ids, gridSearchDuration, s.reducedMotion(c), s.windowResized)
 		if s.windowResized {
 			filterNav.dir = 0
 		}
@@ -4052,27 +4149,39 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 														}
 														caption(c, speeds)
 													}
+													button := func(key, label string, run func()) ui.Element {
+														control := compactQuiet(c, key, label, run)
+														listMotion.bindAction(key, control, run)
+														return control
+													}
 													secondaryActions := func() {
 														if !d.Failed {
 															if d.Paused || d.Stopped && d.Progress < 1 {
-																compactQuiet(c, "pause-"+d.ID, "继续", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+																button("pause-"+d.ID, "继续", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
 															} else if d.Progress < 1 {
-																compactQuiet(c, "pause-"+d.ID, "暂停", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+																button("pause-"+d.ID, "暂停", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
 															} else if !d.Stopped {
-																compactQuiet(c, "stop-seed-"+d.ID, "停止分享", func() { s.stopDownload(idx) }).Disabled(s.Busy)
+																var stop ui.Element
+																stop = button("stop-seed-"+d.ID, "停止分享", func() {
+																	s.downloadReflowKeyboard = stop.FocusVisible()
+																	s.stopDownload(idx)
+																}).Disabled(s.Busy)
 															}
 														}
 														var rm ui.Element
 														rmKey := "remove-" + d.ID
-														rm = compactQuiet(c, rmKey, "删除", func() {
+														rm = button(rmKey, "删除", func() {
 															s.beginModalDialog(&s.removeDialogNav, rmKey, rm.Bounds(), rm.FocusVisible())
 															s.RemovePrompt, s.RemoveID = true, d.ID
 														}).Disabled(s.Busy)
 														if rm.Hovered() {
 															rm.TextColor(pal.errorInk)
 														}
-														s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, rmKey, rm)
-														compactQuiet(c, "open-folder-"+d.ID, "打开文件夹", func() {
+														if rmKey == s.removeDialogNav.triggerKey && rm.InView() && !rm.IsDisabled() {
+															s.removePanelMotion.returnTo = rm.Bounds()
+															s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, rmKey, rm)
+														}
+														button("open-folder-"+d.ID, "打开文件夹", func() {
 															if s.OpenFolder != nil {
 																s.OpenFolder(d.Folder)
 															}
@@ -4080,18 +4189,18 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 														if d.Progress >= 1 && !d.Failed {
 															var filesBtn ui.Element
 															filesKey := "files-" + d.ID
-															filesBtn = compactQuiet(c, filesKey, "查看文件", func() {
+															filesBtn = button(filesKey, "查看文件", func() {
 																s.beginModalDialog(&s.filesDialogNav, filesKey, filesBtn.Bounds(), filesBtn.FocusVisible())
 																s.openFiles(idx)
 															}).Disabled(s.Busy)
 															s.trackFilesPanelTrigger(filesKey, filesBtn)
 															s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, filesKey, filesBtn)
-															compactQuiet(c, "play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+															button("play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
 														}
 													}
 													actionRow := func() {
 														if d.Failed {
-															compactQuiet(c, "retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+															button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
 														}
 														intentGroupIn(c, row, dlViewport, false, secondaryActions).Wrap()
 													}
@@ -4242,6 +4351,7 @@ func (s *State) downloadHistory(c *ui.Context) {
 										s.RemovePrompt, s.RemoveID = true, d.ID
 									}},
 								},
+								true,
 							)
 							s.trackFilesPanelTrigger(menuKey, menuTrigger)
 							s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
@@ -4495,7 +4605,7 @@ func (s *State) filesDialog(c *ui.Context) {
 			button := secondary(c, "close-files-footer", "关闭", dismiss)
 			motion.measureContentBottom(button, dialogFooterTopPadding(c)+1)
 		}, motion.managed)
-	}, motion)
+	}, measuredModalPanel{motion, 320 * time.Millisecond, 225 * time.Millisecond})
 }
 
 func (s *State) playFile(path string) {

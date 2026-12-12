@@ -349,6 +349,9 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 	following := len(subs) > 0
 	titleFont := pageTitleFont(c)
 	coverTransition, titleTransition := s.browseDetailHeroTransitions(c, anime.ID)
+	if s.versionHero.flight != nil {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
 	var closeButton, returnTarget ui.Element
 	defer func() { s.restoreBrowseDetailFocus(c, returnTarget, closeButton) }()
 	ui.Box(c).Fill().MinHeight(0).Clip().Children(func() {
@@ -362,16 +365,19 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 				}
 			})
 			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
-				ui.Scroll(c.Key("browse-summary-scroll")).TrackScroll(&detail.summaryScroll).Fill().
-					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelViewport = bounds }).Children(func() {
+				scroll := ui.Scroll(c.Key("browse-summary-scroll")).TrackScroll(&detail.summaryScroll).Fill().
+					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelViewport = bounds })
+				s.versionHero.viewport = scroll
+				scroll.Children(func() {
 					ui.Column(c.Key("browse-detail-body-"+anime.ID)).Padding(8, 24, 32).Gap(24).Children(func() {
 						ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-							ui.Box(c.Key("browse-detail-cover-"+anime.ID)).Radius(coverRadius).
+							cover := ui.Box(c.Key("browse-detail-cover-"+anime.ID)).Radius(coverRadius).
 								Shadow(0, 8, 20, -4, pal.cardShadowHover).
 								Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseMotion.panelCover = bounds }).
 								Transition(coverTransition).Children(func() {
 								s.featuredCover(c, anime, 72, 100)
 							})
+							s.trackVersionHero(cover, ui.Element{})
 							ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 								title := pageTitle(c.Key("browse-detail-title-"+anime.ID), anime.Title).Transition(titleTransition).
 									Draw(func(_ *ui.Painter, bounds ui.Rect) {
@@ -381,6 +387,7 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 								if s.browseDetailNav.animeID == anime.ID {
 									title.ContentTransition(ui.ContentTransition{Morph: true})
 								}
+								s.trackVersionHero(ui.Element{}, title)
 								meta := dayName(anime.Day)
 								if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
 									meta += " · " + start

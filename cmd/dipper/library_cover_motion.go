@@ -307,10 +307,13 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 				return
 			}
 			progress := browseUnit(float32(flight.spring.Progress(elapsed) / flight.spring.Progress(flight.spring.Duration)))
-			m.shown = flight.frame(to, progress, viewport)
+			m.shown = flight.from.travel(to, progress, viewport)
 			m.shown.draw(p, pal)
 			from := flight.title.from
-			if progress == 0 {
+			titleInTopbar := s.Page == "episodes" && s.resourceTitle.progress > 0
+			if titleInTopbar {
+				m.titleShown = browseFrame{}
+			} else if progress == 0 {
 				if browseRectVisible(from.titleClip) {
 					p.Clip(from.titleClip, 0, func() { from.drawTitle(p, pal.ink) })
 					m.titleShown = from
@@ -346,8 +349,7 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 	})
 }
 
-func (flight *libraryCoverFlight) frame(to libraryCoverFrame, progress float32, viewport ui.Rect) libraryCoverFrame {
-	from := flight.from
+func (from libraryCoverFrame) travel(to libraryCoverFrame, progress float32, viewport ui.Rect) libraryCoverFrame {
 	frame := from
 	frame.box = mixBrowseRect(from.box, to.box, progress)
 	frame.clip = mixBrowseRect(from.clip, viewport, browseUnit(progress/.25))

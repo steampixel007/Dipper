@@ -130,11 +130,14 @@ dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
 directional `ChildExit` season switches and top-level sidebar page transitions
 with title `Morph`, download-group-to-detail shared title flights with back
 focus return, one scroll-driven Settings title between measured page and
-topbar anchors, a scroll-driven title for View Resources, non-overlapping
+topbar anchors, a scroll-driven title for View Resources and the episode
+library at enlarged text sizes, non-overlapping
 handoffs for the remaining scroll titles,
 220 ms download search transitions that move retained headings and task rows,
 fade departing items early, and reveal new items from halfway with an
 overlapping fade when there is no opaque retained content,
+the same measured list rendering for episode filtering in View Resources
+and task changes in the queue, including the last task leaving,
 shared `Match` continuity for the settings proxy test button and elastic
 appearance preview card selection, smooth `Animate` interpolation across follow,
 watch-resume, download, and software-update progress bars, rotating
@@ -162,9 +165,9 @@ reduced motion uses a 150 ms in-place fade. The hero and episode row menus
 share 25 ms staggered item fades and a sliding highlight (`Match`).
 Episode row menus use MyGo's `AttachedOrigin` transitions and `MenuBase` for
 focus, keyboard navigation, and dismissal. In reduced motion, the episode
-management menu keeps its last painted frame for a 150 ms exit fade. The
-retained frame has no input or accessibility targets, and reopening starts
-at the current opacity.
+and download-history management menus keep their last painted frame for a
+150 ms exit fade. The retained frame has no input or accessibility targets,
+and reopening starts at the current opacity.
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify

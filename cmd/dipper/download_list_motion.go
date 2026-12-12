@@ -20,6 +20,12 @@ type downloadListFrame struct {
 	order  []string
 	boxes  map[string]ui.Rect
 	bodies map[string]ui.Rect
+	hits   map[string]ui.Rect
+}
+
+type downloadListAction struct {
+	element ui.Element
+	run     func()
 }
 
 type downloadListMotion struct {
@@ -40,30 +46,35 @@ type downloadListMotion struct {
 	lastRest     downloadListFrame
 	elements     map[string]ui.Element
 	bodyElements map[string]ui.Element
+	actions      map[string]downloadListAction
 	pending      string
 	taskCount    int
 	keyboard     bool
 	clipped      map[string]bool
 }
 
-func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, searchDuration time.Duration, reduced, resized bool) {
+func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
 	if resized || !m.ready || filter != m.filter || reduced != m.reduced {
 		*m = downloadListMotion{ready: true, query: query, filter: filter, ids: slices.Clone(ids), reduced: reduced}
 	}
 	m.frame = frame
 	now := c.Now()
-	searchChanged := query != m.query && !slices.Equal(ids, m.ids)
-	if searchChanged || m.pending != "" {
+	membershipChanged := !slices.Equal(ids, m.ids)
+	searchChanged := query != m.query && membershipChanged
+	if searchChanged || (membershipChanged && reflowDuration > 0) || m.pending != "" {
 		from := m.current
 		// An input event can rebuild the view without painting its list.
 		if len(from.pieces) == 0 {
 			from = m.lastRest
 		}
-		if m.duration > 0 {
+		if m.duration > 0 && m.shown.pieces != nil {
 			from = m.shown
 		}
-		m.start, m.duration, m.from, m.shown = now, searchDuration, from, from
-		m.search = m.pending == ""
+		m.start, m.duration, m.from, m.shown = now, reflowDuration, from, from
+		m.search = searchChanged && m.pending == ""
+		if m.search {
+			m.duration = searchDuration
+		}
 		if m.pending != "" {
 			m.duration = 240 * time.Millisecond
 			if m.keyboard {
@@ -84,7 +95,7 @@ func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, fil
 		m.stop()
 	}
 	m.query = query
-	if !slices.Equal(ids, m.ids) {
+	if membershipChanged {
 		m.ids = slices.Clone(ids)
 	}
 	m.previous, m.current = m.current, downloadListFrame{
@@ -94,6 +105,7 @@ func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, fil
 	}
 	m.elements = make(map[string]ui.Element)
 	m.bodyElements = make(map[string]ui.Element)
+	m.actions = nil
 	if m.duration > 0 {
 		c.After(m.duration - now.Sub(m.start))
 	}
@@ -117,8 +129,38 @@ func (m *downloadListMotion) measureViewport(element ui.Element) {
 			for group, body := range m.bodyElements {
 				m.current.bodies[group] = body.LayoutBounds()
 			}
+			if len(m.actions) > 0 {
+				m.current.hits = make(map[string]ui.Rect, len(m.actions))
+				for key, action := range m.actions {
+					hit := intersectBrowseRects(action.element.Bounds(), box)
+					if browseRectVisible(hit) && action.element.InView() && !action.element.IsDisabled() {
+						m.current.hits[key] = hit
+					}
+				}
+			}
 		}
 	})
+}
+
+func (m *downloadListMotion) bindAction(key string, element ui.Element, run func()) {
+	if m.actions == nil {
+		m.actions = make(map[string]downloadListAction)
+	}
+	m.actions[key] = downloadListAction{element, run}
+}
+
+func (m *downloadListMotion) keepActionHits(c *ui.Context) {
+	for key, hit := range m.from.hits {
+		action, exists := m.actions[key]
+		if !exists {
+			continue
+		}
+		ui.Box(c.Key("list-action-hit-" + key)).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+			AccessHidden(true).Cursor(ui.CursorPointer).HitTest(func(x, y float32, _ ui.Rect) bool {
+			current, enabled := m.current.hits[key]
+			return m.duration > 0 && enabled && hit.Contains(x, y) && !current.Contains(x, y)
+		}).OnClick(action.run)
+	}
 }
 
 func (m *downloadListMotion) measureBody(group string, element ui.Element) {
@@ -198,6 +240,9 @@ func (m *downloadListMotion) paint(c *ui.Context, key string, bridgeEmpty bool) 
 	frame := m.frame
 	services := c.Services()
 	ui.Overlay(c, func() {
+		if !m.reduced {
+			m.keepActionHits(c)
+		}
 		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
 			if m.frame != frame || m.duration == 0 {
@@ -208,7 +253,7 @@ func (m *downloadListMotion) paint(c *ui.Context, key string, bridgeEmpty bool) 
 			}
 			progress := m.progress(p.Now())
 			travel := gridEaseInOut(progress)
-			shown := downloadListFrame{pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect)}
+			shown := downloadListFrame{pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect), hits: m.from.hits}
 			if !m.search {
 				shown.boxes = make(map[string]ui.Rect, len(m.current.boxes))
 				for key, to := range m.current.boxes {

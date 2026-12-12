@@ -35,7 +35,7 @@ func (s *State) groupPicker(c *ui.Context) {
 	if query == "" {
 		duration = 180 * time.Millisecond
 	}
-	motion.sync(c, s.viewFrame, query, 0, keys, duration, s.reducedMotion(c), s.windowResized)
+	motion.sync(c, s.viewFrame, query, 0, keys, duration, 0, s.reducedMotion(c), s.windowResized)
 	if len(s.Groups) > 1 || s.GroupSearch != "" {
 		search := ui.SearchField(c.Key("group-search"), &s.GroupSearch).Label("搜索字幕组").Placeholder("输入字幕组名称").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).Disabled(s.Busy)
 		s.consumeDetailStepFocus("group-picker", search)

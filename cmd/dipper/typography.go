@@ -96,6 +96,11 @@ type modalDialogNavigation struct {
 	fadeImage     browseImagePart
 }
 
+type measuredModalPanel struct {
+	motion                            *attachedPanelMotion
+	pointerDuration, keyboardDuration time.Duration
+}
+
 func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, origin ui.Rect, keyboard bool) {
 	nav.origin, nav.triggerKey, nav.keyboard = origin, triggerKey, keyboard
 	nav.focusInitial, nav.restoreFocus = true, false
@@ -134,10 +139,13 @@ func (s *State) restoreModalDialogFocus(nav *modalDialogNavigation, open bool, t
 // so backdrop and dialog panel exit transitions play back toward their trigger
 // origin instead of being dropped when the dialog closes, while coordinating
 // Escape dismissal, resize exemption, and focus restoration.
-func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition), measured ...*attachedPanelMotion) {
+func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition), measured ...measuredModalPanel) {
 	var motion *attachedPanelMotion
-	if len(measured) > 0 && measured[0].prepare(c, open, nav.origin, measured[0].returnTo, nav.keyboard, s.reducedMotion(c), s.windowResized, 320*time.Millisecond, 225*time.Millisecond) {
-		motion = measured[0]
+	if len(measured) > 0 && measured[0].motion != nil {
+		panel := measured[0]
+		if panel.motion.prepare(c, open, nav.origin, panel.motion.returnTo, nav.keyboard, s.reducedMotion(c), s.windowResized, panel.pointerDuration, panel.keyboardDuration) {
+			motion = panel.motion
+		}
 	}
 	if s.windowResized {
 		nav.origin = ui.Rect{}

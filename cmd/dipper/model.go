@@ -224,6 +224,12 @@ type State struct {
 	lastWindowW, lastWindowH        float32
 	windowResized                   bool
 	downloadListMotion              downloadListMotion
+	downloadReflowKeyboard          bool
+	resourceListMotion              downloadListMotion
+	resourceListAnimeID             string
+	resourceFilterKeyboard          bool
+	resourceFilterFocus             string
+	resourceEpisodeAnchor           string
 	groupListMotion                 downloadListMotion
 	groupListAnimeID                string
 	AnimeID                         string
@@ -289,6 +295,7 @@ type State struct {
 	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
 	resourceTitle                   resourceTitleMotion
+	versionHero                     versionHeroMotion
 	FollowScroll                    ui.ScrollState
 	followGridMotion                gridContinuity
 	EpisodesScroll                  ui.ScrollState
@@ -363,6 +370,7 @@ type State struct {
 	softwareNoticeMotion           attachedPanelMotion
 	cancelDialogNav                modalDialogNavigation
 	removeDialogNav                modalDialogNavigation
+	removePanelMotion              attachedPanelMotion
 	filesDialogNav                 modalDialogNavigation
 	filesPanelMotion               attachedPanelMotion
 	helpDialogNav                  modalDialogNavigation

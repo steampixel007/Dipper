@@ -953,7 +953,9 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		scrollHost := ui.Box(c).Grow(1).MinHeight(0)
 		scrollHost.Children(func() {
-			scroll := ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill().Children(func() {
+			scroll := ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill()
+			s.versionHero.viewport = scroll
+			scroll.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(760).Gap(32).Children(func() {
 						backBtn := s.focusedDetailHeader(c, a)
@@ -1037,6 +1039,9 @@ func (s *State) focusedCard(c *ui.Context, body func()) {
 func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 	pal := colors(c)
 	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
+	if s.versionHero.flight != nil {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
 	var back ui.Element
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
@@ -1061,16 +1066,18 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
-			ui.Box(c.Key("focused-cover-" + a.ID)).Radius(coverRadius).
+			cover := ui.Box(c.Key("focused-cover-" + a.ID)).Radius(coverRadius).
 				Transition(coverTransition).Children(func() {
 				s.featuredCover(c, a, 52, 72)
 			})
+			s.trackVersionHero(cover, ui.Element{})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(titleTransition)
 				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				s.trackVersionHero(ui.Element{}, title)
 				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
 					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
 				}

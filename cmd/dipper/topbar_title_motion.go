@@ -210,7 +210,7 @@ func (m *scrollTitleMotion) shape(title string, page, bar ui.Font) {
 
 type resourceTitleMotion struct {
 	active                  bool
-	animeID                 string
+	page, animeID           string
 	progress                float32
 	pageOpacity, barOpacity float32
 	fade                    scrollTitleMotion
@@ -221,22 +221,26 @@ type resourceTitleMotion struct {
 
 func (s *State) prepareResourceTitle(c *ui.Context) {
 	m := &s.resourceTitle
-	if s.Page != "detail" || !s.ViewResources || s.focusedVersionSetup() {
+	var id string
+	var y float32
+	switch {
+	case s.Page == "detail" && s.ViewResources && !s.focusedVersionSetup():
+		id, y = s.AnimeID, s.ResourceScroll.Y
+	case s.Page == "episodes" && textScale(c) > 1:
+		if sub, ok := s.subscription(s.LibraryID); ok {
+			id, y = sub.AnimeID, s.EpisodesScroll.Y
+		}
+	}
+	if id == "" || s.anime(id).Title == "" {
 		*m = resourceTitleMotion{}
 		return
 	}
-	a := s.anime(s.AnimeID)
-	if a.Title == "" {
-		*m = resourceTitleMotion{}
-		return
-	}
-	if m.animeID != a.ID {
-		*m = resourceTitleMotion{animeID: a.ID}
+	if m.animeID != id || m.page != s.Page {
+		*m = resourceTitleMotion{page: s.Page, animeID: id}
 	}
 	m.active = true
 	m.body, m.bar, m.barHost, m.viewport = ui.Element{}, ui.Element{}, ui.Element{}, ui.Element{}
 	m.progress, m.pageOpacity, m.barOpacity = 0, 0, 0
-	y := s.ResourceScroll.Y
 	progress := scrollCollapseProgress(y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
 	showTopbar := progress >= topbarTitleHandoff
 	reduced := s.reducedMotion(c)
@@ -327,11 +331,15 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 		return
 	}
 	title := s.anime(m.animeID).Title
+	key := "resource-title-motion"
+	if m.page == "episodes" {
+		key = "library-heading-motion"
+	}
 	pageFont := pageTitleFont(c)
 	barFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
 	ink := colors(c).ink
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("resource-title-motion")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
 			body, viewport := m.body.Bounds(), m.viewport.Bounds()
 			if m.fade.fadePage {

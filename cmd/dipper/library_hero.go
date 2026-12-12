@@ -132,11 +132,11 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			} else if s.LibraryReturn == browseDetailReturn && s.browseDetailNav.animeID == sub.AnimeID {
 				title.ContentTransition(ui.ContentTransition{Morph: true})
 			}
-			if embedded {
-				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.EpisodesScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
-			}
 			if s.LibraryReturn == "following" {
 				s.trackLibraryTitle(c, title, sub.ID, pageTitleFont(c), true, titleScroll)
+			}
+			if embedded {
+				s.resourcePageTitle(title)
 			}
 			if sub.GroupName != "" {
 				caption(c, sub.GroupName)

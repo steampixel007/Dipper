@@ -183,6 +183,7 @@ func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) 
 							draft.manual = slices.Delete(draft.manual, idx, idx+1)
 						}},
 					},
+					false,
 				)
 				if draft.editing == "" {
 					draft.consumeEditFocus(key+"-menu", menuBtn)

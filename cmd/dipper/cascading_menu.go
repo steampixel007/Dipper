@@ -811,7 +811,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 // compactRowActionMenu draws a compact bordered menu trigger with a chevron
 // indicator paired with rowActionMenuPopup so row-level menus share uniform
 // continuity motion while preserving compact button geometry.
-func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel string, open *bool, disabled bool, at, self ui.Anchor, items []cascadingMenuItem) ui.Element {
+func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel string, open *bool, disabled bool, at, self ui.Anchor, items []cascadingMenuItem, fadeOnClose bool) ui.Element {
 	if disabled {
 		*open = false
 	}
@@ -845,7 +845,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 			chev.Rotate(180)
 		}
 	})
-	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, false)
+	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, fadeOnClose)
 	return trigger
 }
 
