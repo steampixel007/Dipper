@@ -45,19 +45,27 @@ func (s *State) trackerDialog(c *ui.Context) {
 			}
 			s.fadeTrackerMotion(c, host, &draft.nav.fadePending, &draft.nav.fadeStarted)
 			host.Children(func() {
-				ui.Scroll(c.Key("tracker-content-" + draft.selectedList)).Fill().
-					Transition(s.trackerViewTransition(c, dir, draft.nav.keyboard)).
-					Children(func() {
-						ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(func() {
-							if draft.selectedList != "" {
-								s.trackerListDetails(c, draft)
-								return
-							}
-							pageTitle(c, "查找下载来源")
-							s.trackerSubscriptionSection(c, draft)
-							s.manualTrackerSection(c, draft)
-						})
+				scroll := ui.Scroll(c.Key("tracker-content-" + draft.selectedList)).Fill().
+					Transition(s.trackerViewTransition(c, dir, draft.nav.keyboard))
+				scroll.Children(func() {
+					ui.Column(c).Padding(pad, pad, 28).Gap(24).Children(func() {
+						if draft.selectedList != "" {
+							s.trackerListDetails(c, draft)
+							return
+						}
+						pageTitle(c, "查找下载来源")
+						s.trackerSubscriptionSection(c, draft)
+						s.manualTrackerSection(c, draft)
 					})
+				})
+				motion := &draft.addressBrowser.searchMotion
+				if draft.selectedList == "" {
+					motion = &draft.previewBrowser.searchMotion
+				}
+				if motion.frame == s.viewFrame {
+					motion.measureViewport(scroll)
+					motion.paintLayer(c, "tracker-address-search-motion", false, false)
+				}
 			})
 			bottomScrollEdge(c, pal.dialogSurface)
 		}, func() {
@@ -489,12 +497,12 @@ func (s *State) trackerListDetails(c *ui.Context, draft *trackerManagerDraft) {
 			modeKey := fmt.Sprintf("tracker-addresses-mode-%t", draft.showRemoved)
 			ui.Column(c.Key(modeKey)).FillWidth().Gap(12).
 				Transition(s.trackerViewTransition(c, removedDir, draft.removedNav.keyboard)).Children(func() {
-				s.trackerAddressPage(c.Key("list-addresses"), "list-addresses-"+modeKey, &draft.addressBrowser, addresses, func(c *ui.Context, address string) {
-					label := "删除"
-					if draft.showRemoved {
-						label = "添加回来"
-					}
-					compactSecondary(c, "change-address", label, func() { draft.setAddressRemoved(address, !draft.showRemoved) }).Label(label + " " + address)
+				label := "删除"
+				if draft.showRemoved {
+					label = "添加回来"
+				}
+				s.trackerAddressPage(c.Key("list-addresses"), "list-addresses-"+modeKey, &draft.addressBrowser, addresses, label, func(address string) {
+					draft.setAddressRemoved(address, !draft.showRemoved)
 				})
 			})
 		})
@@ -555,7 +563,7 @@ func (s *State) trackerSubscriptionEditor(c *ui.Context, draft *trackerManagerDr
 		if draft.preview.URL != "" {
 			preview := ui.Column(c.Key("tracker-list-preview")).FillWidth().Gap(12).
 				Transition(s.collapseShiftTransition(c)).Children(func() {
-				s.trackerAddressPage(c.Key("preview-addresses"), "preview-addresses", &draft.previewBrowser, draft.preview.Trackers, nil)
+				s.trackerAddressPage(c.Key("preview-addresses"), "preview-addresses", &draft.previewBrowser, draft.preview.Trackers, "", nil)
 			})
 			s.applyReducedReveal(c, "tracker-list-preview", preview)
 		} else {
@@ -565,7 +573,7 @@ func (s *State) trackerSubscriptionEditor(c *ui.Context, draft *trackerManagerDr
 	s.applyReducedReveal(c, "tracker-list-editor", panel)
 }
 
-func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *trackerBrowser, addresses []string, action func(*ui.Context, string)) {
+func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *trackerBrowser, addresses []string, actionLabel string, action func(string)) {
 	const pageSize = 8
 	if len(addresses) > pageSize || browser.query != "" {
 		trackerSearch(c.Key("search"), browser, "搜索地址", "按域名或地址搜索")
@@ -577,6 +585,16 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 		}
 	}
 	start, end, pages := browser.bounds(len(matching), pageSize)
+	motion := &browser.searchMotion
+	if motion.frame+1 != s.viewFrame {
+		*motion = downloadListMotion{}
+	}
+	duration := 220 * time.Millisecond
+	if browser.query == "" {
+		duration = 180 * time.Millisecond
+	}
+	motion.sync(c, s.viewFrame, browser.query, 0, matching[start:end], duration, 0, s.reducedMotion(c), s.windowResized)
+	motion.ownsSearchExits = true
 	pageDir := float32(browser.pageDir)
 	pageHost := ui.Box(c.Key("page-host")).FillWidth()
 	if !s.windowResized && pageDir != 0 {
@@ -585,15 +603,21 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 	s.fadeTrackerMotion(c, pageHost, &browser.fadePending, &browser.fadeStarted)
 	emptyReveal := revealScope + "-empty"
 	pageHost.Children(func() {
-		ui.Column(c.Key(fmt.Sprintf("page-%d", browser.page))).FillWidth().Gap(12).
+		ui.Column(c.Key(fmt.Sprintf("page-%d", browser.pageRevision))).FillWidth().Gap(12).
 			Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
 			for _, address := range matching[start:end] {
 				row := c.Key(address)
-				ui.Row(row).AlignItems(ui.Center).Gap(12).Padding(4, 0).
-					Transition(reorderRowTransition(s.windowResized)).Children(func() {
+				item := ui.Row(row).AlignItems(ui.Center).Gap(12).Padding(4, 0)
+				if motion.duration == 0 {
+					item.Transition(reorderRowTransition(s.windowResized))
+				}
+				motion.capture(address, "", item, nil)
+				item.Children(func() {
 					trackerAddress(row, address)
 					if action != nil {
-						action(row, address)
+						run := func() { action(address) }
+						button := compactSecondary(row, "change-address", actionLabel, run).Label(actionLabel + " " + address)
+						motion.bindAction(address, button, run)
 					}
 				})
 			}
@@ -602,7 +626,13 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 				if browser.query != "" {
 					label = "没有找到匹配的地址。"
 				}
-				s.trackerEmptyCaption(c, "empty", emptyReveal, true, label)
+				if motion.duration > 0 {
+					empty := ui.Box(c.Key("empty")).FillWidth()
+					motion.capture("empty", "", empty, nil)
+					empty.Children(func() { caption(c, label) })
+				} else {
+					s.trackerEmptyCaption(c, "empty", emptyReveal, true, label)
+				}
 			} else {
 				s.clearReducedReveal(emptyReveal)
 			}

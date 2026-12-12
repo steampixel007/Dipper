@@ -955,6 +955,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 		scrollHost.Children(func() {
 			scroll := ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill()
 			s.versionHero.viewport = scroll
+			s.resourceTitle.viewport = scroll
 			scroll.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(760).Gap(32).Children(func() {
@@ -964,6 +965,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 							stepHost.ChildExit(ui.Motion{X: -16 * float32(nav.dir)})
 						}
 						s.fadeDetailStepNavigation(c, stepHost)
+						s.fadeReselectedVersion(c, stepHost)
 						stepHost.Children(func() {
 							ui.Column(c.Key("focused-step-" + string(curr))).FillWidth().Gap(32).
 								Transition(detailStepTransition(float32(nav.dir), nav.entered, nav.keyboard, s.windowResized)).
@@ -1070,18 +1072,24 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 				Transition(coverTransition).Children(func() {
 				s.featuredCover(c, a, 52, 72)
 			})
+			if flight := s.versionHero.flight; flight != nil && (flight.reduced || !browseRectVisible(s.versionHero.coverFrom.box)) {
+				s.fadeReselectedVersion(c, cover)
+			}
 			s.trackVersionHero(cover, ui.Element{})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(titleTransition)
 				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
-				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				s.resourcePageTitle(title)
+				if flight := s.versionHero.flight; flight != nil && (flight.reduced || !browseRectVisible(flight.from.title)) {
+					s.fadeReselectedVersion(c, title)
+				}
 				s.trackVersionHero(ui.Element{}, title)
-				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
+				if s.versionHero.flight == nil && s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
 					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
 				}
-				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
+				s.fadeReselectedVersion(c, caption(c, dayName(a.Day)+" · 来源：蜜柑计划"))
 			})
 		})
 	})

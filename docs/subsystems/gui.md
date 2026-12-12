@@ -19,7 +19,8 @@ components, and interaction conventions are specified in
 | `main.go` | Process start: single instance, data directory, engine and core construction, the window |
 | `model.go` | `State`, `Saved`, the update loop, and the helpers that turn core types into UI types |
 | `view.go` | The pages: browse, detail, following, episodes, downloads, settings |
-| `topbar_title_motion.go` | Scroll-driven Settings and View Resources titles, reduced-motion fades, and resize settlement |
+| `topbar_title_motion.go` | Scroll-driven Settings, View Resources, and version setup titles, reduced-motion fades, and resize settlement |
+| `version_hero_motion.go`, `resource_suggestion_motion.go` | Shared cover and title for subtitle-group reselection, and resource button label travel into the filter heading |
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |

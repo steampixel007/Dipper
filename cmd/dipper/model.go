@@ -226,6 +226,7 @@ type State struct {
 	downloadListMotion              downloadListMotion
 	downloadReflowKeyboard          bool
 	resourceListMotion              downloadListMotion
+	resourceSuggestionMotion        resourceSuggestionMotion
 	resourceListAnimeID             string
 	resourceFilterKeyboard          bool
 	resourceFilterFocus             string
@@ -261,6 +262,9 @@ type State struct {
 	WordOpen, ShowAliases           bool
 	ShowViewRuleEditor              bool
 	WordAnchor                      string
+	wordMenu                        rowMenuMotionState
+	wordMenuAnchor                  string
+	wordMenuFrame                   uint64
 	UndoFilters, RedoFilters        []FilterEdit
 	UndoSaved                       *Subscription
 	FilterFeedback                  string
@@ -366,7 +370,7 @@ type State struct {
 	FilesLoading                   bool
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
-	softwareDialogNav              softwareDialogNavigation
+	softwareDialogNav              modalDialogNavigation
 	softwareNoticeMotion           attachedPanelMotion
 	cancelDialogNav                modalDialogNavigation
 	removeDialogNav                modalDialogNavigation

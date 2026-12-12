@@ -569,7 +569,11 @@ func (flight *browseFlight) matchTitleGlyphs(to browseFrame) []browseTitleStep {
 		return nil
 	}
 	runes := []rune(flight.anime.Title)
-	target, targetBreaks := to.titleLayout.glyphs(runes)
+	target := to.titleGlyphs
+	var targetBreaks []int
+	if len(target) == 0 {
+		target, targetBreaks = to.titleLayout.glyphs(runes)
+	}
 	from := flight.from.titleGlyphs
 	if len(from) == 0 {
 		var fromBreaks []int

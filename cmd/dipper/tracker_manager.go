@@ -59,12 +59,15 @@ const (
 )
 
 type trackerBrowser struct {
-	query       string
-	page        int
-	pageDir     int
-	keyboard    bool
-	fadePending bool
-	fadeStarted time.Time
+	query string
+	page  int
+	// Search resets the logical page while retaining the row container.
+	pageRevision int
+	pageDir      int
+	keyboard     bool
+	fadePending  bool
+	fadeStarted  time.Time
+	searchMotion downloadListMotion
 }
 
 func (s *State) openTrackerManager() {
@@ -150,6 +153,8 @@ func (browser *trackerBrowser) setPage(page, dir int, keyboard bool) {
 		return
 	}
 	browser.page = page
+	browser.pageRevision++
+	browser.searchMotion.stop()
 	browser.pageDir = dir
 	browser.keyboard = keyboard
 	browser.fadePending = true

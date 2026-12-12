@@ -85,6 +85,11 @@ func quiet(c *ui.Context, key, label string, action func()) ui.Element {
 }
 
 func compactQuiet(c *ui.Context, key, label string, action func()) ui.Element {
+	button, _ := compactQuietLabel(c, key, label, action)
+	return button
+}
+
+func compactQuietLabel(c *ui.Context, key, label string, action func()) (ui.Element, ui.Element) {
 	pal := colors(c)
 	b := ui.ButtonBase(c.Key(key)).
 		Padding(compactPaddingY, compactPaddingX).
@@ -98,7 +103,8 @@ func compactQuiet(c *ui.Context, key, label string, action func()) ui.Element {
 	if b.Hovered() {
 		b.Background(pal.chrome)
 	}
-	return tactile(b).Children(func() { ui.Text(c, label) }).OnClick(action)
+	var text ui.Element
+	return tactile(b).Children(func() { text = ui.Text(c, label) }).OnClick(action), text
 }
 
 func (s *State) disclosureToggle(c *ui.Context, key, text, accessLabel string, open, leadingRightArrow bool, textColor ui.Color, action func()) ui.Element {
@@ -348,6 +354,9 @@ func (s *State) view(c *ui.Context) {
 	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
 	s.prepareResourceTitle(c)
+	if s.Page != "detail" || !s.ViewResources {
+		s.resourceSuggestionMotion = resourceSuggestionMotion{}
+	}
 	s.prepareDownloadDetailTitle(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
@@ -421,7 +430,6 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
-	s.paintVersionHero(c)
 	s.paintLibraryCoverMotion(c)
 	s.settingsTitle.paint(c, "settings-title-motion", settingsTitle)
 	s.followingTitle.paint(c, "following-title-motion", followingTitle)
@@ -433,8 +441,17 @@ func (s *State) view(c *ui.Context) {
 		s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = "", "", ""
 	}
 	s.paintResourceTitle(c)
+	s.paintVersionHero(c)
 	s.paintDownloadHistoryTitle(c)
 	s.paintDownloadDetailTitle(c)
+	if !s.reducedMotion(c) {
+		s.wordMenu, s.wordMenuAnchor = rowMenuMotionState{}, ""
+	} else if s.wordMenuAnchor != "" && (!s.WordOpen || s.wordMenuFrame != s.viewFrame) {
+		s.wordMenu.fadeOut(c, "word-popup-"+s.wordMenuAnchor, s.windowResized)
+		if s.wordMenu.snapshot.bitmap == nil {
+			s.wordMenuAnchor = ""
+		}
+	}
 	s.cancelDialog(c)
 	s.removeDialog(c)
 	s.helpDialog(c)
@@ -1460,6 +1477,8 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 			sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Fill()
 			s.resourceTitle.viewport = sc
+			s.captureReselectSource(sc)
+			s.resourceSuggestionMotion.prepare(c, sc, s.Suggestions, s.reducedMotion(c), s.windowResized)
 			if s.followDetailNav.fromNewResources {
 				s.libraryCover.heroScroll = sc
 			}
@@ -1478,6 +1497,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 				s.resourceListMotion.measureViewport(sc)
 				s.resourceListMotion.paint(c, "resource-list-motion", false)
 			}
+			s.resourceSuggestionMotion.paint(c, s.reducedMotion(c), s.windowResized)
 			if !embeddedFooter {
 				bottomScrollEdge(c, pal.canvas)
 			}
@@ -1517,19 +1537,21 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-			ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
+			coverBox := ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
 				Transition(coverTransition).Children(func() {
 				cover := s.featuredCover(c, a, 56, 76)
 				if fromPoster {
 					s.trackLibraryCover(c, cover, cover, sub, true, false, false)
 				}
 			})
+			s.trackVersionHero(coverBox, ui.Element{})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
 				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.resourcePageTitle(title)
+				s.trackVersionHero(ui.Element{}, title)
 				if fromPoster && s.resourceTitle.progress == 0 {
 					s.trackLibraryTitle(c, title, sub.ID, pageTitleFont(c), true, s.resourceTitle.viewport)
 				}
@@ -1543,7 +1565,9 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				caption(c, meta)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 					statusPill(c, "已追番资源", pal.accentInk, pal.accentWash)
-					compactQuiet(c, "fresh-selection", "重新选字幕组", func() {
+					var reselect ui.Element
+					reselect = compactQuiet(c, "fresh-selection", "重新选字幕组", func() {
+						s.versionHero.reselect, s.versionHero.keyboard = true, reselect.FocusVisible()
 						s.EditID = ""
 						s.Backfill = false
 						s.ViewResources = false
@@ -1556,6 +1580,8 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 						s.ShowViewRuleEditor = false
 						s.Rule = Rule{}
 						s.OnlyNew = false
+						s.detailStepNav = detailStepNavigation{animeID: a.ID}
+						s.requestDetailStepFocus("group-picker", reselect.FocusVisible())
 					}).TextColor(pal.accentInk).Disabled(s.Busy)
 				})
 			})
@@ -1881,22 +1907,20 @@ func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) 
 	selected := choice
 	reduced := s.reducedMotion(c)
 	resized := s.windowResized
+	if s.wordMenuAnchor != key || !reduced {
+		s.wordMenu = rowMenuMotionState{}
+	}
+	s.wordMenuAnchor, s.wordMenuFrame = key, s.viewFrame
 	pressedOutside := false
+	var popup ui.Element
 	ui.PopoverBase(c.Key("word-popup-"+key), anchor, &s.WordOpen, func(panel ui.Element) {
+		popup = panel
 		pressedOutside = panel.PressedOutside()
 		panel.AttachedOrigin().Width(320).Margin(4, 0, 0).Padding(12).Gap(8).Radius(radiusPanel).Background(pal.surface).Border(1, pal.outline).
 			Transition(s.selectPopupTransition(c, st.keyboard))
-		if !resized && reduced && !st.openedAt.IsZero() {
-			const reducedFade = 150 * time.Millisecond
-			elapsed := c.Now().Sub(st.openedAt)
-			if elapsed < reducedFade {
-				t := float32(elapsed) / float32(reducedFade)
-				if t < 0 {
-					t = 0
-				}
-				panel.Opacity(1 - (1-t)*(1-t))
-				c.AnimationFrame()
-			}
+		if reduced {
+			s.wordMenu.keyboard = st.keyboard
+			s.wordMenu.captureFade(c, panel, st.keyboard, resized)
 		}
 		ui.Text(c, "筛选「"+word+"」").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).Padding(8, 12)
 		ui.RadioGroup(c, func() {
@@ -1946,6 +1970,9 @@ func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) 
 		}
 	})
 	if !s.WordOpen {
+		if reduced && popup.Valid() {
+			popup.Opacity(0).IgnoreInput(true).AccessHidden(true)
+		}
 		st.wasOpen = false
 		st.openedAt = time.Time{}
 		if !pressedOutside && anchor.Valid() && !anchor.IsDisabled() {
@@ -1993,7 +2020,8 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 				if expanded {
 					textLabel, accessLabel = "收起临时筛选", "▾ 收起临时筛选"
 				}
-				s.disclosureToggle(c, "toggle-view-rule-editor", textLabel, accessLabel, expanded, true, pal.muted, func() {
+				suggestion := &s.resourceSuggestionMotion
+				suggestion.toggle = s.disclosureToggle(c, "toggle-view-rule-editor", textLabel, accessLabel, expanded, true, pal.muted, func() {
 					if s.Suggestions {
 						s.Suggestions = false
 						s.ShowViewRuleEditor = false
@@ -2004,10 +2032,10 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 				if s.Suggestions {
 					s.clearReducedReveal("view-rule-editor-panel")
 					panel := ui.Column(c.Key("view-suggestions-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
-						Transition(s.collapseShiftTransition(c)).Children(func() {
-						s.titlePreferences(c)
-					})
-					s.applyReducedReveal(c, "view-suggestions-panel", panel)
+						Children(func() {
+							s.titlePreferences(c)
+						})
+					suggestion.capture(c, panel, s.reducedMotion(c), s.windowResized)
 				} else if s.ShowViewRuleEditor {
 					s.clearReducedReveal("view-suggestions-panel")
 					panel := ui.Column(c.Key("view-rule-editor-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
@@ -2322,12 +2350,25 @@ func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewp
 				}
 				ui.Spacer(c)
 				intentGroupIn(c, row, viewport, working, func() {
-					compactQuiet(c, "suggest-"+r.ID, "按此资源筛选", func() {
+					var button, label ui.Element
+					button, label = compactQuietLabel(c, "suggest-"+r.ID, resourceSuggestionLabel, func() {
+						if s.ViewResources {
+							font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
+							s.resourceSuggestionMotion.begin(r.ID, button, label, font, pal.accentInk)
+						}
 						s.WordOpen = false
 						s.SuggestedResource = r
 						s.Suggestions = true
 						s.ResourceScroll = ui.ScrollState{}
-					}).Label("按此资源筛选 " + r.ID).TextColor(pal.accentInk)
+					})
+					button.Label(resourceSuggestionLabel + " " + r.ID).TextColor(pal.accentInk)
+					if s.ViewResources && s.resourceSuggestionMotion.id == r.ID {
+						motion := &s.resourceSuggestionMotion
+						motion.trigger, motion.triggerText = button, label
+						if !motion.start.IsZero() {
+							label.TextColor(ui.Transparent)
+						}
+					}
 				})
 			})
 		}
@@ -2519,7 +2560,7 @@ func (s *State) removeDialog(c *ui.Context) {
 	open := s.RemovePrompt && found
 	var measured measuredModalPanel
 	if strings.HasPrefix(s.removeDialogNav.triggerKey, "remove-") {
-		measured = measuredModalPanel{&s.removePanelMotion, panelMotion.Spring.Duration, libraryKeyboardMotion.Spring.Duration}
+		measured = measuredModalPanel{motion: &s.removePanelMotion, pointerDuration: panelMotion.Spring.Duration, keyboardDuration: libraryKeyboardMotion.Spring.Duration}
 	}
 	pal := colors(c)
 	dismiss := func() {
@@ -4605,7 +4646,7 @@ func (s *State) filesDialog(c *ui.Context) {
 			button := secondary(c, "close-files-footer", "关闭", dismiss)
 			motion.measureContentBottom(button, dialogFooterTopPadding(c)+1)
 		}, motion.managed)
-	}, measuredModalPanel{motion, 320 * time.Millisecond, 225 * time.Millisecond})
+	}, measuredModalPanel{motion: motion, pointerDuration: 320 * time.Millisecond, keyboardDuration: 225 * time.Millisecond})
 }
 
 func (s *State) playFile(path string) {
@@ -4661,9 +4702,11 @@ func (s *State) helpDialog(c *ui.Context) {
 
 func (s *State) titlePreferences(c *ui.Context) {
 	pal := colors(c)
+	motion := &s.resourceSuggestionMotion
 	ui.Column(c.Key("title-preferences")).FillWidth().Gap(16).Transition(reorderRowTransition(s.windowResized)).Children(func() {
-		ui.Text(c, "按此资源筛选").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
-		ui.Column(c).Gap(16).Children(func() {
+		title := ui.Text(c, resourceSuggestionLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+		motion.trackHeading(c, title)
+		body := ui.Column(c).Gap(16).Children(func() {
 			for i, word := range s.SuggestedResource.Tokens {
 				w := word
 				ui.Column(c).Gap(8).Children(func() {
@@ -4712,11 +4755,15 @@ func (s *State) titlePreferences(c *ui.Context) {
 							shadowColor:  pal.cardShadow,
 							topHighlight: pal.topHighlight,
 						}, segKeyboard)
+						motion.focusFirst(activeSeg)
 					}).OnChange(func() { s.setWord(w, wordChoice(selected)) })
 				})
 			}
 		})
-		secondary(c, "close-suggestions", "完成筛选", func() { s.Suggestions = false }).FillWidth()
+		motion.reveal(c, body)
+		close := secondary(c, "close-suggestions", "完成筛选", func() { s.Suggestions = false }).FillWidth()
+		motion.reveal(c, close)
+		motion.focusFirst(close)
 	})
 }
 

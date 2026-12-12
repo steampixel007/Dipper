@@ -217,15 +217,20 @@ type resourceTitleMotion struct {
 	resizeStart, resizeEnd  float32
 	body, bar, barHost      ui.Element
 	viewport                ui.Element
+	shown                   browseFrame
 }
 
 func (s *State) prepareResourceTitle(c *ui.Context) {
 	m := &s.resourceTitle
 	var id string
 	var y float32
+	page := s.Page
 	switch {
 	case s.Page == "detail" && s.ViewResources && !s.focusedVersionSetup():
 		id, y = s.AnimeID, s.ResourceScroll.Y
+	case s.Page == "detail" && s.focusedVersionSetup():
+		id, y = s.AnimeID, s.ResourceScroll.Y
+		page = "version"
 	case s.Page == "episodes" && textScale(c) > 1:
 		if sub, ok := s.subscription(s.LibraryID); ok {
 			id, y = sub.AnimeID, s.EpisodesScroll.Y
@@ -235,10 +240,11 @@ func (s *State) prepareResourceTitle(c *ui.Context) {
 		*m = resourceTitleMotion{}
 		return
 	}
-	if m.animeID != id || m.page != s.Page {
-		*m = resourceTitleMotion{page: s.Page, animeID: id}
+	if m.animeID != id || m.page != page {
+		*m = resourceTitleMotion{page: page, animeID: id}
 	}
 	m.active = true
+	m.shown = browseFrame{}
 	m.body, m.bar, m.barHost, m.viewport = ui.Element{}, ui.Element{}, ui.Element{}, ui.Element{}
 	m.progress, m.pageOpacity, m.barOpacity = 0, 0, 0
 	progress := scrollCollapseProgress(y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
@@ -321,6 +327,22 @@ func (s *State) resourceTopbarTitle(c *ui.Context, host ui.Element, spec topbarT
 		} else {
 			m.bar.Opacity(m.barOpacity)
 		}
+		if (m.page == "detail" || m.page == "version") && m.progress == 1 {
+			if s.versionHero.ownsReselectedTitle() {
+				m.bar.TextColor(ui.Transparent)
+			}
+			bar := m.bar
+			bar.Draw(func(_ *ui.Painter, _ ui.Rect) {
+				if !bar.Valid() {
+					return
+				}
+				box := bar.Bounds()
+				font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
+				m.shown = browseFrame{title: box, titleClip: box,
+					titleLayout: browseTitleLayout{box: box, font: font, width: box.W, singleLine: true},
+					opacity:     1}
+			})
+		}
 	})
 }
 
@@ -332,12 +354,16 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 	}
 	title := s.anime(m.animeID).Title
 	key := "resource-title-motion"
-	if m.page == "episodes" {
+	switch m.page {
+	case "episodes":
 		key = "library-heading-motion"
+	case "version":
+		key = "version-title-motion"
 	}
 	pageFont := pageTitleFont(c)
 	barFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
 	ink := colors(c).ink
+	heroOwnsTitle := s.versionHero.ownsReselectedTitle()
 	ui.Overlay(c, func() {
 		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
@@ -361,7 +387,16 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 			horizontal := browseTitleEase(m.progress / .72)
 			dx := (bar.X - body.X) * (horizontal - m.progress)
 			if compact := resourceCompactTitle(title, barFont, bar.W); compact != title {
-				draw := func() { paintTruncatedResourceTitle(p, fromInk, to, compact, m.progress, dx, ink) }
+				draw := func() {
+					color := ink
+					if heroOwnsTitle {
+						color = ui.Transparent
+					}
+					m.shown = paintTruncatedResourceTitle(p, fromInk, to, compact, m.progress, dx, color)
+					m.shown.title = mixBrowseRect(body, bar, m.progress)
+					m.shown.title.X += dx
+					m.shown.titleClip = mixBrowseRect(viewport, host, m.progress)
+				}
 				clipResourceTitle(p, viewport, host, bar, m.progress, draw)
 				return
 			}
@@ -370,6 +405,13 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 			flight.moveTitle(&frame, browseFrame{title: bar, titleLayout: to}, m.progress)
 			for i := range frame.titleGlyphs {
 				frame.titleGlyphs[i].origin.X += dx
+			}
+			frame.title = mixBrowseRect(body, bar, m.progress)
+			frame.title.X += dx
+			frame.titleClip = mixBrowseRect(viewport, host, m.progress)
+			m.shown = frame
+			if heroOwnsTitle {
+				return
 			}
 			draw := func() { frame.drawTitle(p, ink) }
 			if len(frame.titleGlyphs) == 0 {
@@ -416,7 +458,7 @@ func resourceCompactTitle(title string, font ui.Font, width float32) string {
 	return strings.TrimRightFunc(string(runes[:cut]), unicode.IsSpace) + "…"
 }
 
-func paintTruncatedResourceTitle(p *ui.Painter, from []browseTitleGlyph, to browseTitleLayout, compact string, progress, dx float32, ink ui.Color) {
+func paintTruncatedResourceTitle(p *ui.Painter, from []browseTitleGlyph, to browseTitleLayout, compact string, progress, dx float32, ink ui.Color) browseFrame {
 	target, _ := to.glyphs([]rune(compact))
 	cut := len([]rune(compact)) - 1
 	initial := browseFrame{opacity: 1 - browseUnit(progress/.3)}
@@ -441,4 +483,5 @@ func paintTruncatedResourceTitle(p *ui.Painter, from []browseTitleGlyph, to brow
 	initial.drawTitle(p, ink)
 	moving.drawTitle(p, ink)
 	final.drawTitle(p, ink)
+	return moving
 }

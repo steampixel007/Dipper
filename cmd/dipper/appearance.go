@@ -776,10 +776,6 @@ func (s *State) modalPanelTransition(c *ui.Context, origin ui.Rect, keyboard boo
 	}
 }
 
-func (s *State) softwareUpdatePanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
-	return s.modalPanelTransition(c, origin, keyboard)
-}
-
 // applyReducedPageFade drives a 150 ms pure opacity fade-in across all top-level
 // and sub-page transitions when reduced motion is active, without spatial shift
 // or first-frame flash.
@@ -854,43 +850,6 @@ func (s *State) dialogBodyOpacity(c *ui.Context, key string, keyboard bool) floa
 	}
 	t := float32(elapsed-delay) / float32(fadeDur)
 	return 1 - (1-t)*(1-t)
-}
-
-// paintReducedDialogExit paints a non-blocking 150 ms pure opacity fade-out
-// when a modal dialog closes under reduced motion, keeping the accessibility
-// tree clean immediately while avoiding an abrupt 0 ms vanish.
-func (s *State) paintReducedDialogExit(c *ui.Context, key string, started *time.Time, rect ui.Rect, radius float32) {
-	if started.IsZero() || s.windowResized || !s.reducedMotion(c) || !browseRectVisible(rect) {
-		*started = time.Time{}
-		return
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(*started)
-	if elapsed >= duration {
-		*started = time.Time{}
-		return
-	}
-	if radius <= 0 {
-		radius = radiusDialog
-	}
-	c.After(duration - elapsed)
-	pal := colors(c)
-	ui.Box(c.Key(key + "-reduced-exit")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-		IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, viewport ui.Rect) {
-		if started.IsZero() {
-			return
-		}
-		nowElapsed := p.Now().Sub(*started)
-		if nowElapsed >= duration {
-			*started = time.Time{}
-			return
-		}
-		alpha := 1 - float32(nowElapsed)/float32(duration)
-		p.Fill(viewport, pal.scrim.Alpha(alpha), 0)
-		p.Fill(rect, pal.dialogSurface.Alpha(alpha), radius)
-		p.Stroke(rect, pal.outline.Alpha(alpha), radius, 1)
-		p.AnimationFrame()
-	})
 }
 
 type revealFadeState struct {

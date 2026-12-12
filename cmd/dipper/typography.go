@@ -99,6 +99,8 @@ type modalDialogNavigation struct {
 type measuredModalPanel struct {
 	motion                            *attachedPanelMotion
 	pointerDuration, keyboardDuration time.Duration
+	sourceColor                       ui.Color
+	sourceRadius                      float32
 }
 
 func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, origin ui.Rect, keyboard bool) {
@@ -141,10 +143,14 @@ func (s *State) restoreModalDialogFocus(nav *modalDialogNavigation, open bool, t
 // Escape dismissal, resize exemption, and focus restoration.
 func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialogNavigation, open bool, onClose func(), build func(backdrop, panel ui.Element, panelTransition ui.ElementTransition), measured ...measuredModalPanel) {
 	var motion *attachedPanelMotion
+	sourceColor, sourceRadius := colors(c).chrome, float32(radiusSmall)
 	if len(measured) > 0 && measured[0].motion != nil {
 		panel := measured[0]
 		if panel.motion.prepare(c, open, nav.origin, panel.motion.returnTo, nav.keyboard, s.reducedMotion(c), s.windowResized, panel.pointerDuration, panel.keyboardDuration) {
 			motion = panel.motion
+			if panel.sourceColor.A != 0 {
+				sourceColor, sourceRadius = panel.sourceColor, panel.sourceRadius
+			}
 		}
 	}
 	if s.windowResized {
@@ -199,7 +205,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 		if !open {
 			host.IgnoreInput(true).AccessHidden(true)
 			if motion != nil {
-				host.Children(func() { motion.paint(c, dialogKey, colors(c).chrome, radiusSmall) })
+				host.Children(func() { motion.paint(c, dialogKey, sourceColor, sourceRadius) })
 			} else if reduced && fade > 0 && nav.fadeImage.bitmap != nil {
 				host.Children(paintFade)
 			}
@@ -223,7 +229,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 				build(backdrop, panel, panelTransition)
 			})
 			if motion != nil {
-				motion.mount(c, dialogKey, backdrop, panel, colors(c).chrome, radiusSmall)
+				motion.mount(c, dialogKey, backdrop, panel, sourceColor, sourceRadius)
 			} else if reduced {
 				backdrop.Opacity(0)
 				panel.Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {

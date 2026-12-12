@@ -29,28 +29,29 @@ type downloadListAction struct {
 }
 
 type downloadListMotion struct {
-	frame        uint64
-	ready        bool
-	query        string
-	filter       DownloadFilter
-	ids          []string
-	reduced      bool
-	search       bool
-	viewport     ui.Rect
-	start        time.Time
-	duration     time.Duration
-	from         downloadListFrame
-	shown        downloadListFrame
-	previous     downloadListFrame
-	current      downloadListFrame
-	lastRest     downloadListFrame
-	elements     map[string]ui.Element
-	bodyElements map[string]ui.Element
-	actions      map[string]downloadListAction
-	pending      string
-	taskCount    int
-	keyboard     bool
-	clipped      map[string]bool
+	frame           uint64
+	ready           bool
+	query           string
+	filter          DownloadFilter
+	ids             []string
+	reduced         bool
+	search          bool
+	viewport        ui.Rect
+	start           time.Time
+	duration        time.Duration
+	from            downloadListFrame
+	shown           downloadListFrame
+	previous        downloadListFrame
+	current         downloadListFrame
+	lastRest        downloadListFrame
+	elements        map[string]ui.Element
+	bodyElements    map[string]ui.Element
+	actions         map[string]downloadListAction
+	pending         string
+	taskCount       int
+	keyboard        bool
+	clipped         map[string]bool
+	ownsSearchExits bool
 }
 
 func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
@@ -204,7 +205,9 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 	frame := m.frame
 	element.Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		if m.frame != frame {
-			part.draw(p, part.box, 1)
+			if !m.ownsSearchExits || !m.search || m.duration == 0 {
+				part.draw(p, part.box, 1)
+			}
 			return
 		}
 		atRest := m.duration == 0
@@ -234,12 +237,16 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 }
 
 func (m *downloadListMotion) paint(c *ui.Context, key string, bridgeEmpty bool) {
+	m.paintLayer(c, key, bridgeEmpty, true)
+}
+
+func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, overlay bool) {
 	if m.duration == 0 {
 		return
 	}
 	frame := m.frame
 	services := c.Services()
-	ui.Overlay(c, func() {
+	layer := func() {
 		if !m.reduced {
 			m.keepActionHits(c)
 		}
@@ -391,7 +398,12 @@ func (m *downloadListMotion) paint(c *ui.Context, key string, bridgeEmpty bool) 
 				services.Invalidate()
 			}
 		})
-	})
+	}
+	if overlay {
+		ui.Overlay(c, layer)
+	} else {
+		layer()
+	}
 }
 
 func downloadListTravel(from, to ui.Rect, progress float32) ui.Rect {

@@ -679,16 +679,24 @@ type rowMenuOpenKey struct{}
 type rowMenuOpenedAtKey struct{}
 
 type rowMenuMotionState struct {
-	openedAt time.Time
-	keyboard bool
-	fade     cascadingPanelMotion
-	snapshot browseImagePart
+	openedAt  time.Time
+	keyboard  bool
+	fade      cascadingPanelMotion
+	fadeShown float32
+	snapshot  browseImagePart
 }
 
 func (st *rowMenuMotionState) captureFade(c *ui.Context, panel ui.Element, keyboard, resized bool) {
+	if !st.fade.open {
+		st.fade.from.progress, st.fade.started = st.fadeShown, time.Time{}
+	}
 	frame := st.fade.update(c, true, keyboard, true, resized, ui.SpringOptions{})
 	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
 		part.draw(p, part.box, frame.progress)
+		if !panel.Valid() {
+			return
+		}
+		st.fadeShown = frame.progress
 		st.snapshot = part.retain(p, st.snapshot)
 		global := panel.Bounds()
 		st.snapshot.box.X += global.X - bounds.X
@@ -697,14 +705,19 @@ func (st *rowMenuMotionState) captureFade(c *ui.Context, panel ui.Element, keybo
 }
 
 func (st *rowMenuMotionState) fadeOut(c *ui.Context, key string, resized bool) {
+	if st.fade.open {
+		st.fade.from.progress, st.fade.started = st.fadeShown, time.Time{}
+	}
 	frame := st.fade.update(c, false, st.keyboard, true, resized, ui.SpringOptions{})
 	if frame.progress <= 0 || st.snapshot.bitmap == nil {
+		st.fadeShown = 0
 		st.snapshot = browseImagePart{}
 		return
 	}
 	ui.Overlay(c, func() {
 		ui.Box(c.Key(key + "-closing")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+			st.fadeShown = frame.progress
 			st.snapshot.draw(p, st.snapshot.box, frame.progress)
 		})
 	})
@@ -719,7 +732,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 	resized := s.windowResized
 	fadeBothWays := fadeOnClose && reduced
 	if fadeOnClose && !reduced {
-		st.fade, st.snapshot = cascadingPanelMotion{}, browseImagePart{}
+		st.fade, st.fadeShown, st.snapshot = cascadingPanelMotion{}, 0, browseImagePart{}
 	}
 	if !*open {
 		if fadeBothWays {
