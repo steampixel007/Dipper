@@ -9,9 +9,12 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-const settingsTitle = "设置"
+const (
+	settingsTitle  = "设置"
+	followingTitle = "我的追番"
+)
 
-type settingsTitleMotion struct {
+type scrollTitleMotion struct {
 	progress    float32
 	pageOpacity float32
 	barOpacity  float32
@@ -36,26 +39,27 @@ type settingsTitleMotion struct {
 }
 
 func (s *State) prepareSettingsTitle(c *ui.Context) {
-	m := &s.settingsTitle
 	if s.Page != "settings" {
-		*m = settingsTitleMotion{}
+		s.settingsTitle = scrollTitleMotion{}
 		return
 	}
-	y := s.SettingsScroll.Y
-	progress := scrollCollapseProgress(y, topbarPageCollapseStart, topbarPageCollapseEnd)
+	s.settingsTitle.prepare(c, s.SettingsScroll.Y, topbarPageCollapseEnd, s.reducedMotion(c), s.windowResized)
+}
+
+func (m *scrollTitleMotion) prepare(c *ui.Context, y, end float32, reduced, resized bool) {
+	progress := scrollCollapseProgress(y, topbarPageCollapseStart, end)
 	if progress == 0 || progress == 1 {
 		m.resizeStart, m.resizeEnd = 0, 0
-	} else if s.windowResized {
+	} else if resized {
 		// The resize frame lands on a static title. The next scroll starts
 		// there and uses the remaining scroll distance to reach the other end.
 		if progress < topbarTitleHandoff {
-			m.resizeStart, m.resizeEnd = y, topbarPageCollapseEnd
+			m.resizeStart, m.resizeEnd = y, end
 		} else {
 			m.resizeStart, m.resizeEnd = topbarPageCollapseStart, y
 		}
 	}
 	m.progress, m.pageOpacity, m.barOpacity, m.fadePage = 0, 0, 0, false
-	reduced := s.reducedMotion(c)
 	if !reduced {
 		if m.resizeEnd != 0 {
 			progress = scrollCollapseProgress(y, m.resizeStart, m.resizeEnd)
@@ -71,7 +75,7 @@ func (s *State) prepareSettingsTitle(c *ui.Context) {
 		if progress >= topbarTitleHandoff {
 			goal = 1
 		}
-		m.updateFade(c, goal, s.windowResized)
+		m.updateFade(c, goal, resized)
 		if m.fade > 0 {
 			m.barOpacity = m.fade
 		} else if m.fade < 0 && goal > 0 {
@@ -83,7 +87,7 @@ func (s *State) prepareSettingsTitle(c *ui.Context) {
 	m.scroll, m.reduced = y, reduced
 }
 
-func (m *settingsTitleMotion) updateFade(c *ui.Context, goal float32, resized bool) {
+func (m *scrollTitleMotion) updateFade(c *ui.Context, goal float32, resized bool) {
 	now := c.Now()
 	if resized || !m.reduced {
 		m.fade = goal
@@ -108,36 +112,37 @@ func (m *settingsTitleMotion) updateFade(c *ui.Context, goal float32, resized bo
 	m.fadeTime, m.fadeGoal = now, goal
 }
 
-func (m *settingsTitleMotion) measureTopbar(column ui.Element) {
+func (m *scrollTitleMotion) measureTopbar(column ui.Element) {
 	if m.progress > 0 && m.progress < 1 {
 		column.Draw(func(_ *ui.Painter, bounds ui.Rect) { m.barColumn = bounds })
 	}
 }
 
-func (m *settingsTitleMotion) measurePage(scroller ui.Element, insetX, topPad float32) {
+func (m *scrollTitleMotion) measurePage(scroller ui.Element, insetX, topPad float32) {
 	if m.fadePage || (m.progress > 0 && m.progress < 1) {
 		scroller.Draw(func(_ *ui.Painter, bounds ui.Rect) {
-			// The title is the first child. Its scrolled bounds can be fully
-			// clipped, so measure its unscrolled origin from the viewport.
-			m.pageViewport = bounds
-			m.pageOrigin = ui.Point{X: bounds.X + insetX, Y: bounds.Y + topPad}
+			m.measurePageBounds(bounds, insetX, topPad)
 		})
 	}
 }
 
-func (s *State) settingsPageTitle(c *ui.Context) {
-	m := &s.settingsTitle
-	title := pageTitle(c, settingsTitle).Opacity(m.pageOpacity)
-	title.AccessHidden(m.barOpacity > 0)
+func (m *scrollTitleMotion) measurePageBounds(bounds ui.Rect, insetX, topPad float32) {
+	// The first child can be clipped by scrolling. Measure its unscrolled
+	// origin from the viewport.
+	m.pageViewport = bounds
+	m.pageOrigin = ui.Point{X: bounds.X + insetX, Y: bounds.Y + topPad}
 }
 
-func (s *State) settingsTopbarTitle(c *ui.Context, color ui.Color) {
-	m := &s.settingsTitle
+func (m *scrollTitleMotion) pageTitle(title ui.Element) {
+	title.Opacity(m.pageOpacity).AccessHidden(m.barOpacity > 0)
+}
+
+func (m *scrollTitleMotion) topbarTitle(c *ui.Context, key, text string, color ui.Color) {
 	moving := m.progress > 0 && m.progress < 1
 	if m.barOpacity == 0 && !moving {
 		return
 	}
-	title := ui.Text(c.Key("topbar-title-settings"), settingsTitle).SingleLine().
+	title := ui.Text(c.Key(key), text).SingleLine().
 		FontSize(textSize(c, textControl)).FontWeight(500).TextColor(color)
 	if moving {
 		title.TextColor(ui.Transparent).AccessHidden(true).Draw(func(_ *ui.Painter, bounds ui.Rect) {
@@ -148,17 +153,16 @@ func (s *State) settingsTopbarTitle(c *ui.Context, color ui.Color) {
 	}
 }
 
-func (s *State) paintSettingsTitle(c *ui.Context) {
-	m := &s.settingsTitle
+func (m *scrollTitleMotion) paint(c *ui.Context, key, title string) {
 	if !m.fadePage && (m.progress <= 0 || m.progress >= 1) {
 		return
 	}
 	pageFont := pageTitleFont(c)
 	barFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
-	m.shape(pageFont, barFont)
+	m.shape(title, pageFont, barFont)
 	pal := colors(c)
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("settings-title-motion")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
+		ui.Box(c.Key(key)).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, viewport ui.Rect) {
 			if m.fadePage {
 				p.Clip(m.pageViewport, 0, func() {
@@ -191,17 +195,17 @@ func (s *State) paintSettingsTitle(c *ui.Context) {
 	})
 }
 
-func (m *settingsTitleMotion) shape(page, bar ui.Font) {
+func (m *scrollTitleMotion) shape(title string, page, bar ui.Font) {
 	if m.pageFont == page && m.barFont == bar {
 		return
 	}
 	m.pageFont, m.barFont = page, bar
-	m.pageBaseline = ui.ShapeText(settingsTitle, page, 0).Lines()[0].Baseline
-	m.barBaseline = ui.ShapeText(settingsTitle, bar, 0).Lines()[0].Baseline
-	m.pageInk = ui.Shape(settingsTitle, page)
-	m.barInk = ui.Shape(settingsTitle, bar)
+	m.pageBaseline = ui.ShapeText(title, page, 0).Lines()[0].Baseline
+	m.barBaseline = ui.ShapeText(title, bar, 0).Lines()[0].Baseline
+	m.pageInk = ui.Shape(title, page)
+	m.barInk = ui.Shape(title, bar)
 	page.Weight = 600
-	m.mediumInk = ui.Shape(settingsTitle, page)
+	m.mediumInk = ui.Shape(title, page)
 }
 
 type resourceTitleMotion struct {
@@ -209,7 +213,7 @@ type resourceTitleMotion struct {
 	animeID                 string
 	progress                float32
 	pageOpacity, barOpacity float32
-	fade                    settingsTitleMotion
+	fade                    scrollTitleMotion
 	resizeStart, resizeEnd  float32
 	body, bar, barHost      ui.Element
 	viewport                ui.Element

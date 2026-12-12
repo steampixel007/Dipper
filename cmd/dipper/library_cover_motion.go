@@ -59,8 +59,13 @@ func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
 	}
 	if m.page != s.Page {
 		id := s.libraryPoster.id
+		keyboard := s.libraryPoster.keyboard
 		roundTrip := id != "" && id == s.LibraryID && s.LibraryReturn == "following" &&
 			((m.page == "following" && s.Page == "episodes") || (m.page == "episodes" && s.Page == "following"))
+		if nav := s.followDetailNav; nav.fromNewResources && nav.subID != "" {
+			id, keyboard = nav.subID, nav.keyboard
+			roundTrip = (m.page == "following" && s.Page == "detail") || (m.page == "detail" && s.Page == "following")
+		}
 		next := libraryCoverMotion{page: s.Page}
 		if roundTrip {
 			next.navigation = id
@@ -75,7 +80,7 @@ func (s *State) prepareLibraryCoverMotion(c *ui.Context) {
 			}
 			if browseRectVisible(from.box) && browseRectVisible(intersectBrowseRects(from.box, from.clip)) {
 				spring := panelMotion.Spring
-				if s.libraryPoster.keyboard {
+				if keyboard {
 					spring = libraryKeyboardMotion.Spring
 				}
 				title := m.titles[id]
@@ -160,8 +165,7 @@ func (s *State) trackLibraryTitle(c *ui.Context, title ui.Element, subID string,
 		flight := m.flight
 		moving := flight != nil && flight.id == subID &&
 			browseRectVisible(flight.title.from.title) && p.Now().Sub(flight.started) < flight.spring.Duration
-		departed := s.libraryPoster.id == subID && s.LibraryReturn == "following" &&
-			((featured && s.Page == "following") || (!featured && s.Page == "episodes"))
+		departed := s.departedLibraryCover(subID, featured)
 		if !departed && !(moving && browseRectVisible(m.titles[subID].title)) {
 			part.draw(p, part.box, 1)
 		}
@@ -225,13 +229,20 @@ func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, su
 }
 
 func (s *State) hideLibraryCover(id string, featured bool, now time.Time) bool {
-	// A page's exit copy can outlive the flight when the window resizes.
-	if s.libraryPoster.id == id && s.LibraryReturn == "following" &&
-		((featured && s.Page == "following") || (!featured && s.Page == "episodes")) {
+	if s.departedLibraryCover(id, featured) {
 		return true
 	}
 	flight := s.libraryCover.flight
 	return flight != nil && flight.id == id && now.Sub(flight.started) < flight.spring.Duration
+}
+
+func (s *State) departedLibraryCover(id string, featured bool) bool {
+	if s.libraryPoster.id == id && s.LibraryReturn == "following" &&
+		((featured && s.Page == "following") || (!featured && s.Page == "episodes")) {
+		return true
+	}
+	return s.followDetailNav.fromNewResources && s.followDetailNav.subID == id &&
+		((featured && s.Page == "following") || (!featured && s.Page == "detail"))
 }
 
 func (s *State) measureLibraryCover(endpoint libraryCoverEndpoint, featured bool, pal *colorPalette) libraryCoverFrame {
@@ -244,6 +255,9 @@ func (s *State) measureLibraryCover(endpoint libraryCoverEndpoint, featured bool
 	details := float32(1)
 	if featured {
 		shadow = libraryCoverShadow{10, 24, -4, pal.cardShadowHover}
+		if s.Page == "detail" {
+			shadow = libraryCoverShadow{}
+		}
 		details = 0
 		if scroll := s.libraryCover.heroScroll; scroll.Valid() {
 			clip = intersectBrowseRects(clip, scroll.Bounds())
@@ -271,7 +285,7 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 	if flight == nil {
 		return
 	}
-	featured := s.Page == "episodes"
+	featured := s.Page != "following"
 	endpoint, mounted := m.endpoints[flight.id]
 	if !mounted {
 		m.flight, m.shown = nil, libraryCoverFrame{}

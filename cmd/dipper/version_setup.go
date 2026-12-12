@@ -953,7 +953,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		scrollHost := ui.Box(c).Grow(1).MinHeight(0)
 		scrollHost.Children(func() {
-			ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill().Children(func() {
+			scroll := ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill().Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(760).Gap(32).Children(func() {
 						backBtn := s.focusedDetailHeader(c, a)
@@ -1019,6 +1019,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.mountGroupSearchMotion(c, scroll)
 			if !embeddedFooter {
 				bottomScrollEdge(c, pal.canvas)
 			}
@@ -1070,6 +1071,9 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
+					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
+				}
 				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
 			})
 		})

@@ -346,11 +346,21 @@ func (s *State) view(c *ui.Context) {
 	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
 	s.prepareResourceTitle(c)
+	s.prepareDownloadDetailTitle(c)
 	pal := colors(c)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
 		sidebar := s.sidebar(c)
 		s.prepareSettingsTitle(c)
+		if s.Page == "following" && textScale(c) > 1 {
+			end := topbarPageCollapseEnd
+			if s.FollowScroll.MaxY > topbarPageCollapseStart {
+				end = min(end, s.FollowScroll.MaxY)
+			}
+			s.followingTitle.prepare(c, s.FollowScroll.Y, end, s.reducedMotion(c), s.windowResized)
+		} else {
+			s.followingTitle = scrollTitleMotion{}
+		}
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 			s.topbar(c)
 			if s.SaveError != "" {
@@ -410,9 +420,14 @@ func (s *State) view(c *ui.Context) {
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
 	s.paintLibraryCoverMotion(c)
-	s.paintSettingsTitle(c)
+	s.settingsTitle.paint(c, "settings-title-motion", settingsTitle)
+	s.followingTitle.paint(c, "following-title-motion", followingTitle)
+	if s.groupListMotion.frame != s.viewFrame {
+		s.groupListMotion = downloadListMotion{}
+	}
 	s.paintResourceTitle(c)
 	s.paintDownloadHistoryTitle(c)
+	s.paintDownloadDetailTitle(c)
 	s.cancelDialog(c)
 	s.removeDialog(c)
 	s.helpDialog(c)
@@ -795,15 +810,6 @@ func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
 			}
 		}
 		return topbarTitleSpec{}
-	case "following":
-		if textScale(c) > 1 {
-			return topbarTitleSpec{
-				primary:          "我的追番",
-				primaryKey:       "topbar-title-following",
-				collapseProgress: scrollCollapseProgress(s.FollowScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd),
-			}
-		}
-		return topbarTitleSpec{}
 	default:
 		return topbarTitleSpec{}
 	}
@@ -823,10 +829,16 @@ func (s *State) topbar(c *ui.Context) {
 		titles := ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(6).Clip()
 		if s.Page == "settings" {
 			s.settingsTitle.measureTopbar(titles)
+		} else if s.Page == "following" && textScale(c) > 1 {
+			s.followingTitle.measureTopbar(titles)
 		}
 		titles.Children(func() {
 			if s.Page == "settings" {
-				s.settingsTopbarTitle(c, pal.muted)
+				s.settingsTitle.topbarTitle(c, "topbar-title-settings", settingsTitle, pal.muted)
+				return
+			}
+			if s.Page == "following" && textScale(c) > 1 {
+				s.followingTitle.topbarTitle(c, "topbar-title-following", followingTitle, pal.muted)
 				return
 			}
 			if spec.primaryAlways {
@@ -841,10 +853,6 @@ func (s *State) topbar(c *ui.Context) {
 					})
 					s.applyTopbarRevealMotion(c, suffix, spec.collapseProgress)
 				}
-			} else if spec.primary != "" && spec.collapseProgress >= topbarTitleHandoff {
-				title := ui.Text(c.Key(spec.primaryKey), spec.primary).SingleLine().
-					FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted)
-				s.applyTopbarRevealMotion(c, title, spec.collapseProgress)
 			}
 		})
 		if s.CustomWindowControls {
@@ -1406,7 +1414,7 @@ func (s *State) detail(c *ui.Context) {
 	_, height := c.Size()
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		if detailUsesPageScroll(c, a) {
-			ui.Scroll(c.Key("detail-content")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Children(func() {
+			scroll := ui.Scroll(c.Key("detail-content")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).Padding(16, insetX, 32).Gap(24).Children(func() {
 					s.detailHeader(c, a)
 					s.detailOptions(c)
@@ -1414,15 +1422,17 @@ func (s *State) detail(c *ui.Context) {
 					s.detailFooter(c, true)
 				})
 			})
+			s.mountGroupSearchMotion(c, scroll)
 		} else {
 			ui.Scroll(c.Key("detail-header")).MaxHeight(height * .25).MinHeight(0).Children(func() {
 				s.detailHeader(c, a)
 			})
 			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 				ui.Row(c).Fill().MinHeight(0).Gap(0).Children(func() {
-					ui.Scroll(c.Key("detail-options")).Width(304).FillHeight().Padding(24, 24, 32, insetX).BorderWidth(0, 1, 0, 0).BorderColor(pal.line).Children(func() {
+					scroll := ui.Scroll(c.Key("detail-options")).Width(304).FillHeight().Padding(24, 24, 32, insetX).BorderWidth(0, 1, 0, 0).BorderColor(pal.line).Children(func() {
 						s.detailOptions(c)
 					})
+					s.mountGroupSearchMotion(c, scroll)
 					s.detailPreview(c, false)
 				})
 				bottomScrollEdge(c, pal.canvas)
@@ -1443,6 +1453,9 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 		ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 			sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Fill()
 			s.resourceTitle.viewport = sc
+			if s.followDetailNav.fromNewResources {
+				s.libraryCover.heroScroll = sc
+			}
 			sc.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(840).Gap(24).Children(func() {
@@ -1467,6 +1480,9 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 	pal := colors(c)
 	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
+	nav := &s.followDetailNav
+	sub, fromPoster := s.subscription(nav.subID)
+	fromPoster = fromPoster && nav.fromNewResources && nav.animeID == a.ID
 	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
@@ -1492,7 +1508,10 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
 				Transition(coverTransition).Children(func() {
-				s.featuredCover(c, a, 56, 76)
+				cover := s.featuredCover(c, a, 56, 76)
+				if fromPoster {
+					s.trackLibraryCover(c, cover, cover, sub, true, false, false)
+				}
 			})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 				title := pageTitle(c.Key("resources-title-"+a.ID), a.Title).Transition(titleTransition)
@@ -1500,6 +1519,12 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 					title.ContentTransition(ui.ContentTransition{Morph: true})
 				}
 				s.resourcePageTitle(title)
+				if fromPoster && s.resourceTitle.progress == 0 {
+					s.trackLibraryTitle(c, title, sub.ID, pageTitleFont(c), true, s.resourceTitle.viewport)
+				}
+				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.resourceTitle.progress == 0 {
+					s.trackDownloadDetailTitle(c, title, s.resourceTitle.viewport, a.ID, pageTitleFont(c))
+				}
 				meta := dayName(a.Day)
 				if s.hasGroup() {
 					meta += " · 字幕组：" + s.Groups[s.Group]
@@ -1564,6 +1589,9 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 				}
 				if detailUsesPageScroll(c, a) {
 					s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd))
+				}
+				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
+					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
 				}
 				caption(c, dayName(a.Day))
 				switch {
@@ -2489,6 +2517,7 @@ func (s *State) retryableChecks() []string {
 }
 
 func (s *State) following(c *ui.Context, sidebar ui.Element) {
+	s.followDetailNav.newResources = ui.Element{}
 	var returnPoster ui.Element
 	defer func() {
 		s.restoreLibraryPosterFocus(c, returnPoster, sidebar)
@@ -2501,9 +2530,9 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		topPad = 24
 	}
 	renderToolbar := func() {
-		title := pageTitle(c, "我的追番")
+		title := pageTitle(c, followingTitle)
 		if textScale(c) > 1 {
-			s.applyScrollCollapsingTitle(c, title, scrollCollapseProgress(s.FollowScroll.Y, topbarPageCollapseStart, topbarPageCollapseEnd))
+			s.followingTitle.pageTitle(title)
 		}
 		unwatchedTotal := s.totalUnwatchedEpisodes()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
@@ -2670,8 +2699,11 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		})
 	}
 	if textScale(c) > 1 {
-		ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 32).
-			Draw(func(_ *ui.Painter, bounds ui.Rect) { enlargedScrollBounds = bounds }).Children(func() {
+		scroll := ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 32)
+		scroll.Draw(func(_ *ui.Painter, bounds ui.Rect) {
+			enlargedScrollBounds = bounds
+			s.followingTitle.measurePageBounds(bounds, insetX, topPad)
+		}).Children(func() {
 			ui.Column(c).Gap(20).Children(func() {
 				renderToolbar()
 				ui.Column(c.Key("following-body")).FillWidth().Gap(20).Transition(s.panelPositionTransition(c)).Children(func() {
@@ -2733,7 +2765,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		heroKeyboard := (s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard) || (s.followDetailNav.subID == sub.ID && s.followDetailNav.keyboard)
 		coverTransition, titleTransition = followHeroTransitions(sub, heroKeyboard)
 	}
-	if s.libraryCover.navigation == sub.ID {
+	if s.libraryCover.navigation == sub.ID || (s.followDetailNav.fromNewResources && s.followDetailNav.subID == sub.ID) {
 		coverTransition = ui.ElementTransition{Duration: -1}
 		titleTransition = ui.ElementTransition{Duration: -1}
 	}
@@ -2782,14 +2814,16 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
 					openResources := func(keyboard bool) {
-						s.viewSubscriptionResourcesWithMotion(sub.ID, keyboard)
-						s.OnlyNew = true
+						s.openPosterResources(sub.ID, keyboard)
 					}
 					var newBtn ui.Element
 					newBtn = compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
 						openResources(newBtn.FocusVisible())
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
 					s.followGridMotion.measureAction(newBtn, sub.ID)
+					if s.followDetailNav.subID == sub.ID && s.followDetailNav.fromNewResources {
+						s.followDetailNav.newResources = newBtn
+					}
 					if !s.Busy {
 						openNew = func() { openResources(false) }
 					}
@@ -3697,7 +3731,7 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 		for _, index := range visible {
 			ids = append(ids, s.Downloads[index].ID)
 		}
-		listMotion.sync(c, s.viewFrame, query, s.DownloadFilter, ids, s.reducedMotion(c), s.windowResized)
+		listMotion.sync(c, s.viewFrame, query, s.DownloadFilter, ids, gridSearchDuration, s.reducedMotion(c), s.windowResized)
 		if s.windowResized {
 			filterNav.dir = 0
 		}
@@ -3880,9 +3914,11 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 												setCollapsed(!disclosureOpen, button.FocusVisible())
 											})
 										}
-										groupTitleTransition := ui.ElementTransition{Duration: -1}
-										if !s.windowResized && !s.reducedMotion(c) {
-											groupTitleTransition = heroTitleTransitionWithSpeed(group.animeID, s.downloadDetailNav.animeID == group.animeID && s.downloadDetailNav.keyboard)
+										renderTitle := func() ui.Element {
+											title := heading(c.Key("download-group-title-"+group.animeID), s.anime(group.animeID).Title).Transition(ui.ElementTransition{Duration: -1})
+											font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textSection), Weight: 600, LineHeight: 1.35}
+											s.trackDownloadDetailTitle(c, title, dlScroll, group.animeID, font)
+											return title
 										}
 										if textScale(c) > 1 {
 											titleBtn := ui.ButtonBase(c.Key("toggle-group-title-" + group.animeID)).
@@ -3890,7 +3926,7 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 												FillWidth().Row().AlignItems(ui.Center).Gap(8).Radius(radiusSmall).Cursor(ui.CursorPointer)
 											titleBtn.Children(func() {
 												chevron()
-												heading(c.Key("download-group-title-"+group.animeID), s.anime(group.animeID).Title).Grow(1).MinWidth(0).Transition(groupTitleTransition)
+												renderTitle().Grow(1).MinWidth(0)
 											}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
 											caption(c, group.summary)
 											intentGroupIn(c, header, dlViewport, !open, actions).Wrap()
@@ -3904,7 +3940,7 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 												}
 												tactile(titleBtn).Children(func() {
 													chevron()
-													heading(c.Key("download-group-title-"+group.animeID), s.anime(group.animeID).Title).Transition(groupTitleTransition)
+													renderTitle()
 													caption(c, group.summary)
 												}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
 												ui.Spacer(c)
@@ -4116,7 +4152,7 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 				})
 			})
 		})
-		listMotion.paint(c)
+		listMotion.paint(c, "download-list-motion", true)
 	})
 }
 
@@ -4232,7 +4268,7 @@ func (s *State) settings(c *ui.Context) {
 	s.settingsTitle.measurePage(scroller, insetX, topPad)
 	scroller.Children(func() {
 		ui.Column(c).MaxWidth(800).Gap(40).Children(func() {
-			s.settingsPageTitle(c)
+			s.settingsTitle.pageTitle(pageTitle(c, settingsTitle))
 			ui.Column(c.Key("settings-section-appearance")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "外观与动效")
 				s.appearanceSettings(c)

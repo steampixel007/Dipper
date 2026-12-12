@@ -535,6 +535,9 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
 	}
 	if s.DetailReturn == "following" {
+		if s.followDetailNav.fromNewResources && s.followDetailNav.animeID == animeID {
+			return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+		}
 		keyboard := s.followDetailNav.subID != "" && s.followDetailNav.keyboard
 		if s.followDetailNav.fromBrowseHero && s.followDetailNav.animeID == animeID {
 			if s.followDetailNav.entryHeroStarted.IsZero() {
@@ -554,6 +557,9 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 	}
 	if s.DetailReturn == "downloads" {
 		keyboard := s.downloadDetailNav.animeID == animeID && s.downloadDetailNav.keyboard
+		if s.downloadDetailNav.animeID == animeID {
+			return heroCoverTransitionWithSpeed(animeID, keyboard), ui.ElementTransition{Duration: -1}
+		}
 		return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
 	}
 	return s.browseDetailHeroTransitions(c, animeID)
@@ -885,49 +891,6 @@ func (s *State) paintReducedDialogExit(c *ui.Context, key string, started *time.
 		p.Stroke(rect, pal.outline.Alpha(alpha), radius, 1)
 		p.AnimationFrame()
 	})
-}
-
-// applyReducedDialogFade drives a 150 ms pure opacity fade-in when a modal
-// dialog opens under reduced motion, replacing scale/offset transitions.
-func (s *State) applyReducedDialogFade(c *ui.Context, key string, backdrop, panel ui.Element) {
-	if s.revealFades == nil {
-		s.revealFades = map[string]revealFadeState{}
-	}
-	fullKey := "dialog:" + key
-	prev, existed := s.revealFades[fullKey]
-	next := revealFadeState{
-		present:   true,
-		started:   prev.started,
-		lastFrame: s.viewFrame,
-	}
-	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
-		next.started = time.Time{}
-		s.revealFades[fullKey] = next
-		return
-	}
-	if !existed || prev.lastFrame+1 < s.viewFrame {
-		next.started = c.Now()
-	}
-	if next.started.IsZero() {
-		s.revealFades[fullKey] = next
-		return
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(next.started)
-	if elapsed >= duration {
-		next.started = time.Time{}
-		s.revealFades[fullKey] = next
-		return
-	}
-	t := float32(elapsed) / float32(duration)
-	if t < 0 {
-		t = 0
-	}
-	opacity := 1 - (1-t)*(1-t)
-	s.revealFades[fullKey] = next
-	c.AnimationFrame()
-	backdrop.Opacity(opacity)
-	panel.Opacity(opacity)
 }
 
 type revealFadeState struct {

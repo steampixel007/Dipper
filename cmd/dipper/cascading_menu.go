@@ -685,6 +685,17 @@ type rowMenuMotionState struct {
 	snapshot browseImagePart
 }
 
+func (st *rowMenuMotionState) captureFade(c *ui.Context, panel ui.Element, keyboard, resized bool) {
+	frame := st.fade.update(c, true, keyboard, true, resized, ui.SpringOptions{})
+	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+		part.draw(p, part.box, frame.progress)
+		st.snapshot = part.retain(p, st.snapshot)
+		global := panel.Bounds()
+		st.snapshot.box.X += global.X - bounds.X
+		st.snapshot.box.Y += global.Y - bounds.Y
+	}})
+}
+
 func (st *rowMenuMotionState) fadeOut(c *ui.Context, key string, resized bool) {
 	frame := st.fade.update(c, false, st.keyboard, true, resized, ui.SpringOptions{})
 	if frame.progress <= 0 || st.snapshot.bitmap == nil {
@@ -731,15 +742,8 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		panel.AttachTo(trigger, at, self).Margin(4, 0, 0, 0)
 		libraryMenuPanelStyle(c)(panel)
 		if fadeBothWays {
-			frame := st.fade.update(c, true, st.keyboard, true, resized, ui.SpringOptions{})
 			panel.Transition(ui.ElementTransition{Duration: -1})
-			panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
-				part.draw(p, part.box, frame.progress)
-				st.snapshot = part.retain(p, st.snapshot)
-				global := panel.Bounds()
-				st.snapshot.box.X += global.X - bounds.X
-				st.snapshot.box.Y += global.Y - bounds.Y
-			}})
+			st.captureFade(c, panel, st.keyboard, resized)
 		} else if resized || reduced {
 			panel.Transition(ui.ElementTransition{Duration: -1})
 			if !resized && reduced {
@@ -851,6 +855,7 @@ type selectMotionState struct {
 	wasOpen  bool
 	openedAt time.Time
 	keyboard bool
+	popup    rowMenuMotionState
 }
 
 // glidingSelect draws a bordered dropdown selector whose popup unfolds from
@@ -875,6 +880,11 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 	}
 	reduced := s.reducedMotion(c)
 	resized := s.windowResized
+	if !reduced {
+		st.popup = rowMenuMotionState{}
+	} else if !open {
+		st.popup.fadeOut(c, key, resized)
+	}
 	trigger.Label(label).
 		Width(width).
 		MinHeight(inputHeight(c)).
@@ -910,7 +920,7 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 	}
 	_, winH := c.Size()
 	maxPopupH := max(float32(160), winH-96)
-	sel.Popup(func(panel ui.Element) {
+	panel := sel.Popup(func(panel ui.Element) {
 		panel.AttachedOrigin().
 			Margin(4, 0, 0, 0).
 			Padding(8).
@@ -923,17 +933,8 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 		if c.Theme().Dark {
 			panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
 		}
-		if !resized && reduced && !st.openedAt.IsZero() {
-			const reducedFade = 150 * time.Millisecond
-			elapsed := c.Now().Sub(st.openedAt)
-			if elapsed < reducedFade {
-				t := float32(elapsed) / float32(reducedFade)
-				if t < 0 {
-					t = 0
-				}
-				panel.Opacity(1 - (1-t)*(1-t))
-				c.AnimationFrame()
-			}
+		if reduced {
+			st.popup.captureFade(c, panel, st.keyboard, resized)
 		}
 		ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(maxPopupH).Children(func() {
 			ui.Column(c).FillWidth().Gap(2).Children(func() {
@@ -979,6 +980,10 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 			})
 		})
 	})
+	if reduced && open && !sel.Open() {
+		panel.Opacity(0).IgnoreInput(true).AccessHidden(true)
+		st.popup.fadeOut(c, key, resized)
+	}
 	return trigger
 }
 

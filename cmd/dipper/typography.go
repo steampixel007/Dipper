@@ -91,17 +91,14 @@ type modalDialogNavigation struct {
 	focusInitial  bool
 	restoreFocus  bool
 	lastPanelRect ui.Rect
-	lastRadius    float32
-	reducedExitAt time.Time
+	fade          cascadingPanelMotion
+	fadeShown     float32
+	fadeImage     browseImagePart
 }
 
 func (s *State) beginModalDialog(nav *modalDialogNavigation, triggerKey string, origin ui.Rect, keyboard bool) {
-	*nav = modalDialogNavigation{
-		origin:       origin,
-		triggerKey:   triggerKey,
-		keyboard:     keyboard,
-		focusInitial: true,
-	}
+	nav.origin, nav.triggerKey, nav.keyboard = origin, triggerKey, keyboard
+	nav.focusInitial, nav.restoreFocus = true, false
 }
 
 func (s *State) closeModalDialog(nav *modalDialogNavigation) {
@@ -144,23 +141,50 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 	}
 	if s.windowResized {
 		nav.origin = ui.Rect{}
-		nav.reducedExitAt = time.Time{}
 	}
-	if open && !nav.wasOpen {
+	wasOpen := nav.wasOpen
+	if open && !wasOpen {
 		nav.wasOpen = true
 		nav.focusInitial = true
 		nav.restoreFocus = false
-		nav.reducedExitAt = time.Time{}
 	} else if !open && nav.wasOpen {
 		nav.wasOpen = false
 		nav.focusInitial = false
-		if motion == nil && s.reducedMotion(c) && !s.windowResized && browseRectVisible(nav.lastPanelRect) {
-			nav.reducedExitAt = c.Now()
-		}
 		if nav.triggerKey != "" {
 			nav.restoreFocus = true
 			c.Invalidate()
 		}
+	}
+	fade := float32(1)
+	reduced := motion == nil && s.reducedMotion(c)
+	var reopening browseImagePart
+	if reduced {
+		if open != nav.fade.open {
+			nav.fade.from.progress, nav.fade.started = nav.fadeShown, time.Time{}
+			if open && nav.fadeShown > 0 {
+				reopening = nav.fadeImage
+			}
+		}
+		settle := s.windowResized || s.viewFrame <= 1 || (!nav.fade.reduced && wasOpen && open)
+		fade = nav.fade.update(c, open, nav.keyboard, true, settle, ui.SpringOptions{}).progress
+		if !open && fade <= 0 {
+			nav.fadeShown = 0
+			nav.fadeImage = browseImagePart{}
+		}
+	} else {
+		nav.fade, nav.fadeShown, nav.fadeImage = cascadingPanelMotion{}, 0, browseImagePart{}
+	}
+	paintFade := func() {
+		ui.Box(c.Key(dialogKey + "-reduced-fade")).Absolute().Left(0).Right(0).Top(0).Bottom(0).ZIndex(2).
+			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, viewport ui.Rect) {
+			nav.fadeShown = fade
+			p.Fill(viewport, colors(c).scrim.Alpha(fade), 0)
+			image := nav.fadeImage
+			if reopening.bitmap != nil {
+				image = reopening
+			}
+			image.draw(p, image.box, fade)
+		})
 	}
 	ui.Overlay(c, func() {
 		host := ui.Box(c.Key(dialogKey + "-modal-host")).Absolute().Left(0).Top(0).Right(0).Bottom(0).Center()
@@ -168,10 +192,8 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 			host.IgnoreInput(true).AccessHidden(true)
 			if motion != nil {
 				host.Children(func() { motion.paint(c, dialogKey, colors(c).chrome, radiusSmall) })
-			} else if !nav.reducedExitAt.IsZero() {
-				host.Children(func() {
-					s.paintReducedDialogExit(c, dialogKey, &nav.reducedExitAt, nav.lastPanelRect, nav.lastRadius)
-				})
+			} else if reduced && fade > 0 && nav.fadeImage.bitmap != nil {
+				host.Children(paintFade)
 			}
 			return
 		}
@@ -194,6 +216,16 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 			})
 			if motion != nil {
 				motion.mount(c, dialogKey, backdrop, panel, colors(c).chrome, radiusSmall)
+			} else if reduced {
+				backdrop.Opacity(0)
+				panel.Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
+					reuse := nav.fadeImage
+					if reuse.canvas == reopening.canvas {
+						reuse = browseImagePart{}
+					}
+					nav.fadeImage = part.retain(p, reuse)
+				}})
+				paintFade()
 			}
 		})
 	})
@@ -238,7 +270,6 @@ func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel u
 	}
 	bodyOpacity := float32(1)
 	if len(measured) == 0 || !measured[0] {
-		s.applyReducedDialogFade(c, dialogKey, backdrop, panel)
 		bodyOpacity = s.dialogBodyOpacity(c, dialogKey, panelTransition.Animation == &libraryKeyboardMotion)
 	}
 	ui.Column(c).Grow(1).MinHeight(0).Opacity(bodyOpacity).Children(func() {

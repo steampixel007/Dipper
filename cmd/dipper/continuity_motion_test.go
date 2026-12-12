@@ -2687,6 +2687,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 
 		// Under reduced motion, panel fades in smoothly over 150ms without stagger delay or highlight glide.
 		tt.Advance(45 * time.Millisecond)
+		tt.Frame()
 		midFade := cloneImage(tt.Image())
 		tt.Advance(150 * time.Millisecond)
 		settledFade := cloneImage(tt.Image())
@@ -3333,7 +3334,7 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		fs.FollowScroll.Y = 120
 		ftt.Frame()
 		if ink := countNonBackgroundPixels(ftt.Image(), topbarBand, lightPalette.canvas); ink < 40 {
-			t.Fatalf("following topbar at 200%% text scale should show collapsed 我的追番, got %d ink pixels", ink)
+			t.Fatalf("following topbar at 200%% text scale should show collapsed 我的追番, got %d ink pixels (scroll=%v, progress=%v, opacity=%v)", ink, fs.FollowScroll.Y, fs.followingTitle.progress, fs.followingTitle.barOpacity)
 		}
 	})
 
@@ -5646,6 +5647,27 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 			t.Fatalf("expected reduced-motion fade progression 75ms->settled, got %d diff pixels", d)
 		}
 
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if _, found := tt.Find(s.SourceRoutes[1].Label); found {
+			t.Fatal("closed route popup is still accessible")
+		}
+		if d := countDiffPixels(imgSettled, tt.Image(), optRect, 6); d > 8 {
+			t.Fatalf("closing changed %d pixels before the fade started", d)
+		}
+		tt.Advance(65 * time.Millisecond)
+		tt.Frame()
+		duringExit := cloneImage(tt.Image())
+		if d := countDiffPixels(imgSettled, duringExit, optRect, 6); d < 10 {
+			t.Fatalf("close did not fade the option: %d changed pixels", d)
+		}
+		tt.Key(0, ui.KeyDown)
+		tt.Frame()
+		if _, found := tt.Find(s.SourceRoutes[1].Label); !found {
+			t.Fatal("could not reopen the route popup during exit")
+		}
+		tt.Advance(175 * time.Millisecond)
+
 		// Resize while open clears motion cleanly.
 		tt.SetSize(1120, 760)
 		if tt.FramePending() {
@@ -6184,6 +6206,71 @@ func TestUISettingsTitleFollowsScrollBetweenAnchors(t *testing.T) {
 	}
 }
 
+func TestUIFollowingTitleMovesBetweenScrollAnchors(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1040, 520)
+	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	tt.Advance(350 * time.Millisecond)
+	band := ui.Rect{X: sidebarWidth + 32, Y: 64, W: 170, H: 18}
+	rest := cloneImage(tt.Image())
+	s.FollowScroll.Y = 29
+	tt.Frame()
+	middle := cloneImage(tt.Image())
+	if ink := countNonBackgroundPixels(middle, band, lightPalette.canvas); ink < 20 {
+		t.Fatalf("following title did not pass through the space between its anchors: %d ink pixels", ink)
+	}
+	s.FollowScroll.Y = 68
+	tt.Frame()
+	if ink := countNonBackgroundPixels(tt.Image(), ui.Rect{X: band.X, W: band.W, H: 42}, lightPalette.canvas); ink < 20 {
+		t.Fatalf("following title did not settle into the topbar: %d ink pixels", ink)
+	}
+	s.FollowScroll.Y = 29
+	tt.Frame()
+	if diff := countDiffPixels(middle, tt.Image(), band, 2); diff != 0 {
+		t.Fatalf("reversing the scroll changed %d pixels at the same title position", diff)
+	}
+	s.FollowScroll.Y = 0
+	tt.Frame()
+	if diff := countDiffPixels(rest, tt.Image(), band, 2); diff != 0 {
+		t.Fatalf("returning to the page title left %d changed pixels", diff)
+	}
+}
+
+func TestUIGroupSearchRetargetsFromThePaintedList(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.VersionSetup, s.ChoosingGroup, s.ReduceEffects = true, true, false
+	s.Groups = []string{"北宇治字幕组", "幻樱字幕组", "幻樱字幕组"}
+	s.GroupIDs = []string{"first", "second", "third"}
+	tt := ui.NewTester(s.view, 1200, 820)
+	tt.Advance(350 * time.Millisecond)
+	first := requireLayoutBound(t, tt, "选择字幕组 北宇治字幕组", 1200, 820)
+	atRest := cloneImage(tt.Image())
+	s.GroupSearch = "幻樱"
+	tt.Frame()
+	if tt.HasText("北宇治字幕组") {
+		t.Fatal("filtered group still appears in the accessibility tree")
+	}
+	if diff := countDiffPixels(atRest, tt.Image(), first, 2); diff != 0 {
+		t.Fatalf("filtering changed %d pixels in the old first row before it could fade", diff)
+	}
+	tt.Advance(75 * time.Millisecond)
+	tt.Frame()
+	mid := cloneImage(tt.Image())
+	area := ui.Rect{X: first.X, Y: first.Y, W: first.W, H: 130}
+	s.GroupSearch = "不存在"
+	tt.Frame()
+	if diff := countDiffPixels(mid, tt.Image(), area, 2); diff != 0 {
+		t.Fatalf("changing the search mid-flight snapped %d list pixels", diff)
+	}
+	tt.Advance(240 * time.Millisecond)
+	uiRequireText(t, tt, "没有找到这个字幕组。")
+	s.GroupSearch = ""
+	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
+	uiRequireText(t, tt, "选择字幕组 北宇治字幕组", "选择字幕组 幻樱字幕组")
+}
+
 func resourceTitleScrollFixture(t *testing.T, title string) *State {
 	t.Helper()
 	s := uiFixture(t, "detail")
@@ -6411,11 +6498,20 @@ func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
 		if !tt.Focused("返回下载") {
 			t.Fatal("entering detail from downloads did not focus 返回下载")
 		}
-		tt.Advance(320 * time.Millisecond)
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		title := s.downloadDetailTitle.shown.title
+		if !browseRectVisible(title) || title == s.downloadDetailTitle.titles[s.AnimeID].title {
+			t.Fatalf("download group title is not moving to detail: %+v (id=%q track=%q target=%+v path=%t viewport=%v)", title, s.AnimeID, s.downloadDetailTitle.id, s.downloadDetailTitle.titles[s.AnimeID].title, s.downloadDetailTitle.path != nil, s.ResourceScroll)
+		}
 
 		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Frame()
 		if s.Page != "downloads" {
 			t.Fatalf("Alt+Left did not return to downloads, got %q", s.Page)
+		}
+		if from := s.downloadDetailTitle.path; from == nil || from.from.title != title {
+			t.Fatalf("return did not start from the last painted title at %+v", title)
 		}
 		tt.Advance(40 * time.Millisecond)
 		if !tt.Focused("查看详情") {
@@ -6718,7 +6814,7 @@ func TestUIMenuStaggerHalfwayAndKeyboardInitialFocus(t *testing.T) {
 }
 
 func TestUIFollowAndLibraryToDetailHeroAndFocus(t *testing.T) {
-	t.Run("follow_new_resources_focuses_back_and_restores_poster_on_return", func(t *testing.T) {
+	t.Run("follow_new_resources_carries_poster_and_restores_trigger", func(t *testing.T) {
 		s := uiFixture(t, "following")
 		s.ReduceEffects = false
 		s.Subscriptions[0].NewCount = 2
@@ -6735,20 +6831,30 @@ func TestUIFollowAndLibraryToDetailHeroAndFocus(t *testing.T) {
 		if !tt.Focused("返回我的追番") {
 			t.Fatal("expected entering detail from following to focus 返回我的追番")
 		}
-		tt.Advance(320 * time.Millisecond)
+		tt.Advance(40 * time.Millisecond)
+		tt.Frame()
+		flight, cover := s.libraryCover.flight, s.libraryCover.shown
+		if flight == nil || !browseRectVisible(cover.box) || !browseRectVisible(s.libraryCover.titleShown.title) {
+			t.Fatal("the poster and title did not travel into the resource page")
+		}
+		if cover.box == flight.from.box || cover.box == s.libraryCover.painted[s.Subscriptions[0].ID].box {
+			t.Fatalf("the poster is not between its endpoints: %+v", cover.box)
+		}
 
-		// Return via Escape / Alt+Left and verify focus returns to the source follow poster tile.
 		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Frame()
 		if s.Page != "following" {
 			t.Fatalf("expected Alt+Left to return to following, got %q", s.Page)
 		}
 		if !s.followDetailNav.keyboard {
 			t.Fatal("expected keyboard return to mark followDetailNav.keyboard=true")
 		}
+		if reversed := s.libraryCover.flight; reversed == nil || reversed.from.box != cover.box {
+			t.Fatalf("the poster did not reverse from its last frame: %+v", cover.box)
+		}
 		tt.Advance(20 * time.Millisecond)
-		posterLabel := "打开追番 " + s.Subscriptions[0].GroupName
-		if !tt.Focused(posterLabel) {
-			t.Fatalf("expected returning from detail to restore focus to %q", posterLabel)
+		if !tt.Focused(newBtnLabel) {
+			t.Fatalf("expected returning from detail to restore focus to %q", newBtnLabel)
 		}
 	})
 
@@ -6863,6 +6969,8 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 		if !tt.HasText("怎么追番") {
 			t.Fatal("help dialog content missing")
 		}
+		title := requireLayoutBound(t, tt, "怎么追番", 1280, 820)
+		openFrame := cloneImage(tt.Image())
 
 		tt.Key(0, ui.KeyEscape)
 		if s.Help {
@@ -6870,6 +6978,9 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 		}
 		if tt.HasText("怎么追番") {
 			t.Fatal("closed dialog should leave accessibility tree immediately under reduced motion")
+		}
+		if diff := countDiffPixels(openFrame, tt.Image(), title, 2); diff > 0 {
+			t.Fatalf("dialog title changed %d pixels on the first closing frame", diff)
 		}
 		tt.Advance(60 * time.Millisecond)
 		if !tt.FramePending() {
@@ -6879,7 +6990,22 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 		if midDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 4); midDiff < 200 {
 			t.Fatalf("expected visible reduced-motion dialog fade-out at 60ms, got %d diff pixels", midDiff)
 		}
+		trigger := requireLayoutBound(t, tt, "追番小指南", 1280, 820)
+		x, y := trigger.X+trigger.W/2, trigger.Y+trigger.H/2
+		tt.Press(x, y)
+		midFade := cloneImage(tt.Image())
+		midAlpha := s.helpDialogNav.fadeShown
+		tt.Release(x, y)
+		if !s.Help {
+			t.Fatal("the guide trigger could not reopen the dialog while it faded")
+		}
+		if diff := countDiffPixels(midFade, tt.Image(), title, 24); diff > 0 || s.helpDialogNav.fadeShown != midAlpha {
+			t.Fatalf("reopening snapped the dialog: %d changed pixels, opacity %.3f to %.3f", diff, midAlpha, s.helpDialogNav.fadeShown)
+		}
+		tt.Advance(200 * time.Millisecond)
+		tt.Key(0, ui.KeyEscape)
 		tt.Advance(140 * time.Millisecond)
+		tt.Advance(60 * time.Millisecond)
 		if residual := countDiffPixels(tt.Image(), closedBase, panelProbe, 8); residual != 0 {
 			t.Fatalf("expected clean canvas after 150ms reduced-motion dialog fade-out, got %d residual pixels", residual)
 		}

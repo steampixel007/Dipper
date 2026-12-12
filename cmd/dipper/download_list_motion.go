@@ -46,7 +46,7 @@ type downloadListMotion struct {
 	clipped      map[string]bool
 }
 
-func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, reduced, resized bool) {
+func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, searchDuration time.Duration, reduced, resized bool) {
 	if resized || !m.ready || filter != m.filter || reduced != m.reduced {
 		*m = downloadListMotion{ready: true, query: query, filter: filter, ids: slices.Clone(ids), reduced: reduced}
 	}
@@ -62,7 +62,7 @@ func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, fil
 		if m.duration > 0 {
 			from = m.shown
 		}
-		m.start, m.duration, m.from, m.shown = now, gridSearchDuration, from, from
+		m.start, m.duration, m.from, m.shown = now, searchDuration, from, from
 		m.search = m.pending == ""
 		if m.pending != "" {
 			m.duration = 240 * time.Millisecond
@@ -191,14 +191,14 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 	}})
 }
 
-func (m *downloadListMotion) paint(c *ui.Context) {
+func (m *downloadListMotion) paint(c *ui.Context, key string, bridgeEmpty bool) {
 	if m.duration == 0 {
 		return
 	}
 	frame := m.frame
 	services := c.Services()
 	ui.Overlay(c, func() {
-		ui.Box(c.Key("download-list-motion")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
 			if m.frame != frame || m.duration == 0 {
 				return
@@ -245,7 +245,7 @@ func (m *downloadListMotion) paint(c *ui.Context) {
 			exit := browseUnit(progress / .30)
 			if m.reduced {
 				enter, exit = progress, progress
-			} else if m.search {
+			} else if m.search && bridgeEmpty {
 				hasOpaqueMatch := false
 				for key, from := range m.from.pieces {
 					if _, visible := m.current.pieces[key]; visible && from.opacity == 1 {

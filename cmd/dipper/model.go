@@ -224,6 +224,8 @@ type State struct {
 	lastWindowW, lastWindowH        float32
 	windowResized                   bool
 	downloadListMotion              downloadListMotion
+	groupListMotion                 downloadListMotion
+	groupListAnimeID                string
 	AnimeID                         string
 	Group                           int
 	ChoosingGroup                   bool
@@ -294,13 +296,15 @@ type State struct {
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
 	SettingsScroll                  ui.ScrollState
-	settingsTitle                   settingsTitleMotion
+	settingsTitle                   scrollTitleMotion
+	followingTitle                  scrollTitleMotion
 	viewFrame                       uint64
 	lastRenderedPage                string
 	pageFadeStarted                 time.Time
 	revealFades                     map[string]revealFadeState
 	downloadHistoryNav              downloadHistoryNavigation
 	downloadDetailNav               downloadDetailNavigation
+	downloadDetailTitle             downloadDetailTitleMotion
 	followDetailNav                 followDetailNavigation
 	DownloadFilterLast              DownloadFilter
 	downloadFilterNav               downloadFilterNavigation

@@ -549,6 +549,12 @@ func (s *State) viewSubscriptionResources(id string) {
 	s.viewSubscriptionResourcesWithMotion(id, false)
 }
 
+func (s *State) openPosterResources(id string, keyboard bool) {
+	s.viewSubscriptionResourcesWithMotion(id, keyboard)
+	s.followDetailNav.fromNewResources = true
+	s.OnlyNew = true
+}
+
 func (s *State) viewSubscriptionResourcesWithMotion(id string, keyboard bool) {
 	sub, ok := s.subscription(id)
 	if !ok {

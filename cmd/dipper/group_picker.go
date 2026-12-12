@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -18,11 +19,23 @@ func (s *State) groupPicker(c *ui.Context) {
 	pal := colors(c)
 	query := strings.TrimSpace(normalize(s.GroupSearch))
 	var matches []int
+	var keys []string
 	for index, name := range s.Groups {
 		if strings.Contains(normalize(name), query) {
 			matches = append(matches, index)
+			keys = append(keys, groupRowKey(s.GroupIDs, index))
 		}
 	}
+	motion := &s.groupListMotion
+	if motion.frame+1 != s.viewFrame || s.groupListAnimeID != s.AnimeID {
+		*motion = downloadListMotion{}
+	}
+	s.groupListAnimeID = s.AnimeID
+	duration := 220 * time.Millisecond
+	if query == "" {
+		duration = 180 * time.Millisecond
+	}
+	motion.sync(c, s.viewFrame, query, 0, keys, duration, s.reducedMotion(c), s.windowResized)
 	if len(s.Groups) > 1 || s.GroupSearch != "" {
 		search := ui.SearchField(c.Key("group-search"), &s.GroupSearch).Label("搜索字幕组").Placeholder("输入字幕组名称").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).Disabled(s.Busy)
 		s.consumeDetailStepFocus("group-picker", search)
@@ -33,8 +46,8 @@ func (s *State) groupPicker(c *ui.Context) {
 		}
 	}
 	if len(matches) == 0 {
-		emptyBox := ui.Box(c.Key("group-picker-empty")).FillWidth().Transition(s.listEmptyTransition(c, true))
-		s.applyReducedReveal(c, "group-picker-empty", emptyBox)
+		emptyBox := ui.Box(c.Key("group-picker-empty")).FillWidth()
+		motion.capture("empty", "", emptyBox, nil)
 		emptyBox.Children(func() {
 			if query != "" {
 				caption(c, "没有找到这个字幕组。")
@@ -44,13 +57,14 @@ func (s *State) groupPicker(c *ui.Context) {
 		})
 		return
 	}
-	s.clearReducedReveal("group-picker-empty")
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		for matchPos, index := range matches {
 			idx := index
 			name := s.Groups[idx]
-			rowKey := groupRowKey(s.GroupIDs, idx)
-			ui.Box(c.Key(rowKey + "-row")).FillWidth().Transition(reorderRowTransition(s.windowResized)).Children(func() {
+			rowKey := keys[matchPos]
+			row := ui.Box(c.Key(rowKey + "-row")).FillWidth()
+			motion.capture(rowKey, "", row, nil)
+			row.Children(func() {
 				button := ui.ButtonBase(c.Key(rowKey)).
 					Label("选择字幕组 "+name).
 					Column().AlignItems(ui.Start).Gap(4).FillWidth().
@@ -94,6 +108,13 @@ func (s *State) groupPicker(c *ui.Context) {
 			})
 		}
 	})
+}
+
+func (s *State) mountGroupSearchMotion(c *ui.Context, scroll ui.Element) {
+	if s.groupListMotion.frame == s.viewFrame {
+		s.groupListMotion.measureViewport(scroll)
+		s.groupListMotion.paint(c, "group-picker-search-motion", false)
+	}
 }
 
 // followedGroup reports whether the current anime already follows the named

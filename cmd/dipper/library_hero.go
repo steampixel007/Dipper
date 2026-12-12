@@ -19,6 +19,8 @@ type followDetailNavigation struct {
 	subID            string
 	animeID          string
 	fromBrowseHero   bool
+	fromNewResources bool
+	newResources     ui.Element
 	entryHeroStarted time.Time
 	keyboard         bool
 	focusBack        bool
@@ -45,6 +47,9 @@ func (s *State) restoreFollowDetailFocus(c *ui.Context, poster, sidebar ui.Eleme
 	target := sidebar
 	if poster.Valid() && !poster.IsDisabled() && poster.InView() {
 		target = poster
+	}
+	if entry := navigation.newResources; entry.Valid() && !entry.IsDisabled() && entry.InView() {
+		target = entry
 	}
 	if target.Valid() {
 		target.Focus(ui.FocusOptions{PreventScroll: true})
