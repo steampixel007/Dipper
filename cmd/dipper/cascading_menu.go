@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -180,12 +181,7 @@ func (f cascadingPanelFrame) apply(panel ui.Element, live, reduced bool, offset 
 	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
 		at, self := panel.AttachedAnchors()
 		pivot := cascadingCorner(bounds, self)
-		target := part.box
-		scale := f.progress
-		target.X = pivot.X + (target.X-pivot.X)*scale
-		target.Y = pivot.Y + (target.Y-pivot.Y)*scale
-		target.W *= scale
-		target.H *= scale
+		target := f.scaledBox(part.box, pivot)
 		if offset != nil {
 			delta := offset(at)
 			target.X += delta.X
@@ -193,6 +189,15 @@ func (f cascadingPanelFrame) apply(panel ui.Element, live, reduced bool, offset 
 		}
 		part.draw(p, target, 1)
 	}})
+}
+
+func (f cascadingPanelFrame) scaledBox(box ui.Rect, pivot ui.Point) ui.Rect {
+	return ui.Rect{
+		X: pivot.X + (box.X-pivot.X)*f.progress,
+		Y: pivot.Y + (box.Y-pivot.Y)*f.progress,
+		W: box.W * f.progress,
+		H: box.H * f.progress,
+	}
 }
 
 // pointInSafeTriangle reports whether pointer p lies within the triangle formed
@@ -679,46 +684,90 @@ type rowMenuOpenKey struct{}
 type rowMenuOpenedAtKey struct{}
 
 type rowMenuMotionState struct {
-	openedAt  time.Time
-	keyboard  bool
-	fade      cascadingPanelMotion
-	fadeShown float32
-	snapshot  browseImagePart
+	openedAt time.Time
+	keyboard bool
+	motion   cascadingPanelMotion
+	shown    cascadingPanelFrame
+	snapshot browseImagePart
+	pivot    ui.Point
+	reopen   bool
 }
 
-func (st *rowMenuMotionState) captureFade(c *ui.Context, panel ui.Element, keyboard, resized bool) {
-	if !st.fade.open {
-		st.fade.from.progress, st.fade.started = st.fadeShown, time.Time{}
+func (st *rowMenuMotionState) update(c *ui.Context, open, reduced, resized bool) cascadingPanelFrame {
+	reversing := st.motion.open != open && st.motion.reduced == reduced
+	if reversing {
+		st.motion.from, st.motion.started = st.shown, time.Time{}
+		st.reopen = open && !resized && st.shown.progress > 0 && st.snapshot.bitmap != nil
 	}
-	frame := st.fade.update(c, true, keyboard, true, resized, ui.SpringOptions{})
+	spring := panelMotion.Spring
+	if st.keyboard {
+		spring = libraryKeyboardMotion.Spring
+	}
+	frame := st.motion.update(c, open, st.keyboard, reduced, resized, spring)
+	if reversing && !open && !reduced && !resized {
+		st.motion.duration = spring.Duration
+	}
+	return frame
+}
+
+func (st *rowMenuMotionState) capture(panel ui.Element, frame cascadingPanelFrame, reduced bool) {
 	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
-		part.draw(p, part.box, frame.progress)
+		_, self := panel.AttachedAnchors()
+		global := panel.Bounds()
+		if st.reopen && p.Now().Equal(st.motion.started) && panel.Valid() {
+			image := st.snapshot
+			delta := ui.Point{X: bounds.X - global.X, Y: bounds.Y - global.Y}
+			image.box.X += delta.X
+			image.box.Y += delta.Y
+			if reduced {
+				image.draw(p, image.box, frame.progress)
+			} else {
+				pivot := ui.Point{X: st.pivot.X + delta.X, Y: st.pivot.Y + delta.Y}
+				image.draw(p, frame.scaledBox(image.box, pivot), 1)
+			}
+			return
+		}
+		if reduced {
+			part.draw(p, part.box, frame.progress)
+		} else {
+			part.draw(p, frame.scaledBox(part.box, cascadingCorner(bounds, self)), 1)
+		}
 		if !panel.Valid() {
 			return
 		}
-		st.fadeShown = frame.progress
+		st.shown = frame
 		st.snapshot = part.retain(p, st.snapshot)
-		global := panel.Bounds()
 		st.snapshot.box.X += global.X - bounds.X
 		st.snapshot.box.Y += global.Y - bounds.Y
+		st.pivot = cascadingCorner(global, self)
 	}})
 }
 
+func (st *rowMenuMotionState) captureFade(c *ui.Context, panel ui.Element, keyboard, resized bool) {
+	st.keyboard = keyboard
+	st.capture(panel, st.update(c, true, true, resized), true)
+}
+
 func (st *rowMenuMotionState) fadeOut(c *ui.Context, key string, resized bool) {
-	if st.fade.open {
-		st.fade.from.progress, st.fade.started = st.fadeShown, time.Time{}
-	}
-	frame := st.fade.update(c, false, st.keyboard, true, resized, ui.SpringOptions{})
+	st.close(c, key, true, resized)
+}
+
+func (st *rowMenuMotionState) close(c *ui.Context, key string, reduced, resized bool) {
+	frame := st.update(c, false, reduced, resized)
 	if frame.progress <= 0 || st.snapshot.bitmap == nil {
-		st.fadeShown = 0
+		st.shown = cascadingPanelFrame{}
 		st.snapshot = browseImagePart{}
 		return
 	}
 	ui.Overlay(c, func() {
 		ui.Box(c.Key(key + "-closing")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
-			st.fadeShown = frame.progress
-			st.snapshot.draw(p, st.snapshot.box, frame.progress)
+			st.shown.progress = frame.progress
+			if reduced {
+				st.snapshot.draw(p, st.snapshot.box, frame.progress)
+			} else {
+				st.snapshot.draw(p, frame.scaledBox(st.snapshot.box, st.pivot), 1)
+			}
 		})
 	})
 }
@@ -726,17 +775,17 @@ func (st *rowMenuMotionState) fadeOut(c *ui.Context, key string, resized bool) {
 // rowActionMenuPopup renders a single-level row action menu popup using the
 // shared panel styling, 25 ms staggered item reveal, sliding highlight pill,
 // reduced-motion 150 ms fade, and window-resize motion exemption.
-func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem, fadeOnClose bool) {
+func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.Element, key string, at, self ui.Anchor, open *bool, items []cascadingMenuItem, fadeOnClose, anchorMotion bool) {
 	st := ui.Local(trigger, rowMenuOpenedAtKey{}, func() rowMenuMotionState { return rowMenuMotionState{} })
 	reduced := s.reducedMotion(c)
 	resized := s.windowResized
-	fadeBothWays := fadeOnClose && reduced
-	if fadeOnClose && !reduced {
-		st.fade, st.fadeShown, st.snapshot = cascadingPanelMotion{}, 0, browseImagePart{}
+	managed := anchorMotion || (fadeOnClose && reduced)
+	if !managed {
+		st.motion, st.shown, st.snapshot = cascadingPanelMotion{}, cascadingPanelFrame{}, browseImagePart{}
 	}
 	if !*open {
-		if fadeBothWays {
-			st.fadeOut(c, key, resized)
+		if managed {
+			st.close(c, key, reduced, resized)
 			st.openedAt = time.Time{}
 		} else {
 			*st = rowMenuMotionState{}
@@ -747,6 +796,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		st.openedAt = c.Now()
 		st.keyboard = trigger.FocusVisible()
 	}
+	revealAt, revealKeyboard := st.openedAt, st.keyboard
 	pal := colors(c)
 	itemActed := false
 	pressedOutside := false
@@ -754,9 +804,11 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		pressedOutside = panel.PressedOutside()
 		panel.AttachTo(trigger, at, self).Margin(4, 0, 0, 0)
 		libraryMenuPanelStyle(c)(panel)
-		if fadeBothWays {
+		if managed {
 			panel.Transition(ui.ElementTransition{Duration: -1})
-			st.captureFade(c, panel, st.keyboard, resized)
+			frame := st.update(c, true, reduced, resized)
+			st.capture(panel, frame, reduced)
+			revealAt, revealKeyboard = c.Now().Add(-frame.reveal), st.motion.revealKeyboard
 		} else if resized || reduced {
 			panel.Transition(ui.ElementTransition{Duration: -1})
 			if !resized && reduced {
@@ -791,7 +843,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 			row := menu.Item().Label(label).FillWidth().AlignItems(ui.Center).
 				Cursor(ui.CursorPointer).Disabled(it.Disabled)
 			libraryMenuRowStyle(row)
-			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacityWithSpeed(c, st.openedAt, order, st.keyboard, reduced), !resized && !reduced)
+			libraryMenuItemContent(c, row, it, key, row.Highlighted() && !it.Disabled, menuStaggerOpacityWithSpeed(c, revealAt, order, revealKeyboard, reduced || resized), !resized && !reduced)
 			order++
 			if row.Clicked() && !it.Disabled {
 				if it.ActionFrom != nil {
@@ -805,9 +857,14 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		}
 	})
 	if !*open {
-		if fadeBothWays {
+		handoff := itemActed && s.RemovePrompt && s.removeDialogNav.triggerKey == key &&
+			strings.HasPrefix(key, downloadHistoryMenuPrefix)
+		if handoff {
+			panel.Transition(ui.ElementTransition{Duration: -1}).Opacity(0).IgnoreInput(true).AccessHidden(true)
+			*st = rowMenuMotionState{}
+		} else if managed {
 			panel.Opacity(0).IgnoreInput(true).AccessHidden(true)
-			st.fadeOut(c, key, resized)
+			st.close(c, key, reduced, resized)
 			st.openedAt = time.Time{}
 		} else {
 			*st = rowMenuMotionState{}
@@ -858,7 +915,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 			chev.Rotate(180)
 		}
 	})
-	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, fadeOnClose)
+	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, fadeOnClose, false)
 	return trigger
 }
 

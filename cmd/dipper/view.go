@@ -438,6 +438,14 @@ func (s *State) view(c *ui.Context) {
 	}
 	if s.resourceListMotion.frame != s.viewFrame {
 		s.resourceListMotion = downloadListMotion{}
+	}
+	if s.setupEpisodeMotion.frame != s.viewFrame {
+		s.setupEpisodeMotion = downloadListMotion{}
+	}
+	if s.setupVersionMotion.frame != s.viewFrame {
+		s.setupVersionMotion = downloadListMotion{}
+	}
+	if s.resourceListMotion.frame != s.viewFrame && s.setupEpisodeMotion.frame != s.viewFrame {
 		s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = "", "", ""
 	}
 	s.paintResourceTitle(c)
@@ -932,14 +940,29 @@ func (s *State) browse(c *ui.Context) {
 
 func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 	pal := colors(c)
+	major := s.Year + "|" + s.Season
+	origin := s.sourceOriginKey()
+	motion := &s.browseGridMotion
+	const loadingText = "正在加载番剧目录…"
+	noCatalog := !s.catalogFromDisk && len(s.Catalog) == 0
+	loading := s.SourceLoading && noCatalog
+	held := loading && s.SourceError == "" && (motion.lastCtx.major != major || motion.held != nil) && motion.holdSeason(c, origin)
 	insetX := pageInsetX(c)
 	topPad := float32(36)
 	if textScale(c) > 1.5 {
 		topPad = 24
 	}
 	ui.Column(c).Width(width).Shrink(0).FillHeight().MinHeight(0).Padding(topPad, insetX, 0).Children(func() {
-		pageTitle(c, s.Year+" 年"+s.Season+"季番剧").Margin(0, 0, 16, 0).ContentTransition(ui.ContentTransition{Morph: true, Animation: &contentMotion})
-		if s.SourceError != "" && !s.catalogFromDisk && len(s.Catalog) == 0 {
+		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
+			pageTitle(c, s.Year+" 年"+s.Season+"季番剧").ContentTransition(ui.ContentTransition{Morph: true, Animation: &contentMotion})
+			if held {
+				ui.Row(c.Key("catalog-loading-status")).AlignItems(ui.Center).Gap(8).Children(func() {
+					pageLoadingContent(c, loadingText)
+				})
+			}
+		})
+		if s.SourceError != "" && noCatalog {
+			motion.reset()
 			ui.Row(c).Wrap().Gap(controlGap).Margin(0, 0, 16, 0).Children(func() {
 				var prevErr, nextErr, curErr ui.Element
 				prevErr = compactQuiet(c, "catalog-error-previous", "上一季", func() {
@@ -966,9 +989,10 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				compactQuiet(c, "catalog-cache-retry", "重试加载", s.refreshCatalog).TextColor(pal.accentInk)
 			})
 		}
-		if s.SourceLoading && !s.catalogFromDisk && len(s.Catalog) == 0 {
-			s.browseGridMotion.reset()
-			pageLoading(c, "正在加载番剧目录…")
+		if held {
+			motion.paintHeldSeason(ui.Column(c).Grow(1).MinHeight(0))
+		} else if loading {
+			pageLoading(c, loadingText)
 		} else {
 			var filtered []Anime
 			for _, a := range s.Catalog {
@@ -982,12 +1006,22 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				filteredIDs[i] = a.ID
 			}
 			gridKeyboard := s.DayKeyboard || (s.browseMotion.flight != nil && s.browseMotion.flight.keyboard)
-			s.browseGridMotion.sync(c, gridContextKey{
-				major:     s.Year + "|" + s.Season,
+			direction := s.DayDirection
+			if motion.hasLast && (motion.lastCtx.major != major || motion.held != nil) {
+				year, season, _ := strings.Cut(motion.lastCtx.major, "|")
+				direction = strings.Compare(s.Year, year)
+				if direction == 0 {
+					direction = cmp.Compare(slices.Index(seasons, s.Season), slices.Index(seasons, season))
+				}
+				gridKeyboard = s.SeasonKeyboard
+			}
+			motion.sync(c, gridContextKey{
+				major:     major,
+				origin:    origin,
 				split:     split,
 				cols:      cols,
 				cardWidth: int(cardWidth + 0.5),
-			}, filteredIDs, s.DayDirection, s.browseSearchChanged, gridKeyboard, s.reducedMotion(c))
+			}, filteredIDs, direction, s.browseSearchChanged, gridKeyboard, s.reducedMotion(c))
 			s.browseSearchChanged = false
 			s.DayKeyboard = false
 			if len(filtered) == 0 {
@@ -1018,10 +1052,6 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				if split {
 					key, scroll = "catalog-split", &s.browseDetail.catalogScroll
 				}
-				dir := float32(s.SeasonDirection)
-				if s.windowResized {
-					dir = 0
-				}
 				scroller := ui.Scroll(c.Key(key)).TrackScroll(scroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
 					Draw(func(_ *ui.Painter, bounds ui.Rect) {
 						s.browseGridMotion.viewport = bounds
@@ -1029,15 +1059,9 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 							s.browseMotion.catalogViewport = bounds
 						}
 					})
-				if !s.windowResized && dir != 0 {
-					scroller.ChildExit(ui.Motion{X: -20 * dir})
-				}
 				scroller.Children(func() {
 					grid := ui.Grid(c.Key(fmt.Sprintf("catalog-grid-%s-%s", s.Year, s.Season))).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 					s.browseGridMotion.measureGrid(grid)
-					if !s.windowResized {
-						grid.Transition(seasonGridTransition(dir, s.SeasonKeyboard))
-					}
 					grid.Children(func() {
 						for _, a := range filtered {
 							card := s.animeCard(c, a, cardWidth)
@@ -1318,10 +1342,12 @@ func catalogYears() []string {
 }
 
 func pageLoading(c *ui.Context, text string) {
-	ui.Column(c).Grow(1).Center().Gap(16).Children(func() {
-		ui.Spinner(c).TextColor(colors(c).muted)
-		caption(c, text)
-	})
+	ui.Column(c).Grow(1).Center().Gap(16).Children(func() { pageLoadingContent(c, text) })
+}
+
+func pageLoadingContent(c *ui.Context, text string) {
+	ui.Spinner(c).TextColor(colors(c).muted)
+	caption(c, text)
 }
 
 func sidebarPageOrder(page string) int {
@@ -2557,9 +2583,13 @@ func (s *State) removeDialog(c *ui.Context) {
 			break
 		}
 	}
-	open := s.RemovePrompt && found
+	if !found {
+		s.RemovePrompt = false
+	}
+	open := s.RemovePrompt
 	var measured measuredModalPanel
-	if strings.HasPrefix(s.removeDialogNav.triggerKey, "remove-") {
+	if strings.HasPrefix(s.removeDialogNav.triggerKey, "remove-") ||
+		strings.HasPrefix(s.removeDialogNav.triggerKey, downloadHistoryMenuPrefix) {
 		measured = measuredModalPanel{motion: &s.removePanelMotion, pointerDuration: panelMotion.Spring.Duration, keyboardDuration: libraryKeyboardMotion.Spring.Duration}
 	}
 	pal := colors(c)
@@ -3062,7 +3092,11 @@ func (s *State) library(c *ui.Context) {
 		})
 	}
 	renderHeader := func(embedded bool) {
-		ui.Box(c).FillWidth().Clip().Children(func() {
+		host := ui.Box(c).FillWidth().Clip()
+		if s.versionHero.page == "library" && !embedded {
+			s.versionHero.viewport = host
+		}
+		host.Children(func() {
 			ambientCoverBackdrop(c, s.anime(sub.AnimeID), 220)
 			ui.Column(c).FillWidth().Children(func() {
 				renderBack()
@@ -3084,6 +3118,9 @@ func (s *State) library(c *ui.Context) {
 	if textScale(c) > 1 {
 		epScroll := ui.Scroll(c.Key("episode-list")).TrackScroll(&s.EpisodesScroll).Grow(1).MinHeight(0)
 		s.libraryCover.heroScroll = epScroll
+		if s.versionHero.page == "library" {
+			s.versionHero.viewport = epScroll
+		}
 		s.resourceTitle.viewport = epScroll
 		epViewport := epScroll.Bounds()
 		epScroll.Children(func() {
@@ -3173,7 +3210,7 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 			s.RemovePrompt, s.RemoveID = true, download.ID
 		}},
 	)
-	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items, true)
+	s.rowActionMenuPopup(c, menu, trigger, key, ui.AnchorBottomEnd, ui.AnchorTopEnd, open, items, true, true)
 	s.trackFilesPanelTrigger(key, trigger)
 	s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, key, trigger)
 	s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, trigger)
@@ -4306,6 +4343,8 @@ func (s *State) downloadQueue(c *ui.Context, sidebar ui.Element) {
 	})
 }
 
+const downloadHistoryMenuPrefix = "download-history-menu-"
+
 func (s *State) downloadHistory(c *ui.Context) {
 	pal := colors(c)
 	insetX := pageInsetX(c)
@@ -4321,11 +4360,17 @@ func (s *State) downloadHistory(c *ui.Context) {
 	}
 	view := ui.Column(c.Key("downloads-history-view")).Fill().MinHeight(0).Padding(topPad, insetX, 24).Gap(20)
 	view.Children(func() {
+		var backBtn ui.Element
+		defer func() {
+			nav := &s.removeDialogNav
+			if strings.HasPrefix(nav.triggerKey, downloadHistoryMenuPrefix) {
+				s.restoreModalDialogFocus(nav, s.RemovePrompt, nav.triggerKey, backBtn)
+			}
+		}()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 			title := pageTitle(c.Key("download-history-title"), downloadHistoryHeading).IgnoreInput(true)
 			s.downloadHistoryNav.title.measureTitle(c, title, true, pal.ink)
 			ui.Spacer(c)
-			var backBtn ui.Element
 			backBtn = compactQuiet(c, "download-history-back", "返回当前下载", func() {
 				s.closeDownloadHistory(backBtn.FocusVisible())
 			}).TextColor(pal.accentInk)
@@ -4368,7 +4413,7 @@ func (s *State) downloadHistory(c *ui.Context) {
 								caption(c, episodeLabel(d.Episode))
 							}
 							ui.Spacer(c)
-							menuKey := "download-history-menu-" + d.ID
+							menuKey := downloadHistoryMenuPrefix + d.ID
 							var menuTrigger ui.Element
 							menuTrigger = s.compactRowActionMenu(
 								c,
@@ -4387,8 +4432,8 @@ func (s *State) downloadHistory(c *ui.Context) {
 									{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
 									{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
 									{Key: "remove-divider", Separator: true},
-									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, Action: func() {
-										s.beginModalDialog(&s.removeDialogNav, menuKey, menuTrigger.Bounds(), menuTrigger.FocusVisible())
+									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
+										s.beginModalDialog(&s.removeDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
 										s.RemovePrompt, s.RemoveID = true, d.ID
 									}},
 								},
@@ -4396,7 +4441,10 @@ func (s *State) downloadHistory(c *ui.Context) {
 							)
 							s.trackFilesPanelTrigger(menuKey, menuTrigger)
 							s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
-							s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
+							if s.removeDialogNav.triggerKey == menuKey && menuTrigger.InView() && !menuTrigger.IsDisabled() {
+								s.removePanelMotion.returnTo = menuTrigger.Bounds()
+								s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
+							}
 						})
 						ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.muted).LineHeight(1.5)
 						caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB))))

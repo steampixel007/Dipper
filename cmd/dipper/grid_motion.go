@@ -14,6 +14,7 @@ const (
 
 type gridContextKey struct {
 	major     string
+	origin    string
 	split     bool
 	cols      int
 	cardWidth int
@@ -70,6 +71,9 @@ type gridContinuity struct {
 	previous   map[string]gridCardCapture
 	current    map[string]gridCardCapture
 	shown      map[string]gridCardCapture
+	shownOrder []string
+	held       map[string]gridCardCapture
+	heldOrder  []string
 	cards      map[string]ui.Element
 	actions    map[string]ui.Element
 	clicks     map[string]gridClick
@@ -90,17 +94,17 @@ func (m *gridContinuity) reset() {
 	m.grid = ui.Rect{}
 	m.previous = nil
 	m.current = nil
-	m.shown = nil
+	m.cancelActive()
+	m.held, m.heldOrder = nil, nil
 	m.cards = nil
 	m.actions = nil
 	m.clicks = nil
 	m.emptyImage = browseImagePart{}
-	m.active = nil
 }
 
 func (m *gridContinuity) cancelActive() {
 	m.active = nil
-	m.shown = nil
+	m.shown, m.shownOrder = nil, nil
 }
 
 func (s *State) prepareGridMotions(c *ui.Context) {
@@ -133,8 +137,7 @@ func (m *gridContinuity) prepare(c *ui.Context, keep, reduced, resized bool) {
 	if active := m.active; active != nil {
 		elapsed := c.Now().Sub(active.started)
 		if elapsed >= active.duration || (reduced && !active.reduced) {
-			m.active = nil
-			m.shown = nil
+			m.cancelActive()
 		} else {
 			c.After(active.duration - elapsed)
 		}
@@ -149,26 +152,58 @@ func (m *gridContinuity) animatingAt(now time.Time) bool {
 	return m.active != nil && now.Sub(m.active.started) < m.active.duration
 }
 
+func (m *gridContinuity) holdSeason(c *ui.Context, origin string) bool {
+	if !m.hasLast || m.lastCtx.origin != origin {
+		m.reset()
+		return false
+	}
+	if m.held == nil {
+		m.held = m.snapshotFrom(c.Now())
+		m.heldOrder = m.lastIDs
+		if m.active != nil && m.shownOrder != nil {
+			m.heldOrder = m.shownOrder
+		}
+		m.cancelActive()
+	}
+	return len(m.held) > 0
+}
+
+func (m *gridContinuity) paintHeldSeason(element ui.Element) {
+	element.Draw(func(p *ui.Painter, box ui.Rect) {
+		p.Clip(intersectBrowseRects(box, m.viewport), 0, func() {
+			for _, id := range m.heldOrder {
+				if card, ok := m.held[id]; ok {
+					card.draw(p)
+				}
+			}
+		})
+	})
+}
+
 func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, dir int, search, keyboard, reduced bool) {
 	splitChanged := m.hasLast && m.lastCtx.major == ctx.major && m.lastCtx.split != ctx.split
-	if !m.hasLast || (m.lastCtx != ctx && !splitChanged) {
+	seasonChanged := m.hasLast && (m.lastCtx.major != ctx.major || m.held != nil)
+	if !m.hasLast || m.lastCtx.origin != ctx.origin || (m.lastCtx != ctx && !splitChanged && !seasonChanged) {
 		m.hasLast = true
 		m.lastCtx = ctx
 		m.setRows(ids, ctx.cols)
-		m.active = nil
-		m.shown = nil
+		m.cancelActive()
+		m.held, m.heldOrder = nil, nil
 		return
 	}
 	m.lastCtx = ctx
-	if !splitChanged && slices.Equal(m.lastIDs, ids) {
+	if !splitChanged && !seasonChanged && slices.Equal(m.lastIDs, ids) {
 		return
 	}
 	prevIDs := m.lastIDs
 	from := m.snapshotFrom(c.Now())
+	if m.held != nil {
+		from = m.held
+		m.held, m.heldOrder = nil, nil
+	}
 	m.setRows(ids, ctx.cols)
 	if len(from) == 0 && len(ids) == 0 {
-		m.active = nil
-		m.shown = nil
+		m.cancelActive()
 		return
 	}
 
@@ -254,7 +289,7 @@ func (m *gridContinuity) sync(c *ui.Context, ctx gridContextKey, ids []string, d
 		fromEmpty: fromEmpty,
 		splitClip: splitClip,
 	}
-	m.shown = from
+	m.shown, m.shownOrder = from, fromOrder
 	c.After(dur)
 }
 
@@ -439,7 +474,7 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 			now := p.Now()
 			elapsed := now.Sub(active.started)
 			if elapsed >= active.duration {
-				m.shown = nil
+				m.shown, m.shownOrder = nil, nil
 				return
 			}
 			progress := browseUnit(float32(elapsed) / float32(active.duration))
@@ -448,7 +483,13 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 				clip = viewport
 			}
 			shown := make(map[string]gridCardCapture, len(active.from)+len(m.current))
-			var moving []gridCardCapture
+			shownOrder := make([]string, 0, len(active.from)+len(m.current))
+			var moving []string
+			draw := func(id string, card gridCardCapture) {
+				card.draw(p)
+				shown[id] = card
+				shownOrder = append(shownOrder, id)
+			}
 
 			p.Clip(clip, 0, func() {
 				// 0. If transitioning from empty state back to matching cards, fade the
@@ -479,8 +520,7 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 						continue
 					}
 					if vis, ok := gridExitingCard(from, progress, active); ok {
-						vis.draw(p)
-						shown[id] = vis
+						draw(id, vis)
 					}
 				}
 				// 2. Newly entering cards fade in after 45% progress.
@@ -497,8 +537,7 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 						continue
 					}
 					if vis, ok := gridEnteringCard(to, progress, active); ok {
-						vis.draw(p)
-						shown[id] = vis
+						draw(id, vis)
 					}
 				}
 				// 3. Shared cards move in reverse target order above cards that did not move.
@@ -526,21 +565,21 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 						}
 					}
 					if vis, ok := gridMovingCard(from, to, progress, active); ok {
-						shown[id] = vis
 						if !active.reduced && (from.wrap.dir != 0 || from.box.X != to.box.X ||
 							from.box.Y != to.box.Y || from.box.W != to.box.W || from.row != to.row) {
-							moving = append(moving, vis)
+							shown[id] = vis
+							moving = append(moving, id)
 						} else {
-							vis.draw(p)
+							draw(id, vis)
 						}
 					}
 				}
-				for _, card := range moving {
-					card.draw(p)
+				for _, id := range moving {
+					draw(id, shown[id])
 				}
 			})
 
-			m.shown = shown
+			m.shown, m.shownOrder = shown, shownOrder
 			p.AnimationFrame()
 		})
 	})

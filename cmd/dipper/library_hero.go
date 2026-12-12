@@ -123,10 +123,17 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		coverTransition = ui.ElementTransition{Duration: -1}
 		titleTransition = ui.ElementTransition{Duration: -1}
 	}
+	browseFlight := s.versionHero.page == "library" && s.versionHero.flight != nil
+	if browseFlight {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
 	titleScroll := s.libraryCover.heroScroll
 	heroContent := func() {
 		ui.Column(c).Gap(12).Children(func() {
 			title := pageTitle(c.Key("library-hero-title-"+sub.AnimeID), anime.Title).Transition(titleTransition)
+			if s.versionHero.page == "library" {
+				s.trackVersionHero(ui.Element{}, title)
+			}
 			if s.libraryPoster.id == sub.ID {
 				title.IgnoreInput(true).ContentTransition(ui.ContentTransition{Morph: true})
 			} else if s.LibraryReturn == browseDetailReturn && s.browseDetailNav.animeID == sub.AnimeID {
@@ -194,6 +201,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 	ui.Row(c).Padding(16, pageInsetX(c), 24).Gap(24).AlignItems(ui.Start).Children(func() {
 		cover := ui.Box(c.Key("library-hero-cover-" + sub.AnimeID)).Radius(coverRadius).
 			Transition(coverTransition)
+		if s.versionHero.page == "library" {
+			s.trackVersionHero(cover, ui.Element{})
+		}
 		if s.libraryPoster.id == sub.ID {
 			cover.IgnoreInput(true).Draw(func(p *ui.Painter, box ui.Rect) {
 				if !s.hideLibraryCover(sub.ID, true, p.Now()) {
@@ -213,6 +223,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			ui.Column(c).Grow(1).MinWidth(0).Children(heroContent)
 		} else {
 			titleScroll = ui.Scroll(c.Key("library-hero")).Grow(1).MinWidth(0).MaxHeight(height * .4)
+			if s.versionHero.page == "library" {
+				s.versionHero.titleViewport = titleScroll
+			}
 			titleScroll.Children(heroContent)
 		}
 		folder := sub.Folder

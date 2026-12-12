@@ -268,6 +268,12 @@ func (m *attachedPanelMotion) paint(c *ui.Context, key string, sourceColor ui.Co
 			p.AnimationFrame()
 			return
 		}
+		fadeInPlace := !m.open && !m.reduced && !browseRectVisible(to.box) &&
+			browseRectVisible(from.box) && from.box != m.panel.box
+		if fadeInPlace {
+			to = from
+			to.scrim, to.opacity = 0, 0
+		}
 		if m.reduced || !browseRectVisible(to.box) || !browseRectVisible(from.box) {
 			frame := m.panelFrame(pal)
 			frame.opacity = mixBrowseValue(from.opacity, 1, progress)
@@ -289,20 +295,25 @@ func (m *attachedPanelMotion) paint(c *ui.Context, key string, sourceColor ui.Co
 		travelSpan := m.start.Add(m.duration).Sub(m.travelStart)
 		travel := elasticCapsuleCurve(browseUnit(float32(now.Sub(m.travelStart)) / float32(travelSpan)))
 		eased := elasticCapsuleCurve(progress)
+		if fadeInPlace {
+			eased = progress
+		}
 		frame := attachedPanelFrame{
 			box:     mixBrowseRect(m.travelFrom, to.box, travel),
 			radius:  mixBrowseValue(from.radius, to.radius, eased),
 			surface: from.surface.Mix(to.surface, eased),
 			scrim:   mixBrowseValue(from.scrim, to.scrim, eased),
 			body:    mixBrowseValue(from.body, to.body, browseUnit((progress-.5)/.5)),
-			opacity: 1,
+			opacity: mixBrowseValue(from.opacity, to.opacity, eased),
 		}
-		if !m.open {
+		if fadeInPlace {
+			frame.body = from.body
+		} else if !m.open {
 			frame.body = from.body * (1 - browseUnit(progress/.30))
 		}
 		p.Fill(viewport, pal.scrim.Alpha(frame.scrim), 0)
 		p.Shadow(frame.box, frame.radius, 0, 16, 40, 0, pal.popoverShadow.Alpha(frame.scrim))
-		p.Fill(frame.box, frame.surface, frame.radius)
+		p.Fill(frame.box, frame.surface.Alpha(frame.opacity), frame.radius)
 		p.Stroke(frame.box, pal.outline.Alpha(frame.scrim), frame.radius, 1)
 		keepLabel := len(m.sourceLabel.glyphs) > 0 && browseRectVisible(from.label) && browseRectVisible(to.label)
 		if keepLabel {
@@ -315,9 +326,9 @@ func (m *attachedPanelMotion) paint(c *ui.Context, key string, sourceColor ui.Co
 					Then(ui.Scaling(frame.box.W/box.W, frame.box.H/box.H)).
 					Then(ui.Translation(frame.box.X, frame.box.Y)), 0, 0, func() {
 					if keepLabel {
-						drawBrowseBody(p, m.panel, frame.body)
+						drawBrowseBody(p, m.panel, frame.body*frame.opacity)
 					} else {
-						m.panel.whole.draw(p, m.panel.whole.box, frame.body)
+						m.panel.whole.draw(p, m.panel.whole.box, frame.body*frame.opacity)
 					}
 				})
 			})
@@ -327,7 +338,7 @@ func (m *attachedPanelMotion) paint(c *ui.Context, key string, sourceColor ui.Co
 			p.Transform(ui.Translation(-label.box.X, -label.box.Y).
 				Then(ui.Scaling(frame.label.W/label.box.W, frame.label.H/label.box.H)).
 				Then(ui.Translation(frame.label.X, frame.label.Y)), 0, 0, func() {
-				p.Glyphs(label.glyphs, label.box.X, label.baseline, pal.ink)
+				p.Glyphs(label.glyphs, label.box.X, label.baseline, pal.ink.Alpha(frame.opacity))
 			})
 		}
 		m.shown = frame

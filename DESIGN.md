@@ -295,9 +295,9 @@ interpolation. Do not animate decoration.
    travels with the cover, moving glyph groups between baselines if wrapping
    differs. Both reverse from the last painted frame. Returning to a filtered,
    deleted, or offscreen poster settles directly.
-   The Browse detail action to choose a viewing version carries the same cover
-   and title into setup from either the split drawer or the centered dialog.
-   Back navigation reverses from the visible frame, including during entry.
+   Browse detail carries the same cover and title into version setup or the
+   episode library from either the split drawer or the centered dialog. Back
+   navigation reverses from the visible frame, including during entry.
    Reselecting the subtitle group from View Resources carries its visible cover
    and title into version setup in `260 ms` (`190 ms` by keyboard). The old
    resource body fades out early, the picker appears after halfway, and focus
@@ -339,6 +339,9 @@ interpolation. Do not animate decoration.
    The queue's remove confirmation grows from the task button and reverses
    toward it on dismissal. If the task leaves the queue, the panel fades in
    place and focus returns to the download search field.
+   The download-history confirmation grows from the selected menu item and
+   returns to the row's management button. When that button is unavailable,
+   the panel fades in place and focus returns to the history back button.
 3. **Search, filtering, and list reveals.** Filtering and search keep toolbars
    anchored, translate retained items from old to new bounds (`ease-in-out`),
    fade departing items out early (`0–30%`), fade arriving items in late
@@ -351,6 +354,9 @@ interpolation. Do not animate decoration.
    View Resources keeps the selected episode row moving between its list
    positions when filtering and clearing. Clearing restores the original scroll
    position and returns focus to the episode control when it is available.
+   Version setup uses the same row continuity for episode comparison. Changing
+   subtitle or release preferences retains version rows across the boundary
+   between the first four choices and the expanded list.
    The resource filter button label takes `260 ms` (`190 ms` by keyboard) to
    travel into the filter panel heading as the page returns to the top. Closing
    returns focus to the source button when visible, with the local filter
@@ -365,7 +371,9 @@ interpolation. Do not animate decoration.
    siblings smoothly into place without jumping. With reduced motion, the
    episode row and download-history management menus and word popovers fade in
    place over `150 ms` in either direction, releasing focus and input immediately on
-   close. Reopening continues from the current opacity.
+   close. Reopening continues from the current opacity. With standard motion,
+   the episode management menu reverses from its last painted size and keeps
+   the same item hit areas.
 5. **Elastic shared-capsule indicators.** The sidebar selection pill, season and
    version/proxy segmented thumbs, weekday underline, following and download
    filter pills, suggested-word choice pills, and appearance preview frames
@@ -388,6 +396,9 @@ interpolation. Do not animate decoration.
    Cross-row grid items exit past their old
    row's trailing edge and enter from the next row's leading edge rather than
    crossing diagonally over the grid.
+   During a season or year change, the outgoing grid stays visible as a
+   non-interactive snapshot. The loading status sits beside the catalog heading
+   above the grid. Shared posters then move to their new positions by anime ID.
 7. **Live data and inline state.** Progress bars (follow tiles, episode watch
    resume, downloads, software updates) interpolate smoothly (`Animate`) instead
    of snapping; live speeds and counts use `ContentTransition{Numeric: true}`;
@@ -424,8 +435,8 @@ interpolation. Do not animate decoration.
   - Elastic shared-capsule indicators: `cubic-bezier(.32, .72, 0, 1)`, `280 ms`
     pointer / `190 ms` keyboard.
   - Grid reflow and same-screen moves: `ease-in-out`, `240 ms` pointer /
-    `180 ms` keyboard / `220 ms` search; season steps use directional `±20 DIP`
-    `ChildExit` and title `Morph`.
+    `180 ms` keyboard / `220 ms` search. Season changes use the same grid
+    reflow for shared posters and retain the title `Morph`.
   - Stagger and live updates: `25 ms` menu/select item stagger (within the
     `20–50 ms` band), `130 ms` controls-on-intent opacity reveal, `320 ms`
     (`360 ms` on downloads) progress-bar interpolation, and `180 ms` `EaseOut`

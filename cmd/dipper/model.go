@@ -226,6 +226,9 @@ type State struct {
 	downloadListMotion              downloadListMotion
 	downloadReflowKeyboard          bool
 	resourceListMotion              downloadListMotion
+	setupEpisodeMotion              downloadListMotion
+	setupVersionMotion              downloadListMotion
+	setupPreferenceKeyboard         bool
 	resourceSuggestionMotion        resourceSuggestionMotion
 	resourceListAnimeID             string
 	resourceFilterKeyboard          bool

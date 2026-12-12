@@ -14,6 +14,7 @@ type versionHeroFrame struct {
 type versionHeroMotion struct {
 	page, animeID          string
 	viewport, cover, title ui.Element
+	titleViewport          ui.Element
 	flight                 *browseFlight
 	coverFrom              libraryCoverFrame
 	painted, shown         versionHeroFrame
@@ -25,8 +26,11 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 	m := &s.versionHero
 	page, id := "", ""
 	switch {
-	case s.Page == "browse" && s.browseDetail != nil && !s.isFollowingAnime(s.browseDetail.anime.ID):
+	case s.Page == "browse" && s.browseDetail != nil:
 		page, id = "browse", s.browseDetail.anime.ID
+	case s.Page == "episodes" && s.LibraryReturn == browseDetailReturn &&
+		s.browseDetailNav.returnTarget == "browse-detail-library":
+		page, id = "library", s.browseDetailNav.animeID
 	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && s.focusedVersionSetup() &&
 		s.browseDetailNav.returnTarget == "browse-detail-action":
 		page, id = "detail", s.AnimeID
@@ -63,8 +67,14 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 	}
 	if m.page != page || m.animeID != id {
 		next := versionHeroMotion{page: page, animeID: id}
-		if (m.page == "browse" && page == "detail" || m.page == "detail" && page == "browse") &&
-			m.animeID == id && s.browseDetailNav.returnTarget == "browse-detail-action" {
+		target := ""
+		switch s.browseDetailNav.returnTarget {
+		case "browse-detail-action":
+			target = "detail"
+		case "browse-detail-library":
+			target = "library"
+		}
+		if target != "" && (m.page == "browse" && page == target || m.page == target && page == "browse") && m.animeID == id {
 			anime := s.anime(id)
 			from := m.painted
 			if m.flight != nil && (browseRectVisible(m.shown.cover.box) || browseRectVisible(m.shown.title.title)) {
@@ -104,7 +114,7 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 			m.resourceBody = browsePanelImage{}
 		}
 	}
-	m.viewport, m.cover, m.title = ui.Element{}, ui.Element{}, ui.Element{}
+	m.viewport, m.cover, m.title, m.titleViewport = ui.Element{}, ui.Element{}, ui.Element{}, ui.Element{}
 }
 
 func (s *State) captureReselectSource(scroll ui.Element) {
@@ -171,11 +181,14 @@ func (s *State) paintVersionHero(c *ui.Context) {
 	flight := m.flight
 	pal, font := colors(c), pageTitleFont(c)
 	cover, title, viewport := m.cover, m.title, m.viewport
+	titleViewport := m.titleViewport
 	coverKey := coverURL(s.anime(m.animeID).Cover)
 	bitmap := cachedCover(coverKey)
 	var shadow libraryCoverShadow
 	if m.page == "browse" {
 		shadow = libraryCoverShadow{8, 20, -4, pal.cardShadowHover}
+	} else if m.page == "library" {
+		shadow = libraryCoverShadow{10, 24, -4, pal.cardShadowHover}
 	}
 	ui.Overlay(c, func() {
 		ui.Box(c.Key("version-hero-motion")).Absolute().Left(0).Right(0).Top(0).Bottom(0).
@@ -184,14 +197,18 @@ func (s *State) paintVersionHero(c *ui.Context) {
 				return
 			}
 			clip := viewport.Bounds()
+			titleClip := clip
+			if titleViewport.Valid() {
+				titleClip = intersectBrowseRects(clip, titleViewport.Bounds())
+			}
 			to := versionHeroFrame{
 				cover: libraryCoverFrame{box: cover.Bounds(), clip: clip, bitmap: bitmap, missing: coverKey == "", radius: coverRadius, shadow: shadow},
-				title: browseFrame{title: title.Bounds(), titleScale: 1, titleClip: clip, opacity: 1},
+				title: browseFrame{title: title.Bounds(), titleScale: 1, titleClip: titleClip, opacity: 1},
 			}
 			if m.page != "reselect" && !browseRectVisible(intersectBrowseRects(to.cover.box, clip)) {
 				to.cover.box = ui.Rect{}
 			}
-			if browseRectVisible(intersectBrowseRects(to.title.title, clip)) {
+			if browseRectVisible(intersectBrowseRects(to.title.title, titleClip)) {
 				to.title.titleLayout = browseTitleLayout{box: to.title.title, font: font, width: title.LayoutBounds().W}
 			} else {
 				to.title.title = ui.Rect{}

@@ -1,12 +1,14 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 func TestUIQueueMembershipReflowsThroughTheLastTask(t *testing.T) {
@@ -227,5 +229,234 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	tt.Frame()
 	if m.from.box != closing || !tt.Focused("保留任务") {
 		t.Fatalf("reopening did not start at the closing frame: %+v want %+v", m.from.box, closing)
+	}
+}
+
+func TestUISetupEpisodeComparisonReversesFromTheVisibleRow(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.ResourceList[2].Title = s.ResourceList[1].Title
+	s.ResourceList[2].Tokens = s.ResourceList[1].Tokens
+	s.setupVersions()
+	s.ShowEpisodeDetails = true
+	tt := ui.NewTester(s.view, 1320, 1080)
+	const action = "同集 2 条 · 更换"
+	uiScrollTo(t, tt, action)
+	tt.Advance(350 * time.Millisecond)
+	_, byEpisode := s.episodeChoices(s.matchingResources())
+	id := byEpisode[s.ResourceList[1].Episode].ID
+	m := &s.setupEpisodeMotion
+	start := m.current.pieces[id].box
+	originalHit := requireLayoutBound(t, tt, action, 1320, 1080)
+	if err := tt.Click(action); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(75 * time.Millisecond)
+	tt.Frame()
+	shown := m.shown.pieces[id]
+	if !browseRectVisible(start) || shown.opacity != 1 || shown.box.Y == start.Y || shown.box.Y == m.current.pieces[id].box.Y {
+		t.Fatalf("comparison did not carry the selected release %q from its original row: start=%+v shown=%+v filter=%q ids=%v viewport=%+v",
+			id, start, shown.box, s.EpisodeFilter, m.ids, m.viewport)
+	}
+	tt.ClickAt(originalHit.X+originalHit.W/2, originalHit.Y+originalHit.H/2)
+	tt.Frame()
+	if s.EpisodeFilter != "" || m.from.pieces[id].box != shown.box || !tt.Focused(action) {
+		t.Fatalf("return did not reuse the painted row and restore the original action: filter=%q row=%+v", s.EpisodeFilter, m.from.pieces[id].box)
+	}
+}
+
+func TestUISetupVersionChoicesMoveOutOfTheExpandedSection(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.ReduceEffects = false
+	s.VersionSetup = true
+	s.Downloads = nil
+	for _, height := range []int{2160, 1440, 1080, 900, 720} {
+		lang := core.SubtitleSimplified
+		if height == 720 {
+			lang = core.SubtitleTraditional
+		}
+		version := core.ReleaseVersion{Height: height, Language: lang, Video: "AVC", Container: "MP4"}
+		s.Versions = append(s.Versions, versionOption{ReleaseVersion: version, count: 1, episodes: 1, typicalBytes: int64(height) * 1024 * 1024})
+	}
+	s.applyRecommendedVersion()
+	s.ShowAllVersions = true
+	tt := ui.NewTester(s.view, 1320, 1080)
+	tt.SetDark(true)
+	tt.Advance(350 * time.Millisecond)
+	m := &s.setupVersionMotion
+	key := versionChoiceKey(s.Versions[4].ReleaseVersion)
+	start := m.current.pieces[key].box
+	if err := tt.Click("省空间"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(64 * time.Millisecond)
+	tt.Frame()
+	shown, end := m.shown.pieces[key], m.current.pieces[key]
+	if !browseRectVisible(end.box) || shown.opacity != 1 || shown.box.Y >= start.Y || shown.box.Y <= end.box.Y {
+		t.Fatalf("version did not travel from expanded choices to the first four: start=%+v painted=%+v end=%+v", start, shown.box, end.box)
+	}
+	if err := tt.Click("繁体"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if m.from.pieces[key].box != shown.box {
+		t.Fatalf("subtitle filter did not start on the last painted version: %+v", m.from.pieces[key].box)
+	}
+	tt.Advance(300 * time.Millisecond)
+	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tt.Click("简体"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(64 * time.Millisecond)
+	tt.Frame()
+	if m.duration != gridReducedDuration || m.shown.pieces[key].box != end.box {
+		t.Fatalf("system-reduced filter should fade its exiting version in place: duration=%v painted=%+v prior=%+v", m.duration, m.shown.pieces[key].box, end.box)
+	}
+}
+
+func TestUIBrowseLibraryHeroReturnsBeforeSettling(t *testing.T) {
+	for _, width := range []int{960, 1320} {
+		t.Run(fmt.Sprint(width), func(t *testing.T) {
+			s := uiFixture(t, "browse")
+			s.ReduceEffects = false
+			s.Catalog[0].Cover = ""
+			s.Catalog[0].Title = strings.Repeat("星海旅记在远方相遇", 5)
+			s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+			tt := ui.NewTester(s.view, width, 900)
+			tt.UseScreenReader()
+			uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+			if err := tt.Click("进入剧集库"); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(64 * time.Millisecond)
+			tt.Frame()
+			m := &s.versionHero
+			shown := m.shown
+			if !shown.cover.missing || shown.cover.box == m.painted.cover.box || len(shown.title.titleGlyphs) == 0 {
+				t.Fatalf("library did not carry its missing-cover mark and wrapped title: shown=%+v", shown.cover.box)
+			}
+			tt.Key(ui.Alt, ui.KeyLeft)
+			tt.Frame()
+			if m.flight == nil || m.coverFrom.box != shown.cover.box || m.flight.from.title != shown.title.title {
+				t.Fatal("returning early did not use the cover and title from the most recent frame")
+			}
+			tt.Advance(350 * time.Millisecond)
+			if !tt.Focused("进入剧集库") {
+				t.Fatal("returning did not restore focus to the library button")
+			}
+		})
+	}
+}
+
+func TestUIEpisodeMenuReopensFromItsClosingFrame(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	s.Downloads = s.Downloads[2:3]
+	s.ReduceEffects = false
+	tt := ui.NewTester(s.view, 1320, 860)
+	trigger := "剧集操作 " + s.Downloads[0].ID
+	tt.Advance(350 * time.Millisecond)
+	closed := cloneImage(tt.Image())
+	uiClick(t, tt, trigger)
+	item := requireLayoutBound(t, tt, watchText.markWatched, 1320, 860)
+	tt.Move(480, 650)
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(35 * time.Millisecond)
+	first := cloneImage(tt.Image())
+	band := ui.Rect{X: item.X - 28, Y: item.Y - 35, W: item.W + 55, H: 170}
+	if diff := countDiffPixels(closed, first, band, 15); diff < 200 {
+		t.Fatalf("closing menu lost its panel after 35 ms: %d pixels", diff)
+	}
+	tt.Key(0, ui.KeyEnter)
+	if diff := countDiffPixels(first, tt.Image(), band, 15); diff > 100 {
+		t.Fatalf("the first reopened frame jumped by %d pixels", diff)
+	}
+	if got := requireLayoutBound(t, tt, watchText.markWatched, 1320, 860); got != item {
+		t.Fatalf("menu item hit area moved during the reversal: was %+v, now %+v", item, got)
+	}
+}
+
+func TestUISeasonLoadCarriesSharedPostersWithoutKeepingTheirActions(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	shared, other := s.Catalog[0], s.Catalog[1]
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+	m := &s.browseGridMotion
+	from := m.current[shared.ID]
+	s.changeSeason(1)
+	s.Catalog, s.SourceLoading = nil, true
+	tt.Frame()
+	status := requireLayoutBound(t, tt, "正在加载番剧目录…", 1320, 860)
+	if status.Y+status.H > m.viewport.Y {
+		t.Fatalf("loading status overlaps the retained catalog viewport: status=%+v viewport=%+v", status, m.viewport)
+	}
+	if m.held[shared.ID].box != from.box || !browseRectVisible(from.box) {
+		t.Fatal("the shared poster disappeared when the next quarter began loading")
+	}
+	tt.ClickAt(from.box.X+from.box.W/2, from.box.Y+from.box.H/2)
+	if s.browseDetail != nil {
+		t.Fatal("the previous quarter's painted poster accepted a click while loading")
+	}
+	s.Catalog, s.SourceLoading = []Anime{other, shared}, false
+	tt.Frame()
+	tt.Advance(68 * time.Millisecond)
+	tt.Frame()
+	shown, end := m.shown[shared.ID], m.current[shared.ID]
+	if shown.opacity != 1 || shown.box.X <= from.box.X || shown.box.X >= end.box.X {
+		t.Fatalf("shared poster did not travel as an opaque element: start=%+v shown=%+v end=%+v", from.box, shown.box, end.box)
+	}
+	s.changeSeason(-1)
+	s.Catalog, s.SourceLoading = nil, true
+	tt.Frame()
+	if got := m.held[shared.ID].box; got != shown.box {
+		t.Fatalf("switching seasons again held %+v instead of %+v", got, shown.box)
+	}
+	tt.SetSize(1200, 860)
+	if len(m.held) != 0 || m.active != nil {
+		t.Fatal("window resize retained the old poster coordinates")
+	}
+}
+
+func TestUIHistoryRemovalPanelUsesTheMenuItemAndReturnsFocus(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = false
+	s.Downloads = s.Downloads[2:3]
+	s.Downloads[0].Stopped = true
+	tt := ui.NewTester(s.view, 1320, 860)
+	uiClick(t, tt, "下载记录 1")
+	trigger := "下载记录操作 " + s.Downloads[0].ID
+	openPanel := func() {
+		t.Helper()
+		uiClick(t, tt, trigger)
+		item := requireLayoutBound(t, tt, "删除或重新下载", 1320, 860)
+		if err := tt.Click("删除或重新下载"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(64 * time.Millisecond)
+		tt.Frame()
+		m := &s.removePanelMotion
+		source := m.from.box
+		if !source.Contains(item.X+item.W/2, item.Y+item.H/2) ||
+			m.shown.box.W <= source.W || !tt.Focused("保留任务") {
+			t.Fatalf("confirmation did not grow from the menu item or focus the safe action: item=%+v source=%+v shown=%+v", item, source, m.shown.box)
+		}
+	}
+	openPanel()
+	tt.Key(0, ui.KeyEscape)
+	if !tt.Focused(trigger) {
+		t.Fatal("confirmation did not return focus to its surviving management trigger")
+	}
+	tt.Advance(350 * time.Millisecond)
+	openPanel()
+	m := &s.removePanelMotion
+	opening := m.shown.box
+	s.Downloads = nil
+	tt.Frame()
+	tt.Advance(64 * time.Millisecond)
+	tt.Frame()
+	if m.duration != gridReducedDuration || m.shown.box != opening || !tt.Focused("返回当前下载") {
+		t.Fatalf("when the row vanished, the panel did not fade from its visible bounds and focus history back: duration=%v want=%+v shown=%+v",
+			m.duration, opening, m.shown.box)
 	}
 }

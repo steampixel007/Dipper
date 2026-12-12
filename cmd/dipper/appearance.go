@@ -597,10 +597,6 @@ func (s *State) trackerPageTransition(c *ui.Context, dir float32, keyboard bool)
 	return directionalViewTransition(dir, 16, keyboard)
 }
 
-func seasonGridTransition(dir float32, keyboard bool) ui.ElementTransition {
-	return directionalViewTransition(dir, 20, keyboard)
-}
-
 func detailStepTransition(dir float32, animateEnter, keyboard, resized bool) ui.ElementTransition {
 	if resized {
 		return ui.ElementTransition{Colors: true}
