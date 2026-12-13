@@ -917,15 +917,84 @@ func (s *State) removeDownload(id string, redownload bool) {
 		message = "已删除任务，将重新下载"
 	}
 	s.runAction(func() error {
-		return s.Core.RemoveTask(s.Ctx, id, redownload, func() (bool, error) {
-			err := s.Engine.Remove(id)
-			if errors.Is(err, downloader.ErrNotFound) {
-				return true, nil
-			}
-			return err == nil || errors.Is(err, downloader.ErrRemoveCleanup), err
-		})
+		return s.removeDownloadTask(id, redownload)
 	}, message)
 }
+
+func (s *State) removeDownloadGroup(batch *downloadGroupRemoval) {
+	if s.Core == nil || s.Engine == nil {
+		return
+	}
+	s.Notice = ""
+	s.runAction(func() error {
+		var firstErr error
+		failed := 0
+		for _, id := range batch.ids {
+			if err := s.removeDownloadTask(id, false); err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		if firstErr != nil {
+			return fmt.Errorf("已删除 %d 个下载任务和文件，另有 %d 个删除未完全成功：%w",
+				len(batch.ids)-failed, failed, firstErr)
+		}
+		return nil
+	}, fmt.Sprintf("已删除 %d 个下载任务", len(batch.ids)))
+}
+
+func (s *State) removeDownloadTask(id string, redownload bool) error {
+	return s.Core.RemoveTask(s.Ctx, id, redownload, func() (bool, error) {
+		err := s.Engine.Remove(id)
+		if errors.Is(err, downloader.ErrNotFound) {
+			return true, nil
+		}
+		return err == nil || errors.Is(err, downloader.ErrRemoveCleanup), err
+	})
+}
+
+func (s *State) pauseDownloadGroup(animeID string) {
+	if s.Engine == nil || s.Busy {
+		return
+	}
+	var queued, running []string
+	for _, d := range s.Downloads {
+		state := downloadState(d)
+		if d.AnimeID != animeID || !downloadCanPause(state) {
+			continue
+		}
+		if state == downloadsQueued {
+			queued = append(queued, d.ID)
+		} else {
+			running = append(running, d.ID)
+		}
+	}
+	// Pause waiting tasks before a freed slot lets them start transferring.
+	ids := append(queued, running...)
+	if len(ids) == 0 {
+		return
+	}
+	s.Notice = ""
+	s.runAction(func() error {
+		var firstErr error
+		failed := 0
+		for _, id := range ids {
+			if err := s.Engine.Pause(id); err != nil {
+				failed++
+				if firstErr == nil {
+					firstErr = err
+				}
+			}
+		}
+		if firstErr != nil {
+			return fmt.Errorf("已暂停 %d 个下载任务，另有 %d 个暂停未完全成功：%w", len(ids)-failed, failed, firstErr)
+		}
+		return nil
+	}, fmt.Sprintf("已暂停 %d 个下载任务", len(ids)))
+}
+
 func (s *State) pauseAllDownloads(paused bool) {
 	if s.Engine == nil {
 		return

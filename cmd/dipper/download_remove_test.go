@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -272,5 +273,148 @@ func TestUIRedownloadAfterUnsubscribeKeepsOriginalDestination(t *testing.T) {
 	engine.mu.Unlock()
 	if !exists || calls != 2 || task.Directory != original.Directory || task.SharedDirectory != original.SharedDirectory {
 		t.Fatalf("redownload after unsubscribe: exists=%v calls=%d task=%+v", exists, calls, task)
+	}
+}
+
+func addRemovalTasks(t *testing.T, s *State, subID string, resources ...core.Resource) {
+	t.Helper()
+	var ids []string
+	for _, resource := range resources {
+		ids = append(ids, resource.ID)
+	}
+	if saved, err := s.Core.DownloadExisting(t.Context(), subID, resources, ids); err != nil || !saved {
+		t.Fatalf("add downloads: saved=%v err=%v", saved, err)
+	}
+}
+
+func removalResource(name, hash string) core.Resource {
+	return core.Resource{ID: hash, Title: name, Magnet: "magnet:?xt=urn:btih:" + hash}
+}
+
+func TestUIBatchRemoveDownloadGroup(t *testing.T) {
+	engine := &removalTestEngine{}
+	s, tt, sub, _, updates := removalFixture(t, engine)
+	hiddenHash, historyHash, otherHash, lateHash := strings.Repeat("01", 20), strings.Repeat("02", 20), strings.Repeat("03", 20), strings.Repeat("04", 20)
+	addRemovalTasks(t, s, sub.ID, removalResource("被筛选隐藏的任务", hiddenHash), removalResource("以前下载的任务", historyHash))
+	other := removalResource("另一部番剧的任务", otherHash)
+	if _, err := s.Core.CreateSubscription(t.Context(), core.Anime{ID: "other-anime", Title: "删除任务"}, core.Group{ID: "other-group"}, core.Rule{}, []core.Resource{other}, []string{other.ID}); err != nil {
+		t.Fatal(err)
+	}
+	project := func() {
+		t.Helper()
+		state, err := s.Core.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		snapshots := engine.Snapshot()
+		for i, snap := range snapshots {
+			switch snap.ID {
+			case hiddenHash:
+				snapshots[i].Paused = true
+			case historyHash:
+				snapshots[i].Progress, snapshots[i].AutoStopped = 1, true
+			}
+		}
+		s.project(state, snapshots)
+	}
+	project()
+	s.DownloadFilter = downloadsDownloading
+	s.DownloadSearch = "Remove"
+	s.CollapsedDownloads = map[string]bool{sub.Anime.ID: true}
+	tt.Frame()
+	uiClick(t, tt, "批量删除 删除任务")
+	uiRequireText(t, tt, "批量删除任务和文件？",
+		"将删除此番剧在当前下载中的 2 个任务，包括筛选或搜索隐藏的任务。", "已下载文件会一并删除，无法恢复。")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(300 * time.Millisecond)
+	if s.Busy || len(engine.Snapshot()) != 4 || !tt.Focused("批量删除 删除任务") {
+		t.Fatalf("cancel should preserve tasks and return focus to the group, busy=%v tasks=%d", s.Busy, len(engine.Snapshot()))
+	}
+	uiClick(t, tt, "批量删除 删除任务")
+	addRemovalTasks(t, s, sub.ID, removalResource("确认过程中新增的任务", lateHash))
+	project()
+	tt.Frame()
+	uiClick(t, tt, "确认删除 2 个任务和文件")
+	awaitRemovalAction(t, s, updates)
+	if s.SaveError != "" || s.Notice != "已删除 2 个下载任务" {
+		t.Fatalf("batch removal result: notice=%q error=%q", s.Notice, s.SaveError)
+	}
+	if err := s.Core.RetryPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := s.Core.ListTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{historyHash, otherHash, lateHash}
+	var saved, running []string
+	for _, task := range tasks {
+		saved = append(saved, task.Task.Hash)
+	}
+	for _, snap := range engine.Snapshot() {
+		running = append(running, snap.ID)
+	}
+	slices.Sort(saved)
+	slices.Sort(running)
+	if !slices.Equal(saved, want) || !slices.Equal(running, want) {
+		t.Fatalf("batch removed the wrong tasks: stored=%v engine=%v want=%v", saved, running, want)
+	}
+}
+
+type batchRemovalErrorEngine struct {
+	*removalTestEngine
+	id  string
+	err error
+}
+
+func (e batchRemovalErrorEngine) Remove(id string) error {
+	if id != e.id {
+		return e.removalTestEngine.Remove(id)
+	}
+	if errors.Is(e.err, downloader.ErrRemoveCleanup) {
+		return errors.Join(e.removalTestEngine.Remove(id), e.err)
+	}
+	return e.err
+}
+
+func TestUIBatchRemoveDownloadGroupContinuesAfterError(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+	}{
+		{"checkpoint", errors.New("cannot save task checkpoint")},
+		{"cleanup", errors.Join(downloader.ErrRemoveCleanup, errors.New("file in use"))},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			engine := &removalTestEngine{}
+			s, tt, sub, hash, updates := removalFixture(t, engine)
+			secondHash := strings.Repeat("ff", 20)
+			addRemovalTasks(t, s, sub.ID, removalResource("下一集", secondHash))
+			state, err := s.Core.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.Engine = batchRemovalErrorEngine{removalTestEngine: engine, id: hash, err: tc.err}
+			s.project(state, engine.Snapshot())
+			tt.Frame()
+			uiClick(t, tt, "批量删除 删除任务")
+			uiClick(t, tt, "确认删除 2 个任务和文件")
+			awaitRemovalAction(t, s, updates)
+			if !strings.Contains(s.SaveError, "另有 1 个删除未完全成功") || !strings.Contains(s.SaveError, tc.err.Error()) {
+				t.Fatalf("partial removal did not report the error: %q", s.SaveError)
+			}
+			tasks, err := s.Core.ListTasks()
+			if err != nil {
+				t.Fatal(err)
+			}
+			transfers := engine.Snapshot()
+			if errors.Is(tc.err, downloader.ErrRemoveCleanup) {
+				if len(tasks) != 0 || len(transfers) != 0 {
+					t.Fatalf("cleanup failure kept transfers or prevented the next deletion: %+v %+v", tasks, transfers)
+				}
+			} else if len(tasks) != 1 || tasks[0].Task.Hash != hash || len(transfers) != 1 || transfers[0].ID != hash {
+				t.Fatalf("checkpoint failure removed the failed task or prevented the next deletion: %+v %+v", tasks, transfers)
+			}
+		})
 	}
 }

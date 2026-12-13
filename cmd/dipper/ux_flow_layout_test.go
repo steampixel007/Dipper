@@ -109,11 +109,15 @@ func TestUXDownloadsLargeTextKeepsGroupTitleReadable(t *testing.T) {
 	if title.H > 80 {
 		t.Fatalf("download group title wrapped into a narrow column: %+v", title)
 	}
-	for _, action := range []string{"打开番剧文件夹", "查看详情", "收起"} {
+	batch := "批量删除 " + s.anime(s.Subscriptions[0].AnimeID).Title
+	for _, action := range []string{"打开番剧文件夹", "查看详情", batch, "收起"} {
 		if _, ok := tt.Find(action); !ok {
 			t.Fatalf("missing %q without opening the download group; texts=%q", action, tt.Texts())
 		}
 	}
+	uiClick(t, tt, batch)
+	requireLayoutBound(t, tt, "确认删除 3 个任务和文件", 1040, 720)
+	uiClick(t, tt, "保留任务")
 }
 
 func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
