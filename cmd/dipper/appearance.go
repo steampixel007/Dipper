@@ -196,7 +196,11 @@ func (s *State) appearanceSettings(c *ui.Context) {
 	pal := colors(c)
 	ui.Text(c, appearanceText.title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 	selected := normalizeAppearance(s.Appearance)
-	ui.Row(c).Wrap().Gap(12).Children(func() {
+	row := ui.Row(c.Key("appearance-cards")).Wrap().Gap(12)
+	row.Children(func() {
+		var activeCard ui.Element
+		activeKey := ""
+		keyboard := false
 		for _, choice := range []struct{ value, label string }{
 			{appearanceLight, appearanceText.light},
 			{appearanceDark, appearanceText.dark},
@@ -210,8 +214,13 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				MinWidth(max(132, textSize(c, textBody)*8)).
 				Background(pal.canvas).Border(1, pal.outline).
 				Cursor(ui.CursorPointer).Disabled(s.Busy)
+			if card.FocusVisible() {
+				keyboard = true
+			}
 			if active {
-				card.Background(pal.accentWash).Border(2, pal.accent)
+				activeCard = card
+				activeKey = ch.value
+				card.Background(ui.Transparent).Border(2, ui.Transparent)
 			} else if card.Hovered() {
 				card.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
 			}
@@ -225,6 +234,12 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				})
 			}).OnClick(func() { s.setAppearance(ch.value) })
 		}
+		s.paintElasticIndicator(c, "appearance-cards", row, activeKey, activeCard, elasticIndicatorStyle{
+			fill:        pal.accentWash,
+			borderColor: pal.accent,
+			borderWidth: 2,
+			radius:      radiusControl,
+		}, keyboard)
 	})
 }
 
@@ -266,6 +281,13 @@ func appearanceSwatch(c *ui.Context, mode string) {
 
 // Motion tokens follow MyGo v0.9.0's velocity-preserving springs and Oklab color
 // interpolation while honoring ReduceMotion / ReduceEffects.
+const (
+	gridReflowDuration         = 240 * time.Millisecond
+	gridSearchDuration         = 220 * time.Millisecond
+	gridKeyboardReflowDuration = 180 * time.Millisecond
+	gridReducedDuration        = 150 * time.Millisecond
+)
+
 var (
 	spectrumEase  = ui.CubicBezier(0, 0, .4, 1)
 	tactileMotion = ui.Animation{
@@ -276,12 +298,41 @@ var (
 		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08},
 		Oklab:  true,
 	}
+	indicatorKeyboardMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
 	panelMotion = ui.Animation{
 		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.04},
 		Oklab:  true,
 	}
+	libraryKeyboardMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 200 * time.Millisecond, Bounce: 0.04},
+		Oklab:  true,
+	}
+	menuHighlightMotion = ui.Animation{
+		Spring: ui.SpringOptions{Duration: 180 * time.Millisecond, Bounce: 0},
+		Oklab:  true,
+	}
+	reflowEase   = ui.CubicBezier(0.25, 0.1, 0.25, 1)
+	reflowMotion = ui.Animation{
+		Duration: 200 * time.Millisecond,
+		Ease:     reflowEase,
+		Oklab:    true,
+	}
+	reflowKeyboardMotion = ui.Animation{
+		Duration: 150 * time.Millisecond,
+		Ease:     reflowEase,
+		Oklab:    true,
+	}
 	contentMotion = ui.Animation{
 		Duration:  180 * time.Millisecond,
+		Ease:      ui.EaseOut,
+		Oklab:     true,
+		NonMotion: true,
+	}
+	reducedFadeMotion = ui.Animation{
+		Duration:  150 * time.Millisecond,
 		Ease:      ui.EaseOut,
 		Oklab:     true,
 		NonMotion: true,
@@ -302,15 +353,25 @@ var (
 		ExitDuration: 130 * time.Millisecond,
 		Ease:         ui.EaseOut,
 		ExitEase:     ui.EaseIn,
+		Colors:       true,
 		Enter:        &ui.Motion{Y: 6},
 		Exit:         &ui.Motion{},
 	}
 	popupTransition = ui.ElementTransition{
+		Colors:       true,
 		Animation:    &panelMotion,
 		ExitDuration: 120 * time.Millisecond,
 		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Y: 4, Scale: 0.97},
-		Exit:         &ui.Motion{Y: 2, Scale: 0.98},
+		Enter:        &ui.Motion{Y: -6, Scale: 0.94, Opacity: 1, Flip: true},
+		Exit:         &ui.Motion{Y: -4, Scale: 0.96, Flip: true},
+	}
+	submenuPopupTransition = ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{X: -6, Scale: 0.94, Flip: true},
+		Exit:         &ui.Motion{X: -4, Scale: 0.96, Flip: true},
 	}
 	dialogTransition = ui.ElementTransition{
 		Animation:    &panelMotion,
@@ -327,11 +388,37 @@ var (
 		Exit:     &ui.Motion{},
 	}
 	rowTransition = ui.ElementTransition{
-		Animation: &panelMotion,
-		Position:  true,
-		Colors:    true,
-		Enter:     &ui.Motion{Y: 4},
-		Exit:      &ui.Motion{},
+		Animation:    &reflowMotion,
+		ExitDuration: 60 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Position:     true,
+		Colors:       true,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
+	}
+	collapseTransition = ui.ElementTransition{
+		Colors:       true,
+		Animation:    &panelMotion,
+		ExitDuration: 160 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Collapse: true},
+		Exit:         &ui.Motion{Collapse: true},
+	}
+	emptyStaggerMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Delay:    80 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	emptyImmediateMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
+	}
+	listBodyMotion = ui.Animation{
+		Duration: 180 * time.Millisecond,
+		Ease:     ui.EaseOut,
+		Oklab:    true,
 	}
 	posterOverlayTransition = ui.ElementTransition{
 		Animation:    &tactileMotion,
@@ -343,15 +430,587 @@ var (
 )
 
 type (
-	sidebarNavMatch      struct{}
-	seasonThumbMatch     struct{}
-	dayUnderlineMatch    struct{}
-	downloadFilterMatch  struct{}
-	versionLangMatch     struct{}
-	versionPriorityMatch struct{}
-	proxyModeMatch       struct{}
-	posterHeroMatch      struct{ animeID string }
+	sidebarNavMatch       struct{}
+	seasonThumbMatch      struct{}
+	dayUnderlineMatch     struct{}
+	followFilterMatch     struct{}
+	downloadFilterMatch   struct{}
+	versionLangMatch      struct{}
+	versionPriorityMatch  struct{}
+	suggestedChoiceMatch  struct{ index int }
+	proxyModeMatch        struct{}
+	proxyTestButtonMatch  struct{}
+	posterHeroMatch       struct{ animeID string }
+	animeTitleMatch       struct{ animeID string }
+	followCoverMatch      struct{ subscriptionID string }
+	followTitleMatch      struct{ subscriptionID string }
+	trackerListTitleMatch struct{ key string }
+	menuHighlightMatch    struct{ scope string }
 )
+
+func (s *State) reducedMotion(c *ui.Context) bool {
+	return s.ReduceEffects || c.Preferences().ReduceMotion
+}
+
+// menuStaggerOpacity computes the 25 ms staggered fade-in opacity for item order
+// after a menu or popover opens at openedAt. Under reduced motion it returns 1
+// immediately without scheduling extra frames.
+func menuStaggerOpacity(c *ui.Context, openedAt time.Time, order int, reduced bool) float32 {
+	return menuStaggerOpacityWithSpeed(c, openedAt, order, false, reduced)
+}
+
+func menuStaggerOpacityWithSpeed(c *ui.Context, openedAt time.Time, order int, keyboard, reduced bool) float32 {
+	if reduced || openedAt.IsZero() {
+		return 1
+	}
+	const (
+		stepDelay = 25 * time.Millisecond
+		fadeDur   = 90 * time.Millisecond
+	)
+	// Start revealing items once the panel spring has unfolded roughly halfway.
+	baseDelay := 65 * time.Millisecond
+	if keyboard {
+		baseDelay = 45 * time.Millisecond
+	}
+	delay := baseDelay + time.Duration(min(order, 8))*stepDelay
+	elapsed := c.Now().Sub(openedAt)
+	if elapsed >= delay+fadeDur {
+		return 1
+	}
+	c.After(16 * time.Millisecond)
+	if elapsed <= delay {
+		return 0
+	}
+	t := float32(elapsed-delay) / float32(fadeDur)
+	// Quadratic ease-out so items settle smoothly once they start appearing.
+	return 1 - (1-t)*(1-t)
+}
+
+func heroCoverTransition(animeID string) ui.ElementTransition {
+	return heroCoverTransitionWithSpeed(animeID, false)
+}
+
+func heroCoverTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Shadows:      true,
+		Animation:    anim,
+		Match:        posterHeroMatch{animeID: animeID},
+		Fly:          true,
+		ScaleContent: true,
+	}
+}
+
+func heroTitleTransition(animeID string) ui.ElementTransition {
+	return heroTitleTransitionWithSpeed(animeID, false)
+}
+
+func heroTitleTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Colors:       true,
+		Animation:    anim,
+		Match:        animeTitleMatch{animeID: animeID},
+		Fly:          true,
+		ScaleContent: true,
+	}
+}
+
+func followHeroTransitions(sub Subscription, keyboard bool) (cover, title ui.ElementTransition) {
+	cover, title = heroCoverTransitionWithSpeed(sub.AnimeID, keyboard), heroTitleTransitionWithSpeed(sub.AnimeID, keyboard)
+	cover.Match, title.Match = followCoverMatch{sub.ID}, followTitleMatch{sub.ID}
+	return cover, title
+}
+
+func (s *State) browseDetailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
+	if s.windowResized || s.reducedMotion(c) || s.versionHero.flight != nil {
+		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
+	keyboard := s.browseDetailNav.animeID == animeID && s.browseDetailNav.keyboard
+	return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
+}
+
+func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
+	if s.windowResized || s.reducedMotion(c) || s.versionHero.flight != nil {
+		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
+	if s.DetailReturn == "following" {
+		if s.followDetailNav.fromNewResources && s.followDetailNav.animeID == animeID {
+			return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+		}
+		keyboard := s.followDetailNav.subID != "" && s.followDetailNav.keyboard
+		if s.followDetailNav.fromBrowseHero && s.followDetailNav.animeID == animeID {
+			if s.followDetailNav.entryHeroStarted.IsZero() {
+				s.followDetailNav.entryHeroStarted = c.Now()
+			}
+			const entryWindow = 320 * time.Millisecond
+			elapsed := c.Now().Sub(s.followDetailNav.entryHeroStarted)
+			if elapsed < entryWindow {
+				c.After(entryWindow - elapsed)
+				return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
+			}
+			s.followDetailNav.fromBrowseHero = false
+		}
+		if sub, ok := s.subscription(s.EditID); ok {
+			return followHeroTransitions(sub, keyboard)
+		}
+	}
+	if s.DetailReturn == "downloads" {
+		keyboard := s.downloadDetailNav.animeID == animeID && s.downloadDetailNav.keyboard
+		if s.downloadDetailNav.animeID == animeID {
+			return heroCoverTransitionWithSpeed(animeID, keyboard), ui.ElementTransition{Duration: -1}
+		}
+		return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
+	}
+	return s.browseDetailHeroTransitions(c, animeID)
+}
+
+func downloadFilterViewTransition(dir float32, keyboard bool) ui.ElementTransition {
+	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func trackerListTitleTransition(key string, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Colors:       true,
+		Animation:    anim,
+		Match:        trackerListTitleMatch{key: key},
+		Fly:          true,
+		ScaleContent: true,
+	}
+}
+
+func (s *State) trackerViewTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func (s *State) trackerPageTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return directionalViewTransition(dir, 16, keyboard)
+}
+
+func detailStepTransition(dir float32, animateEnter, keyboard, resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true}
+	}
+	tr := directionalViewTransition(dir, 16, keyboard)
+	if dir == 0 && animateEnter {
+		tr.Enter = &ui.Motion{}
+	}
+	return tr
+}
+
+func reorderRowTransition(resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true}
+	}
+	return rowTransition
+}
+
+func tactileReorderTransition(resized bool) ui.ElementTransition {
+	if resized {
+		return ui.ElementTransition{Colors: true, Shadows: true}
+	}
+	return ui.ElementTransition{
+		Animation:    &reflowMotion,
+		ExitDuration: 60 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Position:     true,
+		Colors:       true,
+		Shadows:      true,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) collapseShiftTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	tr := collapseTransition
+	tr.Position = true
+	return tr
+}
+
+func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return ui.ElementTransition{
+		Position:  true,
+		Animation: &reflowMotion,
+	}
+}
+
+func (s *State) contentTextTransition(c *ui.Context) ui.ContentTransition {
+	if s.windowResized {
+		return ui.ContentTransition{}
+	}
+	if s.reducedMotion(c) {
+		return ui.ContentTransition{Animation: &reducedFadeMotion}
+	}
+	return ui.ContentTransition{Animation: &contentMotion}
+}
+
+func (s *State) titleWordChipTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return rowTransition
+}
+
+func (s *State) downloadGroupTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	anim := &reflowMotion
+	exitDur := 60 * time.Millisecond
+	if s.downloadFilterNav.keyboard {
+		anim = &reflowKeyboardMotion
+		exitDur = 45 * time.Millisecond
+	}
+	return ui.ElementTransition{
+		Position:     true,
+		Colors:       true,
+		Animation:    anim,
+		ExitDuration: exitDur,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) listEmptyTransition(c *ui.Context, stagger bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	anim := &emptyImmediateMotion
+	if stagger {
+		anim = &emptyStaggerMotion
+	}
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 110 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		ExitDelay:    -1,
+		Enter:        &ui.Motion{Y: 6},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) listBodyTransition(c *ui.Context, animate bool) ui.ElementTransition {
+	if !animate || s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return ui.ElementTransition{
+		Animation:    &listBodyMotion,
+		ExitDuration: 120 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Enter:        &ui.Motion{Y: 4},
+		Exit:         &ui.Motion{},
+	}
+}
+
+func (s *State) dialogBackdropTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return fadeTransition
+}
+
+func (s *State) dialogPanelTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return dialogTransition
+}
+
+func (s *State) selectPopupTransition(c *ui.Context, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	tr := popupTransition
+	if keyboard {
+		tr.Animation = &libraryKeyboardMotion
+	}
+	return tr
+}
+
+func (s *State) modalPanelTransition(c *ui.Context, origin ui.Rect, keyboard bool) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	anim := &panelMotion
+	exitDur := 180 * time.Millisecond
+	if keyboard {
+		anim = &libraryKeyboardMotion
+		exitDur = 140 * time.Millisecond
+	}
+	if origin.W <= 0 || origin.H <= 0 {
+		tr := dialogTransition
+		tr.Animation = anim
+		tr.ExitDuration = exitDur
+		tr.ExitEase = elasticCapsuleCurve
+		return tr
+	}
+	winW, winH := c.Size()
+	originX, originY := origin.X+origin.W/2, origin.Y+origin.H/2
+	pullY := float32(0.60)
+	enterScale, exitScale := float32(0.90), float32(0.92)
+	// Top notice banners expand as mini-bars directly downward into the dialog
+	// without scaling the desktop window.
+	if origin.W >= winW*0.40 && origin.Y < 160 {
+		pullY = 0.68
+		enterScale, exitScale = 0.88, 0.90
+	}
+	dx := max(float32(-240), min(float32(240), (originX-winW/2)*0.6))
+	dy := max(float32(-220), min(float32(220), (originY-winH/2)*pullY))
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: exitDur,
+		ExitEase:     elasticCapsuleCurve,
+		Enter:        &ui.Motion{X: dx, Y: dy, Scale: enterScale},
+		Exit:         &ui.Motion{X: dx, Y: dy, Scale: exitScale},
+	}
+}
+
+// applyReducedPageFade drives a 150 ms pure opacity fade-in across all top-level
+// and sub-page transitions when reduced motion is active, without spatial shift
+// or first-frame flash.
+func (s *State) applyReducedPageFade(c *ui.Context, page ui.Element) {
+	prevPage := s.lastRenderedPage
+	s.lastRenderedPage = s.Page
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		s.pageFadeStarted = time.Time{}
+		return
+	}
+	if prevPage != "" && prevPage != s.Page {
+		s.pageFadeStarted = c.Now()
+	}
+	if s.pageFadeStarted.IsZero() {
+		return
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(s.pageFadeStarted)
+	if elapsed >= duration {
+		s.pageFadeStarted = time.Time{}
+		return
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	page.Opacity(t)
+	c.AnimationFrame()
+}
+
+// dialogBodyOpacity reveals modal interior content once the dialog container
+// has expanded roughly halfway under normal motion. Under reduced motion or
+// resize it returns 1 so the 150 ms container fade drives visibility cleanly.
+func (s *State) dialogBodyOpacity(c *ui.Context, key string, keyboard bool) float32 {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	fullKey := "dialog-body:" + key
+	prev, existed := s.revealFades[fullKey]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return 1
+	}
+	if !existed || prev.lastFrame+1 < s.viewFrame {
+		next.started = c.Now()
+	}
+	s.revealFades[fullKey] = next
+	if next.started.IsZero() {
+		return 1
+	}
+	delay := 70 * time.Millisecond
+	fadeDur := 90 * time.Millisecond
+	if keyboard {
+		delay = 50 * time.Millisecond
+		fadeDur = 75 * time.Millisecond
+	}
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= delay+fadeDur {
+		next.started = time.Time{}
+		s.revealFades[fullKey] = next
+		return 1
+	}
+	c.AnimationFrame()
+	if elapsed <= delay {
+		return 0
+	}
+	t := float32(elapsed-delay) / float32(fadeDur)
+	return 1 - (1-t)*(1-t)
+}
+
+type revealFadeState struct {
+	present   bool
+	started   time.Time
+	lastFrame uint64
+}
+
+func (s *State) clearReducedReveal(key string) {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	s.revealFades[key] = revealFadeState{
+		present:   false,
+		lastFrame: s.viewFrame,
+	}
+}
+
+// markReducedScope tracks whether a dynamic container (such as the title rule
+// chip strip) was already visible on the preceding frame so newly appearing
+// items inside it fade in over 150 ms under reduced motion without fading
+// already-settled items on initial page entry.
+func (s *State) markReducedScope(scopeKey string) bool {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	fullKey := "scope:" + scopeKey
+	prev, existed := s.revealFades[fullKey]
+	ready := existed && prev.present && prev.lastFrame+1 == s.viewFrame
+	s.revealFades[fullKey] = revealFadeState{
+		present:   true,
+		lastFrame: s.viewFrame,
+	}
+	return ready
+}
+
+func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, el ui.Element) ui.Element {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	prev, existed := s.revealFades[key]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	if scopeReady && (!existed || !prev.present || prev.lastFrame+1 < s.viewFrame) {
+		next.started = c.Now()
+	}
+	if next.started.IsZero() {
+		s.revealFades[key] = next
+		return el
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= duration {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	opacity := 1 - (1-t)*(1-t)
+	s.revealFades[key] = next
+	c.AnimationFrame()
+	return el.Opacity(opacity)
+}
+
+// applyReducedReveal drives a 150 ms pure opacity fade-in when a collapsible
+// banner or conditional settings row appears under reduced motion, without any
+// spatial shift or layout reflow.
+func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.Element {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	prev, existed := s.revealFades[key]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	if existed && !prev.present && prev.lastFrame+1 == s.viewFrame {
+		next.started = c.Now()
+	}
+	if next.started.IsZero() {
+		s.revealFades[key] = next
+		return el
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= duration {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	// Quadratic ease-out keeps reduced-motion reveals gentle without spatial motion.
+	opacity := 1 - (1-t)*(1-t)
+	s.revealFades[key] = next
+	c.AnimationFrame()
+	return el.Opacity(opacity)
+}
+
+func directionalPageTransition(dir float32, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	return ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Colors:       true,
+		Enter:        &ui.Motion{Y: 12 * dir},
+		Exit:         &ui.Motion{Y: -12 * dir},
+	}
+}
+
+func directionalViewTransition(dir, offset float32, keyboard bool) ui.ElementTransition {
+	anim := &panelMotion
+	if keyboard {
+		anim = &libraryKeyboardMotion
+	}
+	tr := ui.ElementTransition{
+		Animation:    anim,
+		ExitDuration: 130 * time.Millisecond,
+		ExitEase:     ui.EaseIn,
+		Exit:         &ui.Motion{X: -offset * dir},
+	}
+	if dir != 0 {
+		tr.Enter = &ui.Motion{X: offset * dir}
+	}
+	return tr
+}
 
 func tactile(e ui.Element) ui.Element {
 	e.Transition(hoverTransition)
@@ -362,44 +1021,63 @@ func tactile(e ui.Element) ui.Element {
 	return e.AnimatePose(pose, tactileMotion)
 }
 
-func glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
+func indicatorAnim(keyboardFocused bool) *ui.Animation {
+	if keyboardFocused {
+		return &indicatorKeyboardMotion
+	}
+	return &indicatorMotion
+}
+
+func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
+	s.glidingSegmentedWithInput(c, key, label, selected, labels, match, disabled, func(idx int, _ bool) {
+		choose(idx)
+	})
+}
+
+func (s *State) glidingSegmentedWithInput(c *ui.Context, key, label string, selected int, labels []string, _ any, disabled bool, choose func(int, bool)) {
 	pal := colors(c)
 	activeIndex := selected
 	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
-	parts.Track.Label(label).Wrap().Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
+	keyboard := parts.Track.FocusVisible()
+	parts.Track.Label(label).Shrink(0).Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line).Disabled(disabled).Children(func() {
+		var activeSeg ui.Element
+		activeKey := ""
 		for index, text := range labels {
 			idx := index
 			active := activeIndex == idx
 			seg := parts.Segment(idx).Label(text).Padding(compactPaddingY, 12).Radius(radiusSmall).Center().Shrink(0).
 				FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).TextColor(pal.muted).Disabled(disabled)
+			if seg.FocusVisible() {
+				keyboard = true
+			}
 			if active {
 				seg.TextColor(pal.ink).FontWeight(600)
+				activeSeg = seg
+				activeKey = fmt.Sprintf("%d", idx)
 			} else if seg.Hovered() {
 				seg.TextColor(pal.ink)
 			}
 			tactile(seg).Children(func() {
-				if active {
-					thumb := ui.Box(c.Key(fmt.Sprintf("%s-thumb-%d", key, idx))).Absolute().Top(0).Bottom(0).Left(0).Right(0).
-						ZIndex(-1).Radius(radiusSmall).Background(pal.segThumb).
-						Shadow(0, 1, 4, 0, pal.cardShadow).IgnoreInput(true).AccessHidden(true).
-						Transition(ui.ElementTransition{Animation: &indicatorMotion, Match: match})
-					if c.Theme().Dark {
-						thumb.InsetShadow(0, 1, 0, 0, pal.topHighlight)
-					}
-				}
 				ui.Text(c, text).SingleLine()
 			})
 			if active {
 				seg.OnClick(func() {
 					if !disabled {
-						choose(idx)
+						choose(idx, seg.FocusVisible())
 					}
 				})
 			}
 		}
+		s.paintElasticIndicator(c, key, parts.Track, activeKey, activeSeg, elasticIndicatorStyle{
+			fill:         pal.segThumb,
+			radius:       radiusSmall,
+			shadow:       true,
+			shadowColor:  pal.cardShadow,
+			topHighlight: pal.topHighlight,
+		}, keyboard)
 	}).OnChange(func() {
 		if !disabled {
-			choose(selected)
+			choose(selected, keyboard)
 		}
 	})
 }

@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIFollowingNewBadgeOpensNewOnlyView(t *testing.T) {
@@ -11,7 +9,7 @@ func TestUIFollowingNewBadgeOpensNewOnlyView(t *testing.T) {
 	sub := &s.Subscriptions[0]
 	sub.NewCount = 1
 	sub.NewTitles = map[string]bool{normalize(s.ResourceList[0].Title): true}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 
 	uiClick(t, tt, "新资源 1 条 回归测试组甲")
 	// The fixture has no source client; supply the history the detail loader

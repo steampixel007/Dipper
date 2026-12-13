@@ -101,7 +101,7 @@ func uxRecoveryFixture(t *testing.T, engine *uxRecoveryEngine) (*State, *ui.Test
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
 	s.project(state, engine.Snapshot())
-	return s, ui.NewTester(s.view, 1320, 860), updates
+	return s, newTestUI(t, s.view, 1320, 860), updates
 }
 
 func uxAwaitRecovery(t *testing.T, s *State, updates <-chan func()) {
@@ -287,7 +287,7 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 	s.RevealFile = func(file string) { revealed = file }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "播放 "+download.ID)
 	uxAwaitRecovery(t, s, updates)
 	select {
@@ -304,9 +304,7 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 		t.Fatalf("hero folder button opened %q, want %q", opened, s.Subscriptions[0].Folder)
 	}
 	uiClick(t, tt, "剧集操作 "+download.ID)
-	if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tt, "在文件夹中显示")
 	uxAwaitRecovery(t, s, updates)
 	if revealed != path {
 		t.Fatalf("completed row revealed %q, want %q", revealed, path)

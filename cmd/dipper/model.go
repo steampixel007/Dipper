@@ -190,6 +190,7 @@ type State struct {
 	LibraryID                                          string
 	LibraryReturn                                      string
 	LibraryMenuOpen                                    bool
+	libraryPoster                                      libraryPosterNavigation
 	ProposedFolder                                     string
 	Backfill                                           bool
 	ViewResources                                      bool
@@ -204,13 +205,37 @@ type State struct {
 	Saved
 	Catalog                         []Anime
 	Page                            string
+	pageNavDir                      int
+	sidebarKeyboard                 bool
 	Year                            string
 	Season                          string
 	SeasonDirection                 int
+	SeasonKeyboard                  bool
 	Day                             int
+	DayDirection                    int
+	DayKeyboard                     bool
 	Search                          string
+	browseSearchChanged             bool
 	FollowSearch                    string
+	followSearchChanged             bool
 	FollowOnlyUnwatched             bool
+	FollowFilterDirection           int
+	followFilterKeyboard            bool
+	lastWindowW, lastWindowH        float32
+	windowResized                   bool
+	downloadListMotion              downloadListMotion
+	downloadReflowKeyboard          bool
+	resourceListMotion              downloadListMotion
+	setupEpisodeMotion              downloadListMotion
+	setupVersionMotion              downloadListMotion
+	setupPreferenceKeyboard         bool
+	resourceSuggestionMotion        resourceSuggestionMotion
+	resourceListAnimeID             string
+	resourceFilterKeyboard          bool
+	resourceFilterFocus             string
+	resourceEpisodeAnchor           string
+	groupListMotion                 downloadListMotion
+	groupListAnimeID                string
 	AnimeID                         string
 	Group                           int
 	ChoosingGroup                   bool
@@ -232,12 +257,17 @@ type State struct {
 	TitleManualInput                bool
 	TitleShowAllSamples             bool
 	ActiveTitleWord, ActiveTitleRow string
+	detailStepNav                   detailStepNavigation
+	wordPanel                       wordPanelMotion
 	Checked                         map[string]bool
 	Editing                         bool
 	Keyword, AnyDraft               string
 	WordOpen, ShowAliases           bool
 	ShowViewRuleEditor              bool
 	WordAnchor                      string
+	wordMenu                        rowMenuMotionState
+	wordMenuAnchor                  string
+	wordMenuFrame                   uint64
 	UndoFilters, RedoFilters        []FilterEdit
 	UndoSaved                       *Subscription
 	FilterFeedback                  string
@@ -266,12 +296,32 @@ type State struct {
 	trackerFetcher                  trackers.Fetcher
 	CatalogScroll                   ui.ScrollState
 	browseDetail                    *browseDetail
+	browseDetailNav                 browseDetailNavigation
+	browseMotion                    browseContinuity
+	libraryCover                    libraryCoverMotion
+	browseGridMotion                gridContinuity
 	ResourceScroll                  ui.ScrollState
+	resourceTitle                   resourceTitleMotion
+	versionHero                     versionHeroMotion
 	FollowScroll                    ui.ScrollState
+	followGridMotion                gridContinuity
+	EpisodesScroll                  ui.ScrollState
 	DownloadScroll                  ui.ScrollState
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
+	SettingsScroll                  ui.ScrollState
+	settingsTitle                   scrollTitleMotion
+	followingTitle                  scrollTitleMotion
+	viewFrame                       uint64
+	lastRenderedPage                string
+	pageFadeStarted                 time.Time
+	revealFades                     map[string]revealFadeState
+	downloadHistoryNav              downloadHistoryNavigation
+	downloadDetailNav               downloadDetailNavigation
+	downloadDetailTitle             downloadDetailTitleMotion
+	followDetailNav                 followDetailNavigation
 	DownloadFilterLast              DownloadFilter
+	downloadFilterNav               downloadFilterNavigation
 	DownloadSearch                  string
 	// CollapsedDownloads hides one anime's download rows on the downloads
 	// page; the choice is per-session.
@@ -323,6 +373,16 @@ type State struct {
 	FilesLoading                   bool
 	filesRevision                  int
 	SoftwareUpdate                 softwareUpdate
+	softwareDialogNav              modalDialogNavigation
+	softwareNoticeMotion           attachedPanelMotion
+	cancelDialogNav                modalDialogNavigation
+	removeDialogNav                modalDialogNavigation
+	removePanelMotion              attachedPanelMotion
+	filesDialogNav                 modalDialogNavigation
+	filesPanelMotion               attachedPanelMotion
+	helpDialogNav                  modalDialogNavigation
+	closeDialogNav                 modalDialogNavigation
+	trackerDialogNav               modalDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
 	SoftwareClient                 softwareClient
 	SoftwareExecutable             func() (string, error)
@@ -378,6 +438,11 @@ func matchResource(resource Resource, rule Rule) (bool, string) {
 	}
 	result := core.MatchRelease(resource.Title, version, coreRule(rule))
 	return result.Matches, result.Reason
+}
+
+func (s *State) resourceFilterKey() string {
+	ruleJSON, _ := json.Marshal(s.Rule)
+	return fmt.Sprintf("%s\x00%t\x00%t\x00%t\x00%s", s.EpisodeFilter, s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, ruleJSON)
 }
 
 func (s *State) initSelection() {

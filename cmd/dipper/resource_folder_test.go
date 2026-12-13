@@ -2,15 +2,13 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIResourceRowOpensDownloadFolder(t *testing.T) {
 	s := uiFixture(t, "detail")
 	var opened []string
 	s.OpenFolder = func(folder string) { opened = append(opened, folder) }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("打开文件夹 render-resource-3"); !ok {
 		t.Fatalf("a completed resource row must offer 打开文件夹; texts=%q", tt.Texts())
 	}

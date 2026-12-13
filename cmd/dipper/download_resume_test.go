@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
@@ -114,7 +113,7 @@ func TestUIDownloadTransferActionChangesIntentOnce(t *testing.T) {
 			updates := make(chan func(), 2)
 			s.Update = func(fn func()) { updates <- fn }
 			s.project(state, engine.Snapshot())
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiClick(t, tt, tc.button)
 			deadline := time.NewTimer(5 * time.Second)
 			defer deadline.Stop()

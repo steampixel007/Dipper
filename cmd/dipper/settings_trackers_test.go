@@ -28,7 +28,7 @@ func TestUITrackerManagerFindsListsAndAddressesAcrossPages(t *testing.T) {
 		})
 	}
 	s.openTrackerManager()
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	tt.Advance(300 * time.Millisecond)
 	uiRequireText(t, tt, "在线清单", "Dipper 推荐清单", "第 1 / 4 页 · 16 份清单")
 	if tt.HasText("list-16.txt") || tt.HasText(addresses[0]) {
@@ -73,7 +73,7 @@ func TestUISettingsShowsOnlyXIU2AsDefaultTrackerSource(t *testing.T) {
 	const address = "udp://recommended.example:1337/announce"
 	s := uiFixture(t, "settings")
 	s.trackerAutomatic = trackers.List{URLs: []string{address}}
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "管理地址")
 	uiRequireText(t, tt, "查找下载来源", "管理地址")
 	uiClick(t, tt, "管理地址")
@@ -138,7 +138,7 @@ func TestTrackerManagerPreviewsSavesAndKeepsLastGoodList(t *testing.T) {
 		}
 	}
 
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "管理地址")
 	uiClick(t, tt, "管理地址")
 	uiScrollTo(t, tt, "添加地址")
@@ -228,7 +228,7 @@ func TestTrackerManagerDeletesRecommendedListDuringRefresh(t *testing.T) {
 	s.refreshAutomaticTrackerList()
 
 	s.openTrackerManager()
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	tt.Advance(300 * time.Millisecond)
 	uiClick(t, tt, "查看 Dipper 推荐清单")
 	uiRequireText(t, tt, cached)
@@ -289,7 +289,7 @@ func TestTrackerManagerPersistsRecommendedAddressDeletionAndRestore(t *testing.T
 	t.Cleanup(func() { kernel.Close() })
 	engine := &trackerTestEngine{}
 	s.Core, s.Engine, s.Source = kernel, engine, source.New("")
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "管理地址")
 	uiClick(t, tt, "管理地址")
 	uiClick(t, tt, "查看 Dipper 推荐清单")

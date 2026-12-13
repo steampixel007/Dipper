@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIPreviewFiltersToDownloaded(t *testing.T) {
@@ -13,7 +11,7 @@ func TestUIPreviewFiltersToDownloaded(t *testing.T) {
 		Title:   "[回归测试组甲] 星海旅记 - 03 [1080p][简日内嵌][HEVC].mkv",
 		Episode: "03",
 	})
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "星海旅记 - 03")
 
 	uiClick(t, tt, "只看已有任务")

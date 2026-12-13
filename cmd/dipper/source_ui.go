@@ -85,6 +85,12 @@ func (s *State) setCurrentSeason() {
 }
 
 func (s *State) currentSeason() {
+	if s.Day != -1 {
+		s.DayDirection = -1
+	} else {
+		s.DayDirection = 0
+	}
+	s.DayKeyboard = false
 	s.setCurrentSeason()
 	s.Day = -1
 	s.Search = ""
@@ -411,6 +417,9 @@ func (s *State) switchSourceRoute(label string) {
 }
 
 func (s *State) prepareAnimeDetail(id, from string) {
+	s.libraryPoster = libraryPosterNavigation{}
+	s.browseDetailNav = browseDetailNavigation{}
+	s.followDetailNav = followDetailNavigation{}
 	if s.browseDetail != nil && s.browseDetail.cancel != nil {
 		s.browseDetail.cancel()
 		s.browseDetail.cancel = nil
@@ -513,11 +522,23 @@ func (s *State) openAnimeGroup(id, groupID, from string) {
 }
 
 func (s *State) editSubscription(id string) {
+	s.editSubscriptionWithMotion(id, false)
+}
+
+func (s *State) editSubscriptionWithMotion(id string, keyboard bool) {
 	sub, ok := s.subscription(id)
 	if !ok {
 		return
 	}
+	fromBrowseHero := s.Page == "episodes" && s.LibraryReturn == browseDetailReturn
 	s.prepareAnimeDetail(sub.AnimeID, "following")
+	s.followDetailNav = followDetailNavigation{
+		subID:          sub.ID,
+		animeID:        sub.AnimeID,
+		fromBrowseHero: fromBrowseHero,
+		keyboard:       keyboard,
+		focusBack:      true,
+	}
 	s.EditID = sub.ID
 	s.Editing = true
 	s.Rule = cloneRule(sub.Rule)
@@ -525,11 +546,29 @@ func (s *State) editSubscription(id string) {
 }
 
 func (s *State) viewSubscriptionResources(id string) {
+	s.viewSubscriptionResourcesWithMotion(id, false)
+}
+
+func (s *State) openPosterResources(id string, keyboard bool) {
+	s.viewSubscriptionResourcesWithMotion(id, keyboard)
+	s.followDetailNav.fromNewResources = true
+	s.OnlyNew = true
+}
+
+func (s *State) viewSubscriptionResourcesWithMotion(id string, keyboard bool) {
 	sub, ok := s.subscription(id)
 	if !ok {
 		return
 	}
+	fromBrowseHero := s.Page == "episodes" && s.LibraryReturn == browseDetailReturn
 	s.prepareAnimeDetail(sub.AnimeID, "following")
+	s.followDetailNav = followDetailNavigation{
+		subID:          sub.ID,
+		animeID:        sub.AnimeID,
+		fromBrowseHero: fromBrowseHero,
+		keyboard:       keyboard,
+		focusBack:      true,
+	}
 	s.EditID = sub.ID
 	s.Backfill = true
 	s.ViewResources = true
@@ -551,12 +590,15 @@ func (s *State) openLibraryFrom(id, from string) {
 	if !ok {
 		return
 	}
+	s.libraryPoster = libraryPosterNavigation{}
+	s.browseDetailNav = browseDetailNavigation{}
 	if from != browseDetailReturn {
 		s.closeBrowseDetail()
 	}
 	s.LibraryID = id
 	s.LibraryReturn = from
 	s.LibraryMenuOpen = false
+	s.EpisodesScroll = ui.ScrollState{}
 	s.Page = "episodes"
 	s.Notice = ""
 }

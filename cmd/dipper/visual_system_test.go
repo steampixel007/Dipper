@@ -3,18 +3,89 @@ package main
 import (
 	"image"
 	"image/color"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestUIEpisodeLibraryMenusShareStyle(t *testing.T) {
+	for _, appearance := range []string{appearanceLight, appearanceDark} {
+		for _, size := range []struct {
+			name          string
+			width, height int
+			scale         float32
+		}{
+			{"default", 1320, 860, 1},
+			{"narrow", 1040, 720, 1},
+			{"large_text", 1040, 720, 2},
+		} {
+			t.Run(appearance+"/"+size.name, func(t *testing.T) {
+				state := uiFixture(t, "episodes")
+				state.LibraryID = state.Subscriptions[0].ID
+				state.Appearance = appearance
+				tester := newTestUIWith(t, state.view, size.width, size.height, ui.TesterOptions{
+					Dark:        appearance == appearanceDark,
+					Preferences: ui.Preferences{TextScale: size.scale, ReduceMotion: true},
+				})
+				palette := lightPalette
+				if appearance == appearanceDark {
+					palette = darkPalette
+				}
+				var libraryRow ui.Rect
+				for _, menu := range []struct {
+					name, trigger, first, danger string
+				}{
+					{"library", "更多操作", "查看资源", "取消追番"},
+					{"episode", "剧集操作 " + state.Downloads[2].ID, watchText.markWatched, "删除或重新下载"},
+				} {
+					uiScrollTo(t, tester, menu.trigger)
+					uiClick(t, tester, menu.trigger)
+					width, height := float32(size.width), float32(size.height)
+					row := requireLayoutBound(t, tester, menu.first, width, height)
+					danger := requireLayoutBound(t, tester, menu.danger, width, height)
+					if libraryRow.W == 0 {
+						libraryRow = row
+					} else if row.W != libraryRow.W || row.H != libraryRow.H {
+						t.Errorf("episode menu item is %.0f×%.0f, library menu item is %.0f×%.0f", row.W, row.H, libraryRow.W, libraryRow.H)
+					}
+					tester.Key(0, ui.KeyDown)
+					tester.Advance(300 * time.Millisecond)
+					fill := ui.Rect{X: row.X + row.W - 20, Y: row.Y + row.H/2 - 4, W: 8, H: 8}
+					if count := countColorNearPixels(tester.Image(), fill, palette.chrome, 4); count < 50 {
+						t.Errorf("%s menu item lacks the shared keyboard highlight: %d matching pixels", menu.name, count)
+					}
+					if count := countColorNearPixels(tester.Image(), row, palette.ink, 32); count < 12 {
+						t.Errorf("%s menu highlight lacks readable text: %d matching pixels", menu.name, count)
+					}
+					if output := os.Getenv("DIPPER_VISUAL_EVIDENCE"); output != "" {
+						if err := os.MkdirAll(output, 0755); err != nil {
+							t.Fatal(err)
+						}
+						if err := writeUIScreen(filepath.Join(output, menu.name+"-menu-"+appearance+"-"+size.name+".png"), tester); err != nil {
+							t.Fatal(err)
+						}
+					}
+					tester.Move(danger.X+danger.W/2, danger.Y+danger.H/2)
+					tester.Advance(300 * time.Millisecond)
+					if count := countColorNearPixels(tester.Image(), danger, palette.errorInk, 32); count < 12 {
+						t.Errorf("%s menu loses its danger text color on hover: %d matching pixels", menu.name, count)
+					}
+					tester.Key(0, ui.KeyEscape)
+				}
+			})
+		}
+	}
+}
 
 func TestUISidebarUsesSharedSelectionWash(t *testing.T) {
 	for _, appearance := range []string{appearanceLight, appearanceDark} {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tester.Move(500, 80)
 			palette := lightPalette
 			if appearance == appearanceDark {
@@ -44,7 +115,7 @@ func TestUISidebarUsesSharedSelectionWash(t *testing.T) {
 
 func TestUISidebarArrowNavigation(t *testing.T) {
 	state := uiFixture(t, "detail")
-	tester := ui.NewTester(state.view, 1040, 720)
+	tester := newTestUI(t, state.view, 1040, 720)
 	browse, ok := tester.Access("浏览番剧")
 	if !ok || !browse.Selected {
 		t.Fatalf("detail page does not select browse in the sidebar: %+v", browse)
@@ -70,8 +141,7 @@ func TestUISidebarUsesAppBadge(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			pixel := color.NRGBAModel.Convert(tester.Image().At(30, 30)).(color.NRGBA)
 			want := color.NRGBA{R: lightPalette.sunken.R, G: lightPalette.sunken.G, B: lightPalette.sunken.B, A: 255}
 			if pixel != want {
@@ -86,8 +156,7 @@ func TestUIChromeStaysNeutralAcrossThemes(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			frame := tester.Image()
 			for _, point := range []image.Point{
 				image.Pt(8, 80), image.Pt(8, 400), image.Pt(8, 680),
@@ -111,11 +180,10 @@ func TestUISidebarCountSharesRowAndLargeTextRemainsReachable(t *testing.T) {
 		state.Subscriptions[1].CheckFailed = false
 		state.Downloads[1].Failed = true
 		state.Downloads[1].Error = "连接超时，请重试"
-		tester := ui.NewTester(func(c *ui.Context) {
+		tester := newTestUIWith(t, func(c *ui.Context) {
 			installTheme(c, false)
 			state.sidebar(c)
-		}, 1040, 720)
-		tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true})
+		}, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
 		download := requireLayoutBound(t, tester, "下载", sidebarWidth, 720)
 		failure := requireLayoutBound(t, tester, "1 失败", sidebarWidth, 720)
 		if scale == 1 {
@@ -134,8 +202,7 @@ func TestUIDarkPrimaryButtonUsesWarmIvoryMonochromeAccent(t *testing.T) {
 	state := uiFixture(t, "episodes")
 	state.LibraryID = state.Subscriptions[0].ID
 	state.Appearance = appearanceDark
-	tester := ui.NewTester(state.view, 1320, 860)
-	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	playBounds := requireLayoutBound(t, tester, "播放 "+state.Downloads[2].ID, 1320, 860)
 	tester.Move(playBounds.X+playBounds.W/2, playBounds.Y+playBounds.H/2)
@@ -160,8 +227,7 @@ func TestUIDarkPrimaryButtonUsesWarmIvoryMonochromeAccent(t *testing.T) {
 
 func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	frame := tester.Image()
 	following := requireLayoutBound(t, tester, "我的追番", 1040, 720)
@@ -193,8 +259,7 @@ func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 
 func TestUISettingsAppearanceUsesVisualPreviewCards(t *testing.T) {
 	state := uiFixture(t, "settings")
-	tester := ui.NewTester(state.view, 1320, 860)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	for _, label := range []string{appearanceText.light, appearanceText.dark, appearanceText.system} {
 		bounds := requireLayoutBound(t, tester, label, 1320, 860)

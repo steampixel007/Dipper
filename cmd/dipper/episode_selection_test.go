@@ -5,7 +5,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -37,7 +36,7 @@ func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 	}
 	requireSelection(defaults...)
 
-	tester := ui.NewTester(state.view, 1320, 1000)
+	tester := newTestUI(t, state.view, 1320, 1000)
 	if tester.HasText(original) || tester.HasText(revision) {
 		t.Fatal("episode details should start collapsed in focused watch-version setup")
 	}

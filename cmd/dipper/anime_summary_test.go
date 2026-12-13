@@ -25,8 +25,7 @@ func TestUIGroupSetupAndResourcesKeepSynopsisInBrowse(t *testing.T) {
 			if !scenario.resources {
 				state.Group = -1
 			}
-			tester := ui.NewTester(state.view, 1320, 860)
-			tester.SetPreferences(ui.Preferences{TextScale: scenario.textScale, ReduceMotion: true})
+			tester := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scenario.textScale, ReduceMotion: true}})
 			uiRequireText(t, tester, title.Title, "字幕组", "可下载资源")
 			for _, text := range []string{"番剧简介", title.Summary, "查看完整简介"} {
 				if tester.HasText(text) {
@@ -55,7 +54,7 @@ func TestUIAnimeSummaryAvailability(t *testing.T) {
 			anime.Summary = scenario.summary
 			state.openBrowseDetail(anime)
 			state.browseDetail.loading, state.browseDetail.failed = scenario.loading, scenario.failure != ""
-			tester := ui.NewTester(state.view, 1120, 760)
+			tester := newTestUI(t, state.view, 1120, 760)
 			uiRequireText(t, tester, scenario.want)
 			if tester.HasText("重试") != (scenario.failure != "" && scenario.summary == "") {
 				t.Fatal("retry action does not match synopsis availability")
@@ -68,7 +67,7 @@ func TestAnimeSummarySurvivesSourceProjection(t *testing.T) {
 	anime := fromAnime(source.Anime{ID: "227", Title: "名侦探柯南", Summary: "主角工藤新一原本是一位高中生侦探。"})
 	state := uiFixture(t, "browse")
 	state.openBrowseDetail(anime)
-	tester := ui.NewTester(state.view, 1120, 760)
+	tester := newTestUI(t, state.view, 1120, 760)
 	uiRequireText(t, tester, "名侦探柯南", anime.Summary)
 }
 
@@ -77,6 +76,6 @@ func TestCoreRefreshRetainsLoadedAnimeSummary(t *testing.T) {
 	anime := state.anime(state.AnimeID)
 	state.project(core.State{Anime: []core.AnimeRecord{{Anime: core.Anime{ID: anime.ID, Title: "来源更新后的标题", Cover: anime.Cover}}}}, nil)
 	state.openBrowseDetail(state.anime(anime.ID))
-	tester := ui.NewTester(state.view, 1120, 760)
+	tester := newTestUI(t, state.view, 1120, 760)
 	uiRequireText(t, tester, "来源更新后的标题", anime.Summary)
 }

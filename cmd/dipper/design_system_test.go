@@ -24,7 +24,7 @@ func TestDesignSystemRegistersGeistWeights(t *testing.T) {
 	}
 	measureWidth := func(weight int) float32 {
 		var w float32
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := newTestUI(t, func(c *ui.Context) {
 			installTheme(c, false)
 			ui.Row(c).Children(func() {
 				el := ui.Text(c, "Dipper 0123456789 Release Title").Font("Geist").FontSize(24).FontWeight(weight)
@@ -56,7 +56,7 @@ func TestDesignSystemIconsUseReiconStrokeAndBox(t *testing.T) {
 		t.Fatalf("loaded %d icons, want %d", len(icons), len(iconPaths))
 	}
 	var outer ui.Rect
-	t2 := ui.NewTester(func(c *ui.Context) {
+	t2 := newTestUI(t, func(c *ui.Context) {
 		installTheme(c, false)
 		ui.Row(c).Children(func() {
 			wrap := ui.Box(c.Key("icon-wrap")).Children(func() {
@@ -80,7 +80,7 @@ func TestDesignSystemFlatLayoutAndNoBeginnerStrip(t *testing.T) {
 	// Browse omits beginner hint strip and source-name caption.
 	browse := uiFixture(t, "browse")
 	browse.IntroHidden = false
-	bt := ui.NewTester(browse.view, 1320, 860)
+	bt := newTestUI(t, browse.view, 1320, 860)
 	for _, banned := range []string{"第一次追番？", "了解怎么追", "来源：蜜柑计划"} {
 		if bt.HasText(banned) {
 			t.Errorf("browse still renders banned copy %q", banned)
@@ -92,8 +92,7 @@ func TestDesignSystemFlatLayoutAndNoBeginnerStrip(t *testing.T) {
 		t.Run("settings/"+appearance, func(t *testing.T) {
 			s := uiFixture(t, "settings")
 			s.Appearance = appearance
-			tt := ui.NewTester(s.view, 1320, 860)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			pal := lightPalette
 			if appearance == appearanceDark {
 				pal = darkPalette
@@ -115,8 +114,7 @@ func TestDesignSystemFlatLayoutAndNoBeginnerStrip(t *testing.T) {
 	// Download rows sit directly on canvas (no card boxes) and have no green completion marks.
 	dl := uiFixture(t, "downloads")
 	dl.Appearance = appearanceDark
-	dt := ui.NewTester(dl.view, 1320, 860)
-	dt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	dt := newTestUIWith(t, dl.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	rowTitle, ok := dt.Find(dl.Downloads[0].Title)
 	if !ok {
 		t.Fatal("missing download row title")
@@ -135,8 +133,7 @@ func TestDesignSystemNeutralAccentBudget(t *testing.T) {
 			t.Run(page+"/"+appearance, func(t *testing.T) {
 				s := uiFixture(t, page)
 				s.Appearance = appearance
-				tt := ui.NewTester(s.view, 1320, 860)
-				tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+				tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 				img := tt.Image()
 				bounds := img.Bounds()
 				total, neutral, accent := 0, 0, 0

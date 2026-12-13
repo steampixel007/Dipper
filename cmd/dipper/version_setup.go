@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
@@ -25,6 +26,153 @@ type versionOption struct {
 	count        int
 	episodes     int
 	typicalBytes int64
+}
+
+type detailStep string
+
+const (
+	detailStepNone           detailStep = ""
+	detailStepDetailLoading  detailStep = "detail-loading"
+	detailStepDetailError    detailStep = "detail-error"
+	detailStepNoGroups       detailStep = "no-groups"
+	detailStepGroupPicker    detailStep = "group-picker"
+	detailStepHistoryLoading detailStep = "history-loading"
+	detailStepHistoryError   detailStep = "history-error"
+	detailStepVersionCard    detailStep = "version-card"
+	detailStepTitleSample    detailStep = "title-sample"
+	detailStepTitleRule      detailStep = "title-rule"
+)
+
+type detailStepNavigation struct {
+	animeID      string
+	lastStep     detailStep
+	dir          int
+	keyboard     bool
+	entered      bool
+	fadePending  bool
+	fadeStarted  time.Time
+	focusTarget  string
+	focusPending bool
+}
+
+type wordPanelMotion struct {
+	lastRow     string
+	lastWord    string
+	fadeStarted time.Time
+}
+
+func versionChoiceKey(v core.ReleaseVersion) string {
+	return fmt.Sprintf("version-%d-%d-%s-%s-%s-%s-%s-%s-%d-%t",
+		v.Height, v.Language, v.Source, v.Video, v.Audio, v.Container, v.Subtitles, v.Edition, v.BitDepth, v.HDR)
+}
+
+func (s *State) titleSetupStepOne() bool {
+	return s.TitleTemplateID == "" && !hasTitleConditions(s.Rule) && !s.TitleManualInput && len(s.resources()) > 0
+}
+
+func (s *State) focusedDetailStep() detailStep {
+	switch {
+	case s.DetailLoading:
+		return detailStepDetailLoading
+	case s.DetailError != "":
+		return detailStepDetailError
+	case len(s.Groups) == 0:
+		return detailStepNoGroups
+	case !s.hasGroup() || s.ChoosingGroup:
+		return detailStepGroupPicker
+	case s.HistoryLoading && !s.HistoryPreviewOnly:
+		return detailStepHistoryLoading
+	case s.HistoryError != "":
+		return detailStepHistoryError
+	case s.TitleSetup:
+		if s.titleSetupStepOne() {
+			return detailStepTitleSample
+		}
+		return detailStepTitleRule
+	default:
+		return detailStepVersionCard
+	}
+}
+
+func detailStepDirection(prev, curr detailStep) int {
+	switch {
+	case curr == detailStepGroupPicker && (prev == detailStepVersionCard || prev == detailStepTitleSample || prev == detailStepTitleRule):
+		return 1
+	case prev == detailStepGroupPicker && (curr == detailStepVersionCard || curr == detailStepTitleSample || curr == detailStepTitleRule):
+		return -1
+	case prev == detailStepVersionCard && (curr == detailStepTitleSample || curr == detailStepTitleRule):
+		return 1
+	case (prev == detailStepTitleSample || prev == detailStepTitleRule) && curr == detailStepVersionCard:
+		return -1
+	case prev == detailStepTitleSample && curr == detailStepTitleRule:
+		return 1
+	case prev == detailStepTitleRule && curr == detailStepTitleSample:
+		return -1
+	default:
+		return 0
+	}
+}
+
+func (s *State) requestDetailStepFocus(target string, keyboard bool) {
+	if s.Page != "detail" {
+		return
+	}
+	s.detailStepNav.keyboard = keyboard
+	s.detailStepNav.focusTarget = target
+	s.detailStepNav.focusPending = true
+}
+
+func (s *State) consumeDetailStepFocus(target string, el ui.Element) bool {
+	if !s.detailStepNav.focusPending || s.detailStepNav.focusTarget != target || !el.Valid() || el.IsDisabled() {
+		return false
+	}
+	s.detailStepNav.focusPending = false
+	s.detailStepNav.focusTarget = ""
+	el.Focus(ui.FocusOptions{PreventScroll: true})
+	return true
+}
+
+func (s *State) openDetailGroupPicker(keyboard bool) {
+	s.ChoosingGroup = true
+	s.requestDetailStepFocus("group-picker", keyboard)
+}
+
+func (s *State) closeDetailGroupPicker(keyboard bool) {
+	s.ChoosingGroup = false
+	s.requestDetailStepFocus("group-return", keyboard)
+}
+
+func (s *State) switchVersionModeWithMotion(manual, keyboard bool) {
+	s.switchVersionMode(manual)
+	if manual {
+		s.requestDetailStepFocus("title-enter", keyboard)
+		return
+	}
+	s.requestDetailStepFocus("version-return", keyboard)
+}
+
+func (s *State) fadeDetailStepNavigation(c *ui.Context, host ui.Element) {
+	nav := &s.detailStepNav
+	if !s.reducedMotion(c) || s.windowResized {
+		nav.fadePending = false
+		nav.fadeStarted = time.Time{}
+		return
+	}
+	if nav.fadeStarted.IsZero() {
+		if !nav.fadePending {
+			return
+		}
+		nav.fadePending = false
+		nav.fadeStarted = c.Now()
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(nav.fadeStarted)
+	if elapsed >= duration {
+		nav.fadeStarted = time.Time{}
+		return
+	}
+	host.Opacity(float32(elapsed) / float32(duration))
+	c.AnimationFrame()
 }
 
 func (s *State) focusedVersionSetup() bool {
@@ -703,7 +851,7 @@ func setupChoice(c *ui.Context, key, label string, active bool, action func()) {
 	}
 }
 
-func setupRadio(c *ui.Context, button ui.Element, label string, active bool, action func()) {
+func (s *State) setupRadio(c *ui.Context, button ui.Element, label string, active bool, action func()) {
 	pal := colors(c)
 	button.Label(label).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).Border(1, pal.outline).
 		Background(pal.surface).TextColor(pal.ink).Cursor(ui.CursorPointer)
@@ -714,7 +862,10 @@ func setupRadio(c *ui.Context, button ui.Element, label string, active bool, act
 	}
 	bindRadio(button, active, action)
 	tactile(button).Children(func() {
-		ui.Text(c, label).FontSize(textSize(c, textControl)).FontWeight(500)
+		text := ui.Text(c, label).FontSize(textSize(c, textControl)).FontWeight(500)
+		if !s.windowResized && !s.reducedMotion(c) {
+			text.ContentTransition(ui.ContentTransition{Animation: &contentMotion})
+		}
 	})
 }
 
@@ -724,20 +875,6 @@ func bindRadio(radio ui.Element, active bool, action func()) {
 	} else {
 		radio.OnChange(action)
 	}
-}
-
-func setupSegments(c *ui.Context, key, label string, selected int, labels []string, choose func(int)) {
-	active := selected
-	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
-	parts.Track.Label(label).Wrap().Gap(8).Children(func() {
-		for index, text := range labels {
-			segment := parts.Segment(index)
-			filterSegment(c, segment, text, text, index == active)
-			if index == active {
-				segment.OnClick(func() { choose(index) })
-			}
-		}
-	}).OnChange(func() { choose(selected) })
 }
 
 func radioDot(c *ui.Context, active bool) {
@@ -791,44 +928,100 @@ func (s *State) detailPreviewReady() bool {
 func (s *State) focusedDetail(c *ui.Context, a Anime) {
 	embeddedFooter := textScale(c) > 1
 	pal := colors(c)
+	nav := &s.detailStepNav
+	if nav.animeID != a.ID {
+		*nav = detailStepNavigation{animeID: a.ID}
+	}
+	curr := s.focusedDetailStep()
+	if s.windowResized {
+		nav.lastStep = curr
+		nav.dir = 0
+		nav.entered = false
+		nav.fadePending = false
+		nav.fadeStarted = time.Time{}
+	} else if nav.lastStep == detailStepNone {
+		nav.lastStep = curr
+		nav.dir = 0
+		nav.entered = false
+		nav.fadePending = false
+		nav.fadeStarted = time.Time{}
+	} else if nav.lastStep != curr {
+		nav.dir = detailStepDirection(nav.lastStep, curr)
+		nav.lastStep = curr
+		nav.entered = true
+		nav.fadePending = true
+		nav.fadeStarted = time.Time{}
+	}
+
 	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 		scrollHost := ui.Box(c).Grow(1).MinHeight(0)
 		scrollHost.Children(func() {
-			ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill().Children(func() {
+			scroll := ui.Scroll(c.Key("focused-detail-scroll")).TrackScroll(&s.ResourceScroll).Fill()
+			s.versionHero.viewport = scroll
+			s.resourceTitle.viewport = scroll
+			scroll.Children(func() {
 				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(760).Gap(32).Children(func() {
-						s.focusedDetailHeader(c, a)
-						switch {
-						case s.DetailLoading:
-							s.focusedCard(c, func() { pageLoading(c, "正在加载字幕组…") })
-						case s.DetailError != "":
-							s.focusedCard(c, func() { s.empty(c, "字幕组加载失败", s.DetailError, "重试加载", s.refreshDetail) })
-						case len(s.Groups) == 0:
-							s.focusedCard(c, func() {
-								s.empty(c, "暂无字幕组", "来源尚未提供这部番剧的字幕组信息。", "重新加载", s.refreshDetail)
-							})
-						case !s.hasGroup() || s.ChoosingGroup:
-							s.focusedCard(c, func() {
-								ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-									heading(c, "选择字幕组")
-									ui.Spacer(c)
-									if s.hasGroup() {
-										compactQuiet(c, "cancel-choose-group", "返回", func() { s.ChoosingGroup = false }).TextColor(colors(c).accentInk)
+						backBtn := s.focusedDetailHeader(c, a)
+						stepHost := ui.Box(c.Key("focused-detail-step-host")).FillWidth()
+						if !s.windowResized {
+							stepHost.ChildExit(ui.Motion{X: -16 * float32(nav.dir)})
+						}
+						s.fadeDetailStepNavigation(c, stepHost)
+						s.fadeReselectedVersion(c, stepHost)
+						stepHost.Children(func() {
+							ui.Column(c.Key("focused-step-" + string(curr))).FillWidth().Gap(32).
+								Transition(detailStepTransition(float32(nav.dir), nav.entered, nav.keyboard, s.windowResized)).
+								Children(func() {
+									switch curr {
+									case detailStepDetailLoading:
+										s.focusedCard(c, func() { pageLoading(c, "正在加载字幕组…") })
+									case detailStepDetailError:
+										s.focusedCard(c, func() { s.empty(c, "字幕组加载失败", s.DetailError, "重试加载", s.refreshDetail) })
+									case detailStepNoGroups:
+										s.focusedCard(c, func() {
+											s.empty(c, "暂无字幕组", "来源尚未提供字幕组信息。", "重新加载", s.refreshDetail)
+										})
+									case detailStepGroupPicker:
+										s.focusedCard(c, func() {
+											var cancelBtn ui.Element
+											ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+												heading(c, "选择字幕组")
+												ui.Spacer(c)
+												if s.hasGroup() {
+													cancelBtn = compactQuiet(c, "cancel-choose-group", "返回", func() {
+														s.closeDetailGroupPicker(cancelBtn.FocusVisible())
+													}).TextColor(colors(c).accentInk)
+												}
+											})
+											s.groupPicker(c)
+											if cancelBtn.Valid() {
+												s.consumeDetailStepFocus("group-picker", cancelBtn)
+											}
+										})
+									case detailStepHistoryLoading:
+										s.focusedCard(c, func() { pageLoading(c, "正在加载发布记录…") })
+									case detailStepHistoryError:
+										s.focusedCard(c, func() { s.empty(c, "发布记录加载失败", s.HistoryError, "重试加载资源", s.refreshHistory) })
+									case detailStepTitleSample, detailStepTitleRule:
+										s.focusedTitleSetup(c)
+									default:
+										s.focusedVersionCard(c)
+										if s.Rule.Version != nil {
+											section := ui.Column(c.Key("focused-episodes-section")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
+												s.focusedEpisodesCard(c)
+											})
+											s.applyReducedReveal(c, "focused-episodes-section", section)
+										} else {
+											s.clearReducedReveal("focused-episodes-section")
+										}
 									}
 								})
-								s.groupPicker(c)
-							})
-						case s.HistoryLoading && !s.HistoryPreviewOnly:
-							s.focusedCard(c, func() { pageLoading(c, "正在加载发布记录…") })
-						case s.HistoryError != "":
-							s.focusedCard(c, func() { s.empty(c, "发布记录加载失败", s.HistoryError, "重试加载资源", s.refreshHistory) })
-						case s.TitleSetup:
-							s.focusedTitleSetup(c)
-						default:
-							s.focusedVersionCard(c)
-							if s.Rule.Version != nil {
-								s.focusedEpisodesCard(c)
-							}
+						})
+						if nav.focusPending && curr != detailStepDetailLoading && curr != detailStepHistoryLoading && backBtn.Valid() {
+							nav.focusPending = false
+							nav.focusTarget = ""
+							backBtn.Focus(ui.FocusOptions{PreventScroll: true})
 						}
 						if embeddedFooter {
 							s.detailFooter(c, true)
@@ -836,6 +1029,15 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.mountGroupSearchMotion(c, scroll)
+			if s.setupEpisodeMotion.frame == s.viewFrame {
+				s.setupEpisodeMotion.measureViewport(scrollHost)
+				s.setupEpisodeMotion.paint(c, "setup-episode-motion", true)
+			}
+			if s.setupVersionMotion.frame == s.viewFrame {
+				s.setupVersionMotion.measureViewport(scroll)
+				s.setupVersionMotion.paint(c, "setup-version-motion", false)
+			}
 			if !embeddedFooter {
 				bottomScrollEdge(c, pal.canvas)
 			}
@@ -850,22 +1052,24 @@ func (s *State) focusedCard(c *ui.Context, body func()) {
 	ui.Column(c).FillWidth().Gap(16).Children(body)
 }
 
-func (s *State) focusedDetailHeader(c *ui.Context, a Anime) {
+func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 	pal := colors(c)
+	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
+	if s.versionHero.flight != nil {
+		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
+	}
+	var back ui.Element
 	ui.Column(c).FillWidth().Gap(12).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			backLabel := "返回番剧列表"
-			backPage := "browse"
 			if s.DetailReturn == "following" {
 				backLabel = "返回我的追番"
-				backPage = "following"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
-				backPage = "downloads"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
-			back := ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
+			back = ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
 				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
 			if back.Hovered() {
@@ -874,16 +1078,36 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) {
 			tactile(back).Children(func() {
 				icon(c, "back")
 				ui.Text(c, backLabel)
-			}).OnClick(func() { s.enterPage(backPage) })
+			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
+			s.focusDetailBack(back)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Center).Children(func() {
-			s.featuredCover(c, a, 52, 72)
+			cover := ui.Box(c.Key("focused-cover-" + a.ID)).Radius(coverRadius).
+				Transition(coverTransition).Children(func() {
+				s.featuredCover(c, a, 52, 72)
+			})
+			if flight := s.versionHero.flight; flight != nil && (flight.reduced || !browseRectVisible(s.versionHero.coverFrom.box)) {
+				s.fadeReselectedVersion(c, cover)
+			}
+			s.trackVersionHero(cover, ui.Element{})
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-				pageTitle(c, a.Title)
-				caption(c, dayName(a.Day)+" · 来源：蜜柑计划")
+				title := pageTitle(c.Key("focused-title-"+a.ID), a.Title).Transition(titleTransition)
+				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
+					title.ContentTransition(ui.ContentTransition{Morph: true})
+				}
+				s.resourcePageTitle(title)
+				if flight := s.versionHero.flight; flight != nil && (flight.reduced || !browseRectVisible(flight.from.title)) {
+					s.fadeReselectedVersion(c, title)
+				}
+				s.trackVersionHero(ui.Element{}, title)
+				if s.versionHero.flight == nil && s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
+					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
+				}
+				s.fadeReselectedVersion(c, caption(c, dayName(a.Day)+" · 来源：蜜柑计划"))
 			})
 		})
 	})
+	return back
 }
 
 func (s *State) focusedGroupStrip(c *ui.Context) {
@@ -891,7 +1115,11 @@ func (s *State) focusedGroupStrip(c *ui.Context) {
 	ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		caption(c, "字幕组："+s.Groups[s.Group])
 		if len(s.Groups) > 1 {
-			compactSecondary(c, "change-group", "更换", func() { s.ChoosingGroup = true }).TextColor(pal.accentInk).Disabled(s.Busy)
+			var btn ui.Element
+			btn = compactSecondary(c, "change-group", "更换", func() {
+				s.openDetailGroupPicker(btn.FocusVisible())
+			}).TextColor(pal.accentInk).Disabled(s.Busy)
+			s.consumeDetailStepFocus("group-return", btn)
 		}
 	})
 }
@@ -906,6 +1134,29 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 		}
 	}
 	singleUnified := len(s.Versions) == 1 && len(matchingIndices) == 1 && s.VersionLanguage == core.SubtitleUnknown
+	const initialVersionLimit = 4
+	const emptyKey = "setup-version-empty"
+	initialCount := min(len(matchingIndices), initialVersionLimit)
+	visibleCount := initialCount
+	if s.ShowAllVersions {
+		visibleCount = len(matchingIndices)
+	}
+	ids := make([]string, 0, visibleCount)
+	for _, index := range matchingIndices[:visibleCount] {
+		ids = append(ids, versionChoiceKey(s.Versions[index].ReleaseVersion))
+	}
+	if len(matchingIndices) == 0 && len(s.Versions) > 0 {
+		ids = append(ids, emptyKey)
+	}
+	motion := &s.setupVersionMotion
+	preferences := fmt.Sprintf("%d/%d/%t", s.VersionLanguage, s.VersionPriority, s.ShowAllVersions)
+	duration := gridReflowDuration
+	if s.setupPreferenceKeyboard {
+		duration = gridKeyboardReflowDuration
+	}
+	s.setupPreferenceKeyboard = false
+	motion.sync(c, s.viewFrame, preferences, 0, ids, duration, 0, s.reducedMotion(c), s.windowResized)
+	motion.ownsSearchExits = true
 
 	s.focusedCard(c, func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
@@ -921,7 +1172,8 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				languages := []core.SubtitleLanguage{0, core.SubtitleSimplified, core.SubtitleTraditional}
 				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 					caption(c, "字幕")
-					glidingSegmented(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
+					s.glidingSegmentedWithInput(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int, keyboard bool) {
+						s.setupPreferenceKeyboard = keyboard
 						s.setVersionLanguage(languages[index])
 					})
 				})
@@ -932,7 +1184,8 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 					}
 					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 						caption(c, "偏好")
-						glidingSegmented(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
+						s.glidingSegmentedWithInput(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int, keyboard bool) {
+							s.setupPreferenceKeyboard = keyboard
 							s.setVersionPriority(versionPriority(index))
 						})
 					})
@@ -943,18 +1196,32 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 		switch {
 		case len(s.Versions) == 0:
 			caption(c, "这个字幕组的版本暂未自动识别，可以直接按原标题自选。")
-			primary(c, "fallback-title-setup", "按原标题自选", func() { s.switchVersionMode(true) }).AlignSelf(ui.Start)
+			var fallbackBtn ui.Element
+			fallbackBtn = primary(c, "fallback-title-setup", "按原标题自选", func() {
+				s.switchVersionModeWithMotion(true, fallbackBtn.FocusVisible())
+			}).AlignSelf(ui.Start)
 		case len(matchingIndices) == 0:
 			langText := languageLabel(s.VersionLanguage)
-			caption(c, fmt.Sprintf("当前字幕组没有标注「%s」的版本。", langText))
-			ui.Row(c).Wrap().Gap(8).Children(func() {
-				compactSecondary(c, "reset-language-any", "查看全部语言", func() { s.setVersionLanguage(core.SubtitleUnknown) })
-				if alt := s.alternativeGroupWithLanguage(s.VersionLanguage); alt >= 0 {
-					compactSecondary(c, "switch-alt-group", fmt.Sprintf("切到「%s」（含%s）", s.Groups[alt], langText), func() { s.chooseGroup(alt) }).TextColor(pal.accentInk).BorderColor(pal.accent).Background(pal.accentWash)
-				}
-				if len(s.Groups) > 1 {
-					compactQuiet(c, "open-group-picker-empty", "更换字幕组", func() { s.ChoosingGroup = true }).TextColor(pal.accentInk)
-				}
+			empty := ui.Column(c.Key(emptyKey)).FillWidth().Gap(16)
+			motion.capture(emptyKey, "", empty, nil)
+			empty.Children(func() {
+				caption(c, fmt.Sprintf("当前字幕组没有标注「%s」的版本。", langText))
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					var reset ui.Element
+					reset = compactSecondary(c, "reset-language-any", "查看全部语言", func() {
+						s.setupPreferenceKeyboard = reset.FocusVisible()
+						s.setVersionLanguage(core.SubtitleUnknown)
+					})
+					if alt := s.alternativeGroupWithLanguage(s.VersionLanguage); alt >= 0 {
+						compactSecondary(c, "switch-alt-group", fmt.Sprintf("切到「%s」（含%s）", s.Groups[alt], langText), func() { s.chooseGroup(alt) }).TextColor(pal.accentInk).BorderColor(pal.accent).Background(pal.accentWash)
+					}
+					if len(s.Groups) > 1 {
+						var openPickerBtn ui.Element
+						openPickerBtn = compactQuiet(c, "open-group-picker-empty", "更换字幕组", func() {
+							s.openDetailGroupPicker(openPickerBtn.FocusVisible())
+						}).TextColor(pal.accentInk)
+					}
+				})
 			})
 		default:
 			if singleUnified {
@@ -962,17 +1229,22 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 			} else if recommended >= 0 {
 				caption(c, s.versionRecommendationNote(s.Versions[recommended]))
 			}
-			visibleCount := len(matchingIndices)
-			const initialVersionLimit = 4
-			if !s.ShowAllVersions && visibleCount > initialVersionLimit {
-				visibleCount = initialVersionLimit
-			}
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
-				for _, index := range matchingIndices[:visibleCount] {
+				for _, index := range matchingIndices[:initialCount] {
 					option := s.Versions[index]
 					active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
 					isRec := index == recommended
-					s.versionChoiceRow(c, index, option, active, isRec)
+					s.versionChoiceRow(c, option, active, isRec)
+				}
+				if s.ShowAllVersions && len(matchingIndices) > initialVersionLimit {
+					ui.Column(c.Key("extra-version-choices")).FillWidth().Gap(8).Children(func() {
+						for _, index := range matchingIndices[initialVersionLimit:] {
+							option := s.Versions[index]
+							active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
+							isRec := index == recommended
+							s.versionChoiceRow(c, option, active, isRec)
+						}
+					})
 				}
 			})
 			if len(matchingIndices) > initialVersionLimit {
@@ -980,22 +1252,36 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				if s.ShowAllVersions {
 					toggleLabel = "收起更多版本"
 				}
-				compactQuiet(c, "toggle-all-versions", toggleLabel, func() { s.ShowAllVersions = !s.ShowAllVersions }).TextColor(pal.accentInk).AlignSelf(ui.Start)
+				ui.Box(c.Key("toggle-all-versions-host")).AlignSelf(ui.Start).Transition(s.panelPositionTransition(c)).Children(func() {
+					var toggle ui.Element
+					toggle = s.disclosureToggle(c, "toggle-all-versions", toggleLabel, toggleLabel, s.ShowAllVersions, false, pal.accentInk, func() {
+						s.setupPreferenceKeyboard = toggle.FocusVisible()
+						s.ShowAllVersions = !s.ShowAllVersions
+					})
+				})
 			}
 			if s.Rule.Version != nil {
 				if collisions := collisionEpisodes(s.matchingResources()); collisions > 0 {
-					ui.Column(c).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.warningWash).Children(func() {
+					warn := ui.Column(c.Key("version-collision-warning")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.warningWash).Transition(s.collapseShiftTransition(c)).Children(func() {
 						ui.Textf(c, "这个版本下有 %d 集存在多条不同发布，可能包含未识别的版本差异。", collisions).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk)
 						ui.Row(c).Wrap().Gap(8).Children(func() {
 							compactQuiet(c, "collision-show-details", "查看明细", func() { s.ShowEpisodeDetails = true }).TextColor(pal.accentInk)
-							compactQuiet(c, "collision-title-setup", "按原标题精确区分", func() { s.switchVersionMode(true) }).TextColor(pal.accentInk)
+							var collisionTitleBtn ui.Element
+							collisionTitleBtn = compactQuiet(c, "collision-title-setup", "按原标题精确区分", func() {
+								s.switchVersionModeWithMotion(true, collisionTitleBtn.FocusVisible())
+							}).TextColor(pal.accentInk)
 						})
 					})
+					s.applyReducedReveal(c, "version-collision-warning", warn)
+				} else {
+					s.clearReducedReveal("version-collision-warning")
 				}
+			} else {
+				s.clearReducedReveal("version-collision-warning")
 			}
 		}
 
-		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Row(c.Key("version-card-footer-row")).Wrap().Gap(8).AlignItems(ui.Center).Transition(s.panelPositionTransition(c)).Children(func() {
 			if s.CollectionCount > 0 || s.UnclassifiedCount > 0 {
 				var extras []string
 				if s.CollectionCount > 0 {
@@ -1008,13 +1294,17 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 			}
 			ui.Spacer(c)
 			if len(s.Versions) > 0 {
-				compactQuiet(c, "switch-title-rules", "都不是想要的？按原标题自选", func() { s.switchVersionMode(true) }).TextColor(pal.accentInk)
+				var titleRulesBtn ui.Element
+				titleRulesBtn = compactQuiet(c, "switch-title-rules", "都不是想要的？按原标题自选", func() {
+					s.switchVersionModeWithMotion(true, titleRulesBtn.FocusVisible())
+				}).TextColor(pal.accentInk)
+				s.consumeDetailStepFocus("version-return", titleRulesBtn)
 			}
 		})
 	})
 }
 
-func (s *State) versionChoiceRow(c *ui.Context, index int, option versionOption, active, recommended bool) {
+func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, recommended bool) {
 	pal := colors(c)
 	coreText := versionCoreLabel(option.ReleaseVersion)
 	techText := versionTechLabel(option.ReleaseVersion)
@@ -1026,35 +1316,43 @@ func (s *State) versionChoiceRow(c *ui.Context, index int, option versionOption,
 	if recommended {
 		accLabel = "推荐 · " + accLabel
 	}
-	btn := ui.ButtonBase(c.Key(fmt.Sprintf("version-%d", index))).Label(accLabel).
-		Row().FillWidth().Gap(12).AlignItems(ui.Start).Padding(12, 16).Radius(radiusControl).
-		Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
-	if active {
-		btn.BorderColor(pal.accent).Background(pal.accentWash)
-	} else if btn.Hovered() {
-		btn.BorderColor(pal.hoverLine).Background(pal.surfaceHover)
+	key := versionChoiceKey(option.ReleaseVersion)
+	row := ui.Box(c.Key(key + "-row")).FillWidth()
+	if s.setupVersionMotion.duration == 0 {
+		row.Transition(reorderRowTransition(s.windowResized))
 	}
-	tactile(btn).Children(func() {
-		ui.Box(c).Padding(3, 0, 0, 0).Children(func() { radioDot(c, active) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-				if recommended {
-					pillBg := pal.sunken
-					if active {
-						pillBg = pal.surface
+	s.setupVersionMotion.capture(key, "", row, nil)
+	row.Children(func() {
+		btn := ui.ButtonBase(c.Key(key)).Label(accLabel).
+			Row().FillWidth().Gap(12).AlignItems(ui.Start).Padding(12, 16).Radius(radiusControl).
+			Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
+		if active {
+			btn.BorderColor(pal.accent).Background(pal.accentWash)
+		} else if btn.Hovered() {
+			btn.BorderColor(pal.hoverLine).Background(pal.surfaceHover)
+		}
+		pick := func() { s.pickVersion(option.ReleaseVersion, !recommended) }
+		s.setupVersionMotion.bindAction(key, btn, pick)
+		tactile(btn).Children(func() {
+			ui.Box(c).Padding(3, 0, 0, 0).Children(func() { radioDot(c, active) })
+			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+					if recommended {
+						pillBg := pal.sunken
+						if active {
+							pillBg = pal.surface
+						}
+						statusPill(c, "推荐", pal.accentInk, pillBg)
 					}
-					statusPill(c, "推荐", pal.accentInk, pillBg)
+					ui.Text(c, coreText).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+					ui.Spacer(c)
+					caption(c, metrics)
+				})
+				if techText != "" {
+					caption(c, techText)
 				}
-				ui.Text(c, coreText).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
-				ui.Spacer(c)
-				caption(c, metrics)
 			})
-			if techText != "" {
-				caption(c, techText)
-			}
-		})
-	}).OnClick(func() {
-		s.pickVersion(option.ReleaseVersion, !recommended)
+		}).OnClick(pick)
 	})
 }
 
@@ -1139,20 +1437,39 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			if s.EpisodeFilter != "" {
-				statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
-				compactQuiet(c, "clear-episode-filter", "返回全部集数", func() { s.toggleEpisodeFilter(s.EpisodeFilter) }).TextColor(pal.accentInk)
+				epBadge := ui.Row(c.Key("focused-episode-filter-bar")).AlignItems(ui.Center).Gap(8).Children(func() {
+					statusPill(c, "只看"+episodeLabel(s.EpisodeFilter), pal.accentInk, pal.accentWash)
+					var clear ui.Element
+					clear = compactQuiet(c, "clear-episode-filter", "返回全部集数", func() {
+						s.resourceFilterKeyboard = clear.FocusVisible()
+						s.resourceFilterFocus = s.resourceEpisodeAnchor
+						s.toggleEpisodeFilter(s.EpisodeFilter)
+					}).TextColor(pal.accentInk)
+				})
+				if !s.windowResized && !s.reducedMotion(c) {
+					epBadge.Transition(fadeTransition)
+				}
+				s.applyReducedReveal(c, "focused-episode-filter-bar", epBadge)
+			} else {
+				s.clearReducedReveal("focused-episode-filter-bar")
 			}
 			ui.Spacer(c)
-			toggleText := fmt.Sprintf("自选集数 / 查看明细 (%d) ▾", len(choices))
+			toggleText := fmt.Sprintf("自选集数 / 查看明细 (%d)", len(choices))
+			toggleAccess := fmt.Sprintf("自选集数 / 查看明细 (%d) ▾", len(choices))
 			if s.ShowEpisodeDetails {
-				toggleText = "收起明细 ▴"
+				toggleText, toggleAccess = "收起明细", "收起明细 ▴"
 			}
-			compactQuiet(c, "toggle-episode-details", toggleText, func() { s.ShowEpisodeDetails = !s.ShowEpisodeDetails }).TextColor(pal.accentInk)
+			s.disclosureToggle(c, "toggle-episode-details", toggleText, toggleAccess, s.ShowEpisodeDetails, false, pal.accentInk, func() { s.ShowEpisodeDetails = !s.ShowEpisodeDetails })
 		})
 
 		if s.ShowEpisodeDetails {
-			ui.Divider(c).Background(pal.line)
-			s.focusedEpisodesDetailList(c, choices, byEpisode)
+			panel := ui.Column(c.Key("episode-details-panel")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
+				ui.Divider(c).Background(pal.line)
+				s.focusedEpisodesDetailList(c, choices, byEpisode)
+			})
+			s.applyReducedReveal(c, "episode-details-panel", panel)
+		} else {
+			s.clearReducedReveal("episode-details-panel")
 		}
 	})
 }
@@ -1169,46 +1486,91 @@ func (s *State) hasAnyDownloadForResources() bool {
 func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byEpisode map[string]Resource) {
 	selected, _ := s.selected()
 	all := len(choices) > 0 && len(selected) == len(choices)
+	var visible []Resource
+	var ids []string
+	resources := s.previewResources()
+	for _, resource := range resources {
+		ok, _ := matchResource(resource, s.Rule)
+		if s.OnlyMatches && !ok || s.EpisodeFilter != "" && resource.Episode != s.EpisodeFilter {
+			continue
+		}
+		if choice, exists := byEpisode[resource.Episode]; exists && s.EpisodeFilter == "" &&
+			!s.OnlyDownloaded && choice.ID != resource.ID {
+			continue
+		}
+		if s.OnlyDownloaded {
+			if _, _, found := s.downloadForResource(resource); !found {
+				continue
+			}
+		}
+		visible = append(visible, resource)
+		ids = append(ids, resource.ID)
+	}
+	motion := &s.setupEpisodeMotion
+	duration := gridSearchDuration
+	if s.resourceFilterKeyboard {
+		duration = gridKeyboardReflowDuration
+	}
+	s.resourceFilterKeyboard = false
+	filter := s.resourceFilterKey()
+	motion.sync(c, s.viewFrame, filter, 0, ids, duration, 0, s.reducedMotion(c), s.windowResized)
+	motion.ownsSearchExits = true
+	var selectAll, selectNone, onlyMatches ui.Element
 	ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
-		ui.Checkbox(c.Key("select-all"), &all, "全选符合条件的集数").Disabled(len(choices) == 0).OnChange(func() {
+		selectAll = ui.Checkbox(c.Key("select-all"), &all, "全选符合条件的集数").Disabled(len(choices) == 0).OnChange(func() {
 			s.setDownloadExisting(all)
 		})
-		compactQuiet(c, "select-none", "清空选择", func() { s.setDownloadExisting(false) }).TextColor(colors(c).muted)
+		selectNone = compactQuiet(c, "select-none", "清空选择", func() { s.setDownloadExisting(false) }).TextColor(colors(c).muted)
 		ui.Spacer(c)
-		ui.Checkbox(c.Key("only-matches"), &s.OnlyMatches, "只看匹配")
+		onlyMatches = ui.Checkbox(c.Key("only-matches"), &s.OnlyMatches, "只看匹配").OnChange(func() {
+			s.resourceFilterKeyboard = onlyMatches.FocusVisible()
+		})
+		if onlyMatches.Changed() && onlyMatches.FocusVisible() {
+			s.resourceFilterKeyboard = true
+		}
 		if !s.TitleSetup {
 			ui.Checkbox(c.Key("show-original-titles"), &s.ShowOriginalTitles, "显示原标题")
 		}
 		if s.hasAnyDownloadForResources() {
-			ui.Checkbox(c.Key("only-downloaded"), &s.OnlyDownloaded, "只看已有任务")
+			var onlyDownloaded ui.Element
+			onlyDownloaded = ui.Checkbox(c.Key("only-downloaded"), &s.OnlyDownloaded, "只看已有任务").OnChange(func() {
+				s.resourceFilterKeyboard = onlyDownloaded.FocusVisible()
+			})
+			if onlyDownloaded.Changed() && onlyDownloaded.FocusVisible() {
+				s.resourceFilterKeyboard = true
+			}
 		}
 	})
 
 	ui.Column(c).FillWidth().Gap(0).Children(func() {
-		visible := 0
-		for _, r := range s.previewResources() {
-			res := r
-			ok, _ := matchResource(res, s.Rule)
-			if s.OnlyMatches && !ok {
-				continue
-			}
-			if s.EpisodeFilter != "" && res.Episode != s.EpisodeFilter {
-				continue
-			}
-			if choice, exists := byEpisode[res.Episode]; exists && s.EpisodeFilter == "" &&
-				!s.OnlyDownloaded && choice.ID != res.ID {
-				continue
-			}
-			if s.OnlyDownloaded {
-				if _, _, found := s.downloadForResource(res); !found {
-					continue
-				}
-			}
-			visible++
+		for _, res := range visible {
 			s.focusedResourceRow(c, res, byEpisode[res.Episode].ID == res.ID)
 		}
-		if visible == 0 && len(s.previewResources()) > 0 {
-			s.empty(c, "没有符合筛选的资源", "试试清除筛选，看看这个字幕组的全部资源。", "清除筛选", s.clearPreviewFilters)
+		if s.resourceFilterFocus != "" {
+			target := selectAll
+			if s.resourceFilterFocus == "only-matches" && onlyMatches.Valid() {
+				target = onlyMatches
+			} else if target.IsDisabled() {
+				target = selectNone
+			}
+			target.Focus(ui.FocusOptions{PreventScroll: true})
+			s.resourceFilterFocus = ""
+		}
+		if len(visible) == 0 && len(resources) > 0 {
+			host := ui.Column(c.Key("focused-episodes-empty")).Grow(1).FillWidth().Background(colors(c).surface)
+			motion.capture("empty", "", host, nil)
+			host.Children(func() {
+				var clearBtn ui.Element
+				clearBtn = s.empty(c, "没有符合筛选的资源", "试试清除筛选，看看这个字幕组的全部资源。", "清除筛选", func() {
+					if clearBtn.FocusVisible() {
+						s.resourceFilterKeyboard = true
+						s.resourceFilterFocus = "only-matches"
+					}
+					s.clearPreviewFilters()
+				})
+			})
+		} else {
+			s.clearReducedReveal("focused-episodes-empty")
 		}
 	})
 }
@@ -1217,14 +1579,27 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 	ok, reason := matchResource(r, s.Rule)
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
-	ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(10, 0).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.line).Transition(rowTransition).Children(func() {
+	motion := &s.setupEpisodeMotion
+	row := ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(10, 0).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.line)
+	if motion.duration == 0 {
+		row.Transition(reorderRowTransition(s.windowResized))
+	}
+	motion.capture(r.ID, "", row, nil)
+	row.Children(func() {
 		ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 			on := s.Checked[r.ID] && ok
-			ui.Checkbox(c.Key("pick-"+r.ID), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() {
-				s.setResourceChecked(r, on)
+			pickKey := "pick-" + r.ID
+			var checkbox ui.Element
+			pick := func(checked bool) {
+				if s.EpisodeFilter != "" && s.EpisodeFilter == r.Episode {
+					s.resourceFilterKeyboard = checkbox.FocusVisible()
+				}
+				s.setResourceChecked(r, checked)
 				selected, _ := s.selected()
 				s.DownloadExistingChoice = len(selected) > 0
-			})
+			}
+			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() { pick(on) })
+			motion.bindAction(pickKey, checkbox, func() { pick(!on) })
 			ui.Text(c, episodeLabel(r.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			if count := s.duplicates(r.Episode); count > 1 && ok && episodeChoice {
 				ep := r.Episode
@@ -1237,7 +1612,20 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 					fg, bg = pal.accentInk, pal.accentWash
 					label = "返回全部集数"
 				}
-				compactQuiet(c, "filter-episode-"+r.ID, label, func() { s.toggleEpisodeFilter(ep) }).TextColor(fg).Background(bg).Padding(4, 8)
+				key := "filter-episode-" + r.ID
+				var filter ui.Element
+				toggle := func() {
+					s.resourceEpisodeAnchor = r.ID
+					s.resourceFilterKeyboard = filter.FocusVisible()
+					s.resourceFilterFocus = r.ID
+					s.toggleEpisodeFilter(ep)
+				}
+				filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
+				motion.bindAction(key, filter, toggle)
+				if s.resourceFilterFocus == r.ID {
+					filter.Focus(ui.FocusOptions{PreventScroll: true})
+					s.resourceFilterFocus = ""
+				}
 			}
 			if d, idx, found := s.downloadForResource(r); found {
 				s.resourceDownloadBadges(c, r, d, idx)
@@ -1252,12 +1640,23 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 				caption(c, "大小未知")
 			}
 		})
+		origTitleKey := "orig-title-" + r.ID
 		if showTitle {
 			if s.TitleSetup {
+				s.clearReducedReveal(origTitleKey)
 				s.originalTitle(c, r)
 			} else {
-				ui.Text(c, r.Title).FontSize(textSize(c, textMeta)).LineHeight(1.5).Selectable().TextColor(pal.muted)
+				titleBox := ui.Box(c.Key(origTitleKey)).FillWidth()
+				if motion.duration == 0 {
+					titleBox.Transition(s.collapseShiftTransition(c))
+				}
+				titleBox.Children(func() {
+					ui.Text(c, r.Title).FontSize(textSize(c, textMeta)).LineHeight(1.5).Selectable().TextColor(pal.muted)
+				})
+				s.applyReducedReveal(c, origTitleKey, titleBox)
 			}
+		} else {
+			s.clearReducedReveal(origTitleKey)
 		}
 		if !ok {
 			caption(c, reason)
@@ -1268,25 +1667,41 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 func (s *State) versionOptions(c *ui.Context) {
 	pal := colors(c)
 	if s.TitleSetup {
-		heading(c, "按原标题追番")
-		compactQuiet(c, "switch-recommendation", "返回版本推荐", func() { s.switchVersionMode(false) }).TextColor(pal.accentInk).AlignSelf(ui.Start)
-		s.ruleEditor(c)
+		s.clearReducedReveal("detail-version-recommend")
+		panel := ui.Column(c.Key("detail-version-title")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
+			heading(c, "按原标题追番")
+			var backBtn ui.Element
+			backBtn = compactQuiet(c, "switch-recommendation", "返回版本推荐", func() {
+				s.switchVersionModeWithMotion(false, backBtn.FocusVisible())
+			}).TextColor(pal.accentInk).AlignSelf(ui.Start)
+			s.consumeDetailStepFocus("title-enter", backBtn)
+			s.ruleEditor(c)
+		})
+		s.applyReducedReveal(c, "detail-version-title", panel)
 		return
 	}
-	heading(c, "选字幕语言")
-	languages := []core.SubtitleLanguage{core.SubtitleUnknown, core.SubtitleSimplified, core.SubtitleTraditional}
-	setupSegments(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, func(index int) {
-		s.setVersionLanguage(languages[index])
+	s.clearReducedReveal("detail-version-title")
+	panel := ui.Column(c.Key("detail-version-recommend")).FillWidth().AlignItems(ui.Start).Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
+		heading(c, "选字幕语言")
+		languages := []core.SubtitleLanguage{core.SubtitleUnknown, core.SubtitleSimplified, core.SubtitleTraditional}
+		s.glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
+			s.setVersionLanguage(languages[index])
+		})
+		heading(c, "优先考虑")
+		activePriority := int(s.VersionPriority)
+		if s.ManualVersion {
+			activePriority = -1
+		}
+		s.glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
+			s.setVersionPriority(versionPriority(index))
+		})
+		var titleBtn ui.Element
+		titleBtn = compactQuiet(c, "switch-title-rules", "按原标题追番", func() {
+			s.switchVersionModeWithMotion(true, titleBtn.FocusVisible())
+		}).TextColor(pal.accentInk).AlignSelf(ui.Start)
+		s.consumeDetailStepFocus("version-return", titleBtn)
 	})
-	heading(c, "优先考虑")
-	activePriority := int(s.VersionPriority)
-	if s.ManualVersion {
-		activePriority = -1
-	}
-	setupSegments(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, func(index int) {
-		s.setVersionPriority(versionPriority(index))
-	})
-	compactQuiet(c, "switch-title-rules", "按原标题追番", func() { s.switchVersionMode(true) }).TextColor(pal.accentInk).AlignSelf(ui.Start)
+	s.applyReducedReveal(c, "detail-version-recommend", panel)
 }
 
 func (s *State) versionSummary(c *ui.Context) {
@@ -1314,10 +1729,15 @@ func (s *State) versionSummary(c *ui.Context) {
 					if index == recommended {
 						label = "推荐 · " + label
 					}
-					radio := ui.RadioBase(c.Key(fmt.Sprintf("version-%d", index)), &selected, option.ReleaseVersion)
-					setupRadio(c, radio, label, s.Rule.Version != nil && selected == option.ReleaseVersion, func() {
+					radio := ui.RadioBase(c.Key(versionChoiceKey(option.ReleaseVersion)), &selected, option.ReleaseVersion)
+					s.setupRadio(c, radio, label, s.Rule.Version != nil && selected == option.ReleaseVersion, func() {
 						s.pickVersion(option.ReleaseVersion, index != recommended)
 					})
+					if s.reducedMotion(c) {
+						radio.Transition(ui.ElementTransition{Colors: true})
+					} else {
+						radio.Transition(tactileReorderTransition(s.windowResized))
+					}
 				}
 			}).Label("可用版本").Row().Wrap().Gap(8)
 		})
@@ -1362,12 +1782,41 @@ func (s *State) originalTitle(c *ui.Context, resource Resource) {
 			ui.Text(c, resource.Title[offset:]).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.muted)
 		}
 	})
-	if s.ActiveTitleRow != resource.ID || s.ActiveTitleWord == "" {
+	if s.ActiveTitleRow == "" || s.ActiveTitleWord == "" {
+		s.wordPanel = wordPanelMotion{}
+		return
+	}
+	if s.ActiveTitleRow != resource.ID {
 		return
 	}
 	word := s.ActiveTitleWord
-	ui.Column(c).Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.sunken).Children(func() {
-		caption(c, word+" · "+core.ReleaseWordMeaning(word))
+	panel := ui.Column(c.Key("original-title-word-panel-"+resource.ID)).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.sunken)
+	if s.windowResized {
+		s.wordPanel = wordPanelMotion{lastRow: resource.ID, lastWord: word}
+		panel.Transition(ui.ElementTransition{Colors: true})
+	} else if s.reducedMotion(c) {
+		if s.wordPanel.lastRow != resource.ID || s.wordPanel.lastWord != word {
+			s.wordPanel = wordPanelMotion{lastRow: resource.ID, lastWord: word, fadeStarted: c.Now()}
+		}
+		if !s.wordPanel.fadeStarted.IsZero() {
+			const duration = 150 * time.Millisecond
+			elapsed := c.Now().Sub(s.wordPanel.fadeStarted)
+			if elapsed >= duration {
+				s.wordPanel.fadeStarted = time.Time{}
+			} else {
+				panel.Opacity(float32(elapsed) / float32(duration))
+				c.AnimationFrame()
+			}
+		}
+	} else {
+		s.wordPanel = wordPanelMotion{lastRow: resource.ID, lastWord: word}
+		panel.Transition(collapseTransition)
+	}
+	panel.Children(func() {
+		meaning := caption(c, word+" · "+core.ReleaseWordMeaning(word))
+		if !s.windowResized && !s.reducedMotion(c) {
+			meaning.ContentTransition(ui.ContentTransition{Animation: &contentMotion})
+		}
 		selected := s.wordChoice(word)
 		ui.RadioGroup(c, func() {
 			for _, option := range []struct {
@@ -1377,13 +1826,19 @@ func (s *State) originalTitle(c *ui.Context, resource Resource) {
 				count := s.countRuleMatches(ruleWithWord(s.Rule, word, option.choice))
 				label := fmt.Sprintf("%s「%s」 · 剩 %d 条", option.label, word, count)
 				radio := ui.RadioBase(c.Key(fmt.Sprintf("title-rule-%d", option.choice)), &selected, option.choice)
-				setupRadio(c, radio, label, selected == option.choice, func() {
+				s.setupRadio(c, radio, label, selected == option.choice, func() {
 					s.setWord(word, option.choice)
 				})
 			}
 		}).Label("标题词条件").Row().Wrap().Gap(8)
+		clearKey := "title-rule-clear-" + resource.ID
 		if s.wordChoice(word) != wordUnrestricted {
-			compactQuiet(c, "title-rule-clear", "不再限制", func() { s.setWord(word, wordUnrestricted) }).TextColor(pal.muted).AlignSelf(ui.Start)
+			clearHost := ui.Box(c.Key(clearKey)).AlignSelf(ui.Start).Transition(s.collapseShiftTransition(c)).Children(func() {
+				compactQuiet(c, "title-rule-clear", "不再限制", func() { s.setWord(word, wordUnrestricted) }).TextColor(pal.muted)
+			})
+			s.applyReducedReveal(c, clearKey, clearHost)
+		} else {
+			s.clearReducedReveal(clearKey)
 		}
 	})
 }

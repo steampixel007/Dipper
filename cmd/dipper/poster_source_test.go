@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -56,7 +55,7 @@ func TestLoadCoversShowsOriginalPosterThroughGridAndCache(t *testing.T) {
 					}
 				}
 				updates := coverUpdates(t, state)
-				tester := ui.NewTester(state.view, 1304, 891)
+				tester := newTestUI(t, state.view, 1304, 891)
 				key := coverURL(anime.Cover)
 				for attempt := range 2 {
 					if attempt > 0 {

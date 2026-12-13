@@ -23,12 +23,10 @@ func TestUXFilesDialogKeepsSavedLocationReachable(t *testing.T) {
 
 	savedAt := "已保存位置：" + download.Folder
 	for _, target := range []string{"第 01 集.mkv", savedAt} {
-		tt := ui.NewTester(s.view, 1040, 720)
-		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+		tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 		uiScrollTo(t, tt, target)
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	uiClick(t, tt, "关闭文件列表")
 }
 
@@ -44,8 +42,7 @@ func TestUXFilesDialogCloseStaysReachableAtLargeText(t *testing.T) {
 	}
 	s.FilesOpen, s.FilesID = true, download.ID
 
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	uiScrollTo(t, tt, "已保存位置："+download.Folder)
 	closeBounds, found := tt.Find("关闭")
 	if !found || closeBounds.W <= 0 || closeBounds.H <= 0 {
@@ -63,8 +60,7 @@ func TestUXDetailLargeTextKeepsCommitReachable(t *testing.T) {
 	for id := range s.Checked {
 		s.Checked[id] = id == "new"
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	uiScrollTo(t, tt, "下载并追番")
 	uiClick(t, tt, "下载并追番")
 	if !s.Busy {
@@ -79,8 +75,7 @@ func TestUXDetailLargeTextKeepsCommitReachable(t *testing.T) {
 func TestUXRemoveDialogExplainsFilesAndKeepsSafeAction(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.RemovePrompt, s.RemoveID = true, s.Downloads[0].ID
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	uiRequireText(t, tt, "删除任务和文件？", "已下载文件会一并删除，无法恢复。")
 	for _, action := range []string{"保留任务", "确认删除并重新下载", "确认删除任务和文件"} {
@@ -99,6 +94,6 @@ func TestUIEpisodeFixtureKeepsReleaseNumbers(t *testing.T) {
 		ID: "render-download-unknown", AnimeID: s.AnimeID, Title: "[回归测试组甲] 星海旅记 [1080p][特典].mkv",
 		Folder: s.Downloads[0].Folder, MB: 120, Progress: 1,
 	})
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "第 1 集", "第 2 集", "未识别集数")
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"image"
 	"image/color"
 	"os"
 	"path/filepath"
@@ -11,6 +12,373 @@ import (
 
 	"github.com/egoist/mygo/ui"
 )
+
+func TestUIEpisodeLibraryPosterFocusRoundTrip(t *testing.T) {
+	const back = "返回我的追番"
+	for _, test := range []struct {
+		name          string
+		keyboard      bool
+		reducedMotion bool
+		dark          bool
+		textScale     float32
+		title         string
+		noCover       bool
+		returnWith    func(*ui.Tester) error
+	}{
+		{name: "mouse", returnWith: func(tt *ui.Tester) error { return tt.Click(back) }},
+		{name: "keyboard_midflight", keyboard: true, returnWith: func(tt *ui.Tester) error {
+			tt.Key(0, ui.KeyEscape)
+			return nil
+		}},
+		{name: "system_reduced_motion", keyboard: true, reducedMotion: true, returnWith: func(tt *ui.Tester) error {
+			tt.Key(ui.Alt, ui.KeyLeft)
+			return nil
+		}},
+		{name: "dark_large_text_long_title_without_cover", keyboard: true, dark: true, textScale: 2, noCover: true,
+			title: "这是一部片名很长的番剧，用来覆盖海报标题换行以及剧集库大标题区域的布局",
+			returnWith: func(tt *ui.Tester) error {
+				tt.Key(0, ui.KeyEscape)
+				return nil
+			}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.ReduceEffects = false
+			anime := s.Catalog[0]
+			if test.noCover {
+				anime.Cover = ""
+			}
+			if test.title != "" {
+				anime.Title = test.title
+			}
+			s.KnownAnime[anime.ID] = anime
+			poster := "打开追番 " + s.Subscriptions[0].GroupName
+			width, height := 1320, 860
+			if test.textScale > 1 {
+				width, height = 1040, 720
+			}
+			tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{
+				Dark:        test.dark,
+				Preferences: ui.Preferences{ReduceMotion: test.reducedMotion, TextScale: test.textScale},
+			})
+			if test.keyboard {
+				tt.UseScreenReader()
+				for step := 0; step < 30 && !tt.Focused(poster); step++ {
+					tt.Key(0, ui.KeyTab)
+				}
+				if !tt.Focused(poster) {
+					t.Fatal("Tab did not reach the poster")
+				}
+				tt.Key(0, ui.KeyEnter)
+			} else if err := tt.Click(poster); err != nil {
+				t.Fatal(err)
+			}
+			if s.Page != "episodes" || !tt.Focused(back) {
+				t.Fatal("opening the poster did not focus the first control in the library")
+			}
+			tt.Advance(50 * time.Millisecond)
+			if err := test.returnWith(tt); err != nil {
+				t.Fatal(err)
+			}
+			tt.Advance(32 * time.Millisecond)
+			if s.Page != "following" || !tt.Focused(poster) {
+				t.Fatal("returning from the library did not focus the original poster")
+			}
+			tt.Key(0, ui.KeyEnter)
+			if s.Page != "episodes" || !tt.Focused(back) {
+				t.Fatal("Enter did not immediately reopen the focused poster")
+			}
+		})
+	}
+}
+
+func TestUIEpisodeLibraryFlightUsesActivatedPoster(t *testing.T) {
+	const coverName = "follow-library-flight.png"
+	registerSolidTestCover(t, coverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+
+	for _, mode := range []string{"mouse", "keyboard", "reduced"} {
+		t.Run(mode, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.ReduceEffects = false
+			anime := s.Catalog[0]
+			anime.Cover = coverName
+			s.KnownAnime[anime.ID] = anime
+			s.Subscriptions = []Subscription{
+				{ID: "first", AnimeID: anime.ID, GroupName: "首项"},
+				{ID: "middle", AnimeID: s.Catalog[1].ID, GroupName: "中间项"},
+				{ID: "last", AnimeID: anime.ID, GroupName: "末项"},
+			}
+			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: mode == "reduced"}})
+			const poster = "打开追番 末项"
+			start, ok := tt.Find(poster)
+			if !ok {
+				t.Fatal("last poster missing")
+			}
+			origin := ui.Rect{X: start.X, Y: start.Y, W: start.W, H: 100}
+			corridor := ui.Rect{X: start.X - 220, Y: 90, W: 190, H: 440}
+			if mode == "keyboard" {
+				for step := 0; step < 30 && !tt.Focused(poster); step++ {
+					tt.Key(0, ui.KeyTab)
+				}
+				if !tt.Focused(poster) {
+					t.Fatal("Tab did not reach the last poster")
+				}
+				tt.Key(0, ui.KeyEnter)
+			} else if err := tt.Click(poster); err != nil {
+				t.Fatal(err)
+			}
+			firstFrame := countSolidGreenPixels(tt.Image(), origin)
+			tt.Advance(16 * time.Millisecond)
+			earlyFrame := countSolidGreenPixels(tt.Image(), origin)
+			tt.Advance(39 * time.Millisecond)
+			moving := countSolidGreenPixels(tt.Image(), corridor)
+			tt.Advance(95 * time.Millisecond)
+			remaining := countSolidGreenPixels(tt.Image(), ui.Rect{X: 377, Y: 120, W: 90, H: 190})
+			if mode == "reduced" {
+				if firstFrame != 0 || moving != 0 {
+					t.Fatal("cover moved with system reduced motion enabled")
+				}
+			} else if firstFrame < 500 || earlyFrame < 3000 || moving < 500 {
+				t.Fatalf("cover did not fly from the activated subscription's poster: origin=%d, early=%d, corridor=%d", firstFrame, earlyFrame, moving)
+			}
+			if (mode == "mouse" && remaining < 500) || (mode == "keyboard" && remaining > 100) {
+				t.Fatalf("%s flight had %d cover pixels outside the hero at 150ms", mode, remaining)
+			}
+			tt.Advance(400 * time.Millisecond)
+			hero := ui.Rect{X: 260, Y: 110, W: 120, H: 180}
+			if countSolidGreenPixels(tt.Image(), origin) != 0 || countSolidGreenPixels(tt.Image(), hero) < 500 {
+				t.Fatal("the cover did not settle into the library hero")
+			}
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(55 * time.Millisecond)
+			returning := countSolidGreenPixels(tt.Image(), ui.Rect{X: start.X - 200, Y: start.Y, W: 170, H: 120})
+			if mode == "mouse" {
+				tt.ClickAt(start.X+start.W/2, start.Y+50)
+				if s.Page != "episodes" || s.LibraryID != "last" {
+					t.Fatal("a click in the original poster hit area did not interrupt the return flight")
+				}
+				tt.Key(0, ui.KeyEscape)
+			}
+			tt.Advance(400 * time.Millisecond)
+			if countSolidGreenPixels(tt.Image(), origin) < 500 || !tt.Focused(poster) {
+				t.Fatal("the original subscription poster did not settle with focus")
+			}
+			if mode != "reduced" && returning < 500 {
+				t.Fatal("the cover did not fly back toward the activated poster")
+			}
+		})
+	}
+}
+
+func TestUIEpisodeLibraryFlightKeepsOneCoverWhenArtworkRefreshes(t *testing.T) {
+	const name = "library-refresh-flight.png"
+	pattern := image.NewNRGBA(image.Rect(0, 0, 160, 120))
+	for y := 0; y < 120; y++ {
+		for x := 0; x < 160; x++ {
+			green := uint8(218)
+			if (x/10+y/10)%2 == 0 {
+				green = 176
+			}
+			pattern.SetNRGBA(x, y, color.NRGBA{R: 18, G: green, B: 36, A: 255})
+		}
+	}
+	const updated = "library-refresh-updated.png"
+	registerSolidTestCover(t, updated, color.NRGBA{R: 224, G: 19, B: 156, A: 255})
+	updatedColor := ui.RGB(224, 19, 156)
+	setCover := func(bitmap *ui.Bitmap) {
+		coversMu.Lock()
+		defer coversMu.Unlock()
+		covers[name] = bitmap
+	}
+	setCover(ui.NewBitmap(pattern))
+	t.Cleanup(func() {
+		coversMu.Lock()
+		defer coversMu.Unlock()
+		delete(covers, name)
+	})
+
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = name
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "other", AnimeID: s.Catalog[1].ID, GroupName: "第一组"},
+		{ID: "selected", AnimeID: anime.ID, GroupName: "第二组"},
+	}
+	refreshed := false
+	tt := newTestUI(t, func(c *ui.Context) {
+		if s.Page == "episodes" && !refreshed {
+			setCover(cachedCover(updated))
+			refreshed = true
+		}
+		s.view(c)
+	}, 1320, 860)
+	const poster = "打开追番 第二组"
+	origin := requireLayoutBound(t, tt, poster, 1320, 860)
+	for i := 0; i < 30 && !tt.Focused(poster); i++ {
+		tt.Key(0, ui.KeyTab)
+	}
+	if !tt.Focused(poster) {
+		t.Fatal("Tab did not reach the poster")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if s.Page != "episodes" || s.LibraryID != "selected" {
+		t.Fatal("the selected poster did not open its own episode library")
+	}
+	tt.Advance(55 * time.Millisecond)
+	coverArea := ui.Rect{X: 250, Y: 105, W: origin.X + origin.W - 250, H: 350}
+	first := countSolidGreenPixels(tt.Image(), coverArea)
+	if first < 2000 || countColorNearPixels(tt.Image(), coverArea, updatedColor, 12) > 60 {
+		t.Fatalf("the moving cover did not keep the source artwork at 55 ms (green pixels: %d)", first)
+	}
+	tt.Key(0, ui.KeyEscape)
+	second := countSolidGreenPixels(tt.Image(), coverArea)
+	if second < first*9/10 || second > first*11/10 {
+		t.Fatalf("a mid-flight return changed the number of painted cover pixels from %d to %d", first, second)
+	}
+	tt.Advance(420 * time.Millisecond)
+	if s.Page != "following" || !tt.Focused(poster) ||
+		countColorNearPixels(tt.Image(), origin, updatedColor, 12) < 500 {
+		t.Fatal("the updated artwork did not settle into the original focused poster")
+	}
+}
+
+func TestUIEpisodeLibraryTitleFollowsCoverAndReverses(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Title = "一部很长的番剧标题用来检查剧集库打开和返回时文字怎样移动"
+	anime.Cover = ""
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "first", AnimeID: anime.ID, GroupName: "首项"},
+		{ID: "second", AnimeID: anime.ID, GroupName: "末项"},
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	const poster = "打开追番 末项"
+	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
+	tt.Image()
+	before := s.libraryCover.titles["second"].title
+	if err := tt.Click(poster); err != nil {
+		t.Fatal(err)
+	}
+	tt.Image()
+	motion := &s.libraryCover
+	if motion.flight == nil || !browseRectVisible(motion.titleShown.title) {
+		t.Fatalf("the activated poster's title is absent from the cover flight: before=%+v target=%+v flight=%t page=%s",
+			before, motion.titles["second"].title, motion.flight != nil, s.Page)
+	}
+	start := motion.titleShown.title
+	if start.X < posterBounds.X-4 || start.X >= posterBounds.X+posterBounds.W || start.Y <= posterBounds.Y+100 {
+		t.Fatalf("the title started at %+v instead of under the selected poster %+v", start, posterBounds)
+	}
+	tt.Advance(45 * time.Millisecond)
+	tt.Image()
+	moving := motion.titleShown
+	if moving.title.Y >= start.Y || moving.title.Y <= motion.titles["second"].title.Y || len(moving.titleGlyphs) == 0 {
+		t.Fatalf("the wrapped title missed the in-flight position: start=%+v moving=%+v destination=%+v, moving glyphs=%d",
+			start, moving.title, motion.titles["second"].title, len(moving.titleGlyphs))
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Image()
+	if s.Page != "following" || motion.titleShown.title != moving.title ||
+		len(motion.titleShown.titleGlyphs) != len(moving.titleGlyphs) ||
+		motion.titleShown.titleGlyphs[0].origin != moving.titleGlyphs[0].origin {
+		t.Fatalf("return did not start at the painted title: before=%+v after=%+v", moving.title, motion.titleShown.title)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if motion.flight != nil || !tt.Focused(poster) {
+		t.Fatal("return left the title in flight or lost focus on the selected poster")
+	}
+}
+
+func TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize(t *testing.T) {
+	const name = "library-resize-flight.png"
+	registerSolidTestCover(t, name, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = name
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{
+		{ID: "first", AnimeID: s.Catalog[1].ID, GroupName: "第一组"},
+		{ID: "second", AnimeID: anime.ID, GroupName: "第二组", Paused: true},
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	const poster = "打开追番 第二组"
+	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
+	if err := tt.Click(poster); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(32 * time.Millisecond)
+	corridor := ui.Rect{X: 396, Y: 110, W: posterBounds.X + posterBounds.W - 396, H: 320}
+	if countSolidGreenPixels(tt.Image(), corridor) < 500 {
+		t.Fatal("the cover was not in flight before resize")
+	}
+	tt.SetSize(1020, 740)
+	hero := ui.Rect{X: 230, Y: 90, W: 200, H: 212}
+	widePage := ui.Rect{X: 430, Y: 90, W: 580, H: 360}
+	onResize := cloneImage(tt.Image())
+	atHero := countSolidGreenPixels(onResize, hero)
+	awayFromHero := countSolidGreenPixels(onResize, widePage)
+	if atHero < 5000 || awayFromHero > 60 {
+		t.Fatalf("resize did not put the cover directly into the header: hero=%d elsewhere=%d", atHero, awayFromHero)
+	}
+	tt.Advance(400 * time.Millisecond)
+	if diff := countDiffPixels(onResize, tt.Image(), ui.Rect{X: 275, Y: 130, W: 75, H: 90}, 2); diff > 0 {
+		t.Fatalf("the settled cover changed %d pixels after resize", diff)
+	}
+}
+
+func TestUIEpisodeLibraryRestoresFocusWithoutScrolling(t *testing.T) {
+	for _, target := range []string{"visible", "offscreen", "filtered", "removed", "empty"} {
+		t.Run(target, func(t *testing.T) {
+			s := uiFixture(t, "following")
+			s.Subscriptions = nil
+			for index := range 20 {
+				s.Subscriptions = append(s.Subscriptions, Subscription{
+					ID: fmt.Sprintf("follow-%d", index), AnimeID: s.Catalog[0].ID,
+					GroupName: fmt.Sprintf("字幕组 %d", index),
+				})
+			}
+			tt := newTestUI(t, s.view, 1320, 860)
+			poster := "打开追番 字幕组 19"
+			tt.Scroll(430, 510, 0, 10000)
+			offset := s.FollowScroll.Y
+			if offset <= 0 {
+				t.Fatal("the poster grid did not scroll")
+			}
+			uiClick(t, tt, poster)
+			if s.Page != "episodes" || s.LibraryID != "follow-19" {
+				t.Fatal("the poster did not open its own subscription")
+			}
+			switch target {
+			case "offscreen":
+				s.FollowScroll.Y = 0
+			case "filtered":
+				s.FollowSearch = "其他番剧"
+			case "removed":
+				s.Subscriptions = s.Subscriptions[:19]
+			case "empty":
+				s.Subscriptions = nil
+			}
+			offset = s.FollowScroll.Y
+			tt.Key(0, ui.KeyEscape)
+			tt.Advance(32 * time.Millisecond)
+			wantFocus := poster
+			if target != "visible" {
+				wantFocus = "我的追番"
+			}
+			if s.Page != "following" || !tt.Focused(wantFocus) {
+				t.Fatalf("return from the library did not focus %q for %s poster", wantFocus, target)
+			}
+			if s.FollowScroll.Y != offset {
+				t.Fatalf("focus moved the grid scroll position from %.1f to %.1f", offset, s.FollowScroll.Y)
+			}
+		})
+	}
+}
 
 func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s := uiFixture(t, "episodes")
@@ -25,7 +393,7 @@ func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s.PlayFile = func(path string) error { played <- path; return nil }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "第 2 集", "第 5 集", "已完成", "失败")
 	if tt.HasText("播放 " + s.Downloads[1].ID) {
 		t.Fatal("a failed download offers play")
@@ -66,7 +434,7 @@ func TestUIEpisodeLibraryEmptyOffersTheResourceView(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID
 	s.Downloads = nil
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "还没有下载完成的剧集")
 	uiClick(t, tt, "查看资源")
 	if s.Page != "detail" || !s.ViewResources || !s.Backfill {
@@ -139,8 +507,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 			if appearance == appearanceDark {
 				pal = darkPalette
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tt.Advance(200 * time.Millisecond)
 
 			// Hero offers a single direct 打开文件夹 action, while episode rows keep only 管理 + 播放.
@@ -232,9 +599,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 					t.Fatal(err)
 				}
 			}
-			if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-				t.Fatal(err)
-			}
+			uiClick(t, tt, "在文件夹中显示")
 			select {
 			case fn := <-updates:
 				fn()
@@ -263,13 +628,11 @@ func TestUIEpisodeLibraryRevealFallsBackToFolder(t *testing.T) {
 	s.RevealFile = func(path string) { revealed = path }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	download := s.Downloads[2]
 
 	uiClick(t, tt, "剧集操作 "+download.ID)
-	if err := tt.ChooseMenuItem("在文件夹中显示"); err != nil {
-		t.Fatal(err)
-	}
+	uiClick(t, tt, "在文件夹中显示")
 	select {
 	case fn := <-updates:
 		fn()
@@ -281,5 +644,56 @@ func TestUIEpisodeLibraryRevealFallsBackToFolder(t *testing.T) {
 	}
 	if openedFolder != download.Folder {
 		t.Fatalf("reveal fallback opened %q, want %q", openedFolder, download.Folder)
+	}
+}
+
+func TestUILibraryCoverFlightPreservesLoadingPlaceholder(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = "pending-loading-cover.jpg"
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{{ID: "pending-sub", AnimeID: anime.ID, GroupName: "加载中字幕组"}}
+
+	tt := newTestUI(t, s.view, 1320, 860)
+	saved := s.libraryCover.painted["pending-sub"].placeholder
+	if saved.bitmap == nil {
+		t.Fatal("loading cover did not retain its departure placeholder")
+	}
+	if px := saved.pixels; px.X != 0 || px.Y != 0 {
+		t.Fatalf("retained placeholder kept non-zero source origin: %+v", px)
+	}
+	if err := tt.Click("打开追番 加载中字幕组"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(60 * time.Millisecond)
+	flight := s.libraryCover.flight
+	if flight == nil || flight.from.placeholder.bitmap == nil {
+		t.Fatal("loading cover flight did not retain its departure placeholder")
+	}
+	box := s.libraryCover.shown.box
+	if box.W <= 0 || box.H <= 0 {
+		t.Fatalf("flying cover frame was not painted: %+v", box)
+	}
+	center := ui.Rect{X: box.X + (box.W-28)/2, Y: box.Y + (box.H-28)/2, W: 28, H: 28}
+	img := tt.Image()
+	bg := img.RGBAAt(int(box.X+6), int(box.Y+6))
+	abs := func(v int) int {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	glyphPixels := 0
+	for y := int(center.Y); y < int(center.Y+center.H); y++ {
+		for x := int(center.X); x < int(center.X+center.W); x++ {
+			c := img.RGBAAt(x, y)
+			if abs(int(c.R)-int(bg.R))+abs(int(c.G)-int(bg.G))+abs(int(c.B)-int(bg.B)) > 20 {
+				glyphPixels++
+			}
+		}
+	}
+	if glyphPixels < 15 {
+		t.Fatalf("loading placeholder glyph disappeared during cover flight: only %d ink pixels in %+v (bg=%v)", glyphPixels, center, bg)
 	}
 }

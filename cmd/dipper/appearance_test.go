@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
@@ -27,7 +28,7 @@ func TestAppearanceSettingsClickPersistsAndAppliesAfterSave(t *testing.T) {
 		}
 		applied = append(applied, value)
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, appearanceText.title, appearanceText.light, appearanceText.dark, appearanceText.system)
 	for i, choice := range []struct{ label, value string }{
 		{appearanceText.dark, appearanceDark},
@@ -105,7 +106,7 @@ func TestAppearanceSaveFailureRestoresSelectionWithoutApplying(t *testing.T) {
 	}
 	applied := 0
 	s.ApplyAppearance = func(string) { applied++ }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, appearanceText.system)
 	if s.Appearance != appearanceDark || applied != 0 || !strings.HasPrefix(s.SaveError, appearanceText.saveError) {
 		t.Fatalf("failed save: appearance=%q applied=%d error=%q", s.Appearance, applied, s.SaveError)
@@ -124,7 +125,7 @@ func TestAppearanceBusySettingsIgnoreRadioClicks(t *testing.T) {
 	s.Busy = true
 	applied := 0
 	s.ApplyAppearance = func(string) { applied++ }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	for _, label := range []string{appearanceText.light, appearanceText.system} {
 		uiClick(t, tt, label)
 	}
@@ -147,7 +148,7 @@ func TestAppearanceRenderedPagesUseDarkSurfacesAndReadableText(t *testing.T) {
 		t.Run(page.id, func(t *testing.T) {
 			s := uiFixture(t, page.id)
 			s.Appearance = appearanceDark
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			requireAppearanceSurfaces(t, tt, true)
 			requireAppearanceText(t, tt, page.heading, true)
 			requireAppearanceText(t, tt, page.caption, true)
@@ -194,7 +195,7 @@ func TestAppearanceFollowsHostOnlyInSystemModeWithoutLeaking(t *testing.T) {
 func TestAppearanceDarkDialogAndPopoverRemainReadable(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Appearance = appearanceDark
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "筛选 1080p")
 	requireAppearanceText(t, tt, "筛选「1080p」", true)
 	requireAppearanceText(t, tt, "只要包含", true)
@@ -202,6 +203,7 @@ func TestAppearanceDarkDialogAndPopoverRemainReadable(t *testing.T) {
 	uiClick(t, tt, "只要含「1080p」的")
 	s.Help = true
 	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
 	requireAppearanceText(t, tt, "怎么追番", true)
 	requireAppearanceText(t, tt, "以后发布的资源会自动下载。在「我的追番」点海报，从剧集库播放下载完成的剧集。", true)
 	requireAppearanceTextSurface(t, tt, "怎么追番", true)
@@ -217,7 +219,7 @@ func TestAppearanceLightTextAndStatusColorsHaveReadableContrast(t *testing.T) {
 
 func requirePaletteContrast(t *testing.T, dark bool) {
 	t.Helper()
-	ui.NewTester(func(c *ui.Context) {
+	newTestUI(t, func(c *ui.Context) {
 		c.SetTheme(spectrumTheme(dark))
 		p := colors(c)
 		for _, pair := range []struct {

@@ -4,8 +4,6 @@ import (
 	"maps"
 	"reflect"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIGroupSearchSelectsOriginalSourceGroup(t *testing.T) {
@@ -15,7 +13,7 @@ func TestUIGroupSearchSelectsOriginalSourceGroup(t *testing.T) {
 			state.Appearance, state.Group = appearance, -1
 			state.Groups = []string{"ANi", "银色子弹字幕组", "LoliHouse", "幻樱字幕组"}
 			state.GroupCounts = []int{3, -1, 0, 18}
-			tester := ui.NewTester(state.view, 1120, 760)
+			tester := newTestUI(t, state.view, 1120, 760)
 			uiClick(t, tester, "搜索字幕组")
 			tester.Type("幻樱")
 			uiRequireText(t, tester, "找到 1 / 4 个字幕组", "18 条资源", "幻樱字幕组")
@@ -40,7 +38,7 @@ func TestUIGroupSearchPreservesCurrentDraftAndRecovers(t *testing.T) {
 	state.ChoosingGroup = true
 	state.setWord("1080p", wordWant)
 	state.ResourceScroll.Y = 80
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	checked, rule, scroll := maps.Clone(state.Checked), cloneRule(state.Rule), state.ResourceScroll
 	uiClick(t, tester, "搜索字幕组")
 	tester.Type("  ａｎＩ  ")
@@ -68,7 +66,7 @@ func TestUIGroupCountsDoNotInventMissingTotals(t *testing.T) {
 	for _, counts := range [][]int{{0, -1, 23}, nil} {
 		state := uiFixture(t, "detail")
 		state.Group, state.GroupCounts = -1, counts
-		tester := ui.NewTester(state.view, 1320, 860)
+		tester := newTestUI(t, state.view, 1320, 860)
 		uiRequireText(t, tester, "查看发布记录")
 		if counts == nil {
 			if tester.HasText("0 条资源") {
@@ -88,7 +86,7 @@ func TestUIGroupSearchRemainsClearableAfterListShrinks(t *testing.T) {
 		state := uiFixture(t, "detail")
 		state.Group, state.GroupSearch = -1, "之前搜索的字幕组"
 		state.Groups = groups
-		tester := ui.NewTester(state.view, 1120, 760)
+		tester := newTestUI(t, state.view, 1120, 760)
 		uiRequireText(t, tester, "没有找到这个字幕组。")
 		uiClick(t, tester, "清空搜索")
 		if state.GroupSearch != "" {

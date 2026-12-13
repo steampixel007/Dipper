@@ -50,7 +50,7 @@ func TestLibraryHeroMapsSourceErrorsToLocalCopy(t *testing.T) {
 			sub := &state.Subscriptions[0]
 			state.LibraryID = sub.ID
 			sub.CheckFailed, sub.LastError = true, test.raw
-			tester := ui.NewTester(state.view, 1320, 860)
+			tester := newTestUI(t, state.view, 1320, 860)
 			uiRequireText(t, tester, "检查更新失败："+test.want, "重试检查 "+sub.GroupName)
 			if strings.Contains(strings.Join(tester.Texts(), "\n"), "检查更新失败：检查更新失败") {
 				t.Fatal("duplicated failure prefix")
@@ -75,7 +75,7 @@ func TestLibraryHeroPreservesLocalCheckErrors(t *testing.T) {
 			sub := &state.Subscriptions[0]
 			state.LibraryID = sub.ID
 			sub.CheckFailed, sub.LastError = true, message
-			tester := ui.NewTester(state.view, 1320, 860)
+			tester := newTestUI(t, state.view, 1320, 860)
 			uiRequireText(t, tester, "检查更新失败："+message, "重试检查 "+sub.GroupName)
 		})
 	}
@@ -100,7 +100,7 @@ func TestLibraryHeroPreservesDownloaderCheckFailure(t *testing.T) {
 	}
 	state.project(snapshot, engine.Snapshot())
 	state.Page, state.LibraryID = "episodes", sub.ID
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiRequireText(t, tester, "检查更新失败："+checkErr.Error(), "重试检查 字幕组")
 	uiClick(t, tester, "重试检查 字幕组")
 	finishSubmission(t, state, updates)
@@ -141,8 +141,7 @@ func TestCatalogFailureAllowsSeasonRecovery(t *testing.T) {
 	if state.SourceError == "" {
 		t.Fatal("spring request should fail")
 	}
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2})
+	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	uiRequireText(t, tester, "重试加载", "下一季")
 	for _, label := range []string{"重试加载", "上一季", "下一季", "回到当季"} {
 		element, ok := tester.Find(label)
@@ -190,7 +189,7 @@ func TestCatalogSourceErrorMapsToLocalCopy(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiRequireText(t, tester, "来源网站暂时不可用（503），请稍后再试。", "重试加载")
 	requireNoSourceDetails(t, tester)
 }

@@ -252,27 +252,225 @@ together, for parent menu A and submenu B:
    pointer take over.
 
 Up and Down move within a menu, Right enters a submenu and Left or Escape
-leaves it. Reduced motion removes the transitions and keeps the timers.
+leaves it. Reduced motion removes spatial transitions (using 150 ms in-place
+fades) and keeps the timers.
+
+In the episode library's More Actions menu, both levels grow from their
+attached corner after window-edge placement, then shrink back to it. The
+submenu's corner follows its parent row as the main panel moves. Opening
+uses the 280 ms panel spring (200 ms by keyboard), with item fades staggered
+by 25 ms after the panel starts to unfold. Closing uses the standard
+fast-start curve over 160 ms (120 ms by keyboard). Hit targets use the
+settled layout, and closing panels immediately release input and
+accessibility focus. Left and Escape return focus to the opener of the
+closed level. Resizing settles both levels immediately.
 
 ### Motion
 
-Motion explains spatial continuity and settles promptly using MyGo's
-velocity-preserving springs and Oklab color interpolation. Do not animate
-decoration.
+Motion explains spatial continuity between states and settles promptly using
+MyGo's velocity-preserving springs, cubic-bezier curves, and Oklab color
+interpolation. Do not animate decoration.
 
-- Color, hover, shadow and button press use a 220 ms critically-damped spring
-  (`Bounce: 0`, `Oklab: true`) with subtle press scale (`0.975`).
-- Shared-element indicators (season thumb, weekday underline, download filter
-  pill) glide with a 280 ms spring (`Bounce: 0.08`) via `Match` + `Fly`;
-  follow-to-library poster flights use a 280 ms spring (`Bounce: 0.04`).
-- Poster hover lifts `-4 DIP` with deepened shadow; glass CTA slides `6 DIP`.
-- Page switches fade with `6 DIP` settle; season steps use directional
-  `±20 DIP` `ChildExit` and title `Morph`; popovers and dialogs spring in and
-  exit promptly; live speeds and counts use `ContentTransition{Numeric: true}`.
-- Controls-on-intent opacity reveals over 130 ms without shifting layout.
+#### Boundaries and workflow
 
-`State.ReduceEffects` and the system reduce-motion preference remove spatial
-motion while keeping focus, contrast, reveals and menu timers.
+- Stay within Dipper's existing Go + MyGo stack, tokens, components, and resting
+  layouts. Preserve every action's behavior, copy, and final resting bounds —
+  change only the transition between states.
+- Operated elements morph and travel into the next state rather than vanishing
+  and reappearing. Never add demo chrome, mock data, extra fonts, or
+  unrequested dependencies or routing rewrites.
+- Before adding or changing transitions, inventory the affected screens,
+  overlays, timing curves, input paths, and reduced-motion hooks; prioritize
+  continuity gaps by interaction frequency, disorientation risk, and scope; then
+  implement and verify one cohesive slice at a time.
+
+#### Continuity patterns
+
+1. **Page navigation and scroll-to-topbar handoff.** Shared covers and titles
+   carry into destination pages via keyed `Match` + `Fly` + `ScaleContent`
+   (browse, following, and downloads into detail or episode library) and reverse
+   on back navigation. From a Following poster to the episode library, the
+   cover uses one image held for the full flight. Its frame and corner radius
+   interpolate between the measured endpoints for that subscription. One title
+   travels with the cover, moving glyph groups between baselines if wrapping
+   differs. Both reverse from the last painted frame. Returning to a filtered,
+   deleted, or offscreen poster settles directly.
+   Browse detail carries the same cover and title into version setup, View
+   Resources, subtitle-group chips, or the episode library from either the split
+   drawer or the centered dialog. Back navigation reverses from the visible
+   frame, including during entry or after scrolling the title into the topbar.
+   Reselecting the subtitle group from View Resources carries its visible cover
+   and title into version setup in `260 ms` (`190 ms` by keyboard). The old
+   resource body fades out early, the picker appears after halfway, and focus
+   moves into group search or to the first available group.
+   Top-level sidebar switches glide vertically by tab order
+   (`±12 DIP` `ChildExit`). In Settings, one title travels from the scrolled
+   page heading to the compact topbar title across `12–68 DIP` of scroll,
+   using smoothstep progress. It scales around the moving baseline and follows
+   the same path in either scroll direction. Reduced motion fades between the
+   two static positions in about `150 ms`. A resize settles the title directly.
+   View Resources, version setup, and page-scrolling edit/backfill detail carry
+   the anime title into the compact topbar beside the breadcrumb across
+   `48–108 DIP` of scroll. A wrapped title brings its visible prefix into the
+   single-line slot, and reduced motion fades the two positions in place in
+   about `150 ms`. The episode library uses the same path when enlarged text
+   puts the hero inside its scrolling viewport.
+   In Downloads, the history entry label scales around its baseline into the
+   history heading and retraces the path on return. The drawing starts from the
+   last visible title on interruption. This flight uses
+   `cubic-bezier(.32, .72, 0, 1)` for `240 ms` with the pointer or `180 ms` with
+   the keyboard. The count fades at the queue entry, with the latest count
+   appearing after halfway on return. Both navigation controls land at their
+   final hit targets immediately.
+2. **Card and modal expansion.** Browse posters expand into the right split
+   drawer (wide windows) or centered dialog (narrow windows) on an opaque
+   `dialogSurface`, scaling a single high-resolution title bitmap without a
+   midpoint swap, fading secondary body content in after ~45–55% travel, and
+   shrinking back to the originating poster on close. General modal dialogs use
+   a persistent overlay host (`modalDialogHost`) so panels grow from and return
+   to the trigger's bounds and preserve backdrop/panel exit transitions when
+   state clears on confirm, cancel, or Escape. The file list measures its entry
+   control and final dialog bounds, and its surface returns to the surviving
+   button when the entry was a menu item. The update notice expands from the
+   banner's full bounds, carrying the version into the release notes heading.
+   Both reveal the dialog body after halfway and reverse from the last painted
+   frame. Reduced motion fades the rendered dialog in place over `150 ms`.
+   The update dialog opened in Settings also fades its full content and scrim
+   in place, with an immediate return of focus on close.
+   The queue's remove confirmation grows from the task button and reverses
+   toward it on dismissal. If the task leaves the queue, the panel fades in
+   place and focus returns to the download search field.
+   The download-history confirmation grows from the selected menu item and
+   returns to the row's management button. When that button is unavailable,
+   the panel fades in place and focus returns to the history back button.
+3. **Search, filtering, and list reveals.** Filtering and search keep toolbars
+   anchored, translate retained items from old to new bounds (`ease-in-out`),
+   fade departing items out early (`0–30%`), fade arriving items in late
+   (`45–100%`), and stagger empty, loading, error, and body state reveals in
+   place. Download search moves the matching group headings and task rows for
+   `220 ms` and reveals new results from halfway. When no opaque item remains
+   visible, part of the departing content stays visible into the reveal
+   to avoid exposing an empty list. A new query retargets from the last painted
+   frame.
+   View Resources keeps the selected episode row moving between its list
+   positions when filtering and clearing. Clearing restores the original scroll
+   position and returns focus to the episode control when it is available.
+   Version setup uses the same row continuity for episode comparison. Changing
+   subtitle or release preferences retains version rows across the boundary
+   between the first four choices and the expanded list.
+   The resource filter button label takes `260 ms` (`190 ms` by keyboard) to
+   travel into the filter panel heading as the page returns to the top. Closing
+   returns focus to the source button when visible, with the local filter
+   toggle as the fallback. Tracker address search matches rows by address
+   across the reset to page one, taking `220 ms` to filter and `180 ms` to
+   clear. Ordinary pagination still slides by direction.
+4. **Control-anchored panels.** Cascading menus (`···`), row action menus,
+   `glidingSelect` dropdowns, and word popovers unfold from the trigger's corner
+   (`AttachedOrigin`), stagger internal items by `25 ms` (after a `50 ms` open
+   settle), and slide a shared `Match` highlight (`180 ms` spring) under pointer
+   or keyboard selection. Inserting, removing, or reordering rows shifts
+   siblings smoothly into place without jumping. With reduced motion, the
+   episode row and download-history management menus and word popovers fade in
+   place over `150 ms` in either direction, releasing focus and input immediately on
+   close. Reopening continues from the current opacity. With standard motion,
+   the episode management menu reverses from its last painted size and keeps
+   the same item hit areas.
+5. **Elastic shared-capsule indicators.** The sidebar selection pill, season and
+   version/proxy segmented thumbs, weekday underline, following and download
+   filter pills, suggested-word choice pills, and appearance preview frames
+   share a single painted indicator (`paintElasticIndicator`). On change, the
+   leading edge moves first and the trailing edge follows along
+   `cubic-bezier(.32, .72, 0, 1)`, stretching mid-flight with up to `15%`
+   perpendicular compression before settling; switched tab content enters from
+   the selected tab's side.
+6. **Layout reflow.** Poster-grid changes (weekday switches, search filtering,
+   and opening or closing the wide browse split drawer) and collapsible panels
+   (`Collapse` with rotating chevrons) move every retained element from its old
+   coordinate to its new coordinate. Download groups commit the new layout
+   immediately. Chevron rotation, the task reveal beneath the header, and the
+   translation of following groups share one `ease-in-out` progress and
+   reverse from the last painted frame. Pointer transitions take `240 ms`,
+   or `300 ms` for groups with six or more tasks. Keyboard transitions take
+   `180 ms`. Reduced motion uses a `150 ms` in-place task fade.
+   Completed or removed queue tasks fade while siblings move into the vacated
+   space. The queue reveals its empty state after the last task leaves.
+   Cross-row grid items exit past their old
+   row's trailing edge and enter from the next row's leading edge rather than
+   crossing diagonally over the grid.
+   During a season or year change, the outgoing grid stays visible as a
+   non-interactive snapshot. The loading status sits beside the catalog heading
+   above the grid. Shared posters then move to their new positions by anime ID.
+7. **Live data and inline state.** Progress bars (follow tiles, episode watch
+   resume, downloads, software updates) interpolate smoothly (`Animate`) instead
+   of snapping; live speeds and counts use `ContentTransition{Numeric: true}`;
+   controls that relocate between layout states (such as the settings proxy test
+   button) travel via shared `Match` + `Fly`. Any future compact-bar or summary
+   expansion follows the same rule: shared marks, titles, and primary controls
+   travel continuously onto an opaque surface instead of redraw-replacing.
+
+#### Rendering, timing, and desktop rules
+
+- **Single element and zero-reflow painting.** Reuse the same element or a keyed
+  `Match` shared element; measure start and end bounds (`Effect`/`PaintEffect`,
+  `Bounds()`, and `LayoutBounds()`) and animate via transform/composited
+  drawing (`browse_motion.go`, `grid_motion.go`, `indicator_motion.go`) rather
+  than animating layout-reflowing `width`, `height`, `top`, or `margin` on
+  siblings.
+- **Fade windows and text scaling.** Source-only content fades out within the
+  first `25%–35%` of travel; destination-only content fades in after `45%–55%`.
+  Text that changes size scales a single rendered node/bitmap directly instead
+  of cross-fading duplicated text nodes.
+- **Layering and radii.** Expanded panels stay opaque so underlying content
+  never bleeds through. Moving elements paint above siblings while in flight and
+  return to normal z-order on rest. Corners follow the `8–24 DIP` radius scale
+  with concentric inset padding.
+- **Desktop curves and durations.** Desktop durations are roughly two-thirds of
+  mobile timings and shorten further for keyboard navigation:
+  - Tactile color, hover, shadow, and press: `220 ms` critically-damped spring
+    (`Bounce: 0`, `Oklab: true`), press scale `0.975`; poster hover lifts
+    `-4 DIP` with deepened shadow and glass CTA `6 DIP` slide.
+  - Panels, hero flights, dialogs, menus, and popovers: `280 ms` pointer spring
+    (`Bounce: 0.04`) / `200 ms` keyboard (`220 ms` for browse poster-to-panel
+    flights; `120–160 ms` `EaseIn` exits); menu highlight `180 ms` spring
+    (`Bounce: 0`).
+  - Elastic shared-capsule indicators: `cubic-bezier(.32, .72, 0, 1)`, `280 ms`
+    pointer / `190 ms` keyboard.
+  - Grid reflow and same-screen moves: `ease-in-out`, `240 ms` pointer /
+    `180 ms` keyboard / `220 ms` search. Season changes use the same grid
+    reflow for shared posters and retain the title `Morph`.
+  - Stagger and live updates: `25 ms` menu/select item stagger (within the
+    `20–50 ms` band), `130 ms` controls-on-intent opacity reveal, `320 ms`
+    (`360 ms` on downloads) progress-bar interpolation, and `180 ms` `EaseOut`
+    numeric transitions.
+- **Interruptibility and desktop ergonomics.** Mid-flight actions immediately
+  retarget from the current rendered frame without waiting for prior motion to
+  finish or locking input. Click hit targets remain at committed resting bounds
+  during animation so rapid clicks never miss. Hover never triggers layout
+  shifts. Desktop drawers and dialogs grow from their trigger rather than
+  scaling the application window, and split views animate only the affected pane
+  (plus sibling grid reflow when the split opens or closes).
+- **Static exemption.** Window resize and responsive breakpoint changes are not
+  transitions and never animate (`windowResized` settles active motion
+  immediately).
+- **Reduced motion and accessibility.** `State.ReduceEffects` and the system
+  reduce-motion preference remove spatial translation and scaling, keeping state
+  updates, focus indicators, contrast, menu timers, and ~`150 ms` in-place
+  opacity fades. Opening a drawer, dialog, sub-page, or menu moves focus to its
+  heading or safe initial control, and closing returns focus to the triggering
+  element (or a safe fallback if off-screen or absent); screen-reader semantics
+  stay unchanged.
+
+#### MyGo implementation mechanisms
+
+Dipper implements these rules natively in `cmd/dipper` using MyGo primitives:
+`Match` + `Fly` + `ScaleContent` (`appearance.go`) for cross-state shared
+elements, `ChildExit` + `Morph` for directional views, `Collapse` enter/exit
+for disclosures and conditional forms, `AttachedOrigin` popovers/menus
+(`cascading_menu.go`), persistent `modalDialogHost` overlays (`typography.go`,
+avoiding `DialogBase` teardown before exit transitions finish), and
+`Draw`/`Effect`/`LayoutBounds()` composited capture/painting
+(`browse_motion.go`, `grid_motion.go`, `library_cover_motion.go`,
+`indicator_motion.go`) for zero-reflow flight and elastic indicators.
 
 ### Behavior that stays
 
@@ -332,6 +530,12 @@ Then:
 - drive `ui.Tester` through navigation, playback entry, intent reveals and the
   cascading menu (including a pointer path inside and outside the safe
   triangle), and check text contrast;
+- verify continuity motion invariants: first and last frames match the true
+  resting state with no pixel jump on handoff; exercise long and short text,
+  missing artwork, first/last items, empty lists, scrolled lists, rapid
+  consecutive clicks, mid-flight reversal/retargeting, window resize static
+  exemption, light/dark themes, `State.ReduceEffects` / OS reduced motion, and
+  keyboard navigation with focus handoff and return;
 - prove each behavioral regression with `cmd/redcheck` against the previous
   implementation;
 - run `scripts/build.ps1 -Test`, `gofmt -l cmd internal`, and the Linux and macOS

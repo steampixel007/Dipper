@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -19,7 +18,7 @@ func TestUIFollowedResourcesMarkNewReleases(t *testing.T) {
 	state.Subscriptions[0] = sub
 	updates := make(chan func(), 4)
 	state.Update = func(update func()) { updates <- update }
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiClick(t, tester, "打开追番 字幕组161")
 	uiClick(t, tester, "更多操作")
 	uiClick(t, tester, "查看资源")

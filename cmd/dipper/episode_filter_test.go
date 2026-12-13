@@ -4,13 +4,11 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIResourceRowsFilterByEpisode(t *testing.T) {
 	s := uiFixture(t, "detail")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "星海旅记 - 01", "星海旅记 - 02")
 
 	uiClick(t, tt, "本集匹配 2 条")
@@ -39,7 +37,7 @@ func TestUIEpisodeFilterPreservesScroll(t *testing.T) {
 			})
 		}
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "本集匹配 3 条")
 
 	const targetRow = "[回归测试组甲] 星海旅记 - 11 [1080p][简日内嵌][HEVC].mkv"

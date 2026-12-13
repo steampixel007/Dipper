@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -82,7 +81,7 @@ func TestUIFollowingViewResourcesFixtureBackReturnsToFollowing(t *testing.T) {
 	sub := state.Subscriptions[0]
 	sub.GroupName = "回归测试组甲"
 	state.Subscriptions[0] = sub
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiClick(t, tester, "打开追番 "+sub.GroupName)
 	uiClick(t, tester, "更多操作")
 	uiClick(t, tester, "查看资源")
@@ -110,7 +109,7 @@ func TestUIFollowingViewResourcesManualSelectionAndReturn(t *testing.T) {
 	savedRule := cloneRule(sub.Rule)
 	updates := make(chan func(), 4)
 	state.Update = func(update func()) { updates <- update }
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiClick(t, tester, "打开追番 "+sub.GroupName)
 	uiClick(t, tester, "更多操作")
 	uiClick(t, tester, "查看资源")
@@ -158,7 +157,7 @@ func TestUIFollowingViewResourcesAllowsExplicitBackfillSelection(t *testing.T) {
 	state.Subscriptions[0] = sub
 	updates := make(chan func(), 4)
 	state.Update = func(update func()) { updates <- update }
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiClick(t, tester, "打开追番 "+sub.GroupName)
 	uiClick(t, tester, "更多操作")
 	uiClick(t, tester, "查看资源")
@@ -205,7 +204,7 @@ func TestUIFollowedResourceViewKeepsSavedGroupAndRule(t *testing.T) {
 	if !reflect.DeepEqual(s.Rule, cloneRule(sub.Rule)) {
 		t.Fatalf("view entry lost the saved rule: %+v", s.Rule)
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if tt.HasText("更换") {
 		t.Fatal("view mode still offers group switching")
 	}

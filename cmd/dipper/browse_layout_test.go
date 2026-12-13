@@ -17,7 +17,7 @@ func TestUIBrowseNextSeasonStopsAtCurrentYear(t *testing.T) {
 			state.SourceError = "来源返回 HTTP 503"
 		}
 		state.Year, state.Season = fmt.Sprint(year-1), "秋"
-		tester := ui.NewTester(state.view, 1320, 860)
+		tester := newTestUI(t, state.view, 1320, 860)
 		uiClick(t, tester, "下一季")
 		if state.Year != fmt.Sprint(year) || state.Season != "冬" {
 			t.Fatalf("source failed=%t: historical year did not advance to %d winter: %s %s", failed, year, state.Year, state.Season)
@@ -62,7 +62,7 @@ func TestUIBrowseCardWeekdayOnlyInAllDays(t *testing.T) {
 			if day >= 0 {
 				anime.Day = day
 			}
-			tester := ui.NewTester(func(c *ui.Context) {
+			tester := newTestUI(t, func(c *ui.Context) {
 				state.animeCard(c, anime, 180)
 			}, 300, 500)
 			if got, want := tester.HasText(dayName(anime.Day)), day == -1; got != want {
@@ -78,8 +78,7 @@ func TestUIBrowseCardWeekdayOnlyInAllDays(t *testing.T) {
 
 func TestUIBrowseFiltersShareOneCompactBand(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	search := requireLayoutBound(t, tester, "搜索番剧", 1040, 720)
 	season := requireLayoutBound(t, tester, "春季", 1040, 720)
@@ -99,8 +98,7 @@ func TestUIBrowseFiltersShareOneCompactBand(t *testing.T) {
 
 func TestUIBrowseControlsStayInsideAtDoubleTextScale(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	for _, label := range []string{"搜索番剧", "冬季", "春季", "夏季", "秋季", "全部", "周日", "回到当季"} {
 		requireLayoutBound(t, tester, label, 1040, 720)
 	}

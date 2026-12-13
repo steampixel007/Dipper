@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -132,7 +131,7 @@ func TestCatalogSnapshotRendersBeforeRefresh(t *testing.T) {
 	started := time.Now()
 	reopened.refreshCatalog()
 	awaitCoverUpdate(t, updates, func() bool { return len(reopened.Catalog) != 0 })
-	tester := ui.NewTester(reopened.view, 1320, 860)
+	tester := newTestUI(t, reopened.view, 1320, 860)
 	uiRequireText(t, tester, first.Catalog[0].Title)
 	awaitCoverUpdate(t, updates, func() bool { return cachedCover(firstCover) != nil })
 	tester.Frame()

@@ -10,8 +10,7 @@ import (
 func TestUXDetailLargeTextStartsWithGroupChoice(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ChoosingGroup = true
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	target := "选择字幕组 " + s.Groups[0]
 	group, ok := tt.Find(target)
@@ -43,8 +42,7 @@ func TestUXDetailLongTitleDoesNotCoverGroupChoice(t *testing.T) {
 			s.Catalog[index] = anime
 		}
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	heading, ok := tt.Find(title)
 	if !ok {
@@ -76,8 +74,7 @@ func TestUXDetailLongTitleAtNormalTextScrollsAsOnePage(t *testing.T) {
 			s.Catalog[index] = anime
 		}
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	heading, ok := tt.Find(title)
 	if !ok {
@@ -100,8 +97,7 @@ func TestUXDetailLongTitleAtNormalTextScrollsAsOnePage(t *testing.T) {
 
 func TestUXDownloadsLargeTextKeepsGroupTitleReadable(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	title, ok := tt.Find(s.anime(s.Subscriptions[0].AnimeID).Title)
 	if !ok {
@@ -133,8 +129,7 @@ func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
 		}
 	}
 	s.Downloads[0].Title = strings.Repeat("超长的番剧标题和版本名称 ", 4) + "Long Latin Release Name 1080p HEVC"
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	for _, action := range []string{"保留任务", "确认删除并重新下载", "确认删除任务和文件"} {
 		bounds, ok := tt.Find(action)
@@ -154,8 +149,7 @@ func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
 func TestUXSourceErrorLargeTextKeepsRetryVisible(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.SourceError = "来源页面的结构发生变化，请稍后再试。"
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	bounds, ok := tt.Find("重试加载")
 	if !ok {
@@ -184,8 +178,7 @@ func TestUXDownloadsLargeTextCanReachFirstTransfer(t *testing.T) {
 	transfer.UploadedBytes = 84_000_000
 	transfer.SeedSeconds = 432_000
 	s.Downloads = []Download{transfer}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	filters, ok := tt.Find("已停止")
 	if !ok || filters.H <= 0 {
@@ -230,8 +223,7 @@ func TestUXFollowingLongTitleKeepsLibraryEntryReachable(t *testing.T) {
 			}
 		}
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
-	tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	uiScrollTo(t, tt, s.Subscriptions[0].GroupName)
 	uiClick(t, tt, "打开追番 "+s.Subscriptions[0].GroupName)

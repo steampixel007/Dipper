@@ -20,7 +20,7 @@ func TestUIBrowseDetailRoundTrip(t *testing.T) {
 	state := uiFixture(t, "browse")
 	first, other := state.Catalog[0], &state.Catalog[1]
 	other.Summary = strings.Repeat("远行的人们在星空下相遇，开始了新的旅程。", 100)
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	firstLabel := "查看 " + first.Title
 	full := requireLayoutBound(t, tester, firstLabel, 1320, 900)
 	tester.Move(full.X+full.W/2, full.Y+60)
@@ -69,7 +69,7 @@ func TestUIBrowseDetailPreservesGridScroll(t *testing.T) {
 		entry.ID, entry.Title = fmt.Sprintf("scroll-%d", index), fmt.Sprintf("海报 %02d", index)
 		state.Catalog = append(state.Catalog, entry)
 	}
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	tester.Scroll(420, 480, 0, 575)
 	offset := state.CatalogScroll.Y
 	if offset <= 0 {
@@ -89,8 +89,7 @@ func TestUIBrowseDetailPreservesGridScroll(t *testing.T) {
 
 func TestUIBrowseDetailAtNarrowWidth(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	cardLabel := "查看 " + state.Catalog[0].Title
 	uiClick(t, tester, cardLabel)
 	if state.browseDetail == nil {
@@ -252,7 +251,7 @@ func TestUIBrowseDetailShowsGroupsMetadataAndReusesCachedDetail(t *testing.T) {
 		t.Fatalf("browse detail calls = %d, want 1", got)
 	}
 
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	uiRequireText(t, tester, "2026 年 10 月 3 日开播", "字幕组（5）", "LoliHouse", "ANi", "Bangumi 番组计划", "官方网站")
 	tester.Scroll(1110, 480, 0, 500)
 	uiClick(t, tester, "Bangumi 番组计划")
@@ -296,7 +295,7 @@ func TestUIBrowseDetailShowsGroupsMetadataAndReusesCachedDetail(t *testing.T) {
 func TestUIBrowseDetailFollowedShowsGroupsAndOpensLibrary(t *testing.T) {
 	state := uiFixture(t, "browse")
 	first := state.Catalog[0]
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	uiClick(t, tester, "查看 "+first.Title)
 	uiRequireText(t, tester, "已追番", "正在追：回归测试组甲、回归测试组乙", "查看资源", "进入剧集库")
 
@@ -361,12 +360,12 @@ func TestUIBrowseDetailEmptySummaryReusesCacheAndEmptyGroupsState(t *testing.T) 
 	// Unloaded detail must not falsely claim there are no subtitle groups;
 	// a loaded detail with zero groups should state it explicitly.
 	state.browseDetail.loaded, state.browseDetail.groups = false, nil
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	if tester.HasText("暂无字幕组发布资源") {
 		t.Fatal("unloaded browse detail falsely reported zero subtitle groups")
 	}
 	state.browseDetail.loaded = true
-	tester = ui.NewTester(state.view, 1320, 900)
+	tester = newTestUI(t, state.view, 1320, 900)
 	uiRequireText(t, tester, "暂无字幕组发布资源")
 }
 
@@ -448,7 +447,7 @@ func TestUIBrowseDetailReloadsAfterCacheInvalidation(t *testing.T) {
 	if !state.browseDetail.loading {
 		t.Fatal("reopening poster after cache invalidation skipped detail reload because synopsis was retained")
 	}
-	tester := ui.NewTester(state.view, 1320, 900)
+	tester := newTestUI(t, state.view, 1320, 900)
 	uiRequireText(t, tester, state.KnownAnime[anime.ID].Summary, "正在加载字幕组…")
 
 	// First attempt on route 2 fails: retained synopsis stays visible and a group retry control is offered.
@@ -456,7 +455,7 @@ func TestUIBrowseDetailReloadsAfterCacheInvalidation(t *testing.T) {
 	if !state.browseDetail.failed || state.browseDetail.loaded {
 		t.Fatalf("expected transient failure before retry: failed=%v loaded=%v", state.browseDetail.failed, state.browseDetail.loaded)
 	}
-	tester = ui.NewTester(state.view, 1320, 900)
+	tester = newTestUI(t, state.view, 1320, 900)
 	uiRequireText(t, tester, state.KnownAnime[anime.ID].Summary, "字幕组加载失败", "重新加载字幕组")
 	tester.Scroll(1110, 480, 0, 500)
 	uiClick(t, tester, "重新加载字幕组")

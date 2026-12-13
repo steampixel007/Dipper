@@ -19,9 +19,13 @@ components, and interaction conventions are specified in
 | `main.go` | Process start: single instance, data directory, engine and core construction, the window |
 | `model.go` | `State`, `Saved`, the update loop, and the helpers that turn core types into UI types |
 | `view.go` | The pages: browse, detail, following, episodes, downloads, settings |
+| `topbar_title_motion.go` | Scroll-driven Settings, View Resources, and version setup titles, reduced-motion fades, and resize settlement |
+| `version_hero_motion.go`, `resource_suggestion_motion.go` | Shared cover and title for subtitle-group reselection, and resource button label travel into the filter heading |
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
-| `browse_detail.go` | Browse synopsis, its independent source request, and responsive panel |
+| `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
+| `grid_motion.go` | Poster-grid reflow (including wide split-drawer sync) and directional weekday transitions for browse and following |
+| `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
 | `source_ui.go` | The bridge to `source`: catalog, detail, history, covers |
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
@@ -33,6 +37,7 @@ components, and interaction conventions are specified in
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
 | `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
+| `library_cover_motion.go` | Shared cover and title flight between a Following poster and the episode library |
 | `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, full-anime mpv playlists and in-player switch routing, watched marking, and the playback settings section |
 | `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
 | `proxy_ui.go` | The settings-page proxy section and connection test controls |
@@ -95,24 +100,81 @@ for portrait, landscape and square covers in both grids and themes.
 page grid and disk cache so a cropped thumbnail cannot hide behind synthetic
 bitmaps.
 
-Interactions combine MyGo v0.9.0's velocity-preserving springs and Oklab color
-interpolation with controls-on-intent (`intent.go`) and cascading menus
-(`cascading_menu.go`): critically-damped 220 ms springs for tactile
-press/hover/shadow feedback, 280 ms lightly-damped springs for shared-element
-`Match` indicators (sidebar selection pill, season thumb, weekday underline,
-download filter pill, and version/proxy segmented thumbs) and follow-to-library
-Hero poster flights, directional `ChildExit` season
-switches with title `Morph`, rotating download-group disclosure chevrons, and
-`ContentTransition{Numeric: true}` for live speeds and counts.
-Secondary controls follow controls-on-intent (`intent.go`): hidden at rest
-while reserving layout space (`Opacity` 0->1 over 130 ms, remaining keyboard
-Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling near the
-container's viewport edge, or active work (such as an open menu). Primary
-actions (`播放`) and failure recovery (`重试`) stay visible at rest. Desktop
-cascading menus (`cascading_menu.go`, used in the episode library hero's `···`
-menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP extended
-safe triangle from the pointer to the open submenu's nearest edges, plus full
-keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`).
+Interactions combine MyGo v0.10.0's velocity-preserving springs and Oklab color
+interpolation with controls-on-intent (`intent.go`), elastic shared indicators
+(`indicator_motion.go`), and cascading menus (`cascading_menu.go`):
+critically-damped 220 ms springs for tactile press/hover/shadow feedback,
+280 ms pointer / 190 ms keyboard elastic shared-capsule indicators
+(`cubic-bezier(.32, .72, 0, 1)` leading-edge-first stretch with ~15%
+perpendicular compression on the sidebar selection pill, season thumb, weekday
+underline, following filter pill, download filter pill, version/proxy segmented
+thumbs, and suggested-word choice pills), cross-page Hero cover/title flights
+(browse detail, version setup, resource view, follow grid, and episode library),
+poster-to-detail flights (`browse_motion.go` scaling one title bitmap for
+matching line breaks and moving glyph groups between their measured baselines
+when breaks differ, with exact resting captures at both ends and retargeting
+from the painted glyph positions), poster-grid reflow and directional weekday
+transitions (`grid_motion.go` — 240 ms pointer / 180 ms keyboard / 220 ms search
+ease-in-out translation for same-row moves, complementary clips of one card
+snapshot across the measured row edges for cross-row moves, concurrent sibling
+reflow when opening or closing the wide browse detail drawer, 0–30% exit fades,
+45–100% enter fades,
+mid-flight retargeting from the last painted frame, retained pointer targets
+at their original positions until landing, resize/breakpoint exemptions, and
+150 ms in-place fades under reduced motion), persistent-host modal dialogs
+(`typography.go` `modalDialogHost` — trigger-origin growth/return, safe initial
+focus handoff, Escape/backdrop exit preservation, and trigger focus restoration
+across cancel, remove, files, help, close, tracker, and software update
+dialogs — with OS-triggered `requestClose()` clearing any stale close-button
+origin while preserving fresh titlebar-button origins), corner-unfolding
+`glidingSelect` dropdowns (`cascading_menu.go` — 25 ms staggered option reveals
+with resize exemption, sliding highlight `Match`, rotating chevron, and 150 ms
+reduced-motion fades for browse year and settings route selectors),
+directional `ChildExit` season switches and top-level sidebar page transitions
+with title `Morph`, download-group-to-detail shared title flights with back
+focus return, one scroll-driven Settings title between measured page and
+topbar anchors, a scroll-driven title for View Resources, version setup, page-scrolling
+edit/backfill detail, and the episode library at enlarged text sizes,
+220 ms (180 ms keyboard) download search and overlapping status-filter transitions that move retained headings and task rows,
+fade departing items early, and reveal new items from halfway with an
+overlapping fade when there is no opaque retained content,
+the same measured list rendering for episode, checkbox, rule, and undo/redo filtering in View Resources
+and task changes in the queue, including the last task leaving,
+shared `Match` continuity for the settings proxy test button and elastic
+appearance preview card selection, smooth `Animate` interpolation across follow,
+watch-resume, download, and software-update progress bars, rotating
+download-group chevrons with a clipped task reveal and composited translations
+for following groups, `Collapse` enter/exit panels across other disclosures,
+library hero watch-CTA/check-error rows (shifting the episode list smoothly
+with `panelPositionTransition` and returning keyboard focus to the back button
+when `全部标为已看` collapses the CTA), episode resume bars, Tracker subscribed
+lists and removed-address toggles, software-update dialog detail notices,
+and conditional settings forms (including player path, transfer limits, and
+tray notices),
+staggered empty/body reveals across resource previews, group search,
+and the files dialog, 25 ms staggered `wordPopover` items (including
+`不再限制这个词`, with resize exemption), and `ContentTransition{Numeric: true}` for live speeds
+and counts. Secondary controls follow controls-on-intent (`intent.go`): hidden
+at rest while reserving layout space (`Opacity` 0->1 over 130 ms, remaining
+keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
+near the container's viewport edge, or active work (such as an open menu).
+Primary actions (`播放`) and failure recovery (`重试`) stay visible at rest.
+Desktop cascading menus (`cascading_menu.go`, used in the episode library hero's
+`···` menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP
+extended safe triangle from the pointer to the open submenu's nearest edges,
+plus full keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`)
+with focus restoration to the parent row or menu trigger when that level
+closes. Both hero panels scale in a paint effect around the corner reported
+by `AttachedAnchors` after layout. The submenu follows the parent's moving row
+when both levels animate. The effect keeps hit targets at their layout bounds.
+Closing panels release input and accessibility immediately and can reverse
+from the current scale and item reveal. Resize settles both levels, and
+reduced motion uses a 150 ms in-place fade. The hero and episode row menus
+share 25 ms staggered item fades and a sliding highlight (`Match`).
+Episode, download-history, and manual-tracker row menus share anchored corner
+unfolding, `MenuBase` focus/keyboard handling, direct handoff into the files
+and remove dialogs, and a 150 ms in-place exit fade in reduced motion (with
+no input or accessibility targets on the retained closing frame).
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify
@@ -142,6 +204,8 @@ update dialog renders non-empty release notes with MyGo's `ui/markdown` view
 styled to the active palette and text scale, scrolling `#` heading anchors in
 place, routing external links through `openExternalURL`, and keeping remote
 images unrequested.
+The top-bar notice carries its version label and measured banner surface into
+the release notes dialog. The notice's restart action still installs directly.
 
 `software_update_pending.go` restores completed portable downloads at startup,
 before the automatic-check and daily-throttle gates. It checks the version,
@@ -182,6 +246,9 @@ terminal state with its own copy — an empty list must never leave the dialog
 reading forever. `TestUIFilesDialogScopesResultsToTask`,
 `TestUIFilesDialogClearsStaleEntriesOnOpen` and
 `TestUIFilesDialogEmptyResultIsTerminal` check the three states.
+`attached_panel_motion.go` paints the transition over the live dialog layout
+and retains the last visible frame for reversal. On close, focus returns to
+the file button or the menu's surviving trigger.
 
 ## Pages
 
@@ -221,8 +288,16 @@ the downloads page. It lists every hidden finished task regardless of whether
 its subscription still exists and keeps its own scroll position; management
 uses the same file, playback, deletion, and redownload handlers as the queue and
 episode library. The back action restores the current queue, while entering the
-downloads page from navigation always returns to it. Batch download controls
-appear only when there is a download to pause or a task to resume. Batch pause
+downloads page from navigation always returns to it. Within Downloads, `download_history_motion.go` paints one title between the
+queue entry and the history heading using their measured baselines while fading
+the outgoing body out across 0–30% and revealing the incoming body across
+45–100% with matching directional drift and mid-flight takeover. The count fades
+in place and uses the current queue layout on return. The real controls keep their layout
+and receive focus on navigation. If the entry disappears, return settles
+immediately and restores focus to the Downloads sidebar control. Reduced motion
+uses the existing `150 ms` in-place fade, and resizing settles directly.
+Batch download controls appear only when there is a download to pause or a task
+to resume. Batch pause
 also pauses queued tasks, which have their own 排队中 filter and badge.
 Settings → Download accepts a whole number from 1 to 10 for simultaneous
 tasks and defaults to 3. Enter or Save applies a valid count independently
@@ -271,15 +346,28 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   The initial download selects one matching release per recognized episode,
   preferring explicit revisions then the later publish date, with repetitive
   original filenames hidden by default behind a `显示原标题` toggle while
-  unknown-episode rows and episode comparisons show titles automatically.
+  unknown-episode rows and episode comparisons show titles automatically;
+  toggling `显示原标题` or expanding `展开更多版本` animates row titles and
+  the disclosure toggle smoothly, filter checkboxes honor keyboard 180 ms
+  reflow timing, and the episode-preview section folds cleanly when a version
+  or first title rule appears.
   The pick-by-example original-title flow (`按原标题自选`) lets users pick a
   representative sample release to extract distinguishing keywords automatically
-  (with optional fine-tuning, clickable words with explanations, and manual
+  (with optional fine-tuning, clickable words with smooth in-row word-panel
+  content transitions and `不再限制` collapse, reused `word-chip` single-element
+  gliding when moving a word between `只要` and `不要`, smooth feedback text
+  transitions, and manual
   keyword/alias entry), supports downloading matched existing episodes together
   with following future updates, and still permits saving a zero-match future
   rule.
 - **Backfill** — pick releases from an existing subscription's history to
-  download now, without changing the rule.
+  download now, without changing the rule. Classic split-pane and page-scrolling
+  edit/backfill detail views animate group-picker, version-mode, and
+  `按此资源筛选` switches locally inside the options pane with focus handoff,
+  and run `resourceListMotion` (220 ms pointer, 180 ms keyboard, 150 ms reduced
+  fade, clipped to the right resource pane in split mode) on episode-filter,
+  checkbox, and rule changes while resetting cleanly across subtitle-group
+  switches.
 Browse cards mark followed anime with a 已追番 badge. Clicking a card opens
 its detail panel. The catalog reflows
 beside the right panel on wide windows and stays full width behind a centered
@@ -292,6 +380,13 @@ anime also show their followed subtitle group(s) and offer 进入剧集库 besid
 entered from there. The panel retains its reading position when returning from
 group selection, resources, or the episode library. Closing it restores the
 full-width catalog's scroll position.
+The poster cover and title travel into the panel and back. The panel uses a
+280 ms spring for pointer input and 220 ms for keyboard input, with the body
+appearing after half the travel. The transition paints above the final layout,
+leaving controls at their committed bounds. Resizing settles immediately.
+Reduced motion uses a 150 ms fade at the panel's final bounds. A poster outside
+the restored viewport also closes with a fade. Focus goes to the close button
+on open and returns to the visible poster or the search field on close.
 The downloads page can open a followed anime's resource list directly. Its
 back button returns to downloads.
 
@@ -414,6 +509,19 @@ The whole tile is a button that opens the follow's episode library, so the
 poster is the large target and the tile carries no separate play shortcut:
 watching goes through the library's episode list.
 
+From a follow tile, the shared cover and title move to the library header
+using the subscription ID, so groups for the same anime retain separate
+origins. The cover keeps the artwork or placeholder from the departure frame
+through the flight. Its frame, shadow, and radius follow the measured geometry,
+with poster-only details fading apart from the cover. An interrupted return
+or reopen uses the last painted cover frame. The spring is 280 ms for pointer
+navigation and 200 ms for keyboard navigation. Reduced motion uses a 150 ms
+fade at the destination. Resize settles directly at the current page.
+Focus moves to `返回我的追番` on entry. The back button, Escape and Alt+Left
+return focus to the same visible tile without scrolling. An offscreen or
+absent poster settles without a flight and falls back to the selected
+`我的追番` sidebar entry.
+
 The episode library (`episodes` page) is a follow's watch view with a compact header
 (poster, title, follow status, completed-download count, a direct 打开文件夹
 action beside the ··· management menu, and the failure row when the last check
@@ -426,7 +534,9 @@ pressed, or keyboard-focused, paired with an intent-revealed 管理 menu (matchi
 in height and corner radius) offering 查看文件, 在文件夹中显示 (revealing that
 episode's file in the OS file manager, falling back to its folder), and a
 separated danger-styled 删除或重新下载 item. Failed, paused, and stopped
-transfers offer recovery in the same action area. Releases without a parsed
+transfers offer recovery in the same action area. The hero and episode menus
+share panel and item geometry, a neutral pointer and keyboard highlight, and
+danger text colors. Releases without a parsed
 episode number sort last, labeled 未识别集数. The library is reached
 from the follow tile and stays per-run state: it follows one subscription ID,
 and rule editing or release picking stay on the resource view reached through

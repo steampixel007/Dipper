@@ -20,7 +20,7 @@ func TestUIProxyCustomDraftKeepsActiveSettingsUntilSave(t *testing.T) {
 	}
 	t.Cleanup(func() { kernel.Close(); proxy.Configure(proxy.ModeAuto, "") })
 	s.Core = kernel
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "自定义")
 	uiClick(t, tt, "自定义")
 	if s.SaveError != "" {
@@ -87,7 +87,7 @@ func TestUISettingsDownloadLimitKeepsIndependentSettings(t *testing.T) {
 	}
 	s.TransferLimits.duration.value = "37"
 
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "填写同时下载任务数")
 	uiClick(t, tt, "填写同时下载任务数")
 	tt.Key(ui.Cmd, ui.KeyA)
@@ -143,7 +143,7 @@ func TestUISettingsDownloadLimitKeepsIndependentSettings(t *testing.T) {
 func TestUITransferLimitCaptionFocusesInput(t *testing.T) {
 	s := uiFixture(t, "settings")
 	s.TransferLimits.upload = limitInput{}
-	tt := ui.NewTester(s.transferSettings, 600, 460)
+	tt := newTestUI(t, s.transferSettings, 600, 460)
 	uiClick(t, tt, "全局上传上限")
 	tt.Type("2.5")
 	if got := s.TransferLimits.upload.value; got != "2.5" {

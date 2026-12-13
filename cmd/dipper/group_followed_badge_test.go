@@ -2,14 +2,12 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIGroupPickerMarksFollowedGroup(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ChoosingGroup = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "正在追")
 
 	s.Subscriptions = nil

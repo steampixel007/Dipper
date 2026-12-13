@@ -99,7 +99,7 @@ func TestUIPosterReturnKeepsDecodedArtwork(t *testing.T) {
 	}
 	first, last := state.Catalog[0].Cover, state.Catalog[count-1].Cover
 	state.admitCover(first, bitmap)
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	if !slices.Contains(state.coverLoader.visible, first) {
 		t.Fatal("first poster did not start in view")
 	}
@@ -598,7 +598,7 @@ func TestUIPosterDemandFollowsViewport(t *testing.T) {
 				state.KnownAnime[id] = anime
 				state.Subscriptions = append(state.Subscriptions, Subscription{ID: id, AnimeID: id, GroupName: "Group " + id})
 			}
-			tester := ui.NewTester(state.view, 1320, 860)
+			tester := newTestUI(t, state.view, 1320, 860)
 			if !slices.Contains(state.coverLoader.visible, "fixture-0") {
 				t.Fatalf("first layout did not register visible posters: %v", state.coverLoader.visible)
 			}

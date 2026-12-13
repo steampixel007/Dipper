@@ -11,7 +11,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/source"
@@ -195,7 +194,7 @@ func TestUXSubmissionMixedSelectionUsesOnlyNewTasks(t *testing.T) {
 			if selected, _ := s.selected(); len(selected) != 7 {
 				t.Fatalf("existing or duplicate checked rows disappeared from selection: %v", selected)
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, "本次下载 2 个资源，已知大小 300 MB，另有 1 条大小未知", "已有任务：未完成 1 个，已完成 1 个，失败 1 个")
 			label := "下载并追番"
 			if backfill {
@@ -258,7 +257,7 @@ func TestUXSubmissionDirectClickGuardsOneOperation(t *testing.T) {
 		}
 	})
 	s.Suggestions = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "下载并追番")
 	if !s.Busy || s.Suggestions || s.WordOpen {
 		t.Fatalf("wrong direct pending state: busy=%v suggestions=%v word=%v", s.Busy, s.Suggestions, s.WordOpen)
@@ -285,7 +284,7 @@ func TestUXSubmissionExistingFailuresHaveRecovery(t *testing.T) {
 	for id := range s.Checked {
 		s.Checked[id] = id == "active" || id == "completed" || id == "failed" || id == "existing-alias"
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "所选资源已有下载任务", "已有任务：未完成 1 个，已完成 1 个，失败 1 个")
 	uiClick(t, tt, "下载选中资源")
 	if s.Busy || len(engine.submittedIDs()) != 0 {
@@ -314,7 +313,7 @@ func TestUXSubmissionFutureOnlyAndRuleIsolation(t *testing.T) {
 			} else {
 				s.Checked = map[string]bool{}
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiClick(t, tt, label)
 			if !s.Busy {
 				t.Fatal("future-only save did not directly start")
@@ -354,7 +353,7 @@ func TestUXSubmissionExistingOnlyStillFollowsFutureResources(t *testing.T) {
 	for id := range s.Checked {
 		s.Checked[id] = id == "active" || id == "completed" || id == "failed" || id == "existing-alias"
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "本次不下载，只追后续更新", "已有任务：未完成 1 个，已完成 1 个，失败 1 个")
 	uiClick(t, tt, "开启自动追番")
 	if !s.Busy {
@@ -389,7 +388,7 @@ func TestUXSubmissionErrorKeepsSelectionForRetry(t *testing.T) {
 	for id := range s.Checked {
 		s.Checked[id] = id == "new"
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "下载选中资源")
 	if !s.Busy {
 		t.Fatal("error scenario did not start directly")
@@ -416,7 +415,7 @@ func TestUXSubmissionPartialFailureReportsSavedFollow(t *testing.T) {
 		s.Checked[id] = id == "new"
 	}
 	engine.reject = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "下载并追番")
 	if !s.Busy {
 		t.Fatal("partial failure scenario did not start directly")

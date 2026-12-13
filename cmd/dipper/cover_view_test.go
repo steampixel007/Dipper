@@ -46,7 +46,7 @@ func TestUICoverShowsWholePosterWithoutStretching(t *testing.T) {
 					covers[url] = ui.NewBitmap(poster)
 					t.Cleanup(func() { delete(covers, url) })
 					var state State
-					tt := ui.NewTester(func(c *ui.Context) {
+					tt := newTestUI(t, func(c *ui.Context) {
 						installTheme(c, dark)
 						state.featuredCover(c, Anime{Cover: url}, float32(size[0]), float32(size[1]))
 					}, size[0], size[1])
@@ -112,8 +112,7 @@ func absChannel(a, b uint8) int {
 func TestUICoverLoadingShowsNineBlocks(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Catalog[0].Cover = t.Name()
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 	r, ok := tt.Find("正在加载封面")
 	if !ok {
 		t.Fatal("loading cover has no accessible indicator")
@@ -169,7 +168,7 @@ func TestUICoverMissingBitmapKeepsLoading(t *testing.T) {
 		t.Run(fmt.Sprintf("%dx%d", size[0], size[1]), func(t *testing.T) {
 			a := Anime{Cover: t.Name()}
 			var state State
-			tt := ui.NewTester(func(c *ui.Context) {
+			tt := newTestUI(t, func(c *ui.Context) {
 				state.featuredCover(c, a, float32(size[0]), float32(size[1]))
 			}, size[0], size[1])
 			if _, ok := tt.Find("正在加载封面"); !ok {

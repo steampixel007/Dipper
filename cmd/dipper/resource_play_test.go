@@ -4,15 +4,13 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIResourceRowShowsDownloadState(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "下载中 43%", "已有任务", "失败")
 	failures := func() int {
 		count := 0
@@ -52,7 +50,7 @@ func TestUIResourceRowPlayOpensDownloadedRelease(t *testing.T) {
 	updates := make(chan func(), 2)
 	s.Update = func(fn func()) { updates <- fn }
 	s.Downloads[0].Progress = 1
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("播放"); !ok {
 		t.Fatalf("a downloaded resource must offer 播放; texts=%q", tt.Texts())
 	}

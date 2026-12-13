@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestDownloadETAText(t *testing.T) {
@@ -36,7 +34,7 @@ func TestUIDownloadRowShowsETA(t *testing.T) {
 	s.Downloads[0].Progress = 0.5
 	s.Downloads[0].MB = 240
 	s.Downloads[0].DownSpeed = 1
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "剩余约 2 分钟")
 }
 
