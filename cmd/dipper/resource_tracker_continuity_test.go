@@ -50,7 +50,7 @@ func TestUIResourceAndTrackerContinuity(t *testing.T) {
 	})
 	t.Run("reselect_group", func(t *testing.T) {
 		s := resourceTitleScrollFixture(t, "星海旅记剧集资料")
-		tt := ui.NewTester(s.view, width, height)
+		tt := newTestUI(t, s.view, width, height)
 		tt.Advance(350 * time.Millisecond)
 		click(t, tt, "重新选字幕组")
 		if !s.ChoosingGroup || s.ViewResources || !tt.Focused("搜索字幕组") {
@@ -114,7 +114,7 @@ func TestUIResourceAndTrackerContinuity(t *testing.T) {
 		}
 		s.openTrackerManager()
 		s.trackerManager.selectList(automaticTrackerList)
-		tt := ui.NewTester(s.view, width, height)
+		tt := newTestUI(t, s.view, width, height)
 		tt.Advance(350 * time.Millisecond)
 		uiScrollTo(t, tt, "地址下一页")
 		click(t, tt, "地址下一页")
@@ -218,14 +218,14 @@ func TestUIFullReducedTransitionOnClose(t *testing.T) {
 	t.Run("word_popover", func(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.VersionSetup, s.ViewResources, s.Backfill, s.ChoosingGroup = false, false, false, false
-		tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		tt := newTestUIWith(t, s.view, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		uiClick(t, tt, "筛选 1080p")
 		assertFade(t, tt, "只要包含", "筛选 1080p")
 	})
 	t.Run("software_update", func(t *testing.T) {
 		s := uiFixture(t, "settings")
 		s.SoftwareUpdate.Offer = softwareOffer()
-		tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1.25}})
+		tt := newTestUIWith(t, s.view, width, height, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1.25}})
 		uiScrollTo(t, tt, softwareText.notes)
 		uiClick(t, tt, softwareText.notes)
 		assertFade(t, tt, softwareText.title, softwareText.notes)

@@ -2,15 +2,13 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIDownloadRowsShowEpisodeBadge(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads[0].Episode = "01"
 	s.Downloads[2].Episode = "02"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "第 1 集", "第 2 集")
 
 	s.Downloads[0].Episode = ""

@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
@@ -159,7 +158,7 @@ func TestUISettingsSelectSwitchesRoute(t *testing.T) {
 	// that lock, so a callback running beside it would race the frame.
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiScrollTo(t, tt, s.SourceRoutes[0].Label)
 	uiClick(t, tt, s.SourceRoutes[0].Label)
 	uiClick(t, tt, s.SourceRoutes[1].Label)
@@ -180,7 +179,7 @@ func TestUISettingsSelectSwitchesRoute(t *testing.T) {
 func TestUISettingsSourceRouteDisabledWhileBusy(t *testing.T) {
 	s, _ := routeFixture(t, "settings")
 	s.Busy = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	// The dropdown is disabled while busy; a click on its label cannot select.
 	if err := tt.Click(s.SourceRoutes[1].Label); err == nil {
 		t.Fatal("busy settings allowed selecting a source route")

@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIResourceViewFiltersToNewReleases(t *testing.T) {
@@ -12,7 +10,7 @@ func TestUIResourceViewFiltersToNewReleases(t *testing.T) {
 	s.ViewResources = true
 	s.Backfill = true
 	s.Subscriptions[0].NewTitles = map[string]bool{normalize(s.ResourceList[0].Title): true}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 
 	if _, ok := tt.Find("只看新资源"); !ok {
 		t.Fatalf("the followed resource view must offer 只看新资源; texts=%q", tt.Texts())

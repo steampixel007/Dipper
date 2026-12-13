@@ -41,7 +41,7 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 		s := uiFixture(t, "episodes")
 		s.LibraryID = s.Subscriptions[0].ID
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1320, 860)
+		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(200 * time.Millisecond)
 
 		completed := s.Downloads[2]
@@ -104,7 +104,7 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 			extra.Title = "额外任务 " + extra.ID
 			s.Downloads = append(s.Downloads, extra)
 		}
-		tt := ui.NewTester(s.view, 1320, 860)
+		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(200 * time.Millisecond)
 
 		retryRect := requireLayoutBound(t, tt, "重试", 1320, 860)

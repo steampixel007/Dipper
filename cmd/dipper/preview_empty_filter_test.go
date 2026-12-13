@@ -2,13 +2,11 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIPreviewEmptyFilterOffersClear(t *testing.T) {
 	s := uiFixture(t, "detail")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 
 	if _, ok := tt.Find("没有符合筛选的资源"); ok {
 		t.Fatal("an unfiltered preview must not show the empty state")

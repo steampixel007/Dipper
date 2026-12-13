@@ -73,6 +73,11 @@ func renderScreens(dir string) error {
 		return err
 	}
 	loadImages()
+	type renderSlot struct {
+		view func(*ui.Context)
+		tt   *ui.Tester
+	}
+	slots := make(map[ui.TesterOptions]*renderSlot)
 	for _, screen := range []struct {
 		name, page string
 		configure  func(*State)
@@ -218,10 +223,28 @@ func renderScreens(dir string) error {
 			if screen.narrow {
 				width, height = 1040, 720
 			}
-			tt := ui.NewTester(s.view, width, height)
-			if screen.textScale != 0 {
-				tt.SetPreferences(ui.Preferences{TextScale: screen.textScale, ReduceMotion: true})
+			opts := ui.TesterOptions{
+				Dark:        appearance == appearanceDark,
+				Preferences: ui.Preferences{TextScale: screen.textScale, ReduceMotion: screen.textScale != 0},
 			}
+			slot := slots[opts]
+			if slot == nil {
+				slot = &renderSlot{}
+				slot.tt = ui.NewTesterWith(func(c *ui.Context) {
+					if slot.view != nil {
+						slot.view(c)
+					}
+				}, width, height, opts)
+				slots[opts] = slot
+			} else {
+				slot.view = nil
+				slot.tt.ClickAt(-100, -100)
+				slot.tt.Frame()
+				slot.tt.Advance(2 * time.Second)
+			}
+			slot.view = s.view
+			slot.tt.SetSize(width, height)
+			tt := slot.tt
 			tt.Advance(500 * time.Millisecond)
 			if screen.scroll != 0 {
 				tt.Scroll(float32(width)*.6, float32(height)/2, 0, screen.scroll)

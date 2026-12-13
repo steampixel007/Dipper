@@ -51,7 +51,7 @@ func softwareFixture(t *testing.T) (*State, *ui.Tester, chan func()) {
 	queue := make(chan func(), 32)
 	s.Update = func(fn func()) { queue <- fn }
 	s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTestUI(t, func(c *ui.Context) {
 		if !s.SoftwareUpdate.Dialog {
 			s.softwareUpdateSettings(c)
 		}
@@ -252,7 +252,7 @@ func TestSoftwareUpdateFailureReportShownOnRestart(t *testing.T) {
 	}
 	tt.Frame()
 	uiRequireText(t, tt, message)
-	notice := ui.NewTester(func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
+	notice := newTestUI(t, func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
 	notice.Frame()
 	uiRequireText(t, notice, message)
 	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
@@ -293,7 +293,7 @@ func TestSoftwareManualFailureDoesNotBecomeGlobalNotice(t *testing.T) {
 	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
 		return update.Offer{}, errors.New("offline fixture")
 	}}
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	t.Cleanup(func() {
 		s.abortSoftwareUpdate()
 		cancel()
@@ -305,7 +305,7 @@ func TestSoftwareManualFailureDoesNotBecomeGlobalNotice(t *testing.T) {
 	if s.SoftwareUpdate.Error == "" || !s.SoftwareUpdate.Dialog {
 		t.Fatal("manual release failure was not kept in the software dialog")
 	}
-	notice := ui.NewTester(func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
+	notice := newTestUI(t, func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
 	notice.Frame()
 	if notice.HasText(s.SoftwareUpdate.Error) {
 		t.Fatal("manual release failure leaked into the global software notice")
@@ -645,7 +645,7 @@ func TestSoftwareSettingsPageManualCheckAtMinimumWindowSize(t *testing.T) {
 		checks.Add(1)
 		return softwareOffer(), nil
 	}}
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	t.Cleanup(func() {
 		s.abortSoftwareUpdate()
 		cancel()
@@ -703,7 +703,7 @@ func TestSoftwareUpdateDialogRendersMarkdownNotes(t *testing.T) {
 		Offer:     offer,
 	}
 
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Frame()
 
 	if _, ok := tt.AccessByRole(ui.RoleHeading, "更新内容"); !ok {

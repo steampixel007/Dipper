@@ -14,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/source"
 )
@@ -132,7 +131,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 		if !s.HistoryPreviewOnly || !s.HistoryLoading || s.canSaveDetailRule() {
 			t.Fatalf("truncated group should show preview while blocking submit: preview=%v loading=%v canSave=%v", s.HistoryPreviewOnly, s.HistoryLoading, s.canSaveDetailRule())
 		}
-		tt := ui.NewTester(s.view, 1320, 1000)
+		tt := newTestUI(t, s.view, 1320, 1000)
 		uiRequireText(t, tt, "2160p · 繁体中文", "正在加载完整剧集…")
 		uiClick(t, tt, "更换")
 		uiClick(t, tt, "选择字幕组 较少资源组")
@@ -179,7 +178,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 			if mode == "original-title" {
 				width = 960
 			}
-			tt := ui.NewTester(s.view, width, 1000)
+			tt := newTestUI(t, s.view, width, 1000)
 			var expected []string
 			if mode == "recommended" {
 				uiClick(t, tt, "简体")
@@ -272,7 +271,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 			if got := engine.submittedIDs(); !slices.Equal(got, expected) {
 				t.Fatalf("history plus RSS delivery after reopening = %v, want %v", got, expected)
 			}
-			tt = ui.NewTester(s.view, width, 1000)
+			tt = newTestUI(t, s.view, width, 1000)
 			uiClick(t, tt, "下载已有资源")
 			uiRequireText(t, tt, "下载选中资源", "全选匹配资源")
 			if s.VersionSetup || s.TitleSetup || !s.Backfill {
@@ -418,7 +417,7 @@ func TestPickByExampleTitleSetupExtractsDistinguishingKeywordAndDownloads(t *tes
 	}
 	state.setHistory(rows)
 
-	tester := ui.NewTester(state.view, 1320, 1000)
+	tester := newTestUI(t, state.view, 1320, 1000)
 	// Same-signature collision between 国语 and 日语 triggers proactive guidance.
 	uiRequireText(t, tester, "这个版本下有 2 集存在多条不同发布，可能包含未识别的版本差异。")
 	uiClick(t, tester, "按原标题精确区分")

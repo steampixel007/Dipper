@@ -3,8 +3,6 @@ package main
 import (
 	"fmt"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIBrowseSearchClearsAndResetsScroll(t *testing.T) {
@@ -12,7 +10,7 @@ func TestUIBrowseSearchClearsAndResetsScroll(t *testing.T) {
 	for i := 2; i <= 14; i++ {
 		s.Catalog = append(s.Catalog, Anime{ID: fmt.Sprintf("browse-extra-%d", i), Title: fmt.Sprintf("星海旅记 第%d部", i), Day: i % 7})
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	s.CatalogScroll.Y = 400
 	tt.Frame()
 	if s.CatalogScroll.Y <= 0 {

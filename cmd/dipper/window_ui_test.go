@@ -26,7 +26,7 @@ func TestWindowCloseAsksAndCancelsWithoutSideEffects(t *testing.T) {
 		t.Run(cancel, func(t *testing.T) {
 			s, hidden, quit := windowFixture(t)
 			s.requestClose()
-			tt := ui.NewTester(s.view, 1040, 720)
+			tt := newTestUI(t, s.view, 1040, 720)
 			uiRequireText(t, tt, windowText.question, windowText.background, windowText.quit, windowText.remember)
 			if !s.ClosePrompt || s.RememberClose || *hidden != 0 || *quit != 0 {
 				t.Fatal("closing must ask before hiding or quitting, with remember unchecked")
@@ -64,7 +64,7 @@ func TestWindowCloseChoicesRememberOnlyWhenChecked(t *testing.T) {
 			t.Run(behavior+map[bool]string{false: "/once", true: "/remember"}[remember], func(t *testing.T) {
 				s, hidden, quit := windowFixture(t)
 				s.requestClose()
-				tt := ui.NewTester(s.view, 1040, 720)
+				tt := newTestUI(t, s.view, 1040, 720)
 				if remember {
 					uiClick(t, tt, windowText.remember)
 				}
@@ -115,7 +115,7 @@ func TestWindowCloseUnavailableTrayKeepsWindowAndAllowsQuit(t *testing.T) {
 			s.CloseBehavior = behavior
 			s.CheckTray = func() bool { return false }
 			s.requestClose()
-			tt := ui.NewTester(s.view, 1040, 720)
+			tt := newTestUI(t, s.view, 1040, 720)
 			uiRequireText(t, tt, windowText.unavailable)
 			uiClick(t, tt, windowText.background)
 			if !s.ClosePrompt || *hidden != 0 || *quit != 0 {
@@ -130,7 +130,7 @@ func TestWindowCloseUnavailableTrayKeepsWindowAndAllowsQuit(t *testing.T) {
 	// Registration can disappear after the dialog was opened.
 	s, hidden, _ := windowFixture(t)
 	s.requestClose()
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	s.CheckTray = func() bool { return false }
 	uiClick(t, tt, windowText.background)
 	uiRequireText(t, tt, windowText.unavailable)
@@ -154,7 +154,7 @@ func TestWindowCloseSaveFailureKeepsWindowAndPreference(t *testing.T) {
 			if *hidden != 0 || *quit != 0 || !s.ClosePrompt || s.CloseBehavior != closeAsk || s.SaveError == "" {
 				t.Fatal("failed preference write hid/quit the app or changed its remembered behavior")
 			}
-			tt := ui.NewTester(s.view, 1040, 720)
+			tt := newTestUI(t, s.view, 1040, 720)
 			uiRequireText(t, tt, s.SaveError)
 		})
 	}
@@ -168,7 +168,7 @@ func TestWindowTrayQuitSaveFailureRestoresWindowAndRepaints(t *testing.T) {
 	if !s.finishClose(closeBackground, true) || visible {
 		t.Fatal("background choice must hide the window before the tray quit")
 	}
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	blocked := filepath.Join(s.Dir, "preferences.json.tmp")
 	if err := os.Mkdir(blocked, 0755); err != nil {
 		t.Fatal(err)
@@ -202,7 +202,7 @@ func TestWindowTrayQuitSaveFailureRestoresWindowAndRepaints(t *testing.T) {
 func TestWindowSettingsCanChangeAndResetRememberedBehavior(t *testing.T) {
 	s, _, quit := windowFixture(t)
 	s.Page = "settings"
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, windowText.closeLabel)
 	uiRequireText(t, tt, windowText.closeLabel, windowText.ask, windowText.background, windowText.exitChoice)
 	for _, choice := range []struct{ label, value string }{{windowText.background, closeBackground}, {windowText.exitChoice, closeQuit}, {windowText.ask, closeAsk}} {
@@ -247,7 +247,7 @@ func TestWindowCloseMacKeepsAppWithoutRequiringTray(t *testing.T) {
 		t.Fatal("the macOS close button must close the window and keep the app running")
 	}
 	s.Page = "settings"
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiRequireText(t, tt, windowText.macDetail)
 	if tt.HasText(windowText.ask) {
 		t.Fatal("macOS should explain its native close/quit convention")

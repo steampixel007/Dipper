@@ -158,7 +158,11 @@ func (m *attachedPanelMotion) measureContentBottom(element ui.Element, padding f
 func (m *attachedPanelMotion) capture(panel ui.Element) {
 	panel.Cache().Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		m.panel.box = box
-		m.panel.whole = part.retain(p, m.panel.whole)
+		if m.loading {
+			m.panel.whole = part.retain(p, m.panel.whole)
+		} else {
+			m.panel.whole = part
+		}
 		m.panel.title = m.panel.whole.crop(m.labelBox, part.box, p.Scale())
 		if m.duration == 0 {
 			part.draw(p, part.box, 1)

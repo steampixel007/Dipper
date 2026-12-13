@@ -3,8 +3,6 @@ package main
 import (
 	"path/filepath"
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIDownloadGroupOpensFolderWhileCollapsed(t *testing.T) {
@@ -14,7 +12,7 @@ func TestUIDownloadGroupOpensFolderWhileCollapsed(t *testing.T) {
 	}
 	opened := ""
 	s.OpenFolder = func(path string) { opened = path }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "收起")
 	uiClick(t, tt, "打开番剧文件夹")
 	want := filepath.Join(s.Dir, "星海旅记")

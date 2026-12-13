@@ -101,7 +101,7 @@ func uxRecoveryFixture(t *testing.T, engine *uxRecoveryEngine) (*State, *ui.Test
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
 	s.project(state, engine.Snapshot())
-	return s, ui.NewTester(s.view, 1320, 860), updates
+	return s, newTestUI(t, s.view, 1320, 860), updates
 }
 
 func uxAwaitRecovery(t *testing.T, s *State, updates <-chan func()) {
@@ -287,7 +287,7 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 	s.RevealFile = func(file string) { revealed = file }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "播放 "+download.ID)
 	uxAwaitRecovery(t, s, updates)
 	select {

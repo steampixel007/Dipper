@@ -16,7 +16,7 @@ func TestUIDownloadsSearchFiltersGroups(t *testing.T) {
 	second.Folder = filepath.Join(s.Root, "雨后的星期天")
 	second.ID = "render-download-3b"
 	s.Downloads = []Download{first, second}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "星海旅记", "雨后的星期天")
 
 	uiClick(t, tt, "搜索下载")
@@ -60,7 +60,7 @@ func TestUIDownloadSearchKeepsContentVisibleDuringReplacement(t *testing.T) {
 	s.Downloads = s.Downloads[:1]
 	const noMatch = "没有这个任务"
 	s.DownloadSearch = noMatch
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(400 * time.Millisecond)
 	emptyTitle := requireLayoutBound(t, tt, "没有匹配的下载", 1320, 860)
 	empty := cloneImage(tt.Image())

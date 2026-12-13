@@ -87,7 +87,7 @@ func TestUIViewPagesAndWindowSizes(t *testing.T) {
 		} {
 			t.Run(fmt.Sprintf("%s/%dx%d", page.id, size[0], size[1]), func(t *testing.T) {
 				s := uiFixture(t, page.id)
-				tt := ui.NewTester(s.view, size[0], size[1])
+				tt := newTestUI(t, s.view, size[0], size[1])
 				uiRequireText(t, tt, page.text)
 				for _, text := range tt.Texts() {
 					if strings.Contains(text, "原型") || strings.Contains(text, "模拟") || strings.Contains(text, "演示") || strings.Contains(text, "样例") || strings.Contains(text, "快照") {
@@ -106,7 +106,7 @@ func TestUIViewPagesAndWindowSizes(t *testing.T) {
 func TestUIBrowseOlderSeasonSearchAndUnknownDay(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Year = "2014"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "2014 年春季番剧", s.Catalog[0].Title, "更新时间未知")
 	uiClick(t, tt, "搜索番剧")
 	tt.Type("星海")
@@ -148,7 +148,7 @@ func TestUIBrowseSeasonBounds(t *testing.T) {
 				if sourceError {
 					s.SourceError, s.Catalog = "来源返回 HTTP 503", nil
 				}
-				tt := ui.NewTester(s.view, 1320, 860)
+				tt := newTestUI(t, s.view, 1320, 860)
 				bounds, ok := tt.Find(boundary.blocked)
 				if !ok || bounds.W <= 0 || bounds.H <= 0 {
 					t.Fatalf("%q must remain visible", boundary.blocked)
@@ -173,7 +173,7 @@ func TestUIBrowseSeasonBounds(t *testing.T) {
 func TestUIBrowseEarliestYearSelection(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Year, s.Season = "2014", "冬"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "年份")
 	uiClick(t, tt, "2013")
 	if s.Year != "2013" || s.Season != "秋" {
@@ -207,7 +207,7 @@ func TestUICatalogKeepsSameKeyRowsWhileRefreshing(t *testing.T) {
 			} else {
 				s.SourceLoading = true
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, s.Catalog[0].Title)
 			if tt.HasText("正在加载番剧目录") {
 				t.Fatal("same-key refresh replaced usable rows with a full-page loader")
@@ -219,7 +219,7 @@ func TestUICatalogKeepsSameKeyRowsWhileRefreshing(t *testing.T) {
 func TestUIDynamicGroupsAndEmptyGroups(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Group = -1
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, s.Groups[3])
 	uiClick(t, tt, "搜索字幕组")
 	tt.Type(s.Groups[3])
@@ -251,7 +251,7 @@ func TestUIDetailUnavailableDisablesFollowAndSubmit(t *testing.T) {
 		t.Run(state.name, func(t *testing.T) {
 			s := uiFixture(t, "detail")
 			state.configure(s)
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, state.text)
 			if tt.HasText(s.ResourceList[0].Title) {
 				t.Fatal("unavailable detail must hide stale resource choices")
@@ -267,7 +267,7 @@ func TestUIDetailUnavailableDisablesFollowAndSubmit(t *testing.T) {
 func TestUIRawResourcesUnknownSizeAndFilterUndo(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads = nil
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, s.ResourceList[0].Title, s.ResourceList[0].Published, "已知大小 722 MB，另有 1 条大小未知")
 	uiClick(t, tt, "筛选 1080p")
 	uiClick(t, tt, "只要含「1080p」的")
@@ -283,7 +283,7 @@ func TestUIRawResourcesUnknownSizeAndFilterUndo(t *testing.T) {
 
 func TestUISortedQuickWordsByFrequency(t *testing.T) {
 	s := uiFixture(t, "detail")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	words := s.quickWords()
 	want := []string{"1080p", "HEVC", "简日内嵌", "720p", "AVC", "CHS"}
 	if !slices.Equal(words, want) {
@@ -301,7 +301,7 @@ func TestUIUnknownResourceSizeNeverInventsTotals(t *testing.T) {
 	s.ResourceList = s.ResourceList[1:2]
 	s.ResourceList[0].MB = -1
 	s.ResourceList[0].Published = ""
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "大小未知", "发布时间未知", "1 条大小未知")
 	for _, text := range tt.Texts() {
 		if strings.Contains(text, "0 MB") || strings.Contains(text, "-1 MB") {
@@ -320,7 +320,7 @@ func TestUIBusyBlocksSaveAndFollow(t *testing.T) {
 			s := uiFixture(t, "detail")
 			s.Downloads = nil
 			s.Busy, s.Editing = true, editing
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			if editing {
 				uiClick(t, tt, "下载已有资源")
 				if s.Backfill {
@@ -343,7 +343,7 @@ func TestUIBackfillEntryRequiresExplicitSelectionAndKeepsSavedRule(t *testing.T)
 	s.Rule = cloneRule(s.Subscriptions[0].Rule)
 	savedRule := cloneRule(s.Subscriptions[0].Rule)
 	editID := s.EditID
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "下载已有资源")
 	if !s.Backfill || s.Editing || s.EditID != editID {
 		t.Fatalf("wrong backfill state: backfill=%v editing=%v id=%q", s.Backfill, s.Editing, s.EditID)
@@ -374,7 +374,7 @@ func TestUIBackfillEntryRequiresExplicitSelectionAndKeepsSavedRule(t *testing.T)
 
 func TestUIFollowingSearchFiltersByTitle(t *testing.T) {
 	s := uiFixture(t, "following")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	s.FollowSearch = "组乙"
 	tt.Frame()
 	uiRequireText(t, tt, "1 部追番", "清空搜索")
@@ -396,7 +396,7 @@ func TestUIFollowingShowsPendingAndActiveSummary(t *testing.T) {
 	s.Subscriptions[0].NewCount = 2
 	s.Subscriptions[0].Recent = []string{"[桥接字幕组] 桥接番剧 - 03 [1080p].mkv", "[桥接字幕组] 桥接番剧 - 04 [1080p].mkv"}
 	s.Subscriptions[1].Active = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "新资源 2 条", "下载中")
 	if tt.HasText("最近新到：") || tt.HasText("[桥接字幕组] 桥接番剧 - 03") {
 		t.Error("following tiles still list recent release titles")
@@ -408,7 +408,7 @@ func TestUIFollowingUsesSubscriptionIdentityAndRSSResult(t *testing.T) {
 	s.Subscriptions[1].CheckFailed = true
 	s.Subscriptions[1].LastError = "RSS 请求超时"
 	s.Catalog = nil
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, s.KnownAnime[s.AnimeID].Title, s.Subscriptions[0].GroupName, s.Subscriptions[1].GroupName, "检查失败")
 	wantID := s.Subscriptions[1].ID
 	uiClick(t, tt, "打开追番 "+s.Subscriptions[1].GroupName)
@@ -454,7 +454,7 @@ func TestUIFollowingFailedCheckOffersInlineRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.project(snapshot, nil)
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "打开追番 字幕组丙")
 	uiRequireText(t, tt, "检查更新失败：网络连接超时，请稍后再试。")
 	uiClick(t, tt, "重试检查 字幕组丙")
@@ -498,7 +498,7 @@ func TestUIFollowingActionsSurviveSearchFilter(t *testing.T) {
 	}
 	s.project(snapshot, nil)
 	s.FollowSearch = "字幕组乙"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 
 	uiClick(t, tt, "打开追番 字幕组乙")
 	uiClick(t, tt, "更多操作")
@@ -549,7 +549,7 @@ func TestUIFollowingCardClickOpensEpisodeLibrary(t *testing.T) {
 		t.Run(activation, func(t *testing.T) {
 			s := uiFixture(t, "following")
 			s.Subscriptions = s.Subscriptions[:1]
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			sub := s.Subscriptions[0]
 			label := "打开追番 " + sub.GroupName
 			switch activation {
@@ -579,7 +579,7 @@ func TestUIFollowingCardClickOpensEpisodeLibrary(t *testing.T) {
 
 func TestUIBrowseCardOpensFollowedResourceList(t *testing.T) {
 	s := uiFixture(t, "browse")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	title := s.KnownAnime[s.AnimeID].Title
 	wantID := s.Subscriptions[0].ID
 	uiClick(t, tt, "查看 "+title)
@@ -592,7 +592,7 @@ func TestUIBrowseCardOpensFollowedResourceList(t *testing.T) {
 func TestUIDetailFreshSelectionFromResourceView(t *testing.T) {
 	s := uiFixture(t, "following")
 	s.openFollowedResources(s.Subscriptions[0].AnimeID, "following")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "重新选字幕组")
 	if s.ViewResources || s.Backfill || s.EditID != "" || !s.ChoosingGroup {
 		t.Fatalf("fresh selection state: view=%v backfill=%v edit=%q choosing=%v", s.ViewResources, s.Backfill, s.EditID, s.ChoosingGroup)
@@ -604,7 +604,7 @@ func TestUIDetailFreshSelectionFromResourceView(t *testing.T) {
 
 func TestUIFollowingListScrollSurvivesNavigation(t *testing.T) {
 	s := uiFixture(t, "following")
-	tt := ui.NewTester(s.view, 1320, 480)
+	tt := newTestUI(t, s.view, 1320, 480)
 	tt.Frame()
 	bounds := tt.Image().Bounds()
 	tt.Scroll(float32(bounds.Dx())*.5, float32(bounds.Dy())-40, 0, 400)
@@ -628,7 +628,7 @@ func TestUIFollowingListScrollSurvivesNavigation(t *testing.T) {
 
 func TestUIDownloadListScrollResetsOnFilterChange(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Frame()
 	s.DownloadScroll.Y = 260
 	tt.Frame()
@@ -684,7 +684,7 @@ func TestUIFollowingRetryFailedChecksBatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.project(snapshot, nil)
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "重试检查")
 	uiClick(t, tt, "重试检查")
 	deadline := time.NewTimer(4 * time.Second)
@@ -719,7 +719,7 @@ func TestUIFollowingHidesRetryWhenChecksHealthy(t *testing.T) {
 		s.Subscriptions[i].CheckFailed = false
 		s.Subscriptions[i].LastError = ""
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if tt.HasText("重试检查") {
 		t.Fatal("healthy follows still offered the batch retry action")
 	}
@@ -731,7 +731,7 @@ func TestUIFollowingHidesRetryWhenOnlyPausedFollowsFailed(t *testing.T) {
 		s.Subscriptions[i].CheckFailed = true
 		s.Subscriptions[i].Paused = true
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if tt.HasText("重试检查") {
 		t.Fatal("batch retry offered for follows it would skip")
 	}
@@ -758,7 +758,7 @@ func TestSpeedTextFormatsTransferRates(t *testing.T) {
 
 func TestUIDownloadsShowDashForStoppedTransfers(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "↓ —", "↑ 117 KiB/s")
 }
 
@@ -768,13 +768,13 @@ func TestUINavigationCallsOutFailedChecks(t *testing.T) {
 	s.Subscriptions[1].LastError = "RSS 请求超时"
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "1 失败")
 	s.Subscriptions[1].CheckFailed = false
 	s.Subscriptions[1].LastError = ""
 	s.Downloads[1].Failed = false
 	s.Downloads[1].Error = ""
-	healthy := ui.NewTester(s.view, 1320, 860)
+	healthy := newTestUI(t, s.view, 1320, 860)
 	if healthy.HasText("失败") {
 		t.Fatal("healthy follows still flagged a failure in the navigation")
 	}
@@ -785,7 +785,7 @@ func TestUIFollowingCancelSubscriptionDialog(t *testing.T) {
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
 	sub := s.Subscriptions[0]
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "打开追番 "+sub.GroupName)
 	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, "取消追番")
@@ -833,7 +833,7 @@ func TestUIRemoveSubscriptionForwardsToCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.project(snapshot, nil)
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "打开追番 桥接字幕组")
 	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, "取消追番")
@@ -862,7 +862,7 @@ func TestUIRemoveSubscriptionForwardsToCore(t *testing.T) {
 
 func TestUIDownloadsOfferPauseDeleteAndKeepTaskDismissal(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "暂停", "删除")
 	uiClick(t, tt, "暂停")
 	if s.Downloads[0].Paused || s.Downloads[0].Progress != .43 {
@@ -901,7 +901,7 @@ func TestUIDownloadsOfferOneTransferActionPerState(t *testing.T) {
 			s.Downloads = s.Downloads[:1]
 			d := &s.Downloads[0]
 			d.Progress, d.Paused, d.Stopped, d.Failed = tc.progress, tc.paused, tc.stopped, tc.failed
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			for _, action := range []string{"暂停", "继续", "重试", "停止下载", "停止分享"} {
 				_, visible := tt.Find(action)
 				if visible != (action == tc.action) {
@@ -921,7 +921,7 @@ func TestUIRemoveDialogStopButtonAndLayout(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[:1]
 	s.Downloads[0].Stopped = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "已停止")
 	if tt.HasText("已完成，分享中") || tt.HasText("已完成，已停止分享") {
 		t.Fatal("a stopped mid-download task must not read as completed")
@@ -974,7 +974,7 @@ func TestUIRemoveDownloadForwardsDeleteAndRedownloadToCore(t *testing.T) {
 			if len(s.Downloads) != 1 || s.Downloads[0].ID != hash {
 				t.Fatalf("projected downloads: %+v", s.Downloads)
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiClick(t, tt, "删除")
 			uiClick(t, tt, tc.button)
 			deadline := time.NewTimer(2 * time.Second)
@@ -1006,7 +1006,7 @@ func TestUIActionsDelegateInsteadOfChangingFixtureState(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "暂停全部下载")
 	uiClick(t, tt, "暂停")
 	uiClick(t, tt, "重试")
@@ -1032,7 +1032,7 @@ func TestUIDownloadsGroupByAnimeWithSummary(t *testing.T) {
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
 	s.Downloads[1].MB = 0
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	headers := 0
 	for _, text := range tt.Texts() {
 		if text == "星海旅记" {
@@ -1053,7 +1053,7 @@ func TestUIDownloadsFilterHidesOtherStates(t *testing.T) {
 		{ID: "filter-failed", AnimeID: s.AnimeID, Title: "失败的资源", Failed: true, Error: "连接超时，请重试"},
 	}
 	s.DownloadFilter = downloadsSeeding
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "已完成的资源")
 	if tt.HasText("下载中的资源") {
 		t.Error("downloading resource visible under completed filter")
@@ -1068,7 +1068,7 @@ func TestUIDownloadsEmptyFilterOffersReset(t *testing.T) {
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
 	s.DownloadFilter = downloadsPaused
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "这个筛选下没有下载", "查看全部下载")
 	uiClick(t, tt, "查看全部下载")
 	if s.DownloadFilter != downloadsAll {
@@ -1083,7 +1083,7 @@ func TestUIDownloadsUseMeasuredSpeedsErrorsAndOpenFolder(t *testing.T) {
 	s.Downloads[0].MB = 0
 	opened := ""
 	s.OpenFolder = func(path string) { opened = path }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "↓ 2.6 MiB/s", "↑ 78 KiB/s", "大小未知")
 	if tt.HasText("4.2 MB/s") || tt.HasText("0 MB / 0 MB") {
 		t.Fatal("download shows fabricated speed or size")
@@ -1144,7 +1144,7 @@ func TestUIDownloadPlayButtonOpensFirstVideo(t *testing.T) {
 	s.PlayFile = func(path string) error { played = path; return nil }
 	updates := make(chan func(), 2)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("播放"); !ok {
 		t.Fatal("a finished download must offer 播放")
 	}
@@ -1175,7 +1175,7 @@ func TestUIDownloadPlayRejectsNonMediaFiles(t *testing.T) {
 	s.PlayFile = func(path string) error { played = path; return nil }
 	updates := make(chan func(), 2)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("播放"); !ok {
 		t.Fatal("finished download must offer 播放")
 	}
@@ -1205,7 +1205,7 @@ func TestUIDownloadPlayReportsMissingFiles(t *testing.T) {
 	s.PlayFile = func(string) error { return nil }
 	updates := make(chan func(), 2)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "播放")
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
@@ -1254,7 +1254,7 @@ func TestUIDownloadFilesDialogShowsEntriesAndActions(t *testing.T) {
 	s.CopyText = func(text string) { copied = text }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "查看文件")
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
@@ -1283,7 +1283,7 @@ func TestUIDownloadFilesEntryHiddenBeforeFinish(t *testing.T) {
 	s.Downloads = s.Downloads[:1]
 	s.Engine = &filesTestEngine{}
 	s.CopyText = func(string) {}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("查看文件"); ok {
 		t.Fatal("a downloading task must not offer 查看文件")
 	}
@@ -1292,7 +1292,7 @@ func TestUIDownloadOffersNoPlayButtonBeforeFinish(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[:1]
 	s.PlayFile = func(string) error { return nil }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("播放"); ok {
 		t.Fatal("a downloading task must not offer 播放")
 	}
@@ -1308,7 +1308,7 @@ func TestUICompletedPausedDownloadCanResume(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[2:3]
 	s.Downloads[0].Paused = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "100%", "已暂停")
 	if _, ok := tt.Find("继续"); !ok {
 		t.Fatal("completed paused task must retain its resume action")
@@ -1336,7 +1336,7 @@ func TestUISettingsBusyDisablesChangesAndQuit(t *testing.T) {
 			picked, quit := false, false
 			s.PickFolder = func() { picked = true }
 			s.Quit = func() { quit = true }
-			tt := ui.NewTester(s.view, 1320, height)
+			tt := newTestUI(t, s.view, 1320, height)
 			uiClick(t, tt, "选择文件夹")
 			before := s.ReduceEffects
 			uiClick(t, tt, "减少动态效果")
@@ -1351,7 +1351,7 @@ func TestUISettingsBusyDisablesChangesAndQuit(t *testing.T) {
 
 func TestUISettingsProxyModesAndCustomAddress(t *testing.T) {
 	s := uiFixture(t, "settings")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiScrollTo(t, tt, "自定义")
 	uiRequireText(t, tt, "网络与代理", "代理", "跟随系统代理：http://127.0.0.1:7897", "自动", "关闭", "自定义")
 
@@ -1377,7 +1377,7 @@ func TestUISettingsProxyModesAndCustomAddress(t *testing.T) {
 
 func TestUISettingsSeedDurationSavesAndUpdatesCopy(t *testing.T) {
 	s := uiFixture(t, "settings")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	s.TransferLimits.duration.value = "37"
 	tt.Frame()
 	uiScrollTo(t, tt, "保存限额")
@@ -1400,7 +1400,7 @@ func TestUISeedStopRuleFollowsDownloadsPage(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[2:3]
 	s.Seed = "不限时长"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "分享率达到 1:1 后停止分享")
 	s.Seed = "30 分钟"
 	s.SeedRatio = "2:1"
@@ -1413,13 +1413,13 @@ func TestUISeedStopRuleWithoutLimitsSaysSo(t *testing.T) {
 	s.Downloads = s.Downloads[2:3]
 	s.Seed = "不限时长"
 	s.SeedRatio = "不限"
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "不会自动停止分享。")
 }
 
 func TestUISettingsShowSeedAdvancedOptions(t *testing.T) {
 	s := uiFixture(t, "settings")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiScrollTo(t, tt, "分享率上限")
 	uiRequireText(t, tt, "分享率上限", "分享率上限不限", "保存限额")
 	if s.SeedRatio != "1:1" {
@@ -1441,7 +1441,7 @@ func TestUIRenderFixtureShowsNoFailures(t *testing.T) {
 	}
 	for _, page := range []string{"browse", "following", "downloads"} {
 		s.Page = page
-		tt := ui.NewTester(s.view, 1320, 860)
+		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Frame()
 		for _, text := range tt.Texts() {
 			if text == "检查失败" || text == "重试检查" || text == "失败 1" || text == "失败 2" {
@@ -1499,7 +1499,7 @@ func isWarmStoneMark(r, g, b int) bool {
 func TestUIBrandMarkReplacesLetterPlaceholders(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Catalog[0].Cover = ""
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if slices.Contains(tt.Texts(), "D") {
 		t.Errorf("bare D placeholder still rendered; texts=%q", tt.Texts())
 	}
@@ -1534,7 +1534,7 @@ func TestUICoverInFlightShowsLoadingIndicator(t *testing.T) {
 			covers[url] = saved
 		}
 	})
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	if _, ok := tt.Find("正在加载封面"); !ok {
 		t.Fatal("in-flight cover shows no loading indicator")
 	}
@@ -1556,7 +1556,7 @@ func TestUIResourcePreviewSortsByEpisode(t *testing.T) {
 		{ID: "ep-01", Title: "[回归测试组甲] 星海旅记 - 01 [1080p][简日内嵌].mkv", Episode: "01", Published: "2025-04-07 21:30"},
 		{ID: "ep-35", Title: "[回归测试组甲] 星海旅记 - 3.5 [1080p][简日内嵌].mkv", Episode: "3.5", Published: "2025-05-07 21:30"},
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	position := func(label string) int {
 		for i, text := range tt.Texts() {
 			if text == label {
@@ -1583,18 +1583,18 @@ func TestUIDownloadNavCallsOutFailures(t *testing.T) {
 		s.Downloads[i].Failed = false
 		s.Downloads[i].Error = ""
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "3")
 	s.Downloads[0].Failed = true
 	s.Downloads[2].Failed = true
-	broken := ui.NewTester(s.view, 1320, 860)
+	broken := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, broken, "2 失败")
 }
 
 func TestUIResourceRowShowsStoppedTransfer(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads[0].Stopped = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "已停止")
 	if tt.HasText("下载中 43%") {
 		t.Fatal("stopped transfer still shows live progress on the resource row")
@@ -1641,7 +1641,7 @@ func TestUIDownloadsPauseAllIgnoresStoppedTransfers(t *testing.T) {
 	s.Engine = engine
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "继续全部下载")
 	uiClick(t, tt, "继续全部下载")
 	deadline := time.NewTimer(5 * time.Second)
@@ -1669,7 +1669,7 @@ func TestUIDownloadsFilterResetSurvivesEmptyFilter(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.DownloadScroll = ui.ScrollState{Y: 400}
 	s.DownloadFilter = downloadsPaused
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "查看全部下载")
 	if s.DownloadFilter != downloadsAll {
 		t.Fatal("return-to-all click did not apply")
@@ -1712,7 +1712,7 @@ func TestUIFilesDialogScopesResultsToTask(t *testing.T) {
 	s.PlayFile = func(string) error { return nil }
 	updates := make(chan func(), 8)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "查看文件")
 	if got := <-engine.calls; got != "files-a" {
 		t.Fatalf("first open requested %q, want files-a", got)
@@ -1778,7 +1778,7 @@ func TestUIFilesDialogClearsStaleEntriesOnOpen(t *testing.T) {
 		case <-time.After(5 * time.Second):
 		}
 	})
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	s.openFiles(1)
 	if got := <-engine.calls; got != "files-b" {
 		t.Fatalf("first open requested %q, want files-b", got)
@@ -1812,7 +1812,7 @@ func TestUIFilesDialogEmptyResultIsTerminal(t *testing.T) {
 	s.PlayFile = func(string) error { return nil }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "查看文件")
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
@@ -1831,7 +1831,7 @@ func TestUIFilesDialogEmptyResultIsTerminal(t *testing.T) {
 
 func TestUIResourceTagOpensFilterPopover(t *testing.T) {
 	s := uiFixture(t, "detail")
-	tt := ui.NewTester(func(c *ui.Context) { s.tagChip(c, "tag-render-resource-3-1", "CHS") }, 420, 320)
+	tt := newTestUI(t, func(c *ui.Context) { s.tagChip(c, "tag-render-resource-3-1", "CHS") }, 420, 320)
 	uiClick(t, tt, "筛选 CHS")
 	uiRequireText(t, tt, "筛选「CHS」", "只要含「CHS」的", "不要含「CHS」的")
 	uiClick(t, tt, "只要含「CHS」的")

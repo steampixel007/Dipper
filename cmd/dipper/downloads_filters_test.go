@@ -38,7 +38,7 @@ func TestUIDownloadEmptyFiltersKeepNavigation(t *testing.T) {
 				s.Downloads[0].Paused = false
 			}
 			s.DownloadFilter = filter
-			tt := ui.NewTester(s.view, 1040, 720)
+			tt := newTestUI(t, s.view, 1040, 720)
 			uiRequireText(t, tt, "这个筛选下没有下载", "全部", "下载中", "分享中", "已暂停", "失败", "已停止")
 			if _, ok := tt.Find("搜索下载"); !ok {
 				t.Fatal("empty filter hides search")
@@ -65,7 +65,7 @@ func TestUIDownloadEmptySearchRetainsFilterContext(t *testing.T) {
 		{ID: "paused", AnimeID: s.AnimeID, Title: "暂停资源", Progress: .5, Paused: true},
 	}
 	s.DownloadFilter, s.DownloadSearch = downloadsStopped, "找不到"
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	uiRequireText(t, tt, "没有匹配的下载", "全部 2", "下载中 0", "分享中 0", "已暂停 1", "失败 0", "已停止 1")
 	uiClick(t, tt, "清除搜索")
 	if s.DownloadSearch != "" || s.DownloadFilter != downloadsStopped {
@@ -89,7 +89,7 @@ func TestUIDownloadFiltersWrapAtDoubleTextScale(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = []Download{{ID: "stopped", AnimeID: s.AnimeID, Title: "停止资源", Stopped: true}}
 	s.DownloadFilter = downloadsPaused
-	tt := ui.NewTesterWith(s.view, 760, 760, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
+	tt := newTestUIWith(t, s.view, 760, 760, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	tt.Frame()
 	first, ok := tt.Find("全部")
 	if !ok {
@@ -122,7 +122,7 @@ func TestUIDownloadFiltersStaySingleRowWhenWide(t *testing.T) {
 	}
 	s.DownloadFilter = downloadsFailed
 	for _, size := range [][2]int{{1304, 891}, {1040, 720}} {
-		tt := ui.NewTester(s.view, size[0], size[1])
+		tt := newTestUI(t, s.view, size[0], size[1])
 		tt.Frame()
 		first, ok := tt.Find("全部")
 		if !ok {
@@ -141,7 +141,7 @@ func TestUIDownloadFiltersStaySingleRowWhenWide(t *testing.T) {
 func TestUIDownloadFailedPausedOffersOnlyRetry(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = []Download{{ID: "failed-paused", AnimeID: s.AnimeID, Title: "失败资源", Failed: true, Paused: true, Error: "连接超时"}}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "失败")
 	if _, ok := tt.Find("重试"); !ok {
 		t.Fatalf("failed paused download has no retry: %q", tt.Texts())

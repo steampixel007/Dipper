@@ -269,25 +269,33 @@ func (motion *browseContinuity) capturePosterPart(element ui.Element, id string,
 		prev := motion.previousPosters[id]
 		flight := motion.flight
 		if titleFont.Size > 0 {
-			reuse := card.titleImage
-			if reuse.canvas == nil {
-				reuse = prev.titleImage
+			if flight != nil && flight.id == id {
+				card.title, card.titleImage = box, part
+			} else {
+				reuse := card.titleImage
+				if reuse.canvas == nil {
+					reuse = prev.titleImage
+				}
+				if flight != nil && (flight.from.titleImage.canvas == reuse.canvas || motion.shown.titleImage.canvas == reuse.canvas) {
+					reuse = browseImagePart{}
+				}
+				card.title, card.titleImage = box, part.retain(p, reuse)
 			}
-			if flight != nil && (flight.from.titleImage.canvas == reuse.canvas || motion.shown.titleImage.canvas == reuse.canvas) {
-				reuse = browseImagePart{}
-			}
-			card.title, card.titleImage = box, part.retain(p, reuse)
 			card.titleFont = titleFont
 			card.titleWidth = box.W
 		} else {
-			reuse := card.coverImage
-			if reuse.canvas == nil {
-				reuse = prev.coverImage
+			if flight != nil && flight.id == id {
+				card.cover, card.coverImage = box, part
+			} else {
+				reuse := card.coverImage
+				if reuse.canvas == nil {
+					reuse = prev.coverImage
+				}
+				if flight != nil && (flight.from.coverImage.canvas == reuse.canvas || motion.shown.coverImage.canvas == reuse.canvas) {
+					reuse = browseImagePart{}
+				}
+				card.cover, card.coverImage = box, part.retain(p, reuse)
 			}
-			if flight != nil && (flight.from.coverImage.canvas == reuse.canvas || motion.shown.coverImage.canvas == reuse.canvas) {
-				reuse = browseImagePart{}
-			}
-			card.cover, card.coverImage = box, part.retain(p, reuse)
 		}
 		motion.posters[id] = card
 		if flight == nil || flight.id != id || flight.reduced || !browseRectVisible(flight.from.cover) ||
@@ -310,13 +318,6 @@ func (s *State) browsePanelCapture(element ui.Element, modal bool) ui.Element {
 			return
 		}
 		whole := part
-		if modal {
-			reuse := motion.panel.whole
-			if flight := motion.flight; flight != nil && (flight.from.panel.whole.canvas == reuse.canvas || motion.shown.panel.whole.canvas == reuse.canvas) {
-				reuse = browseImagePart{}
-			}
-			whole = part.retain(p, reuse)
-		}
 		scale := p.Scale()
 		cover := intersectBrowseRects(motion.panelCover, motion.panelViewport)
 		title := intersectBrowseRects(motion.panelTitle, motion.panelViewport)

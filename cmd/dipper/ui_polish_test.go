@@ -17,7 +17,7 @@ func TestUIBackfillStatusPillDoesNotStretchFullWidth(t *testing.T) {
 	s.Rule = cloneRule(s.Subscriptions[0].Rule)
 	s.beginBackfill()
 
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	pill := requireLayoutBound(t, tt, "下载已有资源", 1320, 860)
 	if pill.W > 260 {
 		t.Fatalf("backfill status pill stretched across the header: %+v", pill)
@@ -41,7 +41,7 @@ func TestUISidebarSelectsReturnDestinationOnDetailPage(t *testing.T) {
 			s := uiFixture(t, "detail")
 			s.DetailReturn = tc.detailReturn
 			s.ViewResources = tc.viewResources
-			tt := ui.NewTesterWith(s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			item, ok := tt.AccessByRole(ui.RoleTreeItem, tc.wantSelected)
 			if !ok || !item.Selected {
 				t.Fatalf("sidebar did not select %q for detailReturn=%q viewResources=%v: %+v", tc.wantSelected, tc.detailReturn, tc.viewResources, item)
@@ -52,7 +52,7 @@ func TestUISidebarSelectsReturnDestinationOnDetailPage(t *testing.T) {
 
 func TestUIDownloadGroupTitleClickCollapsesAndExpands(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	uiRequireText(t, tt, "分享率 0.36")
 	uiClick(t, tt, "收起 星海旅记")
@@ -77,7 +77,7 @@ func TestUIBrowseSplitToolbarStaysSingleRow(t *testing.T) {
 	})
 	s.openBrowseDetail(s.Catalog[0])
 
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	search := requireLayoutBound(t, tt, "搜索番剧", 1320, 860)
 	season := requireLayoutBound(t, tt, "春季", 1320, 860)
 	if delta := (search.Y + search.H/2) - (season.Y + season.H/2); delta > 8 || delta < -8 {
@@ -97,7 +97,7 @@ func TestUIBrowseDetailGroupChipOpensSelectedGroup(t *testing.T) {
 	})
 	s.openBrowseDetail(s.Catalog[0])
 
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiClick(t, tt, "选择字幕组 "+s.Groups[1])
 	if s.Page != "detail" || s.Group != 1 || s.GroupIDs[s.Group] != s.GroupIDs[1] {
 		t.Fatalf("clicking group chip did not open selected group: page=%q group=%d ids=%v", s.Page, s.Group, s.GroupIDs)
@@ -106,7 +106,7 @@ func TestUIBrowseDetailGroupChipOpensSelectedGroup(t *testing.T) {
 
 func TestUIDownloadsDeduplicatesSharedFolderAndPolicyLinksToSettings(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	folderLabel := "保存位置：" + s.Downloads[0].Folder
 	occurrences := 0
@@ -134,7 +134,7 @@ func TestUIFilesDialogCopyShowsFeedbackAndShortcutsNavigate(t *testing.T) {
 	s.FilesID = s.Downloads[2].ID
 	s.Files = []downloader.DownloadedFile{{Path: `C:\Downloads\Dipper\星海旅记\ep02.mkv`, Size: 236_000_000}}
 
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiClick(t, tt, "复制路径 "+s.Files[0].Path)
 	if copied != s.Files[0].Path {
 		t.Fatalf("copied path = %q, want %q", copied, s.Files[0].Path)
@@ -169,7 +169,7 @@ func TestUITopbarOmitsDuplicateHelpAndTitleScalesAboveSection(t *testing.T) {
 		t.Fatalf("textTitle (%v) should scale above textSection (%v)", textTitle, textSection)
 	}
 	s := uiFixture(t, "browse")
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if _, found := tt.Find("打开追番指南"); found {
 		t.Fatal("topbar still renders duplicate help button")
 	}
@@ -191,7 +191,7 @@ func TestUISidebarFocusedSelectionKeepsHighTextContrast(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			s := uiFixture(t, "browse")
 			s.Appearance = appearance
-			tt := ui.NewTesterWith(s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 			// Clicking a sidebar item gives the sidebar focus (chosen && focused).
 			uiClick(t, tt, "下载")
@@ -229,7 +229,7 @@ func TestUIBrowseDetailSurfaceStaysUniformAcrossThemes(t *testing.T) {
 			s := uiFixture(t, "browse")
 			s.Appearance = appearance
 			s.openBrowseDetail(s.Catalog[0])
-			tt := ui.NewTesterWith(s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 			closeBtn := requireLayoutBound(t, tt, "关闭番剧详情", 1040, 720)
 			pal := lightPalette
@@ -261,7 +261,7 @@ func TestUIViewResourcesBreadcrumbSingleColumnAndLibraryPrimaryCTA(t *testing.T)
 		},
 	})
 	s.openBrowseDetail(s.Catalog[0])
-	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	libBounds := requireLayoutBound(t, tt, "进入剧集库", 1320, 860)
 	resBounds := requireLayoutBound(t, tt, "查看资源", 1320, 860)
 	frame := tt.Image()
@@ -296,7 +296,7 @@ func TestUISidebarSelectionPillGlidesAcrossItems(t *testing.T) {
 	s := uiFixture(t, "browse")
 	s.Appearance = appearanceDark
 	s.ReduceEffects = false
-	tt := ui.NewTester(s.view, 1040, 720)
+	tt := newTestUI(t, s.view, 1040, 720)
 	tt.Advance(200 * time.Millisecond)
 
 	following, ok := tt.AccessByRole(ui.RoleTreeItem, "我的追番")

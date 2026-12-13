@@ -102,7 +102,7 @@ func TestUIPosterRowsKeepTitlesAligned(t *testing.T) {
 						state.Subscriptions[2].GroupName = strings.Repeat("很长的字幕组名称", 3)
 						state.Subscriptions[2].Completed = 12
 					}
-					tester := ui.NewTesterWith(state.view, width, 1600, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
+					tester := newTestUIWith(t, state.view, width, 1600, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
 					firstTitle := requireLayoutBound(t, tester, state.Catalog[0].Title, float32(width), 1600)
 					longTitle := requireLayoutBound(t, tester, state.Catalog[2].Title, float32(width), 1600)
 					if longTitle.H <= firstTitle.H {

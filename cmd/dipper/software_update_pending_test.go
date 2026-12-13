@@ -26,7 +26,7 @@ func softwareAutoFixture(t *testing.T) (*State, *ui.Tester, chan func()) {
 	s.Platform = "windows"
 	s.SoftwareAuto = true
 	s.SoftwareAutoDownload = true
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTestUI(t, func(c *ui.Context) {
 		ui.Column(c).Children(func() {
 			s.softwareNotice(c)
 			s.softwareUpdateSettings(c)
@@ -137,7 +137,7 @@ func TestSoftwareAutoDownloadPortableAndNoticeRestart(t *testing.T) {
 		t.Fatal("a repeated check discarded or redownloaded an installable update")
 	}
 	s.Page = "following"
-	tt = ui.NewTester(s.view, 1040, 720)
+	tt = newTestUI(t, s.view, 1040, 720)
 	uiRequireText(t, tt, message)
 	uiClick(t, tt, message)
 	if !s.SoftwareUpdate.Busy || !s.SoftwareUpdate.Installing {

@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/source"
@@ -120,7 +119,7 @@ func TestResourceRowUsesRawBytes(t *testing.T) {
 	r := s.ResourceList[0]
 	r.Bytes, r.MB = 1_250_001, 486
 	s.ResourceList = []Resource{r}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "1.25 MB")
 	if tt.HasText("486 MB") {
 		t.Fatal("resource row ignored its exact byte size")
@@ -242,7 +241,7 @@ func TestUIDownloadGroupSizeLabels(t *testing.T) {
 				s.Downloads[index].ID = string(rune('a' + index))
 				s.Downloads[index].AnimeID = s.AnimeID
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, scenario.want)
 		})
 	}
@@ -303,7 +302,7 @@ func TestUIDownloadSharingRatioUsesRawBytes(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			s := uiFixture(t, "downloads")
 			s.Downloads = []Download{{ID: "ratio", AnimeID: s.AnimeID, Bytes: 1_000_001, MB: 2, DownloadedBytes: scenario.downloaded, UploadedBytes: 2_000_002, UploadedMB: 3, Progress: 1}}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, "分享率 "+scenario.want+"，分享时间 0 分钟")
 		})
 	}
@@ -333,7 +332,7 @@ func TestUIDownloadPositiveSharingTimeUsesReadableUnit(t *testing.T) {
 		Bytes: 1_000_000, DownloadedBytes: 1_000_000,
 		UploadedBytes: 250_000, Progress: 1, SeedSeconds: 1,
 	}}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "分享率 0.25，分享时间不足 1 分钟")
 	if tt.HasText("分享时间 0 分钟") {
 		t.Fatal("a positive sharing duration was reported as zero")

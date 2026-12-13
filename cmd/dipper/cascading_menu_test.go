@@ -220,7 +220,7 @@ func TestUICascadingMenuKeepsFlippedAnchorAndStableHitTargets(t *testing.T) {
 		}},
 		{Key: "last", Label: "Last action"},
 	}
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTestUI(t, func(c *ui.Context) {
 		w, h := c.Size()
 		resized := lastWidth != 0 && lastWidth != w
 		lastWidth = w

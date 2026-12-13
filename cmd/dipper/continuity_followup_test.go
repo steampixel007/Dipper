@@ -17,7 +17,7 @@ func TestUIQueueMembershipReflowsThroughTheLastTask(t *testing.T) {
 	first, last := s.Downloads[0], s.Downloads[2]
 	first.Progress = 1
 	s.Downloads = []Download{first, last}
-	tt := ui.NewTester(s.view, 1320, 950)
+	tt := newTestUI(t, s.view, 1320, 950)
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
 	m := &s.downloadListMotion
@@ -52,7 +52,7 @@ func TestUIResourceEpisodeFilterKeepsTheSelectedRowInMotion(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ViewResources = true
 	s.ReduceEffects = false
-	tt := ui.NewTester(s.view, 1320, 940)
+	tt := newTestUI(t, s.view, 1320, 940)
 	tt.Advance(350 * time.Millisecond)
 	tt.Frame()
 	m := &s.resourceListMotion
@@ -105,7 +105,7 @@ func checkVersionSetupHero(t *testing.T, width int) {
 	s.Catalog[0].Cover = coverName
 	s.Catalog[0].Title = strings.Repeat("星海旅记在远方相遇", 6)
 	s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
-	tt := ui.NewTester(s.view, width, 920)
+	tt := newTestUI(t, s.view, width, 920)
 	tt.Advance(350 * time.Millisecond)
 	uiClick(t, tt, "查看 "+s.Catalog[0].Title)
 	m := &s.versionHero
@@ -137,7 +137,7 @@ func TestUIHistoryMenuFadesOutAndReopensWithReducedMotion(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[2:3]
 	s.Downloads[0].Stopped = true
-	tt := ui.NewTester(s.view, 1320, 840)
+	tt := newTestUI(t, s.view, 1320, 840)
 	uiClick(t, tt, "下载记录 1")
 	label := "下载记录操作 " + s.Downloads[0].ID
 	closed := cloneImage(tt.Image())
@@ -164,7 +164,7 @@ func TestUILibraryHeadingMovesThroughTheTopbarGap(t *testing.T) {
 	s.LibraryID = s.Subscriptions[0].ID
 	s.ReduceEffects = false
 	hide := false
-	tt := ui.NewTesterWith(func(c *ui.Context) {
+	tt := newTestUIWith(t, func(c *ui.Context) {
 		s.view(c)
 		if hide {
 			s.resourceTitle.viewport = ui.Element{}
@@ -194,7 +194,7 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.ReduceEffects = false
 	s.Downloads = s.Downloads[2:3]
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(350 * time.Millisecond)
 	button := requireLayoutBound(t, tt, "删除", 1320, 860)
 	tt.Move(button.X+button.W/2, button.Y+button.H/2)
@@ -233,7 +233,7 @@ func TestUISetupEpisodeComparisonReversesFromTheVisibleRow(t *testing.T) {
 	s.ResourceList[2].Tokens = s.ResourceList[1].Tokens
 	s.setupVersions()
 	s.ShowEpisodeDetails = true
-	tt := ui.NewTester(s.view, 1320, 1080)
+	tt := newTestUI(t, s.view, 1320, 1080)
 	const action = "同集 2 条 · 更换"
 	uiScrollTo(t, tt, action)
 	tt.Advance(350 * time.Millisecond)
@@ -344,7 +344,7 @@ func TestUIEpisodeMenuReopensFromItsClosingFrame(t *testing.T) {
 	s.LibraryID = s.Subscriptions[0].ID
 	s.Downloads = s.Downloads[2:3]
 	s.ReduceEffects = false
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	trigger := "剧集操作 " + s.Downloads[0].ID
 	tt.Advance(350 * time.Millisecond)
 	closed := cloneImage(tt.Image())
@@ -373,7 +373,7 @@ func TestUISeasonLoadCarriesSharedPostersWithoutKeepingTheirActions(t *testing.T
 	s := uiFixture(t, "browse")
 	s.ReduceEffects = false
 	shared, other := s.Catalog[0], s.Catalog[1]
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(350 * time.Millisecond)
 	m := &s.browseGridMotion
 	from := m.current[shared.ID]
@@ -416,7 +416,7 @@ func TestUIHistoryRemovalPanelUsesTheMenuItemAndReturnsFocus(t *testing.T) {
 	s.ReduceEffects = false
 	s.Downloads = s.Downloads[2:3]
 	s.Downloads[0].Stopped = true
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "下载记录 1")
 	trigger := "下载记录操作 " + s.Downloads[0].ID
 	openPanel := func() {

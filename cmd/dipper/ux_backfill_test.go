@@ -5,8 +5,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func onlyNewBackfill(s *State) {
@@ -29,7 +27,7 @@ func TestUXBackfillPausedQueuesUntilManualResume(t *testing.T) {
 	s.EditID = saved.ID
 	onlyNewBackfill(s)
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	texts := strings.Join(tester.Texts(), "\n")
 	s.commit()
 	finishSubmission(t, s, updates)
@@ -84,7 +82,7 @@ func TestUXBackfillPausedActionQueuesUntilResume(t *testing.T) {
 	s.EditID = saved.ID
 	onlyNewBackfill(s)
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	uiClick(t, tester, "下载选中资源")
 	finishSubmission(t, s, updates)
 
@@ -109,7 +107,7 @@ func TestUXBackfillPartialDeliveryKeepsSavedTasks(t *testing.T) {
 	onlyNewBackfill(s)
 	engine.reject = true
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	uiClick(t, tester, "下载选中资源")
 	finishSubmission(t, s, updates)
 
@@ -137,7 +135,7 @@ func TestUXBackfillDuplicateActivationSubmitsOnce(t *testing.T) {
 	onlyNewBackfill(s)
 	engine.gate = make(chan struct{})
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	button, ok := tester.Find("下载选中资源")
 	if !ok {
 		t.Fatalf("missing backfill action; texts=%q", tester.Texts())
@@ -165,7 +163,7 @@ func TestUXBackfillEmptySelectionDoesNotSubmit(t *testing.T) {
 		s.Checked[id] = false
 	}
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	uiRequireText(t, tester, "请选择要下载的已有资源", "下载选中资源")
 	uiClick(t, tester, "下载选中资源")
 
@@ -190,7 +188,7 @@ func TestUXBackfillBatchPartialFailureKeepsSuccessAndRetriesFailure(t *testing.T
 	s.History[5].Magnet = ""
 	s.History[5].TorrentURL = "http://127.0.0.1:1/missing.torrent"
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	uiClick(t, tester, "下载选中资源")
 	finishSubmission(t, s, updates)
 

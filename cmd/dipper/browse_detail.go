@@ -318,7 +318,7 @@ func browseDetailWidth(c *ui.Context) float32 {
 func (s *State) browseDetailDialog(c *ui.Context) {
 	open, backdropClicked := true, false
 	pal := colors(c)
-	ui.DialogBase(c.Key("browse-detail-dialog"), &open, func(backdrop, panel ui.Element) {
+	ui.DialogBase(c.Key("browse-detail-dialog-"+s.browseDetail.anime.ID), &open, func(backdrop, panel ui.Element) {
 		width, height := c.Size()
 		if s.browseMotion.flight == nil {
 			backdrop.Background(pal.scrim)

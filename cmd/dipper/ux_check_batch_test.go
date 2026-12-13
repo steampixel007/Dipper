@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
@@ -71,7 +70,7 @@ func TestUXBatchFailedChecksContinuesAndReportsPartialFailure(t *testing.T) {
 	}
 	s.project(state, nil)
 
-	tester := ui.NewTester(s.view, 1040, 720)
+	tester := newTestUI(t, s.view, 1040, 720)
 	uiClick(t, tester, "重试检查")
 	if !s.Busy || !strings.Contains(s.Notice, "正在检查 3 个追番的更新") {
 		t.Fatalf("batch did not start once: busy=%v notice=%q", s.Busy, s.Notice)

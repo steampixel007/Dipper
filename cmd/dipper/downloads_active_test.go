@@ -8,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
@@ -35,7 +34,7 @@ func TestUIDownloadsHideFinishedSharing(t *testing.T) {
 			download := scenario.download
 			download.ID, download.AnimeID, download.Title = "active-task", s.AnimeID, "状态测试资源"
 			s.Downloads = []Download{download}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			if got := tt.HasText(download.Title); got != scenario.visible {
 				t.Fatalf("finished-sharing visibility=%v, want %v; texts=%q", got, scenario.visible, tt.Texts())
 			}
@@ -60,7 +59,7 @@ func TestUIDownloadsFinishedSharingDoesNotLeakIntoSearchOrCounts(t *testing.T) {
 		{ID: "sharing", AnimeID: s.AnimeID, Title: "正在分享的资源", Progress: 1},
 		{ID: "finished", AnimeID: "render-2", Title: "已经结束分享的资源", Progress: 1, Stopped: true, MB: 900},
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "2", "全部 2", "下载中 1", "分享中 1", "2 个下载任务，下载中 1，分享中 1")
 	if !slices.Contains(tt.Texts(), "2") || slices.Contains(tt.Texts(), "3") {
 		t.Fatal("navigation count does not match the queue")
@@ -92,7 +91,7 @@ func TestUIDownloadsFiltersQueuedTasks(t *testing.T) {
 		{ID: "running", Status: downloader.StatusDownloading, Progress: .5},
 		{ID: "waiting", Status: downloader.StatusQueued, Progress: .2},
 	})
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "下载中 1", "排队中 1")
 	uiClick(t, tt, "排队中 1")
 	uiRequireText(t, tt, "正在排队的资源", "排队中")
@@ -112,7 +111,7 @@ func TestUIDownloadsFinishedSharingRemainsPlayableInLibrary(t *testing.T) {
 	s.PlayFile = func(file string) error { played <- file; return nil }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, download.Title, "停止分享")
 	s.Downloads[0].Stopped = true
 	tt.Frame()
@@ -144,7 +143,7 @@ func TestUIDownloadsFinishedSharingRemainsPlayableInLibrary(t *testing.T) {
 func TestUIDownloadsSharingOnlyHasNoBatchDownloadAction(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = s.Downloads[2:3]
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	for _, label := range []string{"暂停全部下载", "继续全部下载"} {
 		if _, ok := tt.Find(label); ok {
 			t.Fatalf("sharing-only page offers an inapplicable %q action", label)
@@ -224,7 +223,7 @@ func TestUIDownloadsFinishedSharingLibraryPlaysSelectedFile(t *testing.T) {
 	state.PlayFile = func(path string) error { played = path; return nil }
 	updates := make(chan func(), 2)
 	state.Update = func(update func()) { updates <- update }
-	tester := ui.NewTester(state.view, 1320, 860)
+	tester := newTestUI(t, state.view, 1320, 860)
 	uiRequireText(t, tester, "当前没有进行中的任务")
 	state.Page = "episodes"
 	tester.Frame()
@@ -286,7 +285,7 @@ func TestUIDownloadsSharingCompletionRefreshKeepsStoredTask(t *testing.T) {
 			s.Update = func(fn func()) { updates <- fn }
 			s.refreshState()
 			(<-updates)()
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			uiRequireText(t, tt, resource.Title, "停止分享", "分享中 1", "1")
 			if mode == "manual" {
 				uiClick(t, tt, "停止分享")

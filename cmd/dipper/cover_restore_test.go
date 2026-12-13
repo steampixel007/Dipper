@@ -11,7 +11,6 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/source"
 )
@@ -62,7 +61,7 @@ func TestStartupRestoresFollowingCover(t *testing.T) {
 			s.project(state, nil)
 			updates := coverUpdates(t, s)
 			s.refreshCatalog()
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			if !s.coverLoader.keep[key] {
 				t.Fatal("first layout did not schedule the saved subscription cover")
 			}

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
@@ -57,7 +56,7 @@ func TestCheckFailuresKeepTechnicalDetailsInLibrary(t *testing.T) {
 			updates := make(chan func(), 8)
 			state.Update = func(update func()) { updates <- update }
 			retrying = true
-			tester := ui.NewTester(state.view, 1040, 720)
+			tester := newTestUI(t, state.view, 1040, 720)
 			if mode == "single" {
 				state.check(ids[0])
 			} else {

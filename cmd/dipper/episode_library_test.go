@@ -108,7 +108,7 @@ func TestUIEpisodeLibraryFlightUsesActivatedPoster(t *testing.T) {
 				{ID: "middle", AnimeID: s.Catalog[1].ID, GroupName: "中间项"},
 				{ID: "last", AnimeID: anime.ID, GroupName: "末项"},
 			}
-			tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: mode == "reduced"}})
+			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: mode == "reduced"}})
 			const poster = "打开追番 末项"
 			start, ok := tt.Find(poster)
 			if !ok {
@@ -207,7 +207,7 @@ func TestUIEpisodeLibraryFlightKeepsOneCoverWhenArtworkRefreshes(t *testing.T) {
 		{ID: "selected", AnimeID: anime.ID, GroupName: "第二组"},
 	}
 	refreshed := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := newTestUI(t, func(c *ui.Context) {
 		if s.Page == "episodes" && !refreshed {
 			setCover(cachedCover(updated))
 			refreshed = true
@@ -255,7 +255,7 @@ func TestUIEpisodeLibraryTitleFollowsCoverAndReverses(t *testing.T) {
 		{ID: "first", AnimeID: anime.ID, GroupName: "首项"},
 		{ID: "second", AnimeID: anime.ID, GroupName: "末项"},
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	const poster = "打开追番 末项"
 	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
 	tt.Image()
@@ -305,7 +305,7 @@ func TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize(t *testing.T) {
 		{ID: "first", AnimeID: s.Catalog[1].ID, GroupName: "第一组"},
 		{ID: "second", AnimeID: anime.ID, GroupName: "第二组", Paused: true},
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	const poster = "打开追番 第二组"
 	posterBounds := requireLayoutBound(t, tt, poster, 1320, 860)
 	if err := tt.Click(poster); err != nil {
@@ -342,7 +342,7 @@ func TestUIEpisodeLibraryRestoresFocusWithoutScrolling(t *testing.T) {
 					GroupName: fmt.Sprintf("字幕组 %d", index),
 				})
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
+			tt := newTestUI(t, s.view, 1320, 860)
 			poster := "打开追番 字幕组 19"
 			tt.Scroll(430, 510, 0, 10000)
 			offset := s.FollowScroll.Y
@@ -393,7 +393,7 @@ func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s.PlayFile = func(path string) error { played <- path; return nil }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "第 2 集", "第 5 集", "已完成", "失败")
 	if tt.HasText("播放 " + s.Downloads[1].ID) {
 		t.Fatal("a failed download offers play")
@@ -434,7 +434,7 @@ func TestUIEpisodeLibraryEmptyOffersTheResourceView(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID
 	s.Downloads = nil
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "还没有下载完成的剧集")
 	uiClick(t, tt, "查看资源")
 	if s.Page != "detail" || !s.ViewResources || !s.Backfill {
@@ -507,7 +507,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 			if appearance == appearanceDark {
 				pal = darkPalette
 			}
-			tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tt.Advance(200 * time.Millisecond)
 
 			// Hero offers a single direct 打开文件夹 action, while episode rows keep only 管理 + 播放.
@@ -628,7 +628,7 @@ func TestUIEpisodeLibraryRevealFallsBackToFolder(t *testing.T) {
 	s.RevealFile = func(path string) { revealed = path }
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	download := s.Downloads[2]
 
 	uiClick(t, tt, "剧集操作 "+download.ID)
@@ -655,7 +655,7 @@ func TestUILibraryCoverFlightPreservesLoadingPlaceholder(t *testing.T) {
 	s.KnownAnime[anime.ID] = anime
 	s.Subscriptions = []Subscription{{ID: "pending-sub", AnimeID: anime.ID, GroupName: "加载中字幕组"}}
 
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	saved := s.libraryCover.painted["pending-sub"].placeholder
 	if saved.bitmap == nil {
 		t.Fatal("loading cover did not retain its departure placeholder")

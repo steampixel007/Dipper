@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
 
@@ -83,7 +82,7 @@ func TestUIDownloadsHistoryPlaysSelectedFileWithoutFollow(t *testing.T) {
 	state.PlayFile = func(path string) error { played = path; return nil }
 	updates := make(chan func(), 2)
 	state.Update = func(update func()) { updates <- update }
-	tester := ui.NewTester(state.view, 1040, 720)
+	tester := newTestUI(t, state.view, 1040, 720)
 	uiClick(t, tester, "下载记录 1")
 	uiClick(t, tester, "下载记录操作 "+state.Downloads[0].ID)
 	uiClick(t, tester, "查看文件")
@@ -115,7 +114,7 @@ func TestUIDownloadsHistoryPlaysSelectedFileWithoutFollow(t *testing.T) {
 func TestUIDownloadsNavigationLeavesHistory(t *testing.T) {
 	state := uiFixture(t, "downloads")
 	state.Downloads[2].Stopped = true
-	tester := ui.NewTester(state.view, 1040, 720)
+	tester := newTestUI(t, state.view, 1040, 720)
 	uiClick(t, tester, "下载记录 1")
 	uiRequireText(t, tester, "下载记录", "返回当前下载")
 	state.enterPage("browse")

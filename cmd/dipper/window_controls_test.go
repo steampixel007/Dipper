@@ -2,8 +2,6 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestCustomWindowControlsRenderAndDispatch(t *testing.T) {
@@ -15,7 +13,7 @@ func TestCustomWindowControlsRenderAndDispatch(t *testing.T) {
 	s.WindowClose = func() { closed++ }
 	s.WindowIsMaximized = func() bool { return false }
 
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	for _, label := range []string{"最小化窗口", "最大化窗口", "关闭窗口"} {
 		bounds := requireLayoutBound(t, tt, label, 1320, 860)
 		if bounds.X < 1100 || bounds.Y != 0 {

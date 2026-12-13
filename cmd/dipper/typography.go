@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"math"
 	"time"
 
@@ -94,6 +95,7 @@ type modalDialogNavigation struct {
 	fade          cascadingPanelMotion
 	fadeShown     float32
 	fadeImage     browseImagePart
+	openGen       int
 }
 
 type measuredModalPanel struct {
@@ -159,6 +161,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 	wasOpen := nav.wasOpen
 	if open && !wasOpen {
 		nav.wasOpen = true
+		nav.openGen++
 		nav.focusInitial = true
 		nav.restoreFocus = false
 	} else if !open && nav.wasOpen {
@@ -222,7 +225,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 		host.Children(func() {
 			backdrop := ui.Box(c.Key(dialogKey + "-backdrop")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 				ZIndex(0).OnClick(onClose)
-			panel := ui.Box(c.Key(dialogKey + "-panel")).Role(ui.RoleDialog).ZIndex(1).
+			panel := ui.Box(c.Key(fmt.Sprintf("%s-panel-%d", dialogKey, nav.openGen))).Role(ui.RoleDialog).ZIndex(1).
 				Draw(func(_ *ui.Painter, bounds ui.Rect) { nav.lastPanelRect = bounds }).
 				OnClick(func() {})
 			panel.Children(func() {
@@ -233,11 +236,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 			} else if reduced {
 				backdrop.Opacity(0)
 				panel.Cache().Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
-					reuse := nav.fadeImage
-					if reuse.canvas == reopening.canvas {
-						reuse = browseImagePart{}
-					}
-					nav.fadeImage = part.retain(p, reuse)
+					nav.fadeImage = part
 				}})
 				paintFade()
 			}

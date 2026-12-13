@@ -72,7 +72,7 @@ func (s *State) trackDownloadDetailTitle(c *ui.Context, title, scroller ui.Eleme
 			if m.titles == nil {
 				m.titles = make(map[string]browseFrame)
 			}
-			snapshot := part.retain(p, m.titles[id].titleImage)
+			snapshot := part
 			snapshot.box.X += box.X - bounds.X
 			snapshot.box.Y += box.Y - bounds.Y
 			m.titles[id] = browseFrame{

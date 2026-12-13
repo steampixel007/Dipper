@@ -2,13 +2,11 @@ package main
 
 import (
 	"testing"
-
-	"github.com/egoist/mygo/ui"
 )
 
 func TestUIDownloadGroupsCollapseAndExpand(t *testing.T) {
 	s := uiFixture(t, "downloads")
-	tt := ui.NewTester(s.view, 1320, 860)
+	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "分享率 0.36")
 	uiClick(t, tt, "收起")
 	if tt.HasText("分享率 0.36") {

@@ -148,12 +148,17 @@ func (s *State) trackLibraryTitle(c *ui.Context, title ui.Element, subID string,
 				if m.titles == nil {
 					m.titles = make(map[string]browseFrame)
 				}
-				reuse := m.titles[subID].titleImage
-				if flight := m.flight; flight != nil &&
-					(flight.title.from.titleImage.canvas == reuse.canvas || m.titleShown.titleImage.canvas == reuse.canvas) {
-					reuse = browseImagePart{}
+				var snapshot browseImagePart
+				if flight := m.flight; flight != nil && flight.id == subID {
+					snapshot = part
+				} else {
+					reuse := m.titles[subID].titleImage
+					if flight := m.flight; flight != nil &&
+						(flight.title.from.titleImage.canvas == reuse.canvas || m.titleShown.titleImage.canvas == reuse.canvas) {
+						reuse = browseImagePart{}
+					}
+					snapshot = part.retain(p, reuse)
 				}
-				snapshot := part.retain(p, reuse)
 				snapshot.box.X += box.X - local.X
 				snapshot.box.Y += box.Y - local.Y
 				m.titles[subID] = browseFrame{
