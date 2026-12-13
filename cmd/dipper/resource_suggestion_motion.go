@@ -80,12 +80,12 @@ func (m *resourceSuggestionMotion) capture(c *ui.Context, panel ui.Element, redu
 		m.fade.captureFade(c, panel, m.keyboard, resized)
 		return
 	}
-	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	panel.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		part.draw(p, part.box, 1)
 		if !panel.Valid() {
 			return
 		}
-		image := part.retain(p, m.panel.whole)
+		image := part
 		global := panel.Bounds()
 		image.box.X += global.X - box.X
 		image.box.Y += global.Y - box.Y

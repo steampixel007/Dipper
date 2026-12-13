@@ -155,7 +155,7 @@ func (s *State) captureReselectSource(scroll ui.Element) {
 		if !scroll.Valid() || s.resourceListMotion.duration > 0 || m.flight != nil {
 			return
 		}
-		image := part.retain(p, m.resourceBody.whole)
+		image := part
 		global := scroll.Bounds()
 		image.box.X += global.X - box.X
 		image.box.Y += global.Y - box.Y

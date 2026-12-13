@@ -628,7 +628,7 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 		ui.Column(c.Key(fmt.Sprintf("page-%d", browser.pageRevision))).FillWidth().Gap(12).
 			Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
 			for _, address := range matching[start:end] {
-				row := c.Key(address)
+				row := c.Key(fmt.Sprintf("%s-p%d-q%t", address, browser.page, browser.query != ""))
 				item := ui.Row(row).AlignItems(ui.Center).Gap(12).Padding(4, 0)
 				if motion.duration == 0 {
 					item.Transition(s.titleWordChipTransition(c))

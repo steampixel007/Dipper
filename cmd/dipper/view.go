@@ -939,7 +939,7 @@ func (s *State) browse(c *ui.Context) {
 	ui.Row(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
 		s.browseCatalog(c, windowWidth-sidebarWidth-detailWidth, detailWidth > 0)
 		if detailWidth > 0 {
-			drawer := ui.Column(c.Key("browse-detail-drawer")).Width(detailWidth).Shrink(0).FillHeight().MinHeight(0).
+			drawer := ui.Column(c.Key("browse-detail-drawer-"+s.browseDetail.anime.ID)).Width(detailWidth).Shrink(0).FillHeight().MinHeight(0).
 				Background(pal.dialogSurface).BorderWidth(0, 0, 0, 1).BorderColor(pal.outline)
 			s.browsePanelCapture(drawer, false).
 				Children(func() { s.browseDetailContent(c, s.browseDetail) })
@@ -1291,7 +1291,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 	}
 	inFlight := motion.flight != nil && motion.flight.id == a.ID
 	if !inFlight {
-		cacheable := s.reducedMotion(c) || (!b.Hovered() && !b.Pressed())
+		cacheable := s.reducedMotion(c) || !b.Pressed()
 		freeze := s.modalOverlayActive() || (s.browseDetail != nil && browseDetailWidth(c) == 0) || motion.flight != nil
 		s.browseGridMotion.captureCard(b, a.ID, cacheable, freeze)
 	}
@@ -2292,7 +2292,6 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		}
 		motion.sync(c, s.viewFrame, s.resourceFilterKey(), s.Group, ids, duration, 0, s.reducedMotion(c), s.windowResized)
 		motion.ownsSearchExits = true
-		motion.freezeRetain = s.modalOverlayActive()
 		s.resourceFilterKeyboard = false
 		rowsHost := ui.Column(c.Key("resource-rows-host")).FillWidth().Gap(0)
 		motion.measureClipTop(rowsHost)
@@ -3129,8 +3128,13 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		pose.Scale = .985
 	}
 	tile.AnimatePose(pose, tactileMotion)
-	cacheable := s.reducedMotion(c) || (!tile.Hovered() && !tile.Pressed())
-	s.followGridMotion.captureCard(tile, sub.ID, cacheable, s.modalOverlayActive())
+	cacheable := s.reducedMotion(c) || !tile.Pressed()
+	s.followGridMotion.captureCard(tile, sub.ID, cacheable, s.modalOverlayActive() || s.libraryCover.flight != nil)
+	captureTitle := tile.Hovered() || tile.Pressed() || tile.Focused() ||
+		(s.libraryCover.flight != nil && s.libraryCover.flight.id == sub.ID) ||
+		s.departedLibraryCover(sub.ID, false) ||
+		s.libraryPoster.id == sub.ID ||
+		(s.followDetailNav.fromNewResources && s.followDetailNav.subID == sub.ID)
 	var openNew func()
 	tile.Children(func() {
 		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
@@ -3148,7 +3152,9 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 			titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
 			title := ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(titleFont.Size).FontWeight(titleFont.Weight).LineHeight(titleFont.LineHeight).TextColor(pal.ink).
 				IgnoreInput(true).Transition(titleTransition).ContentTransition(ui.ContentTransition{Morph: true})
-			s.trackLibraryTitle(c, title, sub.ID, titleFont, false, ui.Element{})
+			if captureTitle {
+				s.trackLibraryTitle(c, title, sub.ID, titleFont, false, ui.Element{})
+			}
 			group := sub.GroupName
 			if group == "" {
 				group = "字幕组名称未知"
@@ -4162,7 +4168,6 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 			searchDuration = gridKeyboardReflowDuration
 		}
 		listMotion.sync(c, s.viewFrame, filterQuery, s.downloadFilterNav.disjointGen, ids, searchDuration, reflowDuration, s.reducedMotion(c), s.windowResized)
-		listMotion.freezeRetain = s.modalOverlayActive()
 		if queued == 0 {
 			key, title, message, action := "downloads-idle-empty", "当前没有进行中的任务", "已结束的任务可在上方「下载记录」中查看。", "我的追番"
 			page := "following"
@@ -4336,7 +4341,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 									if !open {
 										toggle = "展开"
 									}
-									header := ui.Column(c.Key("download-group-header-" + group.animeID)).Gap(4).Background(pal.canvas)
+									header := ui.Column(c.Key(fmt.Sprintf("download-group-header-%s-f%d", group.animeID, s.DownloadFilter))).Gap(4).Background(pal.canvas)
 									var chevronAngle float32
 									listMotion.capture("header-"+group.animeID, "", header, &chevronAngle)
 									chevron := func() {
@@ -4456,9 +4461,6 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 													listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
 												}
 												row := ui.Column(c.Key("download-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
-												if listMotion.duration > 0 && !listMotion.search && !listMotion.reduced {
-													row.Cache()
-												}
 												listMotion.capture("task-"+d.ID, group.animeID, row, nil)
 												if row.Hovered() {
 													row.Background(pal.chrome)

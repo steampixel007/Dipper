@@ -646,3 +646,54 @@ func TestUIEpisodeLibraryRevealFallsBackToFolder(t *testing.T) {
 		t.Fatalf("reveal fallback opened %q, want %q", openedFolder, download.Folder)
 	}
 }
+
+func TestUILibraryCoverFlightPreservesLoadingPlaceholder(t *testing.T) {
+	s := uiFixture(t, "following")
+	s.ReduceEffects = false
+	anime := s.Catalog[0]
+	anime.Cover = "pending-loading-cover.jpg"
+	s.KnownAnime[anime.ID] = anime
+	s.Subscriptions = []Subscription{{ID: "pending-sub", AnimeID: anime.ID, GroupName: "加载中字幕组"}}
+
+	tt := ui.NewTester(s.view, 1320, 860)
+	saved := s.libraryCover.painted["pending-sub"].placeholder
+	if saved.bitmap == nil {
+		t.Fatal("loading cover did not retain its departure placeholder")
+	}
+	if px := saved.pixels; px.X != 0 || px.Y != 0 {
+		t.Fatalf("retained placeholder kept non-zero source origin: %+v", px)
+	}
+	if err := tt.Click("打开追番 加载中字幕组"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(60 * time.Millisecond)
+	flight := s.libraryCover.flight
+	if flight == nil || flight.from.placeholder.bitmap == nil {
+		t.Fatal("loading cover flight did not retain its departure placeholder")
+	}
+	box := s.libraryCover.shown.box
+	if box.W <= 0 || box.H <= 0 {
+		t.Fatalf("flying cover frame was not painted: %+v", box)
+	}
+	center := ui.Rect{X: box.X + (box.W-28)/2, Y: box.Y + (box.H-28)/2, W: 28, H: 28}
+	img := tt.Image()
+	bg := img.RGBAAt(int(box.X+6), int(box.Y+6))
+	abs := func(v int) int {
+		if v < 0 {
+			return -v
+		}
+		return v
+	}
+	glyphPixels := 0
+	for y := int(center.Y); y < int(center.Y+center.H); y++ {
+		for x := int(center.X); x < int(center.X+center.W); x++ {
+			c := img.RGBAAt(x, y)
+			if abs(int(c.R)-int(bg.R))+abs(int(c.G)-int(bg.G))+abs(int(c.B)-int(bg.B)) > 20 {
+				glyphPixels++
+			}
+		}
+	}
+	if glyphPixels < 15 {
+		t.Fatalf("loading placeholder glyph disappeared during cover flight: only %d ink pixels in %+v (bg=%v)", glyphPixels, center, bg)
+	}
+}

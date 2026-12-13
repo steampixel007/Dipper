@@ -62,7 +62,9 @@ func TestUIResourceAndTrackerContinuity(t *testing.T) {
 		if diff := countDiffPixels(start, tt.Image(), search, 10); diff < 15 {
 			t.Fatalf("group search did not reveal after the shared header started traveling: %d pixels changed", diff)
 		}
-		tt.Key(ui.Alt, ui.KeyLeft)
+		if err := tt.Click("返回我的追番"); err != nil {
+			t.Fatalf("click back during reselect motion: %v", err)
+		}
 		tt.Advance(350 * time.Millisecond)
 		if s.Page == "detail" {
 			t.Fatal("back input was not handled during reselect motion")

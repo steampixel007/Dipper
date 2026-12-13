@@ -136,6 +136,9 @@ func (part browseImagePart) draw(p *ui.Painter, box ui.Rect, opacity float32) {
 
 func (part browseImagePart) retain(p *ui.Painter, previous browseImagePart) browseImagePart {
 	width, height := int(part.pixels.W), int(part.pixels.H)
+	if width <= 0 || height <= 0 {
+		return browseImagePart{}
+	}
 	canvas := previous.canvas
 	if canvas != nil {
 		oldWidth, oldHeight := canvas.Size()
@@ -150,6 +153,7 @@ func (part browseImagePart) retain(p *ui.Painter, previous browseImagePart) brow
 		part.draw(layer, ui.Rect{W: part.pixels.W, H: part.pixels.H}, 1)
 	})
 	part.bitmap, part.canvas = canvas.Bitmap(), canvas
+	part.pixels = ui.Rect{W: float32(width), H: float32(height)}
 	return part
 }
 
@@ -257,18 +261,33 @@ func newBrowseFlight(c *ui.Context, anime Anime, from browseFrame, closing, keyb
 }
 
 func (motion *browseContinuity) capturePosterPart(element ui.Element, id string, titleFont ui.Font) {
-	element.Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	element.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		if motion.posters == nil {
 			motion.posters = make(map[string]browsePosterCapture)
 		}
 		card := motion.posters[id]
+		prev := motion.previousPosters[id]
 		flight := motion.flight
 		if titleFont.Size > 0 {
-			card.title, card.titleImage = box, part.retain(p, card.titleImage)
+			reuse := card.titleImage
+			if reuse.canvas == nil {
+				reuse = prev.titleImage
+			}
+			if flight != nil && (flight.from.titleImage.canvas == reuse.canvas || motion.shown.titleImage.canvas == reuse.canvas) {
+				reuse = browseImagePart{}
+			}
+			card.title, card.titleImage = box, part.retain(p, reuse)
 			card.titleFont = titleFont
 			card.titleWidth = box.W
 		} else {
-			card.cover, card.coverImage = box, part.retain(p, card.coverImage)
+			reuse := card.coverImage
+			if reuse.canvas == nil {
+				reuse = prev.coverImage
+			}
+			if flight != nil && (flight.from.coverImage.canvas == reuse.canvas || motion.shown.coverImage.canvas == reuse.canvas) {
+				reuse = browseImagePart{}
+			}
+			card.cover, card.coverImage = box, part.retain(p, reuse)
 		}
 		motion.posters[id] = card
 		if flight == nil || flight.id != id || flight.reduced || !browseRectVisible(flight.from.cover) ||
@@ -286,11 +305,18 @@ func (s *State) browsePanelCapture(element ui.Element, modal bool) ui.Element {
 	if modal {
 		margin = 48
 	}
-	return element.Effect(browseCaptureEffect{margin: margin, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	return element.Cache().Effect(browseCaptureEffect{margin: margin, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		if s.browseDetail == nil {
 			return
 		}
-		whole := part.retain(p, motion.panel.whole)
+		whole := part
+		if modal {
+			reuse := motion.panel.whole
+			if flight := motion.flight; flight != nil && (flight.from.panel.whole.canvas == reuse.canvas || motion.shown.panel.whole.canvas == reuse.canvas) {
+				reuse = browseImagePart{}
+			}
+			whole = part.retain(p, reuse)
+		}
 		scale := p.Scale()
 		cover := intersectBrowseRects(motion.panelCover, motion.panelViewport)
 		title := intersectBrowseRects(motion.panelTitle, motion.panelViewport)

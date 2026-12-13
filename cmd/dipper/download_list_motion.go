@@ -53,7 +53,6 @@ type downloadListMotion struct {
 	keyboard        bool
 	clipped         map[string]bool
 	ownsSearchExits bool
-	freezeRetain    bool
 }
 
 func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, resetGen int, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
@@ -246,24 +245,10 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 		windowPart.box.X += global.X - box.X
 		windowPart.box.Y += global.Y - box.Y
 		if browseRectVisible(intersectBrowseRects(windowPart.box, m.viewport)) {
-			reuse := m.previous.pieces[key].image
-			prevBox := m.previous.pieces[key].box
-			if current, ok := m.current.pieces[key]; ok {
-				reuse, prevBox = current.image, current.box
-			} else {
+			if _, ok := m.current.pieces[key]; !ok {
 				m.current.order = append(m.current.order, key)
 			}
-			if reuse.canvas == m.from.pieces[key].image.canvas {
-				reuse = browseImagePart{}
-			}
-			var retained browseImagePart
-			if m.freezeRetain && atRest && reuse.bitmap != nil && reuse.pixels == windowPart.pixels && prevBox == global {
-				retained = reuse
-				retained.box = windowPart.box
-			} else {
-				retained = windowPart.retain(p, reuse)
-			}
-			item := downloadListPiece{image: retained, box: global, opacity: 1, group: group}
+			item := downloadListPiece{image: windowPart, box: global, opacity: 1, group: group}
 			if angle != nil {
 				item.angle = *angle
 			}
@@ -391,19 +376,25 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 					return
 				}
 				if progress == 0 && (m.search || !m.reduced) {
-					draw(key, from)
+					if from.image.bitmap != to.image.bitmap || from.image.pixels == to.image.pixels {
+						draw(key, from)
+						return
+					}
+					vis := to.at(from.box)
+					vis.opacity = from.opacity
+					draw(key, vis)
 					return
 				}
 				if m.reduced {
 					if from.box == to.box {
 						to.opacity = from.opacity + (1-from.opacity)*progress
 						draw(key, to)
-						if m.search && progress < 1 && from.image.bitmap != nil {
+						if m.search && progress < 1 && from.image.bitmap != nil && (from.image.bitmap != to.image.bitmap || from.image.pixels == to.image.pixels) {
 							from.image.draw(p, from.image.box, from.opacity*(1-progress))
 						}
 						return
 					}
-					if m.search && progress < 1 && from.image.bitmap != nil {
+					if m.search && progress < 1 && from.image.bitmap != nil && (from.image.bitmap != to.image.bitmap || from.image.pixels == to.image.pixels) {
 						from.image.draw(p, from.image.box, from.opacity*(1-progress))
 					}
 					to.opacity = progress

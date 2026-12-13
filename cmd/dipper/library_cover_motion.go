@@ -135,7 +135,7 @@ func (s *State) trackLibraryTitle(c *ui.Context, title ui.Element, subID string,
 		return
 	}
 	frame := s.viewFrame
-	title.Effect(browseCaptureEffect{paint: func(p *ui.Painter, local ui.Rect, part browseImagePart) {
+	title.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, local ui.Rect, part browseImagePart) {
 		if frame == s.viewFrame && title.Valid() {
 			box, layout := title.Bounds(), title.LayoutBounds()
 			clip := ui.Rect{X: sidebarWidth, W: s.lastWindowW - sidebarWidth, H: s.lastWindowH}
@@ -148,8 +148,12 @@ func (s *State) trackLibraryTitle(c *ui.Context, title ui.Element, subID string,
 				if m.titles == nil {
 					m.titles = make(map[string]browseFrame)
 				}
-				old := m.titles[subID]
-				snapshot := part.retain(p, old.titleImage)
+				reuse := m.titles[subID].titleImage
+				if flight := m.flight; flight != nil &&
+					(flight.title.from.titleImage.canvas == reuse.canvas || m.titleShown.titleImage.canvas == reuse.canvas) {
+					reuse = browseImagePart{}
+				}
+				snapshot := part.retain(p, reuse)
 				snapshot.box.X += box.X - local.X
 				snapshot.box.Y += box.Y - local.Y
 				m.titles[subID] = browseFrame{
@@ -208,7 +212,7 @@ func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, su
 			margin = 48
 		}
 	}
-	surface.Effect(browseCaptureEffect{margin: margin, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
+	surface.Cache().Effect(browseCaptureEffect{margin: margin, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
 		if frame == s.viewFrame && element.Valid() {
 			if m.painted == nil {
 				m.painted = make(map[string]libraryCoverFrame)
@@ -218,7 +222,12 @@ func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, su
 				// The loading glyph is centered in the existing cover.
 				// Retain only that area so the artwork stays independent of the frame.
 				local := ui.Rect{X: (part.box.W - 26) / 2, Y: (part.box.H - 26) / 2, W: 26, H: 26}
-				saved.placeholder = part.crop(local, part.box, p.Scale()).retain(p, m.painted[sub.ID].placeholder)
+				reuse := m.painted[sub.ID].placeholder
+				if flight := m.flight; flight != nil &&
+					(flight.from.placeholder.canvas == reuse.canvas || m.shown.placeholder.canvas == reuse.canvas) {
+					reuse = browseImagePart{}
+				}
+				saved.placeholder = part.crop(local, part.box, p.Scale()).retain(p, reuse)
 			}
 			m.painted[sub.ID] = saved
 		}
@@ -338,7 +347,7 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 			}
 			decorations := ui.Box(c.Key("library-cover-details-flight")).Absolute().Top(0).Left(0).
 				Size(m.posterSize.X, m.posterSize.Y).IgnoreInput(true).AccessHidden(true)
-			decorations.Effect(browseCaptureEffect{paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
+			decorations.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
 				frame := m.shown
 				if m.flight == flight && frame.details > 0 && p.Now().Sub(flight.started) < flight.spring.Duration {
 					p.Clip(frame.clip, 0, func() { part.draw(p, frame.box, frame.details) })

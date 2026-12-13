@@ -183,7 +183,7 @@ func (m *attachedPanelMotion) mount(c *ui.Context, key string, backdrop, panel u
 }
 
 func (m *attachedPanelMotion) captureSourceLabel(element ui.Element, message, tag string, font ui.Font, paddingX, paddingY float32) {
-	element.Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	element.Cache().Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		textBox := ui.Rect{X: box.X + paddingX, Y: box.Y + paddingY, W: box.W - 2*paddingX, H: box.H - 2*paddingY}
 		label, baseline := attachedLabelBounds(message, tag, font, textBox)
 		if !browseRectVisible(label) {

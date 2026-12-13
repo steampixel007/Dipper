@@ -364,7 +364,9 @@ func (m *gridContinuity) captureCard(element ui.Element, id string, cacheable, f
 				prevImage = browseImagePart{}
 			}
 			var retained browseImagePart
-			if freezeRetain && m.active == nil && prevImage.bitmap != nil && prevImage.pixels == part.pixels && prevBox == box {
+			if cacheable {
+				retained = part
+			} else if freezeRetain && m.active == nil && prevImage.bitmap != nil && prevImage.pixels == part.pixels && prevBox == box {
 				retained = prevImage
 				retained.box = part.box
 			} else {
@@ -448,9 +450,9 @@ func (m *gridContinuity) keepCardHits(c *ui.Context) {
 }
 
 func (m *gridContinuity) emptyFade(element ui.Element) {
-	element.Effect(browseCaptureEffect{
+	element.Cache().Effect(browseCaptureEffect{
 		paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
-			m.emptyImage = part.retain(p, m.emptyImage)
+			m.emptyImage = part
 			opacity := m.emptyOpacity(p.Now())
 			if opacity > 0 {
 				part.draw(p, part.box, opacity)
@@ -714,6 +716,12 @@ func gridMovingCard(from, to gridCardCapture, progress float32, active *gridTran
 		return to, true
 	}
 	if progress == 0 {
+		if from.image.canvas == nil {
+			vis := from
+			vis.image = to.image
+			vis.ownerBox = to.ownerBox
+			return vis, true
+		}
 		return from, true
 	}
 
