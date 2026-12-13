@@ -32,11 +32,12 @@ type downloadListMotion struct {
 	frame           uint64
 	ready           bool
 	query           string
-	filter          DownloadFilter
+	resetGen        int
 	ids             []string
 	reduced         bool
 	search          bool
 	viewport        ui.Rect
+	clipTop         float32
 	start           time.Time
 	duration        time.Duration
 	from            downloadListFrame
@@ -54,9 +55,9 @@ type downloadListMotion struct {
 	ownsSearchExits bool
 }
 
-func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, filter DownloadFilter, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
-	if resized || !m.ready || filter != m.filter || reduced != m.reduced {
-		*m = downloadListMotion{ready: true, query: query, filter: filter, ids: slices.Clone(ids), reduced: reduced}
+func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, resetGen int, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
+	if resized || !m.ready || resetGen != m.resetGen || reduced != m.reduced {
+		*m = downloadListMotion{ready: true, query: query, resetGen: resetGen, ids: slices.Clone(ids), reduced: reduced}
 	}
 	m.frame = frame
 	now := c.Now()
@@ -107,6 +108,7 @@ func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, fil
 	m.elements = make(map[string]ui.Element)
 	m.bodyElements = make(map[string]ui.Element)
 	m.actions = nil
+	m.clipTop = 0
 	if m.duration > 0 {
 		c.After(m.duration - now.Sub(m.start))
 	}
@@ -121,24 +123,46 @@ func (m *downloadListMotion) stop() {
 func (m *downloadListMotion) measureViewport(element ui.Element) {
 	frame := m.frame
 	element.Draw(func(_ *ui.Painter, box ui.Rect) {
-		if m.frame == frame {
+		if m.frame == frame && element.Valid() {
+			if b := element.Bounds(); b.W > 0 && b.H > 0 {
+				box = b
+			}
 			m.viewport = box
 			// Offscreen rows still have layout bounds, but their effects do not paint.
 			for key, item := range m.elements {
-				m.current.boxes[key] = item.LayoutBounds()
+				if item.Valid() {
+					m.current.boxes[key] = item.LayoutBounds()
+				}
 			}
 			for group, body := range m.bodyElements {
-				m.current.bodies[group] = body.LayoutBounds()
+				if body.Valid() {
+					m.current.bodies[group] = body.LayoutBounds()
+				}
 			}
 			if len(m.actions) > 0 {
 				m.current.hits = make(map[string]ui.Rect, len(m.actions))
 				for key, action := range m.actions {
+					if !action.element.Valid() {
+						continue
+					}
 					hit := intersectBrowseRects(action.element.Bounds(), box)
 					if browseRectVisible(hit) && action.element.InView() && !action.element.IsDisabled() {
 						m.current.hits[key] = hit
 					}
 				}
 			}
+		}
+	})
+}
+
+func (m *downloadListMotion) measureClipTop(element ui.Element) {
+	frame := m.frame
+	element.Draw(func(_ *ui.Painter, box ui.Rect) {
+		if m.frame == frame && element.Valid() {
+			if b := element.Bounds(); b.W > 0 && b.H > 0 {
+				box = b
+			}
+			m.clipTop = box.Y
 		}
 	})
 }
@@ -211,7 +235,16 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 			return
 		}
 		atRest := m.duration == 0
-		if browseRectVisible(intersectBrowseRects(part.box, m.viewport)) {
+		global := box
+		if element.Valid() {
+			if b := element.Bounds(); b.W > 0 && b.H > 0 {
+				global = b
+			}
+		}
+		windowPart := part
+		windowPart.box.X += global.X - box.X
+		windowPart.box.Y += global.Y - box.Y
+		if browseRectVisible(intersectBrowseRects(windowPart.box, m.viewport)) {
 			reuse := m.previous.pieces[key].image
 			if current, ok := m.current.pieces[key]; ok {
 				reuse = current.image
@@ -221,7 +254,7 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 			if reuse.canvas == m.from.pieces[key].image.canvas {
 				reuse = browseImagePart{}
 			}
-			item := downloadListPiece{image: part.retain(p, reuse), box: box, opacity: 1, group: group}
+			item := downloadListPiece{image: windowPart.retain(p, reuse), box: global, opacity: 1, group: group}
 			if angle != nil {
 				item.angle = *angle
 			}
@@ -352,13 +385,33 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 					draw(key, from)
 					return
 				}
-				if !m.reduced {
-					to = to.at(downloadListTravel(from.box, to.box, travel))
+				if m.reduced {
+					if from.box == to.box {
+						to.opacity = from.opacity + (1-from.opacity)*progress
+						draw(key, to)
+						if m.search && progress < 1 && from.image.bitmap != nil {
+							from.image.draw(p, from.image.box, from.opacity*(1-progress))
+						}
+						return
+					}
+					if m.search && progress < 1 && from.image.bitmap != nil {
+						from.image.draw(p, from.image.box, from.opacity*(1-progress))
+					}
+					to.opacity = progress
+					draw(key, to)
+					return
 				}
+				to = to.at(downloadListTravel(from.box, to.box, travel))
 				to.opacity = from.opacity + (1-from.opacity)*progress
 				draw(key, to)
 			}
-			p.Clip(m.viewport, 0, func() {
+			clipRect := m.viewport
+			if m.clipTop > clipRect.Y {
+				delta := m.clipTop - clipRect.Y
+				clipRect.Y = m.clipTop
+				clipRect.H = max(0, clipRect.H-delta)
+			}
+			p.Clip(clipRect, 0, func() {
 				for _, key := range m.from.order {
 					// Preserve the layering of a partially blended search frame when interrupted.
 					if _, exists := m.elements[key]; m.search || !exists {

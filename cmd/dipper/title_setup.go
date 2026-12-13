@@ -321,9 +321,12 @@ func (s *State) focusedTitleSetup(c *ui.Context) {
 	}
 	s.focusedTitleRuleCard(c)
 	if hasTitleConditions(s.Rule) {
-		ui.Column(c.Key("focused-title-episodes-section")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+		section := ui.Column(c.Key("focused-title-episodes-section")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
 			s.focusedEpisodesCard(c)
 		})
+		s.applyReducedReveal(c, "focused-title-episodes-section", section)
+	} else {
+		s.clearReducedReveal("focused-title-episodes-section")
 	}
 }
 
@@ -412,10 +415,18 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 			}
 			ui.Spacer(c)
 			if len(s.UndoFilters) > 0 {
-				compactQuiet(c, "undo-filter", "撤销", s.undoFilter).TextColor(pal.accentInk)
+				var undoBtn ui.Element
+				undoBtn = compactQuiet(c, "undo-filter", "撤销", func() {
+					s.resourceFilterKeyboard = undoBtn.FocusVisible()
+					s.undoFilter()
+				}).TextColor(pal.accentInk)
 			}
 			if len(s.RedoFilters) > 0 {
-				compactQuiet(c, "redo-filter", "重做", s.redoFilter).TextColor(pal.accentInk)
+				var redoBtn ui.Element
+				redoBtn = compactQuiet(c, "redo-filter", "重做", func() {
+					s.resourceFilterKeyboard = redoBtn.FocusVisible()
+					s.redoFilter()
+				}).TextColor(pal.accentInk)
 			}
 			if len(s.resources()) > 0 {
 				var repickBtn ui.Element
@@ -433,52 +444,66 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 		})
 
 		if hasTemplate {
-			ui.Column(c).FillWidth().Padding(12, 16).Gap(6).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Children(func() {
+			ui.Column(c.Key("title-template-card")).FillWidth().Padding(12, 16).Gap(6).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Transition(s.panelPositionTransition(c)).Children(func() {
 				if s.TitleManualInput {
-					caption(c, "点击下面标题里的任意词，可查看含义或加入包含 / 排除条件：")
+					guide := ui.Box(c.Key("title-template-guidance")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
+						caption(c, "点击下面标题里的任意词，可查看含义或加入包含 / 排除条件：")
+					})
+					s.applyReducedReveal(c, "title-template-guidance", guide)
 					s.originalTitle(c, template)
 				} else {
+					s.clearReducedReveal("title-template-guidance")
 					ui.Text(c, template.Title).FontSize(textSize(c, textMeta)).LineHeight(1.5).TextColor(pal.muted)
 				}
 			})
+		} else {
+			s.clearReducedReveal("title-template-guidance")
 		}
 
 		if hasTitleConditions(s.Rule) {
+			chipScopeReady := s.markReducedScope("title-rule-chips")
 			seenChips := map[string]int{}
+			seenModes := map[string]int{}
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				for _, word := range s.Rule.All {
 					w := word
-					key := ruleChipKey("want-chip", w, seenChips)
-					ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(reorderRowTransition(s.windowResized)).Children(func() {
+					key := ruleChipKey("word-chip", w, seenChips)
+					modeKey := ruleChipKey("want-chip", w, seenModes)
+					chip := ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(s.titleWordChipTransition(c)).Children(func() {
 						setupChoice(c, key+"-btn", "只要 "+w+" ×", true, func() { s.setWord(w, wordUnrestricted) })
 					})
+					s.applyReducedAppear(c, modeKey, chipScopeReady, chip)
 				}
 				for _, word := range s.Rule.None {
 					w := word
-					key := ruleChipKey("avoid-chip", w, seenChips)
-					ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(reorderRowTransition(s.windowResized)).Children(func() {
+					key := ruleChipKey("word-chip", w, seenChips)
+					modeKey := ruleChipKey("avoid-chip", w, seenModes)
+					chip := ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(s.titleWordChipTransition(c)).Children(func() {
 						compactSecondary(c, key+"-btn", "不要 "+w+" ×", func() { s.setWord(w, wordUnrestricted) }).Background(pal.sunken).TextColor(pal.muted)
 					})
+					s.applyReducedAppear(c, modeKey, chipScopeReady, chip)
 				}
 				for idx, g := range s.Rule.Any {
 					groupIndex := idx
 					key := ruleAliasKey("any-chip", g, seenChips)
-					ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(reorderRowTransition(s.windowResized)).Children(func() {
+					chip := ui.Row(c.Key(key)).Gap(0).AlignItems(ui.Center).Transition(s.titleWordChipTransition(c)).Children(func() {
 						compactSecondary(c, key+"-btn", "任一："+strings.Join(g, " / ")+" ×", func() {
 							rule := cloneRule(s.Rule)
 							rule.Any = slices.Delete(rule.Any, groupIndex, groupIndex+1)
 							s.applyRule(rule, "移除任意词组")
 						}).Background(pal.accentWash).BorderColor(pal.accent).TextColor(pal.accentInk)
 					})
+					s.applyReducedAppear(c, key, chipScopeReady, chip)
 				}
 			})
 		} else {
+			s.clearReducedReveal("scope:title-rule-chips")
 			caption(c, "添加至少一个标题词后即可追番。支持提前设置尚未发布的新番条件。")
 		}
 
 		if s.FilterFeedback != "" {
 			fb := ui.Box(c.Key("title-filter-feedback")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
-				caption(c, s.FilterFeedback)
+				caption(c, s.FilterFeedback).ContentTransition(s.contentTextTransition(c))
 			})
 			s.applyReducedReveal(c, "title-filter-feedback", fb)
 		} else {

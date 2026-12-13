@@ -231,6 +231,9 @@ func (s *State) prepareResourceTitle(c *ui.Context) {
 	case s.Page == "detail" && s.focusedVersionSetup():
 		id, y = s.AnimeID, s.ResourceScroll.Y
 		page = "version"
+	case s.Page == "detail" && !s.ViewResources && !s.focusedVersionSetup() && detailUsesPageScroll(c, s.anime(s.AnimeID)):
+		id, y = s.AnimeID, s.ResourceScroll.Y
+		page = "detail-edit"
 	case s.Page == "episodes" && textScale(c) > 1:
 		if sub, ok := s.subscription(s.LibraryID); ok {
 			id, y = sub.AnimeID, s.EpisodesScroll.Y
@@ -367,12 +370,18 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 	ui.Overlay(c, func() {
 		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
 			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+			if !m.body.Valid() || !m.viewport.Valid() {
+				return
+			}
 			body, viewport := m.body.Bounds(), m.viewport.Bounds()
 			if m.fade.fadePage {
 				layout := ui.ShapeText(title, pageFont, body.W)
 				p.Clip(viewport, 0, func() {
 					p.TextLayout(layout, body.X, body.Y+m.fade.scroll-m.fade.fadeScroll, ink.Alpha(-m.fade.fade))
 				})
+				return
+			}
+			if !m.bar.Valid() || !m.barHost.Valid() {
 				return
 			}
 			bar, host := m.bar.Bounds(), m.barHost.Bounds()

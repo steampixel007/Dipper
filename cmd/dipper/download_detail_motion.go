@@ -56,7 +56,7 @@ func (s *State) trackDownloadDetailTitle(c *ui.Context, title, scroller ui.Eleme
 	m := &s.downloadDetailTitle
 	frame := s.viewFrame
 	title.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
-		if frame != s.viewFrame {
+		if frame != s.viewFrame || !title.Valid() {
 			if m.path == nil || m.id != id {
 				part.draw(p, part.box, 1)
 			}

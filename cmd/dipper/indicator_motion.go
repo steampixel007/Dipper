@@ -137,7 +137,7 @@ func (s *State) paintElasticIndicator(c *ui.Context, key string, host ui.Element
 		Absolute().Top(0).Bottom(0).Left(0).Right(0).
 		ZIndex(-1).IgnoreInput(true).AccessHidden(true).
 		Draw(func(p *ui.Painter, hostBounds ui.Rect) {
-			if activeKey == "" || !activeEl.Valid() {
+			if activeKey == "" || !activeEl.Valid() || !indicator.Valid() {
 				st.hasTarget = false
 				st.activeKey = ""
 				st.animating = false

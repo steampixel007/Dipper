@@ -170,31 +170,78 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				}
 				completedCount := s.completedDownloads(sub.AnimeID)
 				unwatchedCount := s.unwatchedDownloads(sub.AnimeID)
-				caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount))
+				caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount)).
+					ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
+				unwatchedKey := "library-unwatched-" + sub.ID
+				caughtUpKey := "library-caught-up-" + sub.ID
 				if completedCount > 0 {
 					if unwatchedCount > 0 {
-						statusPill(c, fmt.Sprintf("未看 %d 集", unwatchedCount), pal.accentInk, pal.accentWash)
+						s.clearReducedReveal(caughtUpKey)
+						pill := statusPill(c.Key(unwatchedKey), fmt.Sprintf("未看 %d 集", unwatchedCount), pal.accentInk, pal.accentWash).
+							ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
+						if !s.windowResized && !s.reducedMotion(c) {
+							pill.Transition(fadeTransition)
+						}
+						s.applyReducedReveal(c, unwatchedKey, pill)
 					} else {
-						caption(c, watchText.caughtUp)
+						s.clearReducedReveal(unwatchedKey)
+						caught := caption(c.Key(caughtUpKey), watchText.caughtUp)
+						if !s.windowResized && !s.reducedMotion(c) {
+							caught.Transition(fadeTransition)
+						}
+						s.applyReducedReveal(c, caughtUpKey, caught)
 					}
+				} else {
+					s.clearReducedReveal(unwatchedKey)
+					s.clearReducedReveal(caughtUpKey)
 				}
 			})
+			ctaKey := "library-hero-cta-" + sub.ID
 			if nextIdx, nextEp, ok := s.nextEpisodeToWatch(sub.AnimeID); ok {
 				epTitle := episodeLabel(nextEp.Episode)
 				btnLabel := fmt.Sprintf(watchText.watchEpisode, epTitle)
 				if nextEp.hasResumePoint() {
 					btnLabel = fmt.Sprintf(watchText.continueEpisodeAt, epTitle, formatPlaybackClock(nextEp.WatchPosSec))
 				}
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-					primary(c, "library-continue-"+sub.ID, btnLabel, func() { s.playDownload(nextIdx) }).Disabled(s.Busy)
-					quiet(c, "library-mark-all-watched-"+sub.ID, watchText.markAllWatched, func() { s.markAllWatched(sub.AnimeID) }).Disabled(s.Busy)
+				ctaRow := ui.Row(c.Key(ctaKey)).Wrap().AlignItems(ui.Center).Gap(12).Transition(s.collapseShiftTransition(c))
+				s.applyReducedReveal(c, ctaKey, ctaRow)
+				ctaRow.Children(func() {
+					continueBtn := ui.ButtonBase(c.Key("library-continue-"+sub.ID)).Label(btnLabel).
+						MinHeight(buttonHeight(c)).Padding(controlPaddingY, controlPaddingX).Radius(radiusControl).
+						Center().Background(pal.accent).TextColor(pal.accentText).
+						FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).Disabled(s.Busy)
+					if !s.Busy {
+						if continueBtn.Pressed() {
+							continueBtn.Background(pal.accentPressed)
+						} else if continueBtn.Hovered() {
+							continueBtn.Background(pal.accentHover)
+						}
+					}
+					tactile(continueBtn).Children(func() {
+						ui.Text(c, btnLabel).SingleLine().ContentTransition(ui.ContentTransition{Animation: &contentMotion})
+					}).OnClick(func() { s.playDownload(nextIdx) })
+					var markAllBtn ui.Element
+					markAllBtn = quiet(c, "library-mark-all-watched-"+sub.ID, watchText.markAllWatched, func() {
+						if markAllBtn.FocusVisible() {
+							s.libraryPoster.focusBack = true
+						}
+						s.markAllWatched(sub.AnimeID)
+					}).Disabled(s.Busy)
 				})
+			} else {
+				s.clearReducedReveal(ctaKey)
 			}
+			errKey := "library-check-error-" + sub.ID
 			if sub.CheckFailed {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(radiusControl).Background(pal.warningWash).Children(func() {
+				errRow := ui.Row(c.Key(errKey)).Wrap().AlignItems(ui.Center).Gap(12).Padding(12, 16).Radius(radiusControl).Background(pal.warningWash).
+					Transition(s.collapseShiftTransition(c))
+				s.applyReducedReveal(c, errKey, errRow)
+				errRow.Children(func() {
 					ui.Text(c, "检查更新失败："+sourceLastErrorMessage(sub.LastError)).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5).Grow(1).MinWidth(0)
 					compactQuiet(c, "retry-check-"+sub.ID, "重试检查", func() { s.check(sub.ID) }).Label("重试检查 " + sub.GroupName).TextColor(pal.warningInk).Disabled(sub.Paused || s.Busy)
 				})
+			} else {
+				s.clearReducedReveal(errKey)
 			}
 		})
 	}

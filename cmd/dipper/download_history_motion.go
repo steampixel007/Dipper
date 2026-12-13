@@ -48,10 +48,12 @@ func (shape *downloadHistoryTextLayout) textAt(text string, font ui.Font, color 
 		layout: shape.layout, baselineOffset: shape.baselineOffset, fontSize: font.Size, size: font.Size, color: color,
 		baseline: ui.Point{X: rect.X, Y: rect.Y + shape.baselineOffset},
 	}
-	if bounds := element.Bounds(); rect.W > 0 && bounds.W > 0 && bounds != rect {
-		// A click can start while the button still shows its tactile pose.
-		pose.baseline.X, pose.baseline.Y = element.LocalToWindow(0, shape.baselineOffset)
-		pose.size *= bounds.W / rect.W
+	if element.Valid() {
+		if bounds := element.Bounds(); rect.W > 0 && bounds.W > 0 && bounds != rect {
+			// A click can start while the button still shows its tactile pose.
+			pose.baseline.X, pose.baseline.Y = element.LocalToWindow(0, shape.baselineOffset)
+			pose.size *= bounds.W / rect.W
+		}
 	}
 	return pose
 }
@@ -84,6 +86,41 @@ func (m *downloadHistoryTitleMotion) stop() {
 	m.start, m.duration, m.progress = time.Time{}, 0, 0
 }
 
+func (m *downloadHistoryTitleMotion) bodyEnterOpacity() float32 {
+	if m.duration == 0 {
+		return 1
+	}
+	return browseUnit((m.progress - .45) / .55)
+}
+
+func downloadHistoryBodyTransition(dir float32, keyboard, reduced, resized bool) ui.ElementTransition {
+	if resized || reduced {
+		return ui.ElementTransition{Duration: -1}
+	}
+	total := 240 * time.Millisecond
+	if keyboard {
+		total = 180 * time.Millisecond
+	}
+	enterDelay := total * 45 / 100
+	enterDur := total - enterDelay
+	exitDur := total * 30 / 100
+	tr := ui.ElementTransition{
+		Animation: &ui.Animation{
+			Duration: enterDur,
+			Delay:    enterDelay,
+			Ease:     downloadHistoryTitleEase,
+		},
+		ExitDuration: exitDur,
+		ExitEase:     ui.EaseIn,
+		ExitDelay:    -1,
+		Exit:         &ui.Motion{X: -12 * dir},
+	}
+	if dir != 0 {
+		tr.Enter = &ui.Motion{X: 12 * dir}
+	}
+	return tr
+}
+
 func (m *downloadHistoryTitleMotion) prepare(c *ui.Context, instant bool) {
 	m.target = downloadHistoryTitleFrame{}
 	if instant {
@@ -113,6 +150,9 @@ func (m *downloadHistoryTitleMotion) measureTitle(c *ui.Context, title ui.Elemen
 		title.TextColor(ui.Transparent)
 	}
 	title.Draw(func(_ *ui.Painter, rect ui.Rect) {
+		if !title.Valid() {
+			return
+		}
 		m.target.title = shape.textAt(downloadHistoryHeading, font, color, title, rect)
 	})
 }
@@ -127,6 +167,9 @@ func (m *downloadHistoryTitleMotion) measureCount(c *ui.Context, count ui.Elemen
 		count.TextColor(ui.Transparent)
 	}
 	count.Draw(func(_ *ui.Painter, rect ui.Rect) {
+		if !count.Valid() {
+			return
+		}
 		m.target.count = m.number.textAt(value, font, color, count, rect)
 	})
 }

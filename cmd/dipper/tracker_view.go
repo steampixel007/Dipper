@@ -191,7 +191,7 @@ func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) 
 							draft.manual = slices.Delete(draft.manual, idx, idx+1)
 						}},
 					},
-					false,
+					true,
 				)
 				if draft.editing == "" {
 					draft.consumeEditFocus(key+"-menu", menuBtn)
@@ -256,39 +256,43 @@ func (s *State) trackerSubscriptionSection(c *ui.Context, draft *trackerManagerD
 			s.clearReducedReveal("tracker-lists-empty")
 		}
 		if len(draft.lists) > 0 && draft.editing != "list" {
-			browser := &draft.listBrowser
-			if len(draft.lists) > 4 || browser.query != "" {
-				trackerSearch(c.Key("search-lists"), browser, "搜索清单", "按名称或链接搜索")
-			}
-			var matching []core.TrackerList
-			for _, list := range draft.lists {
-				if browser.matches(list.URL) {
-					matching = append(matching, list)
+			listsBox := ui.Column(c.Key("tracker-subscribed-lists")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
+				browser := &draft.listBrowser
+				if len(draft.lists) > 4 || browser.query != "" {
+					trackerSearch(c.Key("search-lists"), browser, "搜索清单", "按名称或链接搜索")
 				}
-			}
-			start, end, pages := browser.bounds(len(matching), 4)
-			pageDir := float32(browser.pageDir)
-			pageHost := ui.Box(c.Key("tracker-lists-page-host")).FillWidth()
-			if !s.windowResized && pageDir != 0 {
-				pageHost.ChildExit(ui.Motion{X: -16 * pageDir})
-			}
-			s.fadeTrackerMotion(c, pageHost, &browser.fadePending, &browser.fadeStarted)
-			pageHost.Children(func() {
-				ui.Column(c.Key(fmt.Sprintf("tracker-lists-page-%d", browser.page))).FillWidth().Gap(16).
-					Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
-					for _, list := range matching[start:end] {
-						name, host := trackerListName(list.URL)
-						s.trackerListRow(c.Key(list.URL), draft, list.URL, name, host, list.Trackers, list.Disabled, true)
+				var matching []core.TrackerList
+				for _, list := range draft.lists {
+					if browser.matches(list.URL) {
+						matching = append(matching, list)
 					}
-					if len(matching) == 0 {
-						s.trackerEmptyCaption(c, "tracker-lists-search-empty", "tracker-lists-search-empty", true, "没有找到匹配的清单。")
-					} else {
-						s.clearReducedReveal("tracker-lists-search-empty")
-					}
+				}
+				start, end, pages := browser.bounds(len(matching), 4)
+				pageDir := float32(browser.pageDir)
+				pageHost := ui.Box(c.Key("tracker-lists-page-host")).FillWidth()
+				if !s.windowResized && pageDir != 0 {
+					pageHost.ChildExit(ui.Motion{X: -16 * pageDir})
+				}
+				s.fadeTrackerMotion(c, pageHost, &browser.fadePending, &browser.fadeStarted)
+				pageHost.Children(func() {
+					ui.Column(c.Key(fmt.Sprintf("tracker-lists-page-%d", browser.page))).FillWidth().Gap(16).
+						Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
+						for _, list := range matching[start:end] {
+							name, host := trackerListName(list.URL)
+							s.trackerListRow(c.Key(list.URL), draft, list.URL, name, host, list.Trackers, list.Disabled, true)
+						}
+						if len(matching) == 0 {
+							s.trackerEmptyCaption(c, "tracker-lists-search-empty", "tracker-lists-search-empty", true, "没有找到匹配的清单。")
+						} else {
+							s.clearReducedReveal("tracker-lists-search-empty")
+						}
+					})
 				})
+				trackerPagination(c.Key("list-pages"), browser, pages, fmt.Sprintf("%d 份清单", len(matching)), "清单")
 			})
-			trackerPagination(c.Key("list-pages"), browser, pages, fmt.Sprintf("%d 份清单", len(matching)), "清单")
+			s.applyReducedReveal(c, "tracker-subscribed-lists", listsBox)
 		} else {
+			s.clearReducedReveal("tracker-subscribed-lists")
 			s.clearReducedReveal("tracker-lists-search-empty")
 		}
 		if draft.nav.restoreFocus && autoBtn.Valid() && !autoBtn.IsDisabled() {
@@ -465,14 +469,31 @@ func (s *State) trackerListDetails(c *ui.Context, draft *trackerManagerDraft) {
 		s.clearReducedReveal("tracker-list-no-addresses")
 		removedCount := len(list.Trackers) - trackerAddressCount(draft, list.Trackers)
 		if removedCount > 0 || draft.showRemoved {
+			pal := colors(c)
 			toggleRow := ui.Row(c.Key("tracker-removed-toggle")).FillWidth().
-				Transition(s.listEmptyTransition(c, false)).Children(func() {
+				Transition(s.collapseShiftTransition(c)).Children(func() {
 				label := fmt.Sprintf("已删除的地址（%d）", removedCount)
 				if draft.showRemoved {
 					label = "查看现有地址"
 				}
 				var toggleBtn ui.Element
-				toggleBtn = compactSecondary(c, "show-removed", label, func() {
+				toggleBtn = ui.ButtonBase(c.Key("show-removed")).
+					Label(label).
+					Radius(radiusSmall).
+					Padding(compactPaddingY, compactPaddingX).
+					Gap(controlGap).
+					FontSize(textSize(c, textControl)).
+					FontWeight(500).
+					Background(pal.surface).
+					Border(1, pal.outline).
+					TextColor(pal.ink).
+					Cursor(ui.CursorPointer)
+				if toggleBtn.Hovered() {
+					toggleBtn.Background(pal.surfaceHover)
+				}
+				tactile(toggleBtn).Children(func() {
+					ui.Text(c, label).SingleLine().ContentTransition(s.contentTextTransition(c))
+				}).OnClick(func() {
 					draft.toggleShowRemoved(toggleBtn.FocusVisible())
 				})
 			})
@@ -602,6 +623,7 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 	}
 	s.fadeTrackerMotion(c, pageHost, &browser.fadePending, &browser.fadeStarted)
 	emptyReveal := revealScope + "-empty"
+	rowScopeReady := s.markReducedScope("tracker-rows:" + revealScope)
 	pageHost.Children(func() {
 		ui.Column(c.Key(fmt.Sprintf("page-%d", browser.pageRevision))).FillWidth().Gap(12).
 			Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
@@ -609,9 +631,10 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 				row := c.Key(address)
 				item := ui.Row(row).AlignItems(ui.Center).Gap(12).Padding(4, 0)
 				if motion.duration == 0 {
-					item.Transition(reorderRowTransition(s.windowResized))
+					item.Transition(s.titleWordChipTransition(c))
 				}
 				motion.capture(address, "", item, nil)
+				s.applyReducedAppear(c, "tracker-row:"+revealScope+":"+address, rowScopeReady, item)
 				item.Children(func() {
 					trackerAddress(row, address)
 					if action != nil {

@@ -855,9 +855,10 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 				if softwareOfferMode(offer) == update.ModeDebian {
 					detail = softwareText.debianDetail
 				}
-				ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
-					caption(c, detail)
+				box := ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
+					caption(c, detail).ContentTransition(s.contentTextTransition(c))
 				})
+				s.applyReducedReveal(c, "software-update-detail-dialog", box)
 			} else if offer.Available {
 				detail := softwareText.manualWindows
 				if s.Platform == "darwin" {
@@ -865,9 +866,12 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 				} else if s.Platform == "linux" {
 					detail = softwareText.manualLinux
 				}
-				ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
-					caption(c, detail)
+				box := ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
+					caption(c, detail).ContentTransition(s.contentTextTransition(c))
 				})
+				s.applyReducedReveal(c, "software-update-detail-dialog", box)
+			} else {
+				s.clearReducedReveal("software-update-detail-dialog")
 			}
 			if s.SoftwareUpdate.Error != "" {
 				errRow := ui.Box(c.Key("software-update-error-dialog")).FillWidth().

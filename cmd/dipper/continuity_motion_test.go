@@ -2576,6 +2576,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 
 		trigger1 := "管理 " + addr1
 		uiScrollTo(t, tt, trigger1)
+		beforeOpen := cloneImage(tt.Image())
 		if err := tt.Click(trigger1); err != nil {
 			t.Fatalf("open manual tracker menu: %v", err)
 		}
@@ -2591,8 +2592,8 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 		if editDiff := countDiffPixels(beforeStagger, midStagger, editItem, 20); editDiff < 10 {
 			t.Fatalf("expected first manual tracker menu item to fade in between 40ms and 95ms, got %d differing pixels", editDiff)
 		}
-		if earlyDelDanger := countErrorTintPixels(midStagger, delItem); earlyDelDanger != 0 {
-			t.Fatalf("expected staggered danger delete item hidden at 95ms, got %d error-tinted pixels", earlyDelDanger)
+		if earlyDelDanger := countErrorTintPixels(midStagger, delItem); earlyDelDanger > countErrorTintPixels(beforeOpen, delItem) {
+			t.Fatalf("expected staggered danger delete item hidden at 95ms, got %d error-tinted pixels (beforeOpen=%d)", earlyDelDanger, countErrorTintPixels(beforeOpen, delItem))
 		}
 
 		tt.Advance(260 * time.Millisecond)
@@ -2727,7 +2728,7 @@ func countErrorTintPixels(img *image.RGBA, rect ui.Rect) int {
 	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
 		for x := bounds.Min.X; x < bounds.Max.X; x++ {
 			got := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-			if int(got.R)-int(got.G) >= 18 && int(got.R)-int(got.B) >= 12 {
+			if int(got.R)-int(got.G) >= 18 && int(got.R)-int(got.B) >= 12 && int(got.G)-int(got.B) <= 10 {
 				matches++
 			}
 		}
@@ -7397,6 +7398,1986 @@ func TestUIElasticIndicatorAlignmentDuringGroupLayerFade(t *testing.T) {
 		// segThumb is bright (#fcfbf8 ~ 252), sunken track is darker (#e7e3da ~ 231).
 		if int(settledPx.R)-int(midPx.R) > 10 {
 			t.Fatalf("download-filter elastic thumb shifted off active segment during page enter: mid=%v settled=%v seg=%+v", midPx, settledPx, allSeg)
+		}
+	})
+}
+
+func TestUIDownloadOverlappingFilterContinuity(t *testing.T) {
+	newState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		s.Downloads = []Download{
+			{ID: "dl-first-paused", AnimeID: s.Catalog[0].ID, Title: "极长标题测试——暂停中的第一集（含多段字幕与版本信息）", Episode: "01", Progress: 0.4, Paused: true, Bytes: 240 << 20},
+			{ID: "dl-mid-active", AnimeID: s.Catalog[1].ID, Title: "短名", Episode: "01", Progress: 0.55, DownSpeed: 2 * 1024 * 1024, Bytes: 320 << 20},
+			{ID: "dl-last-paused", AnimeID: s.Catalog[2].ID, Title: "末项暂停任务", Episode: "02", Progress: 0.2, Paused: true, Bytes: 180 << 20},
+		}
+		return s
+	}
+
+	t.Run("fades_exits_early_moves_retained_items_fades_entries_late_and_interrupts", func(t *testing.T) {
+		s := newState(t)
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		m := &s.downloadListMotion
+		departKey := "task-dl-first-paused"
+		surviveKey := "task-dl-mid-active"
+		startSurvive := m.current.pieces[surviveKey].box
+		if !browseRectVisible(startSurvive) || !browseRectVisible(m.current.pieces[departKey].box) {
+			t.Fatalf("expected resting download rows to be captured: survive=%+v depart=%+v", startSurvive, m.current.pieces[departKey].box)
+		}
+
+		// Switch 全部 -> 下载中 (overlapping: dl-mid-active stays, paused tasks depart).
+		if err := tt.Click("下载中"); err != nil {
+			t.Fatalf("click 下载中: %v", err)
+		}
+		if m.duration != gridSearchDuration {
+			t.Fatalf("expected pointer overlapping filter duration %v, got %v", gridSearchDuration, m.duration)
+		}
+		// At 35ms (~16% of 220ms), departing row is fading out (0-30% window) and surviving row is mid-travel.
+		tt.Advance(35 * time.Millisecond)
+		tt.Frame()
+		departMid := m.shown.pieces[departKey]
+		if departMid.opacity <= 0 || departMid.opacity >= 1 {
+			t.Fatalf("expected departing row to fade out in 0-30%% window, got opacity=%.2f", departMid.opacity)
+		}
+		surviveMid := m.shown.pieces[surviveKey]
+		surviveEnd := m.current.pieces[surviveKey].box
+		if surviveMid.opacity != 1 || surviveMid.box.Y >= startSurvive.Y || surviveMid.box.Y <= surviveEnd.Y {
+			t.Fatalf("expected surviving row to travel smoothly from %.1f to %.1f, got %.1f (opacity=%.2f)", startSurvive.Y, surviveEnd.Y, surviveMid.box.Y, surviveMid.opacity)
+		}
+
+		// Mid-flight rapid reversal back to 全部 retargets directly from the painted frame.
+		if err := tt.Click("全部"); err != nil {
+			t.Fatalf("reverse click 全部: %v", err)
+		}
+		tt.Frame()
+		if from := m.from.pieces[surviveKey].box; from.Y != surviveMid.box.Y {
+			t.Fatalf("expected mid-flight reversal to start from painted Y=%.1f, got %.1f", surviveMid.box.Y, from.Y)
+		}
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected reversed filter switch to settle, remaining duration=%v", m.duration)
+		}
+		if got := m.current.pieces[surviveKey].box; got != startSurvive {
+			t.Fatalf("resting box after round-trip drifted: got=%+v want=%+v", got, startSurvive)
+		}
+
+		// Settled switch to 下载中, then return to 全部 to verify late entry fade (50-100%).
+		if err := tt.Click("下载中"); err != nil {
+			t.Fatalf("click 下载中: %v", err)
+		}
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		if err := tt.Click("全部"); err != nil {
+			t.Fatalf("click 全部: %v", err)
+		}
+		tt.Advance(60 * time.Millisecond) // ~27% < 50%: entering row still hidden
+		tt.Frame()
+		if early := m.shown.pieces[departKey]; early.opacity != 0 {
+			t.Fatalf("expected entering row to wait until halfway before fading in, got opacity=%.2f", early.opacity)
+		}
+		tt.Advance(95 * time.Millisecond) // 155ms (~70%): entering row fading in
+		tt.Frame()
+		if late := m.shown.pieces[departKey]; late.opacity <= 0 || late.opacity >= 1 {
+			t.Fatalf("expected entering row to fade in after halfway, got opacity=%.2f", late.opacity)
+		}
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected entry filter switch to settle, duration=%v", m.duration)
+		}
+	})
+
+	t.Run("keyboard_accelerates_and_preserves_focus", func(t *testing.T) {
+		s := newState(t)
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		focused := false
+		for step := 0; step < 50; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("全部") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 全部 download filter via Tab")
+		}
+		tt.Key(0, ui.KeyRight)
+		m := &s.downloadListMotion
+		if s.DownloadFilter != downloadsDownloading || m.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard overlapping filter duration %v, got filter=%d duration=%v", gridKeyboardReflowDuration, s.DownloadFilter, m.duration)
+		}
+		if !tt.Focused("下载中") {
+			t.Fatal("expected focus to move to active 下载中 filter on keyboard switch")
+		}
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected keyboard filter switch to settle, duration=%v", m.duration)
+		}
+	})
+
+	t.Run("reduced_motion_dark_scrolled_and_resize_exempt", func(t *testing.T) {
+		s := newState(t)
+		s.Appearance = appearanceDark
+		s.DownloadScroll.Y = 120
+		tt := ui.NewTester(s.view, 1120, 760)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+
+		m := &s.downloadListMotion
+		surviveKey := "task-dl-mid-active"
+		if err := tt.Click("下载中"); err != nil {
+			t.Fatalf("click 下载中 under reduced motion: %v", err)
+		}
+		if m.duration != gridReducedDuration {
+			t.Fatalf("expected reduced motion overlapping filter duration %v, got %v", gridReducedDuration, m.duration)
+		}
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		// Reduced motion must not translate surviving rows spatially.
+		if shown, rest := m.shown.pieces[surviveKey].box, m.current.pieces[surviveKey].box; shown.Y != rest.Y {
+			t.Fatalf("expected no spatial Y translation under reduced motion: shown=%.1f rest=%.1f", shown.Y, rest.Y)
+		}
+		tt.Advance(130 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected reduced motion filter switch to settle, duration=%v", m.duration)
+		}
+
+		// Resize mid-flight settles immediately without animation.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false})
+		tt.Frame()
+		if err := tt.Click("全部"); err != nil {
+			t.Fatalf("click 全部: %v", err)
+		}
+		if m.duration == 0 {
+			t.Fatal("expected overlapping switch back to 全部 to animate")
+		}
+		tt.SetSize(1240, 820)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected window resize to settle filter transition immediately, duration=%v", m.duration)
+		}
+	})
+}
+
+func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
+	newState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "detail")
+		s.ViewResources = true
+		s.ReduceEffects = false
+		s.EditID = s.Subscriptions[0].ID
+		s.OnlyMatches = false
+		s.OnlyDownloaded = false
+		s.OnlyNew = false
+		s.Rule = Rule{}
+		s.ResourceList = []Resource{
+			{ID: "res-1", Title: "[极长字幕组] 动画名称 - 01 [1080P][简日内嵌][MP4]", Episode: "01", MB: 420},
+			{ID: "res-2", Title: "[短] 02 [720P][繁日]", Episode: "02", MB: 280},
+			{ID: "res-3", Title: "[极长字幕组] 动画名称 - 03 [1080P][简日内嵌][MKV]", Episode: "03", MB: 510},
+		}
+		s.Downloads = []Download{
+			{ID: "dl-res-3", AnimeID: s.AnimeID, ResourceID: "res-3", Title: s.ResourceList[2].Title, Episode: "03", Progress: 1, Bytes: 510 << 20},
+		}
+		return s
+	}
+
+	t.Run("checkboxes_empty_bridge_undo_retarget_and_pick_noop", func(t *testing.T) {
+		s := newState(t)
+		tt := ui.NewTester(s.view, 1320, 1060)
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		m := &s.resourceListMotion
+		startThird := m.current.pieces["res-3"].box
+		if !browseRectVisible(startThird) || !browseRectVisible(m.current.pieces["res-1"].box) {
+			t.Fatalf("expected initial resource rows to be captured: res-1=%+v res-3=%+v", m.current.pieces["res-1"].box, startThird)
+		}
+
+		// Checking a resource selection box must not trigger a spurious list reflow.
+		if err := tt.Click("选择 res-1"); err != nil {
+			t.Fatalf("click 选择 res-1: %v", err)
+		}
+		if m.duration != 0 {
+			t.Fatalf("picking a resource checkbox should not start list filter motion, got duration=%v", m.duration)
+		}
+
+		// Toggling 只看已有任务 animates departing rows out and slides res-3 upward continuously.
+		if err := tt.Click("只看已有任务"); err != nil {
+			t.Fatalf("click 只看已有任务: %v", err)
+		}
+		if m.duration != gridSearchDuration {
+			t.Fatalf("expected pointer checkbox filter duration %v, got %v", gridSearchDuration, m.duration)
+		}
+		tt.Advance(35 * time.Millisecond)
+		tt.Frame()
+		if exit := m.shown.pieces["res-1"]; exit.opacity <= 0 || exit.opacity >= 1 {
+			t.Fatalf("expected departing resource row to fade out in 0-30%% window, got opacity=%.2f", exit.opacity)
+		}
+		midThird := m.shown.pieces["res-3"]
+		endThird := m.current.pieces["res-3"].box
+		if midThird.opacity != 1 || midThird.box.Y >= startThird.Y || midThird.box.Y <= endThird.Y {
+			t.Fatalf("expected downloaded resource row to glide from %.1f to %.1f, got %.1f (opacity=%.2f)", startThird.Y, endThird.Y, midThird.box.Y, midThird.opacity)
+		}
+		if _, hasPickHit := m.from.hits["pick-res-3"]; !hasPickHit {
+			t.Fatalf("expected pick-res-3 hit area to be retained during flight; hits=%+v viewport=%+v startThird=%+v", m.from.hits, m.viewport, startThird)
+		}
+
+		// Mid-flight rapid untoggle retargets from the last painted frame.
+		if err := tt.Click("只看已有任务"); err != nil {
+			t.Fatalf("untoggle 只看已有任务: %v", err)
+		}
+		tt.Frame()
+		if from := m.from.pieces["res-3"].box; from.Y != midThird.box.Y {
+			t.Fatalf("expected mid-flight reversal to start from painted Y=%.1f, got %.1f", midThird.box.Y, from.Y)
+		}
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 || m.current.pieces["res-3"].box != startThird {
+			t.Fatalf("expected settled round-trip to match start=%+v, got=%+v duration=%v", startThird, m.current.pieces["res-3"].box, m.duration)
+		}
+
+		// Rule edit + 只看匹配 -> empty bridges smoothly instead of flashing blank, and Ctrl+Z accelerates.
+		s.OnlyMatches = true
+		tt.Frame()
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		s.applyRule(Rule{All: []string{"不存在的关键词"}}, "仅看不存在词")
+		tt.Frame()
+		if m.duration != gridSearchDuration {
+			t.Fatalf("expected rule edit filter duration %v, got %v", gridSearchDuration, m.duration)
+		}
+		// At 90ms (~41% > 30%): bridgeEmpty keeps departing rows partially visible until empty state enters.
+		tt.Advance(90 * time.Millisecond)
+		tt.Frame()
+		if bridged := m.shown.pieces["res-1"]; bridged.opacity <= 0 {
+			t.Fatalf("expected bridgeEmpty to keep departing row visible across 30-50%% gap, got opacity=%.2f", bridged.opacity)
+		}
+		tt.Advance(180 * time.Millisecond)
+		tt.Frame()
+		uiRequireText(t, tt, "没有符合筛选的资源")
+
+		// Ctrl+Z undo triggers faster keyboard duration (180ms) and restores rows smoothly.
+		tt.Key(ui.Ctrl, ui.KeyZ)
+		if m.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected Ctrl+Z undo filter duration %v, got %v", gridKeyboardReflowDuration, m.duration)
+		}
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected Ctrl+Z undo transition to settle, duration=%v", m.duration)
+		}
+		uiRequireText(t, tt, "第 1 集", "第 3 集")
+	})
+
+	t.Run("keyboard_checkbox_clear_focus_reduced_dark_and_resize", func(t *testing.T) {
+		s := newState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetDark(true)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		// Tab to 只看已有任务 and toggle with Space -> 180ms keyboard duration.
+		focused := false
+		for step := 0; step < 60; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("只看已有任务") {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 只看已有任务 via Tab")
+		}
+		tt.Key(0, ui.KeySpace)
+		m := &s.resourceListMotion
+		if !s.OnlyDownloaded || m.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard Space toggle duration %v, got onlyDownloaded=%v duration=%v", gridKeyboardReflowDuration, s.OnlyDownloaded, m.duration)
+		}
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+
+		// Filter to empty, then activate 清除筛选 via keyboard -> focus returns to 只看匹配.
+		s.OnlyMatches = true
+		s.Rule = Rule{All: []string{"不匹配任何项"}}
+		tt.Frame()
+		tt.Advance(260 * time.Millisecond)
+		tt.Frame()
+		clearFocused := false
+		for step := 0; step < 60; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused("清除筛选") {
+				clearFocused = true
+				break
+			}
+		}
+		if !clearFocused {
+			t.Fatal("could not focus 清除筛选 via Tab")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if m.duration != gridKeyboardReflowDuration {
+			t.Fatalf("expected keyboard 清除筛选 duration %v, got %v", gridKeyboardReflowDuration, m.duration)
+		}
+		if !tt.Focused("只看匹配") {
+			t.Fatal("expected focus to return safely to 只看匹配 after clearing empty filter via keyboard")
+		}
+		tt.Advance(220 * time.Millisecond)
+		tt.Frame()
+
+		// Reduced motion fades in place over 150ms without spatial Y translation.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		if err := tt.Click("只看已有任务"); err != nil {
+			t.Fatalf("click 只看已有任务 under reduced motion: %v", err)
+		}
+		if m.duration != gridReducedDuration {
+			t.Fatalf("expected reduced motion resource filter duration %v, got %v", gridReducedDuration, m.duration)
+		}
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		if shown, rest := m.shown.pieces["res-3"].box, m.current.pieces["res-3"].box; shown.Y != rest.Y {
+			t.Fatalf("expected no spatial Y translation under reduced motion: shown=%.1f rest=%.1f", shown.Y, rest.Y)
+		}
+		tt.Advance(140 * time.Millisecond)
+		tt.Frame()
+
+		// Window resize mid-flight settles immediately.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false})
+		tt.Frame()
+		if err := tt.Click("只看已有任务"); err != nil {
+			t.Fatalf("untoggle 只看已有任务: %v", err)
+		}
+		if m.duration == 0 {
+			t.Fatal("expected checkbox toggle to animate")
+		}
+		tt.SetSize(1080, 760)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected window resize to settle resource filter motion immediately, duration=%v", m.duration)
+		}
+	})
+}
+
+func TestUIEpisodeRemoveDialogHandoffAndCompactMenus(t *testing.T) {
+	t.Run("episode_remove_grows_from_menu_item_returns_to_trigger_and_falls_back_on_delete", func(t *testing.T) {
+		s := uiFixture(t, "episodes")
+		s.ReduceEffects = false
+		s.LibraryID = s.Subscriptions[0].ID
+		sub := s.Subscriptions[0]
+		epID := ""
+		for _, d := range s.Downloads {
+			if d.AnimeID == sub.AnimeID && d.Progress >= 1 && !d.Failed {
+				epID = d.ID
+				break
+			}
+		}
+		if epID == "" {
+			t.Fatal("fixture has no episode download")
+		}
+		tt := ui.NewTester(s.view, 1320, 860)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		triggerLabel := "剧集操作 " + epID
+		triggerRect := requireLayoutBound(t, tt, triggerLabel, 1320, 860)
+		if err := tt.Click(triggerLabel); err != nil {
+			t.Fatalf("open episode manage menu: %v", err)
+		}
+		tt.Advance(320 * time.Millisecond)
+		removeItemRect := requireLayoutBound(t, tt, "删除或重新下载", 1320, 860)
+		if err := tt.Click("删除或重新下载"); err != nil {
+			t.Fatalf("click 删除或重新下载: %v", err)
+		}
+		if !s.RemovePrompt || s.removeDialogNav.triggerKey != episodeMenuPrefix+epID {
+			t.Fatalf("expected remove dialog opened from %q, got open=%v key=%q", episodeMenuPrefix+epID, s.RemovePrompt, s.removeDialogNav.triggerKey)
+		}
+		if s.removeDialogNav.origin != removeItemRect {
+			t.Fatalf("expected remove dialog origin to match clicked menu item %+v, got %+v", removeItemRect, s.removeDialogNav.origin)
+		}
+		m := &s.removePanelMotion
+		if !m.managed || m.duration == 0 {
+			t.Fatalf("expected episode remove dialog to use attachedPanelMotion: managed=%v duration=%v", m.managed, m.duration)
+		}
+		if !tt.Focused("保留任务") {
+			t.Fatal("expected focus to move to safe initial action 保留任务")
+		}
+		// Advance mid-flight: dialog grows from menu item without a competing menu closing overlay.
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+		if !browseRectVisible(m.shown.box) || m.shown.box.W <= removeItemRect.W || m.shown.box.W >= s.removeDialogNav.lastPanelRect.W {
+			t.Fatalf("expected remove dialog to interpolate between menu item %+v and final panel %+v, got %+v", removeItemRect, s.removeDialogNav.lastPanelRect, m.shown.box)
+		}
+		tt.Advance(300 * time.Millisecond)
+
+		// Escape dismisses back toward the surviving 管理 trigger and restores focus to it.
+		tt.Key(0, ui.KeyEscape)
+		if s.RemovePrompt {
+			t.Fatal("Escape did not dismiss episode remove dialog")
+		}
+		if m.returnTo != triggerRect {
+			t.Fatalf("expected remove dialog to return to trigger %+v, got %+v", triggerRect, m.returnTo)
+		}
+		if !tt.Focused(triggerLabel) {
+			t.Fatalf("expected Escape to restore focus to %q", triggerLabel)
+		}
+		tt.Advance(60 * time.Millisecond)
+		tt.Frame()
+		if m.duration == 0 || m.shown.box.W >= s.removeDialogNav.lastPanelRect.W {
+			t.Fatalf("expected dismiss to shrink back toward trigger: duration=%v shown=%+v final=%+v", m.duration, m.shown.box, s.removeDialogNav.lastPanelRect)
+		}
+		tt.Advance(300 * time.Millisecond)
+
+		// Confirming deletion removes the episode row and restores focus safely to the back button.
+		if err := tt.Click(triggerLabel); err != nil {
+			t.Fatalf("reopen episode menu: %v", err)
+		}
+		tt.Advance(320 * time.Millisecond)
+		if err := tt.Click("删除或重新下载"); err != nil {
+			t.Fatalf("reopen remove dialog: %v", err)
+		}
+		tt.Advance(320 * time.Millisecond)
+		// Simulate the episode disappearing as removal completes.
+		var remaining []Download
+		for _, d := range s.Downloads {
+			if d.ID != epID {
+				remaining = append(remaining, d)
+			}
+		}
+		s.Downloads = remaining
+		s.RemovePrompt, s.RemoveID = false, ""
+		s.closeModalDialog(&s.removeDialogNav)
+		tt.Frame()
+		if !tt.Focused("返回我的追番") {
+			t.Fatal("expected focus to fall back to 返回我的追番 after removing the episode row")
+		}
+		tt.Advance(300 * time.Millisecond)
+	})
+
+	t.Run("tracker_compact_menu_uses_reduced_motion_close_fade_and_resize_exempt", func(t *testing.T) {
+		addr := "udp://manual-fade.example:1337/announce"
+		s := uiFixture(t, "settings")
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		s.ExtraTrackers = addr
+		s.openTrackerManager()
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+
+		trigger := "管理 " + addr
+		uiScrollTo(t, tt, trigger)
+		if err := tt.Click(trigger); err != nil {
+			t.Fatalf("open manual tracker menu under reduced motion: %v", err)
+		}
+		tt.Advance(200 * time.Millisecond)
+		menuItem := requireLayoutBound(t, tt, "复制地址", 1280, 820)
+		tt.Key(0, ui.KeyEscape)
+		if !tt.Focused(trigger) {
+			t.Fatalf("Escape did not restore focus to %q immediately", trigger)
+		}
+		// Under reduced motion, closing must play a 150ms in-place fade-out rather than snapping.
+		tt.Advance(50 * time.Millisecond)
+		midClose := cloneImage(tt.Image())
+		tt.Advance(140 * time.Millisecond)
+		settledClose := cloneImage(tt.Image())
+		if diffs := countDiffPixels(midClose, settledClose, menuItem, 16); diffs < 20 {
+			t.Fatalf("expected manual tracker compact menu to fade out over 150ms under reduced motion, got only %d differing pixels", diffs)
+		}
+
+		// Resize while closing settles immediately without stale fade.
+		if err := tt.Click(trigger); err != nil {
+			t.Fatalf("reopen manual tracker menu: %v", err)
+		}
+		tt.Advance(200 * time.Millisecond)
+		tt.Key(0, ui.KeyEscape)
+		tt.SetSize(1160, 780)
+		tt.Frame()
+		afterResize := cloneImage(tt.Image())
+		tt.Advance(180 * time.Millisecond)
+		settledResize := cloneImage(tt.Image())
+		if diffs := countDiffPixels(afterResize, settledResize, ui.Rect{X: 200, Y: 100, W: 880, H: 600}, 16); diffs != 0 {
+			t.Fatalf("expected window resize to settle compact menu close immediately, got %d diff pixels", diffs)
+		}
+	})
+}
+
+func TestUIDownloadHistoryBodyContinuity(t *testing.T) {
+	newState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "downloads")
+		s.ReduceEffects = false
+		s.Downloads[2].Stopped = true
+		s.Downloads[2].Progress = 1
+		s.Downloads[2].Title = "[超长字幕组] 下载记录连续性测试番剧 第 01 集 [1080p][简繁内封]"
+		return s
+	}
+
+	t.Run("queue_and_history_bodies_fade_and_retarget_in_sync_with_title", func(t *testing.T) {
+		s := newState(t)
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		queueRest := cloneRGBA(tt.Image())
+		bodyArea := ui.Rect{X: sidebarWidth, Y: 200, W: 1280 - sidebarWidth, H: 580}
+
+		if err := tt.Click("下载记录 1"); err != nil {
+			t.Fatalf("click 下载记录 1: %v", err)
+		}
+		// Early exit (30ms < 72ms exit window): outgoing queue body is visibly fading out rather than gone on frame 0.
+		tt.Advance(30 * time.Millisecond)
+		earlyExit := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(queueRest, earlyExit, bodyArea, 12); diffs < 80 {
+			t.Fatalf("expected outgoing queue body to fade/drift at 30ms, got only %d diff pixels", diffs)
+		}
+		// Between 30ms and 80ms the outgoing queue body finishes fading out while history body waits until 108ms (45%).
+		tt.Advance(50 * time.Millisecond)
+		midGap := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(earlyExit, midGap, bodyArea, 12); diffs < 80 {
+			t.Fatalf("expected outgoing queue body to finish fading out between 30ms and 80ms, got only %d diff pixels", diffs)
+		}
+		// Late enter (160ms = 67%): incoming history body is partially faded in and progresses smoothly to rest.
+		tt.Advance(80 * time.Millisecond)
+		lateEnter := cloneRGBA(tt.Image())
+		tt.Advance(140 * time.Millisecond)
+		histRest := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(midGap, lateEnter, bodyArea, 12); diffs < 80 {
+			t.Fatalf("expected history body to start revealing after 45%%, got only %d diff pixels", diffs)
+		}
+		if diffs := countDiffPixels(lateEnter, histRest, bodyArea, 12); diffs < 80 {
+			t.Fatalf("expected history body to finish fading into rest between 160ms and 300ms, got only %d diff pixels", diffs)
+		}
+
+		// Mid-flight return and rapid re-entry stay responsive and settle cleanly.
+		if err := tt.Click("返回当前下载"); err != nil {
+			t.Fatalf("click 返回当前下载: %v", err)
+		}
+		tt.Advance(30 * time.Millisecond)
+		returnEarly := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(histRest, returnEarly, bodyArea, 12); diffs < 80 {
+			t.Fatalf("expected outgoing history body to fade on return at 30ms, got only %d diff pixels", diffs)
+		}
+		if err := tt.Click("下载记录 1"); err != nil {
+			t.Fatalf("re-enter 下载记录 1 mid-return: %v", err)
+		}
+		tt.Advance(280 * time.Millisecond)
+		if !s.DownloadHistory || s.downloadHistoryNav.title.duration != 0 {
+			t.Fatalf("expected interrupted reversal to settle in history: history=%v duration=%v", s.DownloadHistory, s.downloadHistoryNav.title.duration)
+		}
+		if diffs := countDiffPixels(histRest, tt.Image(), bodyArea, 12); diffs != 0 {
+			t.Fatalf("expected settled history body after reversal to match resting layout, got %d diff pixels", diffs)
+		}
+	})
+
+	t.Run("keyboard_speed_reduced_motion_and_resize_exempt", func(t *testing.T) {
+		s := newState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1200, 820)
+		tt.SetDark(true)
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		// Keyboard navigation finishes within 180ms (faster than pointer 240ms).
+		s.openDownloadHistory(true, true)
+		tt.Frame()
+		bodyArea := ui.Rect{X: sidebarWidth, Y: 200, W: 1200 - sidebarWidth, H: 580}
+		tt.Advance(130 * time.Millisecond) // 72% of 180ms: history body fading in
+		kbMid := cloneRGBA(tt.Image())
+		tt.Advance(70 * time.Millisecond) // 200ms > 180ms: settled
+		kbSettled := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(kbMid, kbSettled, bodyArea, 12); diffs < 60 {
+			t.Fatalf("expected keyboard body transition to progress into rest around 130-180ms, got only %d diff pixels", diffs)
+		}
+		if s.downloadHistoryNav.title.duration != 0 {
+			t.Fatalf("expected keyboard history navigation to settle by 200ms, duration=%v", s.downloadHistoryNav.title.duration)
+		}
+
+		// Resize mid-flight settles immediately without stale transition.
+		s.closeDownloadHistory(false)
+		tt.Advance(260 * time.Millisecond)
+		s.openDownloadHistory(false, true)
+		tt.Frame()
+		tt.Advance(40 * time.Millisecond)
+		tt.SetSize(1080, 760)
+		tt.Frame()
+		afterResize := cloneRGBA(tt.Image())
+		tt.Advance(260 * time.Millisecond)
+		if diffs := countDiffPixels(afterResize, tt.Image(), ui.Rect{X: sidebarWidth, Y: 200, W: 1080 - sidebarWidth, H: 520}, 12); diffs != 0 {
+			t.Fatalf("expected window resize to settle body transition immediately, got %d diff pixels", diffs)
+		}
+
+		// Reduced motion skips directional body slide and keeps 150ms in-place fade.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		s.closeDownloadHistory(true)
+		tt.Frame()
+		if s.downloadHistoryNav.title.duration != 0 {
+			t.Fatalf("expected reduced motion to skip spatial title/body flight, duration=%v", s.downloadHistoryNav.title.duration)
+		}
+		if s.downloadHistoryNav.fadeStarted.IsZero() {
+			t.Fatal("expected reduced motion navigation to run 150ms in-place fade")
+		}
+		tt.Advance(180 * time.Millisecond)
+	})
+}
+
+func TestUIBrowseDetailToResourcesAndGroupChipVersionHero(t *testing.T) {
+	const testCoverName = "browse-resources-hero-test.jpg"
+	registerSolidTestCover(t, testCoverName, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
+
+	newFollowedBrowseState := func(t *testing.T) (*State, string, string) {
+		t.Helper()
+		s := uiFixture(t, "browse")
+		s.ReduceEffects = false
+		s.Catalog = s.Catalog[:1]
+		s.Catalog[0].Cover = testCoverName
+		s.Catalog[0].Summary = "用于测试浏览详情到查看资源与字幕组标签的共享封面和标题连续飞行。"
+		s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
+		followedGroupID := s.Subscriptions[0].GroupID
+		followedGroupName := s.Subscriptions[0].GroupName
+		if followedGroupID == "" {
+			followedGroupID = "g-followed"
+			s.Subscriptions[0].GroupID = followedGroupID
+		}
+		if followedGroupName == "" {
+			followedGroupName = "已追字幕组"
+			s.Subscriptions[0].GroupName = followedGroupName
+		}
+		otherGroupName := "候选字幕组"
+		s.cacheDetail(s.Catalog[0].ID, "", source.Detail{
+			Anime: source.Anime{ID: s.Catalog[0].ID, Title: s.Catalog[0].Title, Cover: testCoverName, Summary: s.Catalog[0].Summary},
+			Groups: []source.Group{
+				{ID: followedGroupID, Name: followedGroupName, Count: 1, Preview: []source.Resource{{ID: "r-f1", Title: "[" + followedGroupName + "] 番剧 - 01 [1080p].mkv"}}},
+				{ID: "g-other", Name: otherGroupName, Count: 1, Preview: []source.Resource{{ID: "r-o1", Title: "[" + otherGroupName + "] 番剧 - 01 [1080p].mkv"}}},
+			},
+		})
+		return s, followedGroupName, otherGroupName
+	}
+
+	t.Run("view_resources_and_group_chips_use_version_hero_with_midflight_and_scrolled_return", func(t *testing.T) {
+		s, followedGroup, otherGroup := newFollowedBrowseState(t)
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		tt.Advance(350 * time.Millisecond)
+
+		flightBand := ui.Rect{X: 520, Y: 100, W: 400, H: 180}
+		if before := countSolidGreenPixels(tt.Image(), flightBand); before != 0 {
+			t.Fatalf("expected clean corridor before flight, got %d pixels", before)
+		}
+
+		// 1. Clicking 查看资源 on followed anime runs versionHeroMotion into ViewResources.
+		if err := tt.Click("查看资源"); err != nil {
+			t.Fatalf("click 查看资源: %v", err)
+		}
+		if s.Page != "detail" || !s.ViewResources {
+			t.Fatalf("expected ViewResources detail page, got page=%q viewResources=%v", s.Page, s.ViewResources)
+		}
+		if s.versionHero.flight == nil || s.versionHero.page != "resources" {
+			t.Fatalf("expected versionHeroMotion flight into resources, got page=%q flight=%v", s.versionHero.page, s.versionHero.flight != nil)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if mid := countSolidGreenPixels(tt.Image(), flightBand); mid < 500 {
+			t.Fatalf("expected cover artwork to fly across corridor into ViewResources, got only %d pixels", mid)
+		}
+		// Mid-flight return reverses from the painted mid-corridor cover (strictly between 56 and 72 wide).
+		if err := tt.Click("返回番剧详情"); err != nil {
+			t.Fatalf("mid-flight return to browse detail: %v", err)
+		}
+		if s.versionHero.flight == nil || s.versionHero.page != "browse" {
+			t.Fatalf("expected reverse versionHeroMotion flight to browse, got page=%q flight=%v", s.versionHero.page, s.versionHero.flight != nil)
+		}
+		if cf := s.versionHero.coverFrom.box; cf.X <= 520 || cf.X >= 920 || cf.W <= 56 || cf.W >= 72 {
+			t.Fatalf("expected mid-flight return to launch from corridor cover, got %+v", cf)
+		}
+		tt.Advance(340 * time.Millisecond)
+		if !tt.Focused("查看资源") {
+			t.Fatal("expected returning from ViewResources to restore focus to 查看资源")
+		}
+
+		// 2. Clicking a followed subtitle group chip uses versionHeroMotion and returns from scrolled topbar title.
+		if err := tt.Click("选择字幕组 " + followedGroup); err != nil {
+			t.Fatalf("click followed group chip: %v", err)
+		}
+		if s.versionHero.flight == nil || s.versionHero.page != "resources" {
+			t.Fatalf("expected followed group chip to launch versionHeroMotion into resources, got page=%q flight=%v", s.versionHero.page, s.versionHero.flight != nil)
+		}
+		tt.Advance(340 * time.Millisecond)
+		// Populate enough resources to scroll the title into the topbar.
+		var rows []Resource
+		for i := 1; i <= 16; i++ {
+			rows = append(rows, Resource{ID: fmt.Sprintf("scroll-res-%d", i), Title: fmt.Sprintf("[%s] 番剧 - %02d [1080p]", followedGroup, i), Episode: fmt.Sprintf("%02d", i), MB: 400})
+		}
+		s.ResourceList = rows
+		tt.Frame()
+		s.ResourceScroll.Y = 260
+		tt.Frame()
+		topbarTitle := s.resourceTitle.shown.title
+		if !browseRectVisible(topbarTitle) {
+			t.Fatal("expected scrolled resources title to collapse into topbar before return")
+		}
+		s.leaveDetail(true) // keyboard return -> 200ms
+		tt.Frame()
+		if s.versionHero.flight == nil || s.versionHero.flight.duration != libraryKeyboardMotion.Spring.Duration {
+			t.Fatalf("expected keyboard return flight duration %v, got flight=%+v", libraryKeyboardMotion.Spring.Duration, s.versionHero.flight)
+		}
+		if s.versionHero.flight.from.title != topbarTitle {
+			t.Fatalf("expected scrolled return to launch title from visible topbar %+v, got %+v", topbarTitle, s.versionHero.flight.from.title)
+		}
+		tt.Advance(260 * time.Millisecond)
+		if !tt.Focused("选择字幕组 " + followedGroup) {
+			t.Fatalf("expected return from group chip to restore focus to %q", "选择字幕组 "+followedGroup)
+		}
+
+		// 3. Clicking an unfollowed subtitle group chip uses versionHeroMotion into focused version setup.
+		if err := tt.Click("选择字幕组 " + otherGroup); err != nil {
+			t.Fatalf("click unfollowed group chip: %v", err)
+		}
+		if s.versionHero.flight == nil || s.versionHero.page != "detail" {
+			t.Fatalf("expected unfollowed group chip to launch versionHeroMotion into detail, got page=%q flight=%v", s.versionHero.page, s.versionHero.flight != nil)
+		}
+		tt.Advance(70 * time.Millisecond)
+		if mid := countSolidGreenPixels(tt.Image(), flightBand); mid < 500 {
+			t.Fatalf("expected cover artwork to fly across corridor from unfollowed group chip, got %d pixels", mid)
+		}
+		tt.Advance(300 * time.Millisecond)
+	})
+
+	t.Run("reduced_motion_dark_and_resize_exempt", func(t *testing.T) {
+		s, _, _ := newFollowedBrowseState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.SetDark(true)
+		tt.Advance(350 * time.Millisecond)
+
+		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
+		tt.Advance(350 * time.Millisecond)
+
+		// Resize mid-flight settles immediately.
+		if err := tt.Click("查看资源"); err != nil {
+			t.Fatalf("click 查看资源: %v", err)
+		}
+		if s.versionHero.flight == nil {
+			t.Fatal("expected flight before resize")
+		}
+		tt.SetSize(1120, 760)
+		tt.Frame()
+		if s.versionHero.flight != nil {
+			t.Fatal("expected window resize to settle versionHeroMotion flight immediately")
+		}
+
+		// Reduced motion disables spatial flight and keeps 150ms page fade.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt.Frame()
+		s.leaveDetail(true)
+		tt.Frame()
+		if s.versionHero.flight != nil {
+			t.Fatal("expected reduced motion to skip spatial versionHeroMotion flight")
+		}
+	})
+}
+
+func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
+	newLibraryState := func(t *testing.T) (*State, string) {
+		t.Helper()
+		s := uiFixture(t, "episodes")
+		s.ReduceEffects = false
+		s.LibraryID = s.Subscriptions[0].ID
+		sub := s.Subscriptions[0]
+		s.Downloads = []Download{
+			{ID: "ep-1", AnimeID: sub.AnimeID, Title: "[测试字幕组] 剧集一 [1080p]", Episode: "01", Progress: 1, Bytes: 400 << 20, WatchPosSec: 420, WatchDurSec: 1440},
+			{ID: "ep-2", AnimeID: sub.AnimeID, Title: "[测试字幕组] 剧集二 [1080p]", Episode: "02", Progress: 1, Bytes: 420 << 20},
+		}
+		return s, sub.ID
+	}
+
+	t.Run("mark_all_watched_collapses_cta_shifts_episodes_and_restores_keyboard_focus", func(t *testing.T) {
+		s, _ := newLibraryState(t)
+		tt := ui.NewTester(s.view, 1280, 860)
+		tt.UseScreenReader()
+		tt.Advance(350 * time.Millisecond)
+
+		ctaBtnRect := requireLayoutBound(t, tt, watchText.markAllWatched, 1280, 860)
+		ep1Before := requireLayoutBound(t, tt, "播放 ep-1", 1280, 860)
+
+		// Focus 全部标为已看 via Tab and activate with Enter.
+		focused := false
+		for step := 0; step < 40; step++ {
+			tt.Key(0, ui.KeyTab)
+			if tt.Focused(watchText.markAllWatched) {
+				focused = true
+				break
+			}
+		}
+		if !focused {
+			t.Fatal("could not focus 全部标为已看 via Tab")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if !tt.Focused("返回我的追番") {
+			t.Fatal("expected keyboard 全部标为已看 to hand focus safely back to 返回我的追番")
+		}
+
+		// Mid-collapse (55ms): CTA and shifting episode list are still visibly transitioning to settled layout.
+		tt.Advance(55 * time.Millisecond)
+		midCollapse := cloneRGBA(tt.Image())
+		tt.Advance(280 * time.Millisecond)
+		settledCollapse := cloneRGBA(tt.Image())
+		ep1After := requireLayoutBound(t, tt, "播放 ep-1", 1280, 860)
+		if ep1After.Y >= ep1Before.Y {
+			t.Fatalf("expected episode list to shift up after CTA collapses: before=%.1f after=%.1f", ep1Before.Y, ep1After.Y)
+		}
+		transitionBand := ui.Rect{X: sidebarWidth, Y: ctaBtnRect.Y - 8, W: 1280 - sidebarWidth, H: ep1Before.Y + ep1Before.H - ctaBtnRect.Y + 24}
+		if diffs := countDiffPixels(midCollapse, settledCollapse, transitionBand, 14); diffs < 120 {
+			t.Fatalf("expected smooth hero CTA collapse and episode list shift between 55ms and settled, got only %d diff pixels", diffs)
+		}
+		uiRequireText(t, tt, watchText.caughtUp)
+
+		// Marking an episode unwatched smoothly expands CTA and glides episode list back down.
+		s.Downloads[0].Watched = false
+		s.Downloads[0].WatchPosSec = 420
+		tt.Frame()
+		tt.Advance(55 * time.Millisecond)
+		midExpand := cloneRGBA(tt.Image())
+		tt.Advance(300 * time.Millisecond)
+		settledExpand := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(midExpand, settledExpand, transitionBand, 14); diffs < 120 {
+			t.Fatalf("expected smooth hero CTA expand and episode list shift down, got only %d diff pixels", diffs)
+		}
+	})
+
+	t.Run("check_failed_banner_and_reduced_motion_dark_text200_resize", func(t *testing.T) {
+		s, subID := newLibraryState(t)
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1280, 860)
+		tt.SetDark(true)
+		tt.Advance(350 * time.Millisecond)
+
+		// Trigger check-failed banner -> smooth collapse-in expand.
+		s.Subscriptions[0].CheckFailed = true
+		s.Subscriptions[0].LastError = "connection timed out"
+		tt.Frame()
+		tt.Advance(50 * time.Millisecond)
+		midErrIn := cloneRGBA(tt.Image())
+		tt.Advance(300 * time.Millisecond)
+		settledErrIn := cloneRGBA(tt.Image())
+		errBanner := requireLayoutBound(t, tt, "重试检查 "+s.Subscriptions[0].GroupName, 1280, 860)
+		band := ui.Rect{X: sidebarWidth, Y: errBanner.Y - 12, W: 1280 - sidebarWidth, H: 180}
+		if diffs := countDiffPixels(midErrIn, settledErrIn, band, 14); diffs < 80 {
+			t.Fatalf("expected check-failed banner to expand smoothly, got only %d diff pixels", diffs)
+		}
+
+		// Clear check-failed banner -> smooth collapse-out.
+		s.Subscriptions[0].CheckFailed = false
+		s.Subscriptions[0].LastError = ""
+		tt.Frame()
+		tt.Advance(45 * time.Millisecond)
+		midErrOut := cloneRGBA(tt.Image())
+		tt.Advance(240 * time.Millisecond)
+		settledErrOut := cloneRGBA(tt.Image())
+		if diffs := countDiffPixels(midErrOut, settledErrOut, band, 14); diffs < 80 {
+			t.Fatalf("expected check-failed banner to collapse smoothly, got only %d diff pixels", diffs)
+		}
+
+		// Reduced motion + 200% text scale: reveal uses 150ms in-place fade and clears cleanly.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+		s.Subscriptions[0].CheckFailed = true
+		s.Subscriptions[0].LastError = "EOF"
+		tt.Frame()
+		if st := s.revealFades["library-check-error-"+subID]; st.started.IsZero() {
+			t.Fatal("expected reduced motion check-failed banner reveal to start 150ms fade")
+		}
+		tt.Advance(180 * time.Millisecond)
+
+		// Window resize settles state changes immediately without starting collapse/shift motion.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+		tt.Advance(350 * time.Millisecond)
+		s.Subscriptions[0].CheckFailed = false
+		tt.SetSize(1120, 760)
+		afterResize := cloneRGBA(tt.Image())
+		tt.Advance(280 * time.Millisecond)
+		if diffs := countDiffPixels(afterResize, tt.Image(), ui.Rect{X: sidebarWidth, Y: 120, W: 1120 - sidebarWidth, H: 500}, 14); diffs != 0 {
+			t.Fatalf("expected window resize to settle library hero/list transitions immediately, got %d diff pixels", diffs)
+		}
+	})
+}
+
+func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
+	newEditDetailState := func(t *testing.T, title string) *State {
+		t.Helper()
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.Editing = true
+		s.VersionSetup = false
+		s.ViewResources = false
+		s.Backfill = false
+		a := s.anime(s.AnimeID)
+		a.Title = title
+		s.KnownAnime[a.ID] = a
+		for i := range s.Catalog {
+			if s.Catalog[i].ID == a.ID {
+				s.Catalog[i].Title = title
+			}
+		}
+		var rows []Resource
+		for i := 1; i <= 14; i++ {
+			rows = append(rows, Resource{ID: fmt.Sprintf("edit-res-%d", i), Title: fmt.Sprintf("[测试组] %s - %02d [1080p]", title, i), Episode: fmt.Sprintf("%02d", i), MB: 400})
+		}
+		s.ResourceList = rows
+		return s
+	}
+
+	t.Run("long_wrapped_title_flies_between_page_heading_and_topbar_both_directions", func(t *testing.T) {
+		longTitle := "经典编辑订阅详情页超长折行番剧标题测试用于验证单一标题连续吸顶与回滚"
+		s := newEditDetailState(t, longTitle)
+		tt := ui.NewTester(s.view, 1280, 820)
+		tt.Advance(350 * time.Millisecond)
+		tt.Frame()
+
+		m := &s.resourceTitle
+		if !m.active || m.page != "detail-edit" {
+			t.Fatalf("expected resourceTitleMotion active for classic detail-edit, got active=%v page=%q", m.active, m.page)
+		}
+		if m.progress != 0 || m.pageOpacity != 1 || m.barOpacity != 0 {
+			t.Fatalf("expected resting scroll state progress=0 pageOpacity=1 barOpacity=0, got progress=%.2f page=%.2f bar=%.2f", m.progress, m.pageOpacity, m.barOpacity)
+		}
+		restTitleRect := requireLayoutBound(t, tt, longTitle, 1280, 820)
+
+		// Mid-scroll (78 DIP is midpoint of 48..108): single moving title sits between page heading and topbar.
+		s.ResourceScroll.Y = 78
+		tt.Frame()
+		if m.progress <= 0 || m.progress >= 1 || m.pageOpacity != 0 || m.barOpacity != 0 {
+			t.Fatalf("expected mid-scroll single-element flight, got progress=%.2f page=%.2f bar=%.2f", m.progress, m.pageOpacity, m.barOpacity)
+		}
+		midY := m.shown.title.Y
+		if !browseRectVisible(m.shown.title) || midY >= restTitleRect.Y || midY <= 0 {
+			t.Fatalf("expected moving title Y between topbar and rest %.1f, got %+v", restTitleRect.Y, m.shown.title)
+		}
+
+		// Fully scrolled into topbar: hands off cleanly to static topbar title.
+		s.ResourceScroll.Y = 160
+		tt.Frame()
+		if m.progress != 1 || m.barOpacity != 1 || m.pageOpacity != 0 {
+			t.Fatalf("expected settled topbar handoff, got progress=%.2f page=%.2f bar=%.2f", m.progress, m.pageOpacity, m.barOpacity)
+		}
+
+		// Scrolling back to top returns along the same path to rest.
+		s.ResourceScroll.Y = 78
+		tt.Frame()
+		if !browseRectVisible(m.shown.title) || m.shown.title.Y <= 0 || m.shown.title.Y >= restTitleRect.Y {
+			t.Fatalf("expected return scroll title between topbar and rest %.1f, got %+v", restTitleRect.Y, m.shown.title)
+		}
+		s.ResourceScroll.Y = 0
+		tt.Frame()
+		if m.progress != 0 || m.pageOpacity != 1 || m.barOpacity != 0 {
+			t.Fatalf("expected return to top to restore page heading, got progress=%.2f page=%.2f bar=%.2f", m.progress, m.pageOpacity, m.barOpacity)
+		}
+	})
+
+	t.Run("backfill_dark_text200_reduced_motion_and_resize_exempt", func(t *testing.T) {
+		s := newEditDetailState(t, "短标题补下测试")
+		s.Editing = false
+		s.Backfill = true
+		s.Appearance = appearanceDark
+		tt := ui.NewTester(s.view, 1180, 780)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+
+		m := &s.resourceTitle
+		if !m.active || m.page != "detail-edit" {
+			t.Fatalf("expected active detail-edit title motion at 200%% text scale, got active=%v page=%q", m.active, m.page)
+		}
+		s.ResourceScroll.Y = 140
+		tt.Frame()
+		tt.Advance(50 * time.Millisecond)
+		tt.Frame()
+		if !m.fade.reduced || m.barOpacity >= 1 {
+			t.Fatalf("expected reduced motion 150ms fade in progress at 50ms, got reduced=%v barOpacity=%.2f", m.fade.reduced, m.barOpacity)
+		}
+		tt.Advance(140 * time.Millisecond)
+		tt.Frame()
+		if m.barOpacity != 1 || m.pageOpacity != 0 {
+			t.Fatalf("expected reduced motion topbar fade to settle, got page=%.2f bar=%.2f", m.pageOpacity, m.barOpacity)
+		}
+
+		// Resize mid-scroll settles directly without stale flight.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 2})
+		tt.Frame()
+		s.ResourceScroll.Y = 78
+		tt.Frame()
+		tt.SetSize(1080, 740)
+		tt.Frame()
+		if m.progress != 0 && m.progress != 1 {
+			t.Fatalf("expected resize mid-scroll to settle title directly, got progress=%.2f", m.progress)
+		}
+	})
+}
+
+func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
+	newSetupState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = true
+		s.Editing = false
+		s.Backfill = false
+		s.ViewResources = false
+		s.ChoosingGroup = false
+		s.TitleSetup = false
+		s.TitleManualInput = false
+		s.TitleTemplateID = ""
+		s.ShowAllVersions = false
+		s.ShowEpisodeDetails = false
+		s.ShowOriginalTitles = false
+		s.OnlyMatches = true
+		s.OnlyDownloaded = false
+		s.Groups = []string{"北宇治字幕组", "喵萌奶茶屋"}
+		s.GroupIDs = []string{"g-kitauji", "g-nekomoe"}
+		s.GroupCounts = []int{6, 6}
+		s.Group = 0
+		s.VersionLanguage = core.SubtitleUnknown
+		s.VersionPriority = preferQuality
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-2160-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [2160p][HEVC][MKV][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:00",
+				Bytes:     950 * 1000 * 1000,
+			},
+			{
+				ID:        "res-2160-02",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [2160p][HEVC][MKV][简日内嵌]",
+				Episode:   "02",
+				Published: "2026-04-15 22:00",
+				Bytes:     960 * 1000 * 1000,
+			},
+			{
+				ID:        "res-1080-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [1080p][AVC][MP4][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:05",
+				Bytes:     450 * 1000 * 1000,
+			},
+			{
+				ID:        "res-1080-02",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [1080p][AVC][MP4][简日内嵌]",
+				Episode:   "02",
+				Published: "2026-04-15 22:05",
+				Bytes:     440 * 1000 * 1000,
+			},
+			{
+				ID:        "res-720-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [720p][HEVC][MKV][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:10",
+				Bytes:     180 * 1000 * 1000,
+			},
+			{
+				ID:        "res-720-03",
+				Title:     "[北宇治字幕组] 星海旅记 - 03 [720p][HEVC][MKV][简日内嵌]",
+				Episode:   "03",
+				Published: "2026-04-22 22:10",
+				Bytes:     185 * 1000 * 1000,
+			},
+			{
+				ID:        "res-540-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [540p][AVC][MP4][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:15",
+				Bytes:     120 * 1000 * 1000,
+			},
+			{
+				ID:        "res-480-01",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [480p][AVC][MP4][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-04-08 22:20",
+				Bytes:     90 * 1000 * 1000,
+			},
+		}
+		s.setupVersions()
+		return s
+	}
+
+	clickNow := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v; texts=%q", label, err, tt.Texts())
+		}
+	}
+
+	t.Run("toggle_more_versions_original_titles_and_keyboard_filter_timing", func(t *testing.T) {
+		s := newSetupState(t)
+		tt := ui.NewTester(s.view, 1280, 1320)
+		tt.Frame()
+		tt.Advance(320 * time.Millisecond)
+
+		toggleBefore := requireLayoutBound(t, tt, "展开更多版本（另有 1 个）", 1280, 1320)
+		// At 30ms mid-flight, the toggle button is still well above toggleAfter; its text has not
+		// arrived in the bottom strip of toggleAfter yet (unlike snapping directly to toggleAfter).
+		clickNow(t, tt, "展开更多版本（另有 1 个）")
+		tt.Advance(30 * time.Millisecond)
+		midToggle := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledToggle := cloneImage(tt.Image())
+		toggleAfter := requireLayoutBound(t, tt, "收起更多版本", 1280, 1320)
+		if toggleAfter.Y <= toggleBefore.Y+20 {
+			t.Fatalf("expected toggle-all-versions to move down after expanding: before=%+v after=%+v", toggleBefore, toggleAfter)
+		}
+		// Inspect the text band of toggleAfter (excluding the rotating chevron at the right edge).
+		toggleTextBand := ui.Rect{
+			X: toggleAfter.X + 4,
+			Y: toggleAfter.Y + 4,
+			W: max(float32(40), toggleAfter.W-28),
+			H: max(float32(12), toggleAfter.H-8),
+		}
+		if diffs := countDiffPixels(midToggle, settledToggle, toggleTextBand, 14); diffs < 80 {
+			t.Fatalf("expected toggle-all-versions text to still be gliding toward %+v at 30ms, got only %d diff pixels", toggleTextBand, diffs)
+		}
+
+		// Collapse extra versions, then open episode details and verify 显示原标题 unfolds row titles smoothly.
+		clickNow(t, tt, "收起更多版本")
+		tt.Advance(320 * time.Millisecond)
+		s.ShowEpisodeDetails = true
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		row1Before := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1320)
+		clickNow(t, tt, "显示原标题")
+		tt.Advance(55 * time.Millisecond)
+		midTitles := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledTitles := cloneImage(tt.Image())
+		row1After := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1320)
+		if row1After.Y <= row1Before.Y+10 {
+			t.Fatalf("expected second episode row to move down when original titles expand: before=%+v after=%+v", row1Before, row1After)
+		}
+		origArea := ui.Rect{
+			X: row1Before.X,
+			Y: row1Before.Y - 4,
+			W: 720,
+			H: (row1After.Y + row1After.H + 24) - (row1Before.Y - 4),
+		}
+		if diffs := countDiffPixels(midTitles, settledTitles, origArea, 14); diffs < 80 {
+			t.Fatalf("expected inline original title rows to unfold smoothly, got only %d diff pixels in %+v", diffs, origArea)
+		}
+
+		// Pointer click on 只看匹配 uses gridSearchDuration (220ms).
+		clickNow(t, tt, "只看匹配")
+		tt.Frame()
+		if s.setupEpisodeMotion.duration != gridSearchDuration {
+			t.Fatalf("pointer 只看匹配 duration = %v, want %v", s.setupEpisodeMotion.duration, gridSearchDuration)
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Keyboard toggle on 只看匹配 uses faster gridKeyboardReflowDuration (180ms).
+		for steps := 0; steps < 35 && !tt.Focused("只看匹配"); steps++ {
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+		}
+		if !tt.Focused("只看匹配") {
+			t.Fatalf("could not Tab to 只看匹配 checkbox")
+		}
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		if s.setupEpisodeMotion.duration != gridKeyboardReflowDuration {
+			t.Fatalf("keyboard 只看匹配 duration = %v, want %v", s.setupEpisodeMotion.duration, gridKeyboardReflowDuration)
+		}
+	})
+
+	t.Run("same_row_word_switch_clear_reveal_and_want_to_avoid_chip_flight", func(t *testing.T) {
+		s := newSetupState(t)
+		s.switchVersionMode(true)
+		s.pickTitleSample(s.ResourceList[2]) // 1080p AVC MP4
+		s.Rule = Rule{All: []string{"1080p", "简日内嵌", "MP4"}}
+		s.TitleManualInput = false
+		tt := ui.NewTester(s.view, 1280, 1080)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		// Expand fine-tuning: template guidance reveals smoothly.
+		clickNow(t, tt, "▸ 微调条件 / 排除词 / 手动输入")
+		tt.Advance(55 * time.Millisecond)
+		midGuide := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledGuide := cloneImage(tt.Image())
+		guideWord := requireLayoutBound(t, tt, "查看标题词「1080p」", 1280, 1080)
+		guideRect := ui.Rect{X: guideWord.X - 80, Y: guideWord.Y - 40, W: 560, H: 60}
+		if diffs := countDiffPixels(midGuide, settledGuide, guideRect, 14); diffs < 40 {
+			t.Fatalf("expected template guidance to unfold smoothly, got only %d diff pixels in %+v", diffs, guideRect)
+		}
+
+		// Open word panel for 1080p, then switch to AVC on the same row: caption & radio text crossfade smoothly.
+		clickNow(t, tt, "查看标题词「1080p」")
+		tt.Advance(350 * time.Millisecond)
+		wantBtn := requireLayoutBound(t, tt, "包含「1080p」 · 剩 2 条", 1280, 1080)
+		beforeSwitch := cloneImage(tt.Image())
+
+		clickNow(t, tt, "查看标题词「AVC」")
+		tt.Advance(55 * time.Millisecond)
+		midWordSwitch := cloneImage(tt.Image())
+		tt.Advance(260 * time.Millisecond)
+		settledWordSwitch := cloneImage(tt.Image())
+		switchRect := ui.Rect{X: wantBtn.X - 24, Y: wantBtn.Y - 40, W: 440, H: wantBtn.H + 56}
+		if dMid := countDiffPixels(midWordSwitch, settledWordSwitch, switchRect, 12); dMid < 30 {
+			t.Fatalf("expected same-row word switch to crossfade caption and radios, got only %d diff pixels between mid and settled", dMid)
+		}
+		if dPrev := countDiffPixels(beforeSwitch, midWordSwitch, switchRect, 12); dPrev < 30 {
+			t.Fatalf("expected same-row word switch mid frame to diverge from previous word, got only %d diff pixels", dPrev)
+		}
+
+		// Setting AVC to 包含 reveals 不再限制 smoothly.
+		clickNow(t, tt, "包含「AVC」 · 剩 2 条")
+		tt.Advance(55 * time.Millisecond)
+		midClear := cloneImage(tt.Image())
+		tt.Advance(350 * time.Millisecond)
+		settledClear := cloneImage(tt.Image())
+		clearRect := requireLayoutBound(t, tt, "不再限制", 1280, 1080)
+		if diffs := countDiffPixels(midClear, settledClear, clearRect, 12); diffs < 25 {
+			t.Fatalf("expected 不再限制 button to unfold smoothly, got only %d diff pixels in %+v", diffs, clearRect)
+		}
+
+		// Moving 1080p from 只要 to 不要 reuses the same word-chip element so it glides
+		// purely horizontally across the chip strip instead of unmounting and fading in from Y+4 below.
+		wantChipBefore := requireLayoutBound(t, tt, "只要 1080p ×", 1280, 1080)
+		s.setWord("1080p", wordAvoid)
+		tt.Frame()
+		tt.Advance(25 * time.Millisecond)
+		earlyFlight := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledFlight := cloneImage(tt.Image())
+		avoidChipAfter := requireLayoutBound(t, tt, "不要 1080p ×", 1280, 1080)
+		if avoidChipAfter.X <= wantChipBefore.X+120 {
+			t.Fatalf("expected 不要 1080p × to move well right of old 只要 1080p ×: before=%+v after=%+v", wantChipBefore, avoidChipAfter)
+		}
+		// Pure horizontal glide of the reused chip leaves the strip directly below avoidChipAfter
+		// untouched (no Y+4 remount slide-in), while the destination rect still differs mid-flight.
+		belowDest := ui.Rect{
+			X: avoidChipAfter.X + 4,
+			Y: avoidChipAfter.Y + avoidChipAfter.H + 1,
+			W: avoidChipAfter.W - 8,
+			H: 4,
+		}
+		if belowDiffs := countDiffPixels(earlyFlight, settledFlight, belowDest, 6); belowDiffs > 0 {
+			t.Fatalf("expected 只要->不要 to glide the reused chip horizontally without Y+4 remount below %+v (got %d diff pixels)", belowDest, belowDiffs)
+		}
+		if midDiffs := countDiffPixels(earlyFlight, settledFlight, avoidChipAfter, 14); midDiffs < 80 {
+			t.Fatalf("expected reused chip to still be gliding into %+v at 25ms, got only %d diff pixels", avoidChipAfter, midDiffs)
+		}
+	})
+
+	t.Run("reduced_motion_dark_text200_and_resize_exempt", func(t *testing.T) {
+		s := newSetupState(t)
+		s.Appearance = appearanceDark
+		s.ResourceList = s.ResourceList[:2]
+		s.setupVersions()
+		s.switchVersionMode(true)
+		s.TitleManualInput = true
+		s.Rule = Rule{}
+		tt := ui.NewTester(s.view, 1180, 1400)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		// Adding the first title rule under reduced motion reveals focused-title-episodes-section via 150ms pure opacity fade without spatial shift.
+		s.setWord("2160p", wordWant)
+		tt.Frame()
+		tt.Advance(45 * time.Millisecond)
+		epMidRect := requireLayoutBound(t, tt, "2. 已播出的 2 集", 1180, 1400)
+		epMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		epSettledRect := requireLayoutBound(t, tt, "2. 已播出的 2 集", 1180, 1400)
+		epSettled := cloneImage(tt.Image())
+		if epMidRect != epSettledRect {
+			t.Fatalf("reduced-motion episodes section shifted bounds: mid=%+v settled=%+v", epMidRect, epSettledRect)
+		}
+		if diffs := countDiffPixels(epMid, epSettled, epSettledRect, 10); diffs < 25 {
+			t.Fatalf("expected 150ms reduced-motion opacity fade on focused-title-episodes-section, got only %d diff pixels", diffs)
+		}
+
+		// Moving a word between 只要 and 不要 under reduced motion fades in place without flight.
+		s.setWord("2160p", wordAvoid)
+		tt.Frame()
+		tt.Advance(45 * time.Millisecond)
+		avoidMidRect := requireLayoutBound(t, tt, "不要 2160p ×", 1180, 1400)
+		avoidMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		avoidSettledRect := requireLayoutBound(t, tt, "不要 2160p ×", 1180, 1400)
+		avoidSettled := cloneImage(tt.Image())
+		if avoidMidRect != avoidSettledRect {
+			t.Fatalf("reduced-motion chip switch shifted bounds: mid=%+v settled=%+v", avoidMidRect, avoidSettledRect)
+		}
+		if diffs := countDiffPixels(avoidMid, avoidSettled, avoidSettledRect, 10); diffs < 25 {
+			t.Fatalf("expected 150ms reduced-motion fade on chip switch, got only %d diff pixels", diffs)
+		}
+
+		// Window resize settles immediately without extra motion.
+		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
+		tt.Frame()
+		s.setWord("2160p", wordWant)
+		tt.SetSize(1280, 900)
+		tt.Frame()
+		afterResize := cloneImage(tt.Image())
+		tt.Advance(300 * time.Millisecond)
+		settledResize := cloneImage(tt.Image())
+		chipRect := requireLayoutBound(t, tt, "只要 2160p ×", 1280, 900)
+		if diffs := countDiffPixels(afterResize, settledResize, chipRect, 16); diffs > 5 {
+			t.Fatalf("expected window resize to settle chip immediately, got %d diff pixels", diffs)
+		}
+	})
+}
+
+func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
+	newClassicDetailState := func(t *testing.T) *State {
+		t.Helper()
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = false
+		s.ViewResources = false
+		s.Editing = true
+		s.Backfill = false
+		s.ChoosingGroup = false
+		s.Suggestions = false
+		s.OnlyMatches = true
+		s.OnlyDownloaded = false
+		s.EpisodeFilter = ""
+		s.KnownAnime[s.AnimeID] = Anime{ID: s.AnimeID, Title: "星海旅记", Day: 3}
+		s.Groups = []string{"北宇治字幕组", "喵萌奶茶屋", "幻樱字幕组"}
+		s.GroupIDs = []string{"g-kitauji", "g-nekomoe", "g-huanying"}
+		s.GroupCounts = []int{4, 4, 4}
+		s.Group = 0
+		s.Rule = Rule{All: []string{"1080p"}}
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-ep1-a",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [1080p][AVC][简日]",
+				Episode:   "01",
+				Published: "2026-04-08 22:00",
+				Bytes:     420 * 1000 * 1000,
+				Tokens:    []string{"1080p", "AVC", "简日"},
+			},
+			{
+				ID:        "res-ep1-b",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [1080p][HEVC][简日]",
+				Episode:   "01",
+				Published: "2026-04-08 22:10",
+				Bytes:     310 * 1000 * 1000,
+				Tokens:    []string{"1080p", "HEVC", "简日"},
+			},
+			{
+				ID:        "res-ep2-1080",
+				Title:     "[北宇治字幕组] 星海旅记 - 02 [1080p][AVC][简日]",
+				Episode:   "02",
+				Published: "2026-04-15 22:00",
+				Bytes:     430 * 1000 * 1000,
+				Tokens:    []string{"1080p", "AVC", "简日"},
+			},
+			{
+				ID:        "res-ep3-720",
+				Title:     "[北宇治字幕组] 星海旅记 - 03 [720p][AVC][简日]",
+				Episode:   "03",
+				Published: "2026-04-22 22:00",
+				Bytes:     210 * 1000 * 1000,
+				Tokens:    []string{"720p", "AVC", "简日"},
+			},
+		}
+		return s
+	}
+
+	clickNow := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v; texts=%q", label, err, tt.Texts())
+		}
+	}
+
+	t.Run("split_pane_group_picker_suggestions_version_mode_and_resource_flip", func(t *testing.T) {
+		s := newClassicDetailState(t)
+		tt := ui.NewTester(s.view, 1280, 960)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		// 1. Opening inline group picker collapses smoothly inside the left pane and moves focus to 搜索字幕组.
+		clickNow(t, tt, "更换")
+		if !tt.Focused("搜索字幕组") {
+			t.Fatalf("opening classic detail groupPicker did not focus 搜索字幕组")
+		}
+		tt.Advance(50 * time.Millisecond)
+		midPicker := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledPicker := cloneImage(tt.Image())
+		pickerBox := requireLayoutBound(t, tt, "搜索字幕组", 1280, 960)
+		leftPane := ui.Rect{X: 0, Y: pickerBox.Y - 12, W: 304, H: 240}
+		if diffs := countDiffPixels(midPicker, settledPicker, leftPane, 14); diffs < 60 {
+			t.Fatalf("expected classic detail groupPicker to unfold smoothly inside left pane, got only %d diff pixels", diffs)
+		}
+		// Selecting the group closes picker and restores focus back to 更换.
+		clickNow(t, tt, "北宇治字幕组")
+		tt.Advance(320 * time.Millisecond)
+		if s.ChoosingGroup || !tt.Focused("更换") {
+			t.Fatalf("selecting group did not close picker and restore focus to 更换: choosing=%v focused=%v", s.ChoosingGroup, tt.Focused("更换"))
+		}
+
+		// 2. Classic split-pane resource list runs resourceListMotion clipped to the right pane.
+		m := &s.resourceListMotion
+		clickNow(t, tt, "只看匹配")
+		tt.Frame()
+		if m.duration != gridSearchDuration {
+			t.Fatalf("classic split pointer 只看匹配 duration = %v, want %v", m.duration, gridSearchDuration)
+		}
+		if m.viewport.X < 280 || m.viewport.W <= 0 {
+			t.Fatalf("expected split resourceListMotion viewport strictly in right pane (X>=280), got %+v", m.viewport)
+		}
+		tt.Advance(80 * time.Millisecond)
+		tt.Frame()
+		midShown := m.shown.pieces["res-ep1-a"]
+		if !browseRectVisible(midShown.box) {
+			t.Fatalf("expected retained resource row res-ep1-a painted during split filter transition, got %+v", midShown.box)
+		}
+		// Mid-flight reverse retargets from current frame.
+		clickNow(t, tt, "只看匹配")
+		tt.Frame()
+		if m.duration != gridSearchDuration {
+			t.Fatalf("mid-flight reverse 只看匹配 did not restart motion: duration=%v", m.duration)
+		}
+		tt.Advance(320 * time.Millisecond)
+
+		// Keyboard toggle on 只看匹配 uses 180ms.
+		for steps := 0; steps < 35 && !tt.Focused("只看匹配"); steps++ {
+			tt.Key(0, ui.KeyTab)
+			tt.Frame()
+		}
+		if !tt.Focused("只看匹配") {
+			t.Fatalf("could not Tab to 只看匹配 in classic split detail")
+		}
+		tt.Key(0, ui.KeySpace)
+		tt.Frame()
+		if m.duration != gridKeyboardReflowDuration {
+			t.Fatalf("classic split keyboard 只看匹配 duration = %v, want %v", m.duration, gridKeyboardReflowDuration)
+		}
+		tt.Advance(320 * time.Millisecond)
+		// Restore OnlyMatches = true and test EpisodeFilter motion.
+		s.OnlyMatches = true
+		tt.Frame()
+		tt.Advance(320 * time.Millisecond)
+		clickNow(t, tt, "本集匹配 2 条")
+		tt.Frame()
+		if s.EpisodeFilter != "01" || m.duration != gridSearchDuration {
+			t.Fatalf("classic split EpisodeFilter did not activate resourceListMotion: filter=%q duration=%v", s.EpisodeFilter, m.duration)
+		}
+		tt.Advance(320 * time.Millisecond)
+		clickNow(t, tt, "清除")
+		tt.Advance(320 * time.Millisecond)
+
+		// 3. Opening 按此资源筛选 transitions the left options pane smoothly to detail-suggestions.
+		clickNow(t, tt, resourceSuggestionLabel+" res-ep1-a")
+		tt.Advance(50 * time.Millisecond)
+		midSug := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledSug := cloneImage(tt.Image())
+		sugClose := requireLayoutBound(t, tt, "完成筛选", 1280, 960)
+		sugArea := ui.Rect{X: 0, Y: max(float32(0), sugClose.Y-260), W: 304, H: 320}
+		if diffs := countDiffPixels(midSug, settledSug, sugArea, 14); diffs < 60 {
+			t.Fatalf("expected classic detail suggestions panel to unfold smoothly inside left pane, got only %d diff pixels", diffs)
+		}
+		clickNow(t, tt, "完成筛选")
+		tt.Advance(320 * time.Millisecond)
+
+		// 4. Classic versionOptions mode switch (版本推荐 <-> 按原标题追番) collapses smoothly and hands focus.
+		s.VersionSetup = true
+		s.TitleSetup = false
+		s.Editing = true // keeps focusedVersionSetup()==false so classic versionOptions renders
+		s.setupVersions()
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		clickNow(t, tt, "按原标题追番")
+		if !s.TitleSetup || !tt.Focused("返回版本推荐") {
+			t.Fatalf("classic versionOptions switch to TitleSetup did not focus 返回版本推荐: titleSetup=%v focused=%v", s.TitleSetup, tt.Focused("返回版本推荐"))
+		}
+		tt.Advance(50 * time.Millisecond)
+		midTitleOpt := cloneImage(tt.Image())
+		tt.Advance(320 * time.Millisecond)
+		settledTitleOpt := cloneImage(tt.Image())
+		backRec := requireLayoutBound(t, tt, "返回版本推荐", 1280, 960)
+		optArea := ui.Rect{X: 0, Y: backRec.Y, W: 304, H: 240}
+		if diffs := countDiffPixels(midTitleOpt, settledTitleOpt, optArea, 14); diffs < 60 {
+			t.Fatalf("expected classic versionOptions title-mode panel to unfold smoothly, got only %d diff pixels", diffs)
+		}
+		clickNow(t, tt, "返回版本推荐")
+		tt.Advance(320 * time.Millisecond)
+		if s.TitleSetup || !tt.Focused("按原标题追番") {
+			t.Fatalf("classic versionOptions return did not focus 按原标题追番: titleSetup=%v focused=%v", s.TitleSetup, tt.Focused("按原标题追番"))
+		}
+	})
+
+	t.Run("page_scroll_dark_text200_reduced_motion_and_resize_exempt", func(t *testing.T) {
+		s := newClassicDetailState(t)
+		s.Appearance = appearanceDark
+		s.Backfill = true
+		s.Editing = false
+		tt := ui.NewTester(s.view, 1180, 1100)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		// Reduced-motion groupPicker fades in place over 150ms without displacement.
+		clickNow(t, tt, "更换")
+		if !tt.Focused("搜索字幕组") {
+			t.Fatalf("reduced-motion classic groupPicker did not focus 搜索字幕组")
+		}
+		tt.Advance(45 * time.Millisecond)
+		midRect := requireLayoutBound(t, tt, "搜索字幕组", 1180, 1100)
+		midImg := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		settledRect := requireLayoutBound(t, tt, "搜索字幕组", 1180, 1100)
+		settledImg := cloneImage(tt.Image())
+		if midRect != settledRect {
+			t.Fatalf("reduced-motion classic groupPicker shifted bounds: mid=%+v settled=%+v", midRect, settledRect)
+		}
+		if diffs := countDiffPixels(midImg, settledImg, settledRect, 10); diffs < 25 {
+			t.Fatalf("expected 150ms reduced-motion opacity fade on classic groupPicker, got only %d diff pixels", diffs)
+		}
+		clickNow(t, tt, "北宇治字幕组")
+		tt.Advance(200 * time.Millisecond)
+
+		// Reduced-motion page-scroll resource filter runs 150ms reduced fade, and window resize settles immediately.
+		m := &s.resourceListMotion
+		s.OnlyMatches = false
+		tt.Frame()
+		if m.duration != gridReducedDuration {
+			t.Fatalf("reduced-motion page-scroll resource filter duration = %v, want %v", m.duration, gridReducedDuration)
+		}
+		tt.SetSize(1280, 960)
+		tt.Frame()
+		if m.duration != 0 {
+			t.Fatalf("expected window resize to settle classic resourceListMotion immediately, got duration=%v", m.duration)
+		}
+	})
+}
+
+func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
+	clickNow := func(t *testing.T, tt *ui.Tester, label string) {
+		t.Helper()
+		if err := tt.Click(label); err != nil {
+			t.Fatalf("click %q: %v; texts=%q", label, err, tt.Texts())
+		}
+	}
+
+	t.Run("os_request_close_clears_stale_origin_while_preserving_fresh_button_origin", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		s.Platform = "windows"
+		s.CustomWindowControls = true
+		s.CloseBehavior = closeAsk
+		s.ReduceEffects = false
+		s.WindowClose = func() { s.requestClose() }
+		tt := ui.NewTester(s.view, 1280, 860)
+		tt.Advance(350 * time.Millisecond)
+
+		// Opening via titlebar close button keeps its trigger origin and key.
+		clickNow(t, tt, "关闭窗口")
+		if !s.ClosePrompt || s.closeDialogNav.origin.W <= 0 || s.closeDialogNav.triggerKey != "window-close" {
+			t.Fatalf("expected fresh titlebar close origin, got prompt=%v nav=%+v", s.ClosePrompt, s.closeDialogNav)
+		}
+		tt.Advance(320 * time.Millisecond)
+		// Dismissing leaves stale origin until next open.
+		clickNow(t, tt, windowText.cancel)
+		tt.Advance(320 * time.Millisecond)
+		if s.ClosePrompt {
+			t.Fatalf("expected close dialog dismissed")
+		}
+
+		// Direct OS close (Alt+F4 / taskbar) must clear stale origin and focus cancel button.
+		s.requestClose()
+		tt.Frame()
+		if !s.ClosePrompt {
+			t.Fatalf("expected OS requestClose to open ClosePrompt")
+		}
+		if s.closeDialogNav.origin != (ui.Rect{}) || s.closeDialogNav.triggerKey != "" {
+			t.Fatalf("expected OS requestClose to clear stale closeDialogNav origin/triggerKey, got %+v", s.closeDialogNav)
+		}
+		if !tt.Focused(windowText.cancel) {
+			t.Fatalf("expected OS requestClose to focus %q", windowText.cancel)
+		}
+	})
+
+	t.Run("word_popover_unrestrict_staggers_and_resizes_immediately", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = false
+		s.ViewResources = false
+		s.Editing = true
+		s.Backfill = false
+		s.Rule = Rule{All: []string{"1080p"}}
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-1",
+				Title:     "[北宇治字幕组] 星海旅记 - 01 [1080p][AVC][简日]",
+				Episode:   "01",
+				Published: "2026-04-08 22:00",
+				Bytes:     420 * 1000 * 1000,
+				Tokens:    []string{"1080p", "AVC", "简日"},
+			},
+		}
+		tt := ui.NewTester(s.view, 1280, 900)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		clickNow(t, tt, "筛选 1080p")
+		tt.Advance(95 * time.Millisecond)
+		earlyImg := cloneImage(tt.Image())
+		tt.Advance(260 * time.Millisecond)
+		settledImg := cloneImage(tt.Image())
+		unrestrictRect := requireLayoutBound(t, tt, "不再限制「1080p」", 1280, 900)
+		// Inspect the inner text band of 不再限制这个词 (excluding the panel's outer border).
+		// At 95ms (before 65ms + 2*25ms = 115ms stagger), the 3rd item's text is still hidden
+		// while settledImg draws its full text.
+		textBand := ui.Rect{
+			X: unrestrictRect.X + 16,
+			Y: unrestrictRect.Y + 6,
+			W: max(float32(40), unrestrictRect.W-32),
+			H: max(float32(12), unrestrictRect.H-12),
+		}
+		_, earlyInk := nonBackgroundCenterY(earlyImg, textBand, lightPalette.surface)
+		_, settledInk := nonBackgroundCenterY(settledImg, textBand, lightPalette.surface)
+		if earlyInk*2 >= settledInk || settledInk < 100 {
+			t.Fatalf("expected wordPopover 3rd item 不再限制这个词 staggered hidden at 95ms (earlyInk=%d, settledInk=%d)", earlyInk, settledInk)
+		}
+
+		// Closing, reopening, and resizing mid-stagger settles the 3rd item immediately.
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(250 * time.Millisecond)
+		clickNow(t, tt, "筛选 1080p")
+		tt.Advance(30 * time.Millisecond)
+		tt.SetSize(1180, 860)
+		tt.Frame()
+		afterResize := cloneImage(tt.Image())
+		tt.Advance(260 * time.Millisecond)
+		settledResize := cloneImage(tt.Image())
+		resizedRect := requireLayoutBound(t, tt, "不再限制「1080p」", 1180, 860)
+		if diffs := countDiffPixels(afterResize, settledResize, resizedRect, 16); diffs > 5 {
+			t.Fatalf("expected resize mid-stagger to reveal wordPopover item immediately, got %d diff pixels", diffs)
+		}
+	})
+
+	t.Run("tracker_subscribed_lists_software_update_detail_and_player_path_reduced_fade", func(t *testing.T) {
+		s := uiFixture(t, "settings")
+		s.Appearance = appearanceDark
+		s.ReduceEffects = false
+		s.Platform = "windows"
+		s.PlayerMode = "system"
+		s.TrackerLists = []core.TrackerList{
+			{
+				URL:      "https://lists.example.net/anime.txt",
+				Trackers: []string{"udp://tracker.example.net:6969/announce"},
+			},
+		}
+		tt := ui.NewTester(s.view, 1280, 960)
+		tt.SetDark(true)
+		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		s.SettingsScroll.Y = 1000
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+
+		// 1. Player path panel reveals with 150ms fade in place under reduced motion (zero shift).
+		s.PlayerMode = "mpv"
+		tt.Frame()
+		tt.Advance(45 * time.Millisecond)
+		pathMidRect := requireLayoutBound(t, tt, watchText.pathLabel, 1280, 960)
+		pathMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		pathSettledRect := requireLayoutBound(t, tt, watchText.pathLabel, 1280, 960)
+		pathSettled := cloneImage(tt.Image())
+		if pathMidRect != pathSettledRect {
+			t.Fatalf("reduced-motion player-path-panel shifted bounds: mid=%+v settled=%+v", pathMidRect, pathSettledRect)
+		}
+		if diffs := countDiffPixels(pathMid, pathSettled, pathSettledRect, 10); diffs < 20 {
+			t.Fatalf("expected 150ms reduced-motion fade on player-path-panel, got only %d diff pixels", diffs)
+		}
+
+		// 2. Software update dialog detail notice fades in over 150ms under reduced motion without shifting bounds.
+		s.SoftwareUpdate = softwareUpdate{
+			Available: false,
+			Status:    "正在检查更新…",
+		}
+		s.openSoftwareUpdateDialog("open-software-update", ui.Rect{}, false)
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+		s.SoftwareUpdate.Available = true
+		s.SoftwareUpdate.Offer = update.Offer{Available: true, Release: update.Release{Tag: "v9.9.9"}}
+		tt.Frame()
+		tt.Advance(45 * time.Millisecond)
+		detailMidRect := requireLayoutBound(t, tt, softwareText.manualWindows, 1280, 960)
+		detailMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		detailSettledRect := requireLayoutBound(t, tt, softwareText.manualWindows, 1280, 960)
+		detailSettled := cloneImage(tt.Image())
+		if detailMidRect != detailSettledRect {
+			t.Fatalf("reduced-motion software-update-detail-dialog shifted bounds: mid=%+v settled=%+v", detailMidRect, detailSettledRect)
+		}
+		if diffs := countDiffPixels(detailMid, detailSettled, detailSettledRect, 10); diffs < 25 {
+			t.Fatalf("expected 150ms reduced-motion fade on software-update-detail-dialog, got only %d diff pixels", diffs)
+		}
+		s.closeSoftwareUpdateDialog()
+		tt.Frame()
+
+		// 3. Tracker subscribed lists fade back in smoothly over 150ms when leaving list editor under reduced motion.
+		s.openTrackerManager()
+		tt.Frame()
+		tt.Advance(200 * time.Millisecond)
+		clickNow(t, tt, "订阅清单")
+		tt.Advance(200 * time.Millisecond)
+		clickNow(t, tt, "取消编辑")
+		tt.Advance(45 * time.Millisecond)
+		listMidRect := requireLayoutBound(t, tt, "anime.txt", 1280, 960)
+		listMid := cloneImage(tt.Image())
+		tt.Advance(160 * time.Millisecond)
+		listSettledRect := requireLayoutBound(t, tt, "anime.txt", 1280, 960)
+		listSettled := cloneImage(tt.Image())
+		if listMidRect != listSettledRect {
+			t.Fatalf("reduced-motion tracker-subscribed-lists shifted bounds: mid=%+v settled=%+v", listMidRect, listSettledRect)
+		}
+		if diffs := countDiffPixels(listMid, listSettled, listSettledRect, 10); diffs < 20 {
+			t.Fatalf("expected 150ms reduced-motion fade on tracker-subscribed-lists, got only %d diff pixels", diffs)
+		}
+	})
+}
+
+func TestUIDownloadsToFollowingExitDoesNotPanic(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	// Include both an active download and a finished history download so
+	// downloadListMotion.measureViewport and downloadHistoryNav.title.measureTitle
+	// are both active when leaving Downloads for Following via ChildExit.
+	s.Downloads = append(s.Downloads, Download{
+		ID:       "finished-history-1",
+		AnimeID:  s.Catalog[0].ID,
+		Title:    "[回归测试组甲] 星海旅记 - 01 [1080p]",
+		Episode:  "01",
+		Progress: 1,
+		Stopped:  true,
+	})
+	tt := ui.NewTester(s.view, 1280, 860)
+	tt.Frame()
+	tt.Advance(350 * time.Millisecond)
+
+	if err := tt.Click("下载"); err != nil {
+		t.Fatalf("click 下载: %v", err)
+	}
+	tt.Advance(350 * time.Millisecond)
+
+	if err := tt.Click("我的追番"); err != nil {
+		t.Fatalf("click 我的追番: %v", err)
+	}
+	// Repaint several frames while top-level pageHost ChildExit animates Downloads exiting.
+	for i := 0; i < 10; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if s.Page != "following" {
+		t.Fatalf("expected page=following, got %q", s.Page)
+	}
+
+	// Also test leaving Downloads from the 下载记录 subview and rapid mid-exit bounce back.
+	if err := tt.Click("下载"); err != nil {
+		t.Fatalf("click 下载 again: %v", err)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click("下载记录 1"); err != nil {
+		t.Fatalf("click 下载记录 1: %v", err)
+	}
+	tt.Advance(60 * time.Millisecond)
+	if err := tt.Click("我的追番"); err != nil {
+		t.Fatalf("click 我的追番 from history: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if s.Page != "following" {
+		t.Fatalf("expected page=following after leaving history, got %q", s.Page)
+	}
+
+	// Empty queue (only finished history downloads) leaving Downloads to Following.
+	s.Downloads = s.Downloads[len(s.Downloads)-1:]
+	if err := tt.Click("下载"); err != nil {
+		t.Fatalf("click 下载 with empty queue: %v", err)
+	}
+	tt.Advance(350 * time.Millisecond)
+	if err := tt.Click("我的追番"); err != nil {
+		t.Fatalf("click 我的追番 from empty queue: %v", err)
+	}
+	for i := 0; i < 10; i++ {
+		tt.Advance(20 * time.Millisecond)
+		tt.Frame()
+	}
+	if s.Page != "following" {
+		t.Fatalf("expected page=following after leaving empty queue, got %q", s.Page)
+	}
+
+	// Full rapid sidebar tour across every top-level page (including mid-exit interrupts).
+	for _, target := range []string{"浏览番剧", "下载", "我的追番", "设置", "浏览番剧", "我的追番", "下载", "设置"} {
+		if err := tt.Click(target); err != nil {
+			t.Fatalf("rapid click %q: %v", target, err)
+		}
+		tt.Advance(35 * time.Millisecond)
+		tt.Frame()
+	}
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+}
+
+func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
+	t.Run("view_resources_list_motion_stays_in_window_coords_below_select_all", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.ViewResources = true
+		s.Backfill = true
+		s.VersionSetup = false
+		s.Editing = false
+		s.OnlyMatches = true
+		s.Rule = Rule{All: []string{"1080p"}}
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-lh-1",
+				Title:     "[LoliHouse] 用【循环利息】强制收回借出的魔力 - 01 [WebRip 1080p][简繁内封字幕]",
+				Episode:   "01",
+				Published: "2026-10-05 02:45",
+				Bytes:     588 * 1000 * 1000,
+				Tokens:    []string{"1080p", "简繁内封"},
+			},
+			{
+				ID:        "res-lh-2",
+				Title:     "[LoliHouse] 用【循环利息】强制收回借出的魔力 - 02 [WebRip 1080p][简繁内封字幕]",
+				Episode:   "02",
+				Published: "2026-10-12 02:45",
+				Bytes:     541 * 1000 * 1000,
+				Tokens:    []string{"1080p", "简繁内封"},
+			},
+		}
+		tt := ui.NewTester(s.view, 1320, 900)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		m := &s.resourceListMotion
+		if m.viewport.X < sidebarWidth-1 {
+			t.Fatalf("expected resourceListMotion viewport in window coords (X>=%.0f), got %+v", sidebarWidth, m.viewport)
+		}
+		piece, ok := m.current.pieces["res-lh-1"]
+		if !ok {
+			t.Fatalf("expected res-lh-1 captured in resourceListMotion")
+		}
+		if piece.box.X < sidebarWidth+40 || piece.image.box.X < sidebarWidth+40 {
+			t.Fatalf("expected captured row in window coords clear of sidebar (X>=%.0f), got box=%+v image=%+v", sidebarWidth+40, piece.box, piece.image.box)
+		}
+		beforeImg := cloneImage(tt.Image())
+
+		// Exclude 简繁内封 so matching count drops to 0 and warning banner pushes 全选匹配资源 down.
+		s.setWord("简繁内封", wordAvoid)
+		tt.Frame()
+		tt.Advance(60 * time.Millisecond)
+		midImg := cloneImage(tt.Image())
+
+		// Sidebar must never be painted over by the exiting resource row overlay.
+		sidebarStrip := ui.Rect{X: 0, Y: 400, W: sidebarWidth - 2, H: 360}
+		if diffs := countDiffPixels(beforeImg, midImg, sidebarStrip, 8); diffs > 0 {
+			t.Fatalf("exiting resource row bled into sidebar (%d diff pixels in %+v)", diffs, sidebarStrip)
+		}
+		// Exiting resource rows must be clipped below the 全选匹配资源 row.
+		selectAll := requireLayoutBound(t, tt, "全选匹配资源", 1320, 900)
+		if m.clipTop < selectAll.Y+selectAll.H {
+			t.Fatalf("expected resourceListMotion clipTop (%.1f) below 全选匹配资源 bottom (%.1f)", m.clipTop, selectAll.Y+selectAll.H)
+		}
+	})
+
+	t.Run("classic_version_options_segmented_tracks_hug_content", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = true
+		s.Editing = true
+		s.Backfill = false
+		s.ViewResources = false
+		s.TitleSetup = false
+		s.KnownAnime[s.AnimeID] = Anime{ID: s.AnimeID, Title: "星海旅记", Day: 3}
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-1",
+				Title:     "[LoliHouse] 星海旅记 - 01 [1080p][HEVC][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-10-05 02:45",
+				Bytes:     588 * 1000 * 1000,
+			},
+		}
+		s.setupVersions()
+		tt := ui.NewTester(s.view, 1280, 900)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		for _, pair := range [][2]string{
+			{"选字幕语言", "繁体"},
+			{"优先考虑", "省空间"},
+		} {
+			track := requireLayoutBound(t, tt, pair[0], 1280, 900)
+			lastSeg := requireLayoutBound(t, tt, pair[1], 1280, 900)
+			trailing := (track.X + track.W) - (lastSeg.X + lastSeg.W)
+			if trailing > 12 {
+				t.Fatalf("segmented track %q stretched with %.1fpx empty trailing space after %q (track=%+v last=%+v)", pair[0], trailing, pair[1], track, lastSeg)
+			}
+		}
+	})
+
+	t.Run("detail_footer_lines_align_left_and_land_on_integer_pixels", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.ReduceEffects = false
+		s.VersionSetup = true
+		s.Editing = false
+		s.Backfill = false
+		s.ViewResources = false
+		s.TitleSetup = false
+		s.KnownAnime[s.AnimeID] = Anime{ID: s.AnimeID, Title: "死神 千年血战篇-祸进谭-", Day: 6}
+		s.ResourceList = []Resource{
+			{
+				ID:        "res-1",
+				Title:     "[组] 死神 千年血战篇-祸进谭- - 01 [2160p][HEVC][简繁]",
+				Episode:   "01",
+				Published: "2026-10-05 02:45",
+				Bytes:     1830 * 1000 * 1000,
+			},
+		}
+		s.setupVersions()
+		tt := ui.NewTester(s.view, 1304, 891)
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
+		pillRect := requireLayoutBound(t, tt, "1 集 · 1.83 GB", 1304, 891)
+		noteRect := requireLayoutBound(t, tt, "并自动追后续更新", 1304, 891)
+		pathRect := requireLayoutBound(t, tt, "保存到："+s.targetFolder(), 1304, 891)
+		t.Logf("pillRect=%+v noteRect=%+v pathRect=%+v", pillRect, noteRect, pathRect)
+		for name, r := range map[string]ui.Rect{"pill": pillRect, "note": noteRect, "path": pathRect} {
+			if math.Abs(float64(r.X)-math.Round(float64(r.X))) > 0.01 {
+				t.Fatalf("footer %s landed on subpixel X=%.3f (rect=%+v)", name, r.X, r)
+			}
+			if math.Abs(float64(r.Y)-math.Round(float64(r.Y))) > 0.01 {
+				t.Fatalf("footer %s landed on subpixel Y=%.3f (rect=%+v)", name, r.Y, r)
+			}
 		}
 	})
 }

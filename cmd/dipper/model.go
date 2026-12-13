@@ -440,6 +440,11 @@ func matchResource(resource Resource, rule Rule) (bool, string) {
 	return result.Matches, result.Reason
 }
 
+func (s *State) resourceFilterKey() string {
+	ruleJSON, _ := json.Marshal(s.Rule)
+	return fmt.Sprintf("%s\x00%t\x00%t\x00%t\x00%s", s.EpisodeFilter, s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, ruleJSON)
+}
+
 func (s *State) initSelection() {
 	if s.Backfill || (s.VersionSetup && s.TitleSetup && !hasTitleConditions(s.Rule)) {
 		return

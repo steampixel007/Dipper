@@ -356,10 +356,14 @@ func (m *gridContinuity) captureCard(element ui.Element, id string) {
 				prevImage = browseImagePart{}
 			}
 			retained := part.retain(p, prevImage)
+			var actionBox ui.Rect
+			if act := m.actions[id]; act.Valid() {
+				actionBox = act.LayoutBounds()
+			}
 			m.current[id] = gridCardCapture{
 				box:      box,
 				ownerBox: box,
-				action:   m.actions[id].LayoutBounds(),
+				action:   actionBox,
 				image:    retained,
 				opacity:  1,
 				row:      row,
@@ -553,7 +557,7 @@ func (m *gridContinuity) paintOverlay(c *ui.Context, key, excludeID string) {
 					to, ok := m.current[id]
 					if !ok {
 						card, mounted := m.cards[id]
-						if !mounted {
+						if !mounted || !card.Valid() {
 							continue
 						}
 						// Culled cards still have layout bounds even when their effect did not paint.

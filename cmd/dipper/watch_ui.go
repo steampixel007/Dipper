@@ -1179,7 +1179,7 @@ func (s *State) playerSettings(c *ui.Context) {
 			})
 		})
 		if mode != player.ModeSystem {
-			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(panelCollapseTransition(s.windowResized || s.reducedMotion(c))).Children(func() {
+			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 					ui.TextInput(c.Key("player-path"), &s.playerPathDraft).

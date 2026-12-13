@@ -55,18 +55,23 @@ func (s *State) requestClose() {
 		s.finishClose(closeBackground, false)
 		return
 	}
+	openPrompt := func() {
+		if !s.closeDialogNav.focusInitial {
+			s.beginModalDialog(&s.closeDialogNav, "", ui.Rect{}, false)
+		}
+		s.RememberClose = false
+		s.ClosePrompt = true
+	}
 	switch normalizeCloseBehavior(s.CloseBehavior) {
 	case closeQuit:
 		s.exitApp()
 	case closeBackground:
 		if !s.finishClose(closeBackground, false) {
-			s.ClosePrompt = true
-			s.RememberClose = false
+			openPrompt()
 		}
 	default:
 		s.backgroundAvailable()
-		s.RememberClose = false
-		s.ClosePrompt = true
+		openPrompt()
 	}
 }
 

@@ -295,9 +295,10 @@ interpolation. Do not animate decoration.
    travels with the cover, moving glyph groups between baselines if wrapping
    differs. Both reverse from the last painted frame. Returning to a filtered,
    deleted, or offscreen poster settles directly.
-   Browse detail carries the same cover and title into version setup or the
-   episode library from either the split drawer or the centered dialog. Back
-   navigation reverses from the visible frame, including during entry.
+   Browse detail carries the same cover and title into version setup, View
+   Resources, subtitle-group chips, or the episode library from either the split
+   drawer or the centered dialog. Back navigation reverses from the visible
+   frame, including during entry or after scrolling the title into the topbar.
    Reselecting the subtitle group from View Resources carries its visible cover
    and title into version setup in `260 ms` (`190 ms` by keyboard). The old
    resource body fades out early, the picker appears after halfway, and focus
@@ -308,12 +309,12 @@ interpolation. Do not animate decoration.
    using smoothstep progress. It scales around the moving baseline and follows
    the same path in either scroll direction. Reduced motion fades between the
    two static positions in about `150 ms`. A resize settles the title directly.
-   View Resources and version setup carry the anime title into the compact
-   topbar beside the breadcrumb across `48–108 DIP` of scroll. A wrapped title
-   brings its visible prefix into the single-line slot, and reduced motion fades the
-   two positions in place in about `150 ms`. The episode library uses the same
-   path when enlarged text puts the hero inside its scrolling viewport. Other
-   scroll titles use the existing non-overlapping handoff.
+   View Resources, version setup, and page-scrolling edit/backfill detail carry
+   the anime title into the compact topbar beside the breadcrumb across
+   `48–108 DIP` of scroll. A wrapped title brings its visible prefix into the
+   single-line slot, and reduced motion fades the two positions in place in
+   about `150 ms`. The episode library uses the same path when enlarged text
+   puts the hero inside its scrolling viewport.
    In Downloads, the history entry label scales around its baseline into the
    history heading and retraces the path on return. The drawing starts from the
    last visible title on interruption. This flight uses

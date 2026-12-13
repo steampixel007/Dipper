@@ -179,6 +179,10 @@ func (f cascadingPanelFrame) apply(panel ui.Element, live, reduced bool, offset 
 		return
 	}
 	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+		if !panel.Valid() {
+			part.draw(p, part.box, 1)
+			return
+		}
 		at, self := panel.AttachedAnchors()
 		pivot := cascadingCorner(bounds, self)
 		target := f.scaledBox(part.box, pivot)
@@ -633,6 +637,9 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 				var parentOffset func(ui.Anchor) ui.Point
 				if !reduced && main.progress < 1 {
 					parentOffset = func(at ui.Anchor) ui.Point {
+						if !panelA.Valid() || !drawnSubTrigger.Valid() {
+							return ui.Point{}
+						}
 						_, self := panelA.AttachedAnchors()
 						pivot := cascadingCorner(panelA.LayoutBounds(), self)
 						contact := cascadingCorner(drawnSubTrigger.LayoutBounds(), at)
@@ -712,6 +719,10 @@ func (st *rowMenuMotionState) update(c *ui.Context, open, reduced, resized bool)
 
 func (st *rowMenuMotionState) capture(panel ui.Element, frame cascadingPanelFrame, reduced bool) {
 	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+		if !panel.Valid() {
+			part.draw(p, part.box, 1)
+			return
+		}
 		_, self := panel.AttachedAnchors()
 		global := panel.Bounds()
 		if st.reopen && p.Now().Equal(st.motion.started) && panel.Valid() {
@@ -779,6 +790,9 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 	st := ui.Local(trigger, rowMenuOpenedAtKey{}, func() rowMenuMotionState { return rowMenuMotionState{} })
 	reduced := s.reducedMotion(c)
 	resized := s.windowResized
+	if resized {
+		st.openedAt = time.Time{}
+	}
 	managed := anchorMotion || (fadeOnClose && reduced)
 	if !managed {
 		st.motion, st.shown, st.snapshot = cascadingPanelMotion{}, cascadingPanelFrame{}, browseImagePart{}
@@ -857,9 +871,11 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 		}
 	})
 	if !*open {
-		handoff := itemActed && s.RemovePrompt && s.removeDialogNav.triggerKey == key &&
-			strings.HasPrefix(key, downloadHistoryMenuPrefix)
-		if handoff {
+		removeHandoff := itemActed && s.RemovePrompt && s.removeDialogNav.triggerKey == key &&
+			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix))
+		filesHandoff := itemActed && s.FilesOpen && s.filesDialogNav.triggerKey == key &&
+			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix))
+		if removeHandoff || filesHandoff {
 			panel.Transition(ui.ElementTransition{Duration: -1}).Opacity(0).IgnoreInput(true).AccessHidden(true)
 			*st = rowMenuMotionState{}
 		} else if managed {
@@ -915,7 +931,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 			chev.Rotate(180)
 		}
 	})
-	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, fadeOnClose, false)
+	s.rowActionMenuPopup(c, menu, trigger, key, at, self, open, items, fadeOnClose, true)
 	return trigger
 }
 
@@ -950,6 +966,9 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 	}
 	reduced := s.reducedMotion(c)
 	resized := s.windowResized
+	if resized {
+		st.openedAt = time.Time{}
+	}
 	if !reduced {
 		st.popup = rowMenuMotionState{}
 	} else if !open {
@@ -1039,7 +1058,7 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 							}
 						}
 						ui.Row(c.Key(fmt.Sprintf("%s-opt-%d", key, i))).FillWidth().AlignItems(ui.Center).Gap(8).
-							Opacity(menuStaggerOpacityWithSpeed(c, st.openedAt, i, st.keyboard, reduced)).Children(func() {
+							Opacity(menuStaggerOpacityWithSpeed(c, st.openedAt, i, st.keyboard, reduced || resized)).Children(func() {
 							ui.Text(c, option).SingleLine().FontSize(textSize(c, textControl)).FontWeight(weight).TextColor(textColor).Grow(1).MinWidth(0)
 							if chosen {
 								ui.Box(c).TextColor(pal.accentInk).Shrink(0).AccessHidden(true).Children(func() { icon(c, "check") })

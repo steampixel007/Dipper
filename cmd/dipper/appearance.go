@@ -331,6 +331,12 @@ var (
 		Oklab:     true,
 		NonMotion: true,
 	}
+	reducedFadeMotion = ui.Animation{
+		Duration:  150 * time.Millisecond,
+		Ease:      ui.EaseOut,
+		Oklab:     true,
+		NonMotion: true,
+	}
 	hoverTransition = ui.ElementTransition{
 		Colors:    true,
 		Shadows:   true,
@@ -356,7 +362,7 @@ var (
 		Animation:    &panelMotion,
 		ExitDuration: 120 * time.Millisecond,
 		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{Y: -6, Scale: 0.94, Flip: true},
+		Enter:        &ui.Motion{Y: -6, Scale: 0.94, Opacity: 1, Flip: true},
 		Exit:         &ui.Motion{Y: -4, Scale: 0.96, Flip: true},
 	}
 	submenuPopupTransition = ui.ElementTransition{
@@ -523,7 +529,7 @@ func followHeroTransitions(sub Subscription, keyboard bool) (cover, title ui.Ele
 }
 
 func (s *State) browseDetailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
-	if s.windowResized || s.reducedMotion(c) {
+	if s.windowResized || s.reducedMotion(c) || s.versionHero.flight != nil {
 		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
 	}
 	keyboard := s.browseDetailNav.animeID == animeID && s.browseDetailNav.keyboard
@@ -531,7 +537,7 @@ func (s *State) browseDetailHeroTransitions(c *ui.Context, animeID string) (cove
 }
 
 func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, title ui.ElementTransition) {
-	if s.windowResized || s.reducedMotion(c) {
+	if s.windowResized || s.reducedMotion(c) || s.versionHero.flight != nil {
 		return ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
 	}
 	if s.DetailReturn == "following" {
@@ -631,13 +637,6 @@ func tactileReorderTransition(resized bool) ui.ElementTransition {
 	}
 }
 
-func panelCollapseTransition(resized bool) ui.ElementTransition {
-	if resized {
-		return ui.ElementTransition{Colors: true}
-	}
-	return collapseTransition
-}
-
 func (s *State) collapseShiftTransition(c *ui.Context) ui.ElementTransition {
 	if s.windowResized || s.reducedMotion(c) {
 		return ui.ElementTransition{Duration: -1}
@@ -655,6 +654,23 @@ func (s *State) panelPositionTransition(c *ui.Context) ui.ElementTransition {
 		Position:  true,
 		Animation: &reflowMotion,
 	}
+}
+
+func (s *State) contentTextTransition(c *ui.Context) ui.ContentTransition {
+	if s.windowResized {
+		return ui.ContentTransition{}
+	}
+	if s.reducedMotion(c) {
+		return ui.ContentTransition{Animation: &reducedFadeMotion}
+	}
+	return ui.ContentTransition{Animation: &contentMotion}
+}
+
+func (s *State) titleWordChipTransition(c *ui.Context) ui.ElementTransition {
+	if s.windowResized || s.reducedMotion(c) {
+		return ui.ElementTransition{Duration: -1}
+	}
+	return rowTransition
 }
 
 func (s *State) downloadGroupTransition(c *ui.Context) ui.ElementTransition {
@@ -862,6 +878,63 @@ func (s *State) clearReducedReveal(key string) {
 		present:   false,
 		lastFrame: s.viewFrame,
 	}
+}
+
+// markReducedScope tracks whether a dynamic container (such as the title rule
+// chip strip) was already visible on the preceding frame so newly appearing
+// items inside it fade in over 150 ms under reduced motion without fading
+// already-settled items on initial page entry.
+func (s *State) markReducedScope(scopeKey string) bool {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	fullKey := "scope:" + scopeKey
+	prev, existed := s.revealFades[fullKey]
+	ready := existed && prev.present && prev.lastFrame+1 == s.viewFrame
+	s.revealFades[fullKey] = revealFadeState{
+		present:   true,
+		lastFrame: s.viewFrame,
+	}
+	return ready
+}
+
+func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, el ui.Element) ui.Element {
+	if s.revealFades == nil {
+		s.revealFades = map[string]revealFadeState{}
+	}
+	prev, existed := s.revealFades[key]
+	next := revealFadeState{
+		present:   true,
+		started:   prev.started,
+		lastFrame: s.viewFrame,
+	}
+	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	if scopeReady && (!existed || !prev.present || prev.lastFrame+1 < s.viewFrame) {
+		next.started = c.Now()
+	}
+	if next.started.IsZero() {
+		s.revealFades[key] = next
+		return el
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(next.started)
+	if elapsed >= duration {
+		next.started = time.Time{}
+		s.revealFades[key] = next
+		return el
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	opacity := 1 - (1-t)*(1-t)
+	s.revealFades[key] = next
+	c.AnimationFrame()
+	return el.Opacity(opacity)
 }
 
 // applyReducedReveal drives a 150 ms pure opacity fade-in when a collapsible

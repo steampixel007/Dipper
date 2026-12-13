@@ -125,28 +125,35 @@ at their original positions until landing, resize/breakpoint exemptions, and
 (`typography.go` `modalDialogHost` — trigger-origin growth/return, safe initial
 focus handoff, Escape/backdrop exit preservation, and trigger focus restoration
 across cancel, remove, files, help, close, tracker, and software update
-dialogs), corner-unfolding `glidingSelect` dropdowns (`cascading_menu.go` —
-25 ms staggered option reveals, sliding highlight `Match`, rotating chevron, and
-150 ms reduced-motion fades for browse year and settings route selectors),
+dialogs — with OS-triggered `requestClose()` clearing any stale close-button
+origin while preserving fresh titlebar-button origins), corner-unfolding
+`glidingSelect` dropdowns (`cascading_menu.go` — 25 ms staggered option reveals
+with resize exemption, sliding highlight `Match`, rotating chevron, and 150 ms
+reduced-motion fades for browse year and settings route selectors),
 directional `ChildExit` season switches and top-level sidebar page transitions
 with title `Morph`, download-group-to-detail shared title flights with back
 focus return, one scroll-driven Settings title between measured page and
-topbar anchors, a scroll-driven title for View Resources and the episode
-library at enlarged text sizes, non-overlapping
-handoffs for the remaining scroll titles,
-220 ms download search transitions that move retained headings and task rows,
+topbar anchors, a scroll-driven title for View Resources, version setup, page-scrolling
+edit/backfill detail, and the episode library at enlarged text sizes,
+220 ms (180 ms keyboard) download search and overlapping status-filter transitions that move retained headings and task rows,
 fade departing items early, and reveal new items from halfway with an
 overlapping fade when there is no opaque retained content,
-the same measured list rendering for episode filtering in View Resources
+the same measured list rendering for episode, checkbox, rule, and undo/redo filtering in View Resources
 and task changes in the queue, including the last task leaving,
 shared `Match` continuity for the settings proxy test button and elastic
 appearance preview card selection, smooth `Animate` interpolation across follow,
 watch-resume, download, and software-update progress bars, rotating
 download-group chevrons with a clipped task reveal and composited translations
-for following groups, `Collapse` enter/exit panels across other disclosures and
-conditional settings forms (including transfer limits and tray notices),
+for following groups, `Collapse` enter/exit panels across other disclosures,
+library hero watch-CTA/check-error rows (shifting the episode list smoothly
+with `panelPositionTransition` and returning keyboard focus to the back button
+when `全部标为已看` collapses the CTA), episode resume bars, Tracker subscribed
+lists and removed-address toggles, software-update dialog detail notices,
+and conditional settings forms (including player path, transfer limits, and
+tray notices),
 staggered empty/body reveals across resource previews, group search,
-and the files dialog, and `ContentTransition{Numeric: true}` for live speeds
+and the files dialog, 25 ms staggered `wordPopover` items (including
+`不再限制这个词`, with resize exemption), and `ContentTransition{Numeric: true}` for live speeds
 and counts. Secondary controls follow controls-on-intent (`intent.go`): hidden
 at rest while reserving layout space (`Opacity` 0->1 over 130 ms, remaining
 keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
@@ -164,11 +171,10 @@ Closing panels release input and accessibility immediately and can reverse
 from the current scale and item reveal. Resize settles both levels, and
 reduced motion uses a 150 ms in-place fade. The hero and episode row menus
 share 25 ms staggered item fades and a sliding highlight (`Match`).
-Episode row menus use MyGo's `AttachedOrigin` transitions and `MenuBase` for
-focus, keyboard navigation, and dismissal. In reduced motion, the episode
-and download-history management menus keep their last painted frame for a
-150 ms exit fade. The retained frame has no input or accessibility targets,
-and reopening starts at the current opacity.
+Episode, download-history, and manual-tracker row menus share anchored corner
+unfolding, `MenuBase` focus/keyboard handling, direct handoff into the files
+and remove dialogs, and a 150 ms in-place exit fade in reduced motion (with
+no input or accessibility targets on the retained closing frame).
 `State.ReduceEffects` or the system reduce-motion preference removes spatial
 motion and transitions while preserving focus, borders, contrast, and menu
 open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify
@@ -282,10 +288,11 @@ the downloads page. It lists every hidden finished task regardless of whether
 its subscription still exists and keeps its own scroll position; management
 uses the same file, playback, deletion, and redownload handlers as the queue and
 episode library. The back action restores the current queue, while entering the
-downloads page from navigation always returns to it. Within Downloads,
-`download_history_motion.go` paints one title between the queue entry and the
-history heading using their measured baselines. The count fades in place and
-uses the current queue layout on return. The real controls keep their layout
+downloads page from navigation always returns to it. Within Downloads, `download_history_motion.go` paints one title between the
+queue entry and the history heading using their measured baselines while fading
+the outgoing body out across 0–30% and revealing the incoming body across
+45–100% with matching directional drift and mid-flight takeover. The count fades
+in place and uses the current queue layout on return. The real controls keep their layout
 and receive focus on navigation. If the entry disappears, return settles
 immediately and restores focus to the Downloads sidebar control. Reduced motion
 uses the existing `150 ms` in-place fade, and resizing settles directly.
@@ -339,15 +346,28 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   The initial download selects one matching release per recognized episode,
   preferring explicit revisions then the later publish date, with repetitive
   original filenames hidden by default behind a `显示原标题` toggle while
-  unknown-episode rows and episode comparisons show titles automatically.
+  unknown-episode rows and episode comparisons show titles automatically;
+  toggling `显示原标题` or expanding `展开更多版本` animates row titles and
+  the disclosure toggle smoothly, filter checkboxes honor keyboard 180 ms
+  reflow timing, and the episode-preview section folds cleanly when a version
+  or first title rule appears.
   The pick-by-example original-title flow (`按原标题自选`) lets users pick a
   representative sample release to extract distinguishing keywords automatically
-  (with optional fine-tuning, clickable words with explanations, and manual
+  (with optional fine-tuning, clickable words with smooth in-row word-panel
+  content transitions and `不再限制` collapse, reused `word-chip` single-element
+  gliding when moving a word between `只要` and `不要`, smooth feedback text
+  transitions, and manual
   keyword/alias entry), supports downloading matched existing episodes together
   with following future updates, and still permits saving a zero-match future
   rule.
 - **Backfill** — pick releases from an existing subscription's history to
-  download now, without changing the rule.
+  download now, without changing the rule. Classic split-pane and page-scrolling
+  edit/backfill detail views animate group-picker, version-mode, and
+  `按此资源筛选` switches locally inside the options pane with focus handoff,
+  and run `resourceListMotion` (220 ms pointer, 180 ms keyboard, 150 ms reduced
+  fade, clipped to the right resource pane in split mode) on episode-filter,
+  checkbox, and rule changes while resetting cleanly across subtitle-group
+  switches.
 Browse cards mark followed anime with a 已追番 badge. Clicking a card opens
 its detail panel. The catalog reflows
 beside the right panel on wide windows and stays full width behind a centered

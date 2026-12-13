@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +14,7 @@ type versionHeroFrame struct {
 
 type versionHeroMotion struct {
 	page, animeID          string
+	fromBrowseDetail       bool
 	viewport, cover, title ui.Element
 	titleViewport          ui.Element
 	flight                 *browseFlight
@@ -22,20 +24,38 @@ type versionHeroMotion struct {
 	resourceBody           browsePanelImage
 }
 
+func isBrowseDetailHeroTarget(returnTarget string) bool {
+	return returnTarget == "browse-detail-action" || strings.HasPrefix(returnTarget, "browse-group-")
+}
+
+func isVersionHeroDetailPage(page string) bool {
+	return page == "detail" || page == "resources" || page == "detail-edit"
+}
+
 func (s *State) prepareVersionHero(c *ui.Context) {
 	m := &s.versionHero
 	page, id := "", ""
+	fromBrowseDetail := false
 	switch {
 	case s.Page == "browse" && s.browseDetail != nil:
 		page, id = "browse", s.browseDetail.anime.ID
 	case s.Page == "episodes" && s.LibraryReturn == browseDetailReturn &&
 		s.browseDetailNav.returnTarget == "browse-detail-library":
 		page, id = "library", s.browseDetailNav.animeID
-	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && s.focusedVersionSetup() &&
-		s.browseDetailNav.returnTarget == "browse-detail-action":
-		page, id = "detail", s.AnimeID
+		fromBrowseDetail = true
 	case s.Page == "detail" && s.ViewResources:
 		page, id = "resources", s.AnimeID
+		fromBrowseDetail = s.DetailReturn == browseDetailReturn &&
+			s.browseDetailNav.animeID == s.AnimeID &&
+			isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget)
+	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && s.focusedVersionSetup() &&
+		isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget):
+		page, id = "detail", s.AnimeID
+		fromBrowseDetail = s.browseDetailNav.animeID == s.AnimeID
+	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && !s.focusedVersionSetup() && !s.ViewResources &&
+		isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget):
+		page, id = "detail-edit", s.AnimeID
+		fromBrowseDetail = s.browseDetailNav.animeID == s.AnimeID
 	}
 	if s.Page == "detail" && s.focusedVersionSetup() && m.reselect && m.animeID == s.AnimeID {
 		page, id = "reselect", s.AnimeID
@@ -66,15 +86,19 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 		return
 	}
 	if m.page != page || m.animeID != id {
-		next := versionHeroMotion{page: page, animeID: id}
-		target := ""
-		switch s.browseDetailNav.returnTarget {
-		case "browse-detail-action":
-			target = "detail"
-		case "browse-detail-library":
-			target = "library"
+		next := versionHeroMotion{page: page, animeID: id, fromBrowseDetail: fromBrowseDetail}
+		paired := false
+		if m.animeID == id {
+			switch {
+			case s.browseDetailNav.returnTarget == "browse-detail-library":
+				paired = (m.page == "browse" && page == "library" && fromBrowseDetail) ||
+					(m.page == "library" && page == "browse" && m.fromBrowseDetail)
+			case isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget) && s.browseDetailNav.animeID == id:
+				paired = (m.page == "browse" && isVersionHeroDetailPage(page) && fromBrowseDetail) ||
+					(isVersionHeroDetailPage(m.page) && page == "browse" && m.fromBrowseDetail)
+			}
 		}
-		if target != "" && (m.page == "browse" && page == target || m.page == target && page == "browse") && m.animeID == id {
+		if paired {
 			anime := s.anime(id)
 			from := m.painted
 			if m.flight != nil && (browseRectVisible(m.shown.cover.box) || browseRectVisible(m.shown.title.title)) {
@@ -86,6 +110,10 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 				}
 				if browseRectVisible(current.title) {
 					from.title = current
+				}
+			} else if isVersionHeroDetailPage(m.page) && m.flight == nil {
+				if title := s.resourceTitle.shown; browseRectVisible(title.title) {
+					from.title = title
 				}
 			}
 			from.title.box = from.cover.box
@@ -105,6 +133,8 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 			}
 		}
 		*m = next
+	} else if fromBrowseDetail {
+		m.fromBrowseDetail = true
 	}
 	if flight := m.flight; flight != nil {
 		if remaining := flight.duration - c.Now().Sub(flight.started); remaining > 0 && flight.reduced == reduced {
