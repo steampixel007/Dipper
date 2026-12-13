@@ -92,8 +92,7 @@ func TestDesignSystemFlatLayoutAndNoBeginnerStrip(t *testing.T) {
 		t.Run("settings/"+appearance, func(t *testing.T) {
 			s := uiFixture(t, "settings")
 			s.Appearance = appearance
-			tt := ui.NewTester(s.view, 1320, 860)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			pal := lightPalette
 			if appearance == appearanceDark {
 				pal = darkPalette
@@ -115,8 +114,7 @@ func TestDesignSystemFlatLayoutAndNoBeginnerStrip(t *testing.T) {
 	// Download rows sit directly on canvas (no card boxes) and have no green completion marks.
 	dl := uiFixture(t, "downloads")
 	dl.Appearance = appearanceDark
-	dt := ui.NewTester(dl.view, 1320, 860)
-	dt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	dt := ui.NewTesterWith(dl.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	rowTitle, ok := dt.Find(dl.Downloads[0].Title)
 	if !ok {
 		t.Fatal("missing download row title")
@@ -135,8 +133,7 @@ func TestDesignSystemNeutralAccentBudget(t *testing.T) {
 			t.Run(page+"/"+appearance, func(t *testing.T) {
 				s := uiFixture(t, page)
 				s.Appearance = appearance
-				tt := ui.NewTester(s.view, 1320, 860)
-				tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+				tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 				img := tt.Image()
 				bounds := img.Bounds()
 				total, neutral, accent := 0, 0, 0

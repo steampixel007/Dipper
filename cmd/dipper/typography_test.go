@@ -122,8 +122,7 @@ func TestTypographyLibraryHeroReflowsAndScrollsAtMinimumWindow(t *testing.T) {
 			state.Catalog[index] = anime
 		}
 	}
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	titleBounds, found := tester.Find(title)
 	if !found || titleBounds.H <= 104 || titleBounds.X+titleBounds.W > 1040 {
 		t.Fatalf("hero title clipped or overflowed: %+v found=%v", titleBounds, found)

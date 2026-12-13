@@ -57,9 +57,10 @@ func TestUIEpisodeLibraryPosterFocusRoundTrip(t *testing.T) {
 			if test.textScale > 1 {
 				width, height = 1040, 720
 			}
-			tt := ui.NewTester(s.view, width, height)
-			tt.SetDark(test.dark)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: test.reducedMotion, TextScale: test.textScale})
+			tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{
+				Dark:        test.dark,
+				Preferences: ui.Preferences{ReduceMotion: test.reducedMotion, TextScale: test.textScale},
+			})
 			if test.keyboard {
 				tt.UseScreenReader()
 				for step := 0; step < 30 && !tt.Focused(poster); step++ {
@@ -107,8 +108,7 @@ func TestUIEpisodeLibraryFlightUsesActivatedPoster(t *testing.T) {
 				{ID: "middle", AnimeID: s.Catalog[1].ID, GroupName: "中间项"},
 				{ID: "last", AnimeID: anime.ID, GroupName: "末项"},
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: mode == "reduced"})
+			tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: mode == "reduced"}})
 			const poster = "打开追番 末项"
 			start, ok := tt.Find(poster)
 			if !ok {
@@ -507,8 +507,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 			if appearance == appearanceDark {
 				pal = darkPalette
 			}
-			tt := ui.NewTester(s.view, 1320, 860)
-			tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tt.Advance(200 * time.Millisecond)
 
 			// Hero offers a single direct 打开文件夹 action, while episode rows keep only 管理 + 播放.

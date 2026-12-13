@@ -150,9 +150,9 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 func (s *State) captureReselectSource(scroll ui.Element) {
 	m := &s.versionHero
 	m.viewport = scroll
-	scroll.Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	scroll.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		part.draw(p, part.box, 1)
-		if !scroll.Valid() {
+		if !scroll.Valid() || s.resourceListMotion.duration > 0 || m.flight != nil {
 			return
 		}
 		image := part.retain(p, m.resourceBody.whole)

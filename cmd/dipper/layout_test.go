@@ -66,9 +66,7 @@ func TestTypographyPagesReflowWithinMinimumWindow(t *testing.T) {
 						}
 					}
 				}
-				tester := ui.NewTester(state.view, 1040, 720)
-				tester.SetDark(dark)
-				tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+				tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 				title := requireLayoutBound(t, tester, tc.title, 1040, 720)
 				if tc.name != "settings" && title.H <= 40 {
 					t.Fatalf("scaled title did not grow: %+v", title)
@@ -107,9 +105,7 @@ func TestTypographyDialogsRemainScrollableAtMinimumWindow(t *testing.T) {
 			state := layoutFixture(t, tc.page)
 			tc.prepare(state)
 			state.SourceError = longBody
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetDark(tc.dark)
-			tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+			tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Dark: tc.dark, Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 			requireLayoutBound(t, tester, tc.title, 1040, 720)
 			uiScrollTo(t, tester, tc.action)
 		})
@@ -119,8 +115,7 @@ func TestTypographyDialogsRemainScrollableAtMinimumWindow(t *testing.T) {
 func TestUXSidebarOmitsDecorativeLocalNote(t *testing.T) {
 	state := layoutFixture(t, "browse")
 	for _, scale := range []float32{1, 2} {
-		tester := ui.NewTester(state.view, 1040, 720)
-		tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true})
+		tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
 		if _, found := tester.Find("保存在本机"); found {
 			t.Errorf("the sidebar still shows the decorative local-storage note at text scale %v", scale)
 		}

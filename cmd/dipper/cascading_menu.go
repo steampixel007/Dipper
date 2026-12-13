@@ -178,7 +178,7 @@ func (f cascadingPanelFrame) apply(panel ui.Element, live, reduced bool, offset 
 	if f.progress == 1 && offset == nil {
 		return
 	}
-	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+	panel.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
 		if !panel.Valid() {
 			part.draw(p, part.box, 1)
 			return
@@ -718,7 +718,7 @@ func (st *rowMenuMotionState) update(c *ui.Context, open, reduced, resized bool)
 }
 
 func (st *rowMenuMotionState) capture(panel ui.Element, frame cascadingPanelFrame, reduced bool) {
-	panel.Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
+	panel.Cache().Effect(browseCaptureEffect{paint: func(p *ui.Painter, bounds ui.Rect, part browseImagePart) {
 		if !panel.Valid() {
 			part.draw(p, part.box, 1)
 			return

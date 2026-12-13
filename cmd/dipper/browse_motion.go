@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"time"
 	"unicode"
@@ -110,8 +111,13 @@ func (fx browseCaptureEffect) PaintEffect(p *ui.Painter, box ui.Rect, content *u
 	width, height := content.Size()
 	pixels := ui.Rect{W: float32(width), H: float32(height)}
 	scale := p.Scale()
+	// Effect layers are anchored to integer pixel coordinates (x0, y0) where inset = box*scale - (x0, y0).
+	// Recover (x0, y0) with rounding so float32 subtraction error does not defeat MyGo's integer-aligned
+	// imagePixels fast path when drawing content back at rest.
+	x0 := float32(math.Round(float64(box.X*scale - inset.X)))
+	y0 := float32(math.Round(float64(box.Y*scale - inset.Y)))
 	part := browseImagePart{bitmap: content, pixels: pixels, box: ui.Rect{
-		X: box.X - inset.X/scale, Y: box.Y - inset.Y/scale,
+		X: x0 / scale, Y: y0 / scale,
 		W: pixels.W / scale, H: pixels.H / scale,
 	}}
 	fx.paint(p, box, part)

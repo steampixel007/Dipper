@@ -26,8 +26,10 @@ func TestUIEpisodeLibraryMenusShareStyle(t *testing.T) {
 				state := uiFixture(t, "episodes")
 				state.LibraryID = state.Subscriptions[0].ID
 				state.Appearance = appearance
-				tester := ui.NewTester(state.view, size.width, size.height)
-				tester.SetPreferences(ui.Preferences{TextScale: size.scale, ReduceMotion: true})
+				tester := ui.NewTesterWith(state.view, size.width, size.height, ui.TesterOptions{
+					Dark:        appearance == appearanceDark,
+					Preferences: ui.Preferences{TextScale: size.scale, ReduceMotion: true},
+				})
 				palette := lightPalette
 				if appearance == appearanceDark {
 					palette = darkPalette
@@ -83,8 +85,7 @@ func TestUISidebarUsesSharedSelectionWash(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tester.Move(500, 80)
 			palette := lightPalette
 			if appearance == appearanceDark {
@@ -140,8 +141,7 @@ func TestUISidebarUsesAppBadge(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			pixel := color.NRGBAModel.Convert(tester.Image().At(30, 30)).(color.NRGBA)
 			want := color.NRGBA{R: lightPalette.sunken.R, G: lightPalette.sunken.G, B: lightPalette.sunken.B, A: 255}
 			if pixel != want {
@@ -156,8 +156,7 @@ func TestUIChromeStaysNeutralAcrossThemes(t *testing.T) {
 		t.Run(appearance, func(t *testing.T) {
 			state := uiFixture(t, "browse")
 			state.Appearance = appearance
-			tester := ui.NewTester(state.view, 1040, 720)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+			tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			frame := tester.Image()
 			for _, point := range []image.Point{
 				image.Pt(8, 80), image.Pt(8, 400), image.Pt(8, 680),
@@ -181,11 +180,10 @@ func TestUISidebarCountSharesRowAndLargeTextRemainsReachable(t *testing.T) {
 		state.Subscriptions[1].CheckFailed = false
 		state.Downloads[1].Failed = true
 		state.Downloads[1].Error = "连接超时，请重试"
-		tester := ui.NewTester(func(c *ui.Context) {
+		tester := ui.NewTesterWith(func(c *ui.Context) {
 			installTheme(c, false)
 			state.sidebar(c)
-		}, 1040, 720)
-		tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true})
+		}, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
 		download := requireLayoutBound(t, tester, "下载", sidebarWidth, 720)
 		failure := requireLayoutBound(t, tester, "1 失败", sidebarWidth, 720)
 		if scale == 1 {
@@ -204,8 +202,7 @@ func TestUIDarkPrimaryButtonUsesWarmIvoryMonochromeAccent(t *testing.T) {
 	state := uiFixture(t, "episodes")
 	state.LibraryID = state.Subscriptions[0].ID
 	state.Appearance = appearanceDark
-	tester := ui.NewTester(state.view, 1320, 860)
-	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	playBounds := requireLayoutBound(t, tester, "播放 "+state.Downloads[2].ID, 1320, 860)
 	tester.Move(playBounds.X+playBounds.W/2, playBounds.Y+playBounds.H/2)
@@ -230,8 +227,7 @@ func TestUIDarkPrimaryButtonUsesWarmIvoryMonochromeAccent(t *testing.T) {
 
 func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	frame := tester.Image()
 	following := requireLayoutBound(t, tester, "我的追番", 1040, 720)
@@ -263,8 +259,7 @@ func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 
 func TestUISettingsAppearanceUsesVisualPreviewCards(t *testing.T) {
 	state := uiFixture(t, "settings")
-	tester := ui.NewTester(state.view, 1320, 860)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	for _, label := range []string{appearanceText.light, appearanceText.dark, appearanceText.system} {
 		bounds := requireLayoutBound(t, tester, label, 1320, 860)

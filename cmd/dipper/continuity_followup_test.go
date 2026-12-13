@@ -108,7 +108,6 @@ func checkVersionSetupHero(t *testing.T, width int) {
 	tt := ui.NewTester(s.view, width, 920)
 	tt.Advance(350 * time.Millisecond)
 	uiClick(t, tt, "查看 "+s.Catalog[0].Title)
-	tt.Frame()
 	m := &s.versionHero
 	before := m.painted
 	if err := tt.Click("选择观看版本"); err != nil {
@@ -125,7 +124,6 @@ func checkVersionSetupHero(t *testing.T, width int) {
 		t.Fatalf("flight rectangle did not contain the moving poster: %d pixels", pixels)
 	}
 	tt.Key(ui.Alt, ui.KeyLeft)
-	tt.Frame()
 	if m.flight == nil || m.coverFrom.box != shown.cover.box || m.flight.from.title != shown.title.title {
 		t.Fatalf("back navigation did not reverse the painted cover and title at %+v / %+v", shown.cover.box, shown.title.title)
 	}
@@ -155,7 +153,6 @@ func TestUIHistoryMenuFadesOutAndReopensWithReducedMotion(t *testing.T) {
 		t.Fatalf("closed history menu did not keep a fading image and return focus: %d differing pixels", diff)
 	}
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
 	if diff := countDiffPixels(middle, tt.Image(), region, 15); diff > 20 {
 		t.Fatalf("reopening the history menu changed %d pixels of its last visible frame", diff)
 	}
@@ -167,13 +164,12 @@ func TestUILibraryHeadingMovesThroughTheTopbarGap(t *testing.T) {
 	s.LibraryID = s.Subscriptions[0].ID
 	s.ReduceEffects = false
 	hide := false
-	tt := ui.NewTester(func(c *ui.Context) {
+	tt := ui.NewTesterWith(func(c *ui.Context) {
 		s.view(c)
 		if hide {
 			s.resourceTitle.viewport = ui.Element{}
 		}
-	}, 1040, 540)
-	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	}, 1040, 540, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	tt.Advance(350 * time.Millisecond)
 	s.EpisodesScroll.Y = 78
 	tt.Frame()
@@ -218,7 +214,6 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 		t.Fatalf("remove dialog did not grow from the task's own button: button=%+v start=%+v shown=%+v panel=%+v", button, m.from.box, shown, panel)
 	}
 	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
 	if m.from.box != shown || !tt.Focused("删除") {
 		t.Fatalf("dismissing did not start at the painted frame or restore focus to the button: %+v", m.from.box)
 	}
@@ -226,7 +221,6 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	tt.Frame()
 	closing := m.shown.box
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
 	if m.from.box != closing || !tt.Focused("保留任务") {
 		t.Fatalf("reopening did not start at the closing frame: %+v want %+v", m.from.box, closing)
 	}
@@ -259,7 +253,6 @@ func TestUISetupEpisodeComparisonReversesFromTheVisibleRow(t *testing.T) {
 			id, start, shown.box, s.EpisodeFilter, m.ids, m.viewport)
 	}
 	tt.ClickAt(originalHit.X+originalHit.W/2, originalHit.Y+originalHit.H/2)
-	tt.Frame()
 	if s.EpisodeFilter != "" || m.from.pieces[id].box != shown.box || !tt.Focused(action) {
 		t.Fatalf("return did not reuse the painted row and restore the original action: filter=%q row=%+v", s.EpisodeFilter, m.from.pieces[id].box)
 	}
@@ -280,8 +273,7 @@ func TestUISetupVersionChoicesMoveOutOfTheExpandedSection(t *testing.T) {
 	}
 	s.applyRecommendedVersion()
 	s.ShowAllVersions = true
-	tt := ui.NewTester(s.view, 1320, 1080)
-	tt.SetDark(true)
+	tt := ui.NewTesterWith(s.view, 1320, 1080, ui.TesterOptions{Dark: true})
 	tt.Advance(350 * time.Millisecond)
 	m := &s.setupVersionMotion
 	key := versionChoiceKey(s.Versions[4].ReleaseVersion)
@@ -336,7 +328,6 @@ func TestUIBrowseLibraryHeroReturnsBeforeSettling(t *testing.T) {
 				t.Fatalf("library did not carry its missing-cover mark and wrapped title: shown=%+v", shown.cover.box)
 			}
 			tt.Key(ui.Alt, ui.KeyLeft)
-			tt.Frame()
 			if m.flight == nil || m.coverFrom.box != shown.cover.box || m.flight.from.title != shown.title.title {
 				t.Fatal("returning early did not use the cover and title from the most recent frame")
 			}
@@ -363,7 +354,9 @@ func TestUIEpisodeMenuReopensFromItsClosingFrame(t *testing.T) {
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(35 * time.Millisecond)
 	first := cloneImage(tt.Image())
-	band := ui.Rect{X: item.X - 28, Y: item.Y - 35, W: item.W + 55, H: 170}
+	// Stay inside the menu panel (12px top padding + 1px border above item) so the
+	// trigger button's focus ring above the panel is not counted as menu motion.
+	band := ui.Rect{X: item.X - 20, Y: item.Y - 14, W: item.W + 40, H: 150}
 	if diff := countDiffPixels(closed, first, band, 15); diff < 200 {
 		t.Fatalf("closing menu lost its panel after 35 ms: %d pixels", diff)
 	}

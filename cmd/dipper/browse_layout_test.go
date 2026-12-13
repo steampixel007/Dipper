@@ -78,8 +78,7 @@ func TestUIBrowseCardWeekdayOnlyInAllDays(t *testing.T) {
 
 func TestUIBrowseFiltersShareOneCompactBand(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 1, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 1, ReduceMotion: true}})
 
 	search := requireLayoutBound(t, tester, "搜索番剧", 1040, 720)
 	season := requireLayoutBound(t, tester, "春季", 1040, 720)
@@ -99,8 +98,7 @@ func TestUIBrowseFiltersShareOneCompactBand(t *testing.T) {
 
 func TestUIBrowseControlsStayInsideAtDoubleTextScale(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	for _, label := range []string{"搜索番剧", "冬季", "春季", "夏季", "秋季", "全部", "周日", "回到当季"} {
 		requireLayoutBound(t, tester, label, 1040, 720)
 	}

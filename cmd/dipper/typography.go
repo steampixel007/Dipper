@@ -232,7 +232,7 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 				motion.mount(c, dialogKey, backdrop, panel, sourceColor, sourceRadius)
 			} else if reduced {
 				backdrop.Opacity(0)
-				panel.Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
+				panel.Cache().Effect(browseCaptureEffect{margin: 56, paint: func(p *ui.Painter, _ ui.Rect, part browseImagePart) {
 					reuse := nav.fadeImage
 					if reuse.canvas == reopening.canvas {
 						reuse = browseImagePart{}

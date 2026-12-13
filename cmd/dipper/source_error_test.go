@@ -141,8 +141,7 @@ func TestCatalogFailureAllowsSeasonRecovery(t *testing.T) {
 	if state.SourceError == "" {
 		t.Fatal("spring request should fail")
 	}
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	uiRequireText(t, tester, "重试加载", "下一季")
 	for _, label := range []string{"重试加载", "上一季", "下一季", "回到当季"} {
 		element, ok := tester.Find(label)

@@ -89,8 +89,7 @@ func TestUIDownloadFiltersWrapAtDoubleTextScale(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.Downloads = []Download{{ID: "stopped", AnimeID: s.AnimeID, Title: "停止资源", Stopped: true}}
 	s.DownloadFilter = downloadsPaused
-	tt := ui.NewTester(s.view, 760, 760)
-	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	tt := ui.NewTesterWith(s.view, 760, 760, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	tt.Frame()
 	first, ok := tt.Find("全部")
 	if !ok {

@@ -89,8 +89,7 @@ func TestUIBrowseDetailPreservesGridScroll(t *testing.T) {
 
 func TestUIBrowseDetailAtNarrowWidth(t *testing.T) {
 	state := uiFixture(t, "browse")
-	tester := ui.NewTester(state.view, 1040, 720)
-	tester.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+	tester := ui.NewTesterWith(state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 	cardLabel := "查看 " + state.Catalog[0].Title
 	uiClick(t, tester, cardLabel)
 	if state.browseDetail == nil {

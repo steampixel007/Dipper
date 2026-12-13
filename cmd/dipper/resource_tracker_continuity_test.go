@@ -77,12 +77,10 @@ func TestUIResourceAndTrackerContinuity(t *testing.T) {
 			s.GroupIDs = append(s.GroupIDs, fmt.Sprint(i))
 		}
 		var sharedTitle bool
-		tt := ui.NewTester(func(c *ui.Context) {
+		tt := ui.NewTesterWith(func(c *ui.Context) {
 			s.view(c)
 			sharedTitle = s.resourceTitle.body.Valid() && s.resourceTitle.bar.Valid()
-		}, 1040, 720)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{TextScale: 1.5})
+		}, 1040, 720, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{TextScale: 1.5}})
 		tt.Advance(350 * time.Millisecond)
 		s.ResourceScroll.Y = 64
 		tt.Frame()
@@ -218,17 +216,14 @@ func TestUIFullReducedTransitionOnClose(t *testing.T) {
 	t.Run("word_popover", func(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.VersionSetup, s.ViewResources, s.Backfill, s.ChoosingGroup = false, false, false, false
-		tt := ui.NewTester(s.view, width, height)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		uiClick(t, tt, "筛选 1080p")
 		assertFade(t, tt, "只要包含", "筛选 1080p")
 	})
 	t.Run("software_update", func(t *testing.T) {
 		s := uiFixture(t, "settings")
 		s.SoftwareUpdate.Offer = softwareOffer()
-		tt := ui.NewTester(s.view, width, height)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1.25})
+		tt := ui.NewTesterWith(s.view, width, height, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1.25}})
 		uiScrollTo(t, tt, softwareText.notes)
 		uiClick(t, tt, softwareText.notes)
 		assertFade(t, tt, softwareText.title, softwareText.notes)

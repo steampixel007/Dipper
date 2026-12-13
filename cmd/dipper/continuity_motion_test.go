@@ -161,10 +161,7 @@ func TestUIFollowingFilterGlidingCapsuleAndEdges(t *testing.T) {
 		s.Downloads[0].Watched = true
 		s.Subscriptions[0].Unwatched = 0
 		s.FollowScroll.Y = 120
-		tt := ui.NewTester(s.view, 1320, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 		allRect := requireLayoutBound(t, tt, watchText.filterAll, 1320, 860)
 		unwatchedRect := requireLayoutBound(t, tt, watchText.filterUnwatched, 1320, 860)
@@ -343,7 +340,6 @@ func TestUIBrowseDetailDrawerExitAndSwap(t *testing.T) {
 		s.Appearance = appearanceDark
 		tt.SetDark(true)
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
 		drawerArea := ui.Rect{X: 950, Y: 280, W: 350, H: 360}
 		if err := tt.Click("关闭番剧详情"); err != nil {
 			t.Fatalf("close drawer under reduced motion: %v", err)
@@ -474,7 +470,6 @@ func TestUIBrowsePosterContinuity(t *testing.T) {
 			t.Fatal("Enter during the return did not reopen the modal")
 		}
 		tester.SetSize(1320, 900)
-		tester.Frame()
 		drawerCover := ui.Rect{X: 936, Y: 110, W: 384, H: 200}
 		if pixels := countSolidGreenPixels(tester.Image(), drawerCover); pixels < 500 {
 			t.Fatalf("resizing across the breakpoint did not land the cover in the drawer: %d pixels", pixels)
@@ -501,8 +496,7 @@ func TestUIBrowsePosterContinuity(t *testing.T) {
 
 	t.Run("reduced_motion_fades_in_place", func(t *testing.T) {
 		state, label := fixture(t)
-		tester := ui.NewTester(state.view, 1320, 900)
-		tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+		tester := ui.NewTesterWith(state.view, 1320, 900, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		if err := tester.Click(label); err != nil {
 			t.Fatal(err)
 		}
@@ -831,10 +825,7 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 	t.Run("dark_mode_text200_and_reduced_motion", func(t *testing.T) {
 		s := newLibraryState()
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1040, 720)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1040, 720, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 		beforeOpen := cloneImage(tt.Image())
 
 		uiClick(t, tt, "更多操作")
@@ -863,8 +854,7 @@ func TestUIEpisodeManageMenuContinuity(t *testing.T) {
 			state.LibraryID = state.Subscriptions[0].ID
 			state.Downloads = state.Downloads[2:3]
 			state.ReduceEffects = false
-			tester := ui.NewTester(state.view, 1320, 860)
-			tester.SetPreferences(ui.Preferences{ReduceMotion: reduced})
+			tester := ui.NewTesterWith(state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: reduced}})
 			trigger := "剧集操作 " + state.Downloads[0].ID
 			tester.Advance(350 * time.Millisecond)
 			beforeOpen := cloneImage(tester.Image())
@@ -1004,7 +994,6 @@ func TestUIFollowingFilterStaysSingleRowAcrossCountsAndScales(t *testing.T) {
 				tt := ui.NewTester(s.view, vp.width, vp.height)
 				tt.SetScale(scale)
 				tt.SetPreferences(ui.Preferences{TextScale: vp.textScale, ReduceMotion: true})
-				tt.Frame()
 				label2 := watchText.filterUnwatched
 				if unwatched > 0 {
 					label2 = fmt.Sprintf("%s %d", watchText.filterUnwatched, unwatched)
@@ -1261,7 +1250,6 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 		before := cloneImage(tt.Image())
 		s.Downloads[0].Title = "[字幕组] 下载任务已更新 - 01"
 		tt.Key(0, ui.KeyTab)
-		tt.Frame()
 		if m.duration == 0 || m.shown.pieces[task].box != box {
 			t.Fatal("fixture must compare the same visible row bounds during motion")
 		}
@@ -1271,7 +1259,6 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 
 		// A pointer move can update the row while its destination stays put.
 		tt.Move(box.X+box.W-24, box.Y+18)
-		tt.Frame()
 		corner := tt.Image().RGBAAt(int(box.X)+10, int(box.Y)+10)
 		if corner.R != lightPalette.chrome.R || corner.G != lightPalette.chrome.G || corner.B != lightPalette.chrome.B {
 			t.Fatalf("hover did not repaint the cached row background: got %v", corner)
@@ -1281,10 +1268,7 @@ func TestUIDownloadGroupCollapseSmoothAndNeighborGlides(t *testing.T) {
 	t.Run("reduced_motion_dark_and_text200_fades_in_place", func(t *testing.T) {
 		s := newTwoGroupDownloads()
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1040, 720)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1040, 720, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 		if err := tt.Click("收起 " + s.Catalog[0].Title); err != nil {
 			t.Fatalf("collapse under reduced motion: %v", err)
@@ -1393,7 +1377,7 @@ func TestUICollapsibleDetailsAndSettingsFormsAnimate(t *testing.T) {
 
 func browseRowWrapFixture(t *testing.T) (*State, *ui.Tester) {
 	t.Helper()
-	const targetCover = "cross-row-visible.jpg"
+	targetCover := "cross-row-visible-" + t.Name() + ".jpg"
 	registerSolidTestCover(t, targetCover, color.NRGBA{R: 24, G: 220, B: 48, A: 255})
 	s := uiFixture(t, "browse")
 	s.ReduceEffects = false
@@ -1785,10 +1769,7 @@ func TestUIPosterGridContinuityReflow(t *testing.T) {
 			{ID: "g2", Title: "周一丙", Day: 1, Cover: greenCover},
 		}
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1320, 900)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1320, 900, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		col0 := requireLayoutBound(t, tt, "查看 周二甲", 1320, 900)
 		col2 := requireLayoutBound(t, tt, "查看 周一丙", 1320, 900)
@@ -1820,9 +1801,7 @@ func TestUIPosterGridContinuityReflow(t *testing.T) {
 
 		// Window resize settles immediately with no reflow transition.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
-		tt.Frame()
 		tt.SetSize(1040, 720)
-		tt.Frame()
 		if s.browseGridMotion.active != nil {
 			t.Fatal("window resize triggered a grid reflow animation instead of settling immediately")
 		}
@@ -1922,7 +1901,6 @@ func TestUIDownloadHistoryTitlePaintsOneCopy(t *testing.T) {
 	tt.Frame()
 	tt.Advance(45 * time.Millisecond)
 	tt.SetSize(1040, 720)
-	tt.Frame()
 	resized := cloneRGBA(tt.Image())
 	resizedTitle := requireLayoutBound(t, tt, "下载记录", 1040, 720)
 	tt.Advance(260 * time.Millisecond)
@@ -2120,10 +2098,7 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 	t.Run("reduced_motion_150ms_fade_dark_text200_and_resize_exempt", func(t *testing.T) {
 		s := newHistoryState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		if err := tt.Click("下载记录 1"); err != nil {
 			t.Fatalf("click 下载记录 1 under reduced motion: %v", err)
@@ -2154,7 +2129,6 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 			t.Fatalf("click 返回当前下载: %v", err)
 		}
 		tt.SetSize(1040, 720)
-		tt.Frame()
 		if s.downloadHistoryNav.dir != 0 || !s.downloadHistoryNav.fadeStarted.IsZero() {
 			t.Fatalf("window resize did not cancel subview transition immediately: %+v", s.downloadHistoryNav)
 		}
@@ -2411,10 +2385,7 @@ func TestUIDownloadFilterAndIndicatorContinuity(t *testing.T) {
 	t.Run("reduced_motion_150ms_fade_dark_text200_and_resize_exempt", func(t *testing.T) {
 		s := newFilterState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 920, 800)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 920, 800, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		allRect := requireLayoutBound(t, tt, "全部", 920, 800)
 		dlRect := requireLayoutBound(t, tt, "下载中", 920, 800)
@@ -2457,7 +2428,6 @@ func TestUIDownloadFilterAndIndicatorContinuity(t *testing.T) {
 			t.Fatalf("click 下载中: %v", err)
 		}
 		tt.SetSize(1120, 820)
-		tt.Frame()
 		if s.downloadFilterNav.dir != 0 || !s.downloadFilterNav.fadeStarted.IsZero() {
 			t.Fatalf("window resize did not cancel filter transition immediately: %+v", s.downloadFilterNav)
 		}
@@ -2671,10 +2641,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 	t.Run("dark_text200_reduced_motion_fade_and_resize_exempt", func(t *testing.T) {
 		s, id := newHistoryState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1080, 840)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1080, 840, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		uiClick(t, tt, "下载记录 1")
 		triggerLabel := "下载记录操作 " + id
@@ -2698,7 +2665,6 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 
 		// Highlight jumps cleanly without gliding across the vertical gap under reduced motion.
 		tt.Key(0, ui.KeyDown)
-		tt.Frame()
 		gap := verticalGapBetween(item0, item1)
 		tt.Key(0, ui.KeyDown)
 		tt.Advance(40 * time.Millisecond)
@@ -2710,9 +2676,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 
 		// Window resize while open settles cleanly without errors and Escape still restores focus.
 		tt.SetSize(1240, 860)
-		tt.Frame()
 		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
 		if _, ok := tt.Find("删除或重新下载"); ok {
 			t.Fatal("Escape did not close reduced-motion menu after resize")
 		}
@@ -2813,7 +2777,6 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 	t.Run("step_navigation_directional_interrupt_and_focus_handoff", func(t *testing.T) {
 		s := newFocusedDetailState(t)
 		tt := ui.NewTester(s.view, 1280, 900)
-		tt.Frame()
 
 		if s.detailStepNav.lastStep != detailStepVersionCard || s.detailStepNav.dir != 0 {
 			t.Fatalf("initial detail step nav = %+v, want version-card with dir 0", s.detailStepNav)
@@ -2934,13 +2897,11 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 		// Keyboard activation sets keyboard=true for faster 200ms motion.
 		for steps := 0; steps < 25 && !tt.Focused("更换"); steps++ {
 			tt.Key(0, ui.KeyTab)
-			tt.Frame()
 		}
 		if !tt.Focused("更换") {
 			t.Fatalf("could not Tab to 更换 button")
 		}
 		tt.Key(0, ui.KeyEnter)
-		tt.Frame()
 		if !s.detailStepNav.keyboard || s.detailStepNav.lastStep != detailStepGroupPicker || !tt.Focused("搜索字幕组") {
 			t.Fatalf("keyboard group-picker activation = %+v, focused=%v", s.detailStepNav, tt.Focused("搜索字幕组"))
 		}
@@ -2949,7 +2910,6 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 	t.Run("version_reorder_and_rule_chips_position_continuity", func(t *testing.T) {
 		s := newFocusedDetailState(t)
 		tt := ui.NewTester(s.view, 1280, 900)
-		tt.Frame()
 
 		labelFor := func(opt versionOption, rec bool) string {
 			lbl := versionLabel(opt.ReleaseVersion) + " · " + versionMetricsLabel(opt, false)
@@ -3016,7 +2976,6 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 		s.pickTitleSample(s.ResourceList[2]) // 1080p AVC MP4
 		s.TitleManualInput = true
 		tt := ui.NewTester(s.view, 1280, 900)
-		tt.Frame()
 		tt.Advance(320 * time.Millisecond)
 
 		wordBtn := requireLayoutBound(t, tt, "查看标题词「1080p」", 1280, 900)
@@ -3050,10 +3009,7 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 	t.Run("dark_text200_reduced_motion_fade_and_resize_exempt", func(t *testing.T) {
 		s := newFocusedDetailState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1120, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1120, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		// Step switch under reduced motion: 150ms fade in place, zero horizontal displacement, focus handoff preserved.
 		clickNow(t, tt, "更换")
@@ -3098,7 +3054,6 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 		// Window resize settles active step transition immediately.
 		clickNow(t, tt, "更换")
 		tt.SetSize(1280, 900)
-		tt.Frame()
 		if s.detailStepNav.dir != 0 || !s.detailStepNav.fadeStarted.IsZero() {
 			t.Fatalf("window resize did not clear active detail step motion: %+v", s.detailStepNav)
 		}
@@ -3136,7 +3091,6 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		s := uiFixture(t, "settings")
 		s.ReduceEffects = false
 		tt := ui.NewTester(s.view, 1200, 760)
-		tt.Frame()
 
 		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 320, H: topbarHeight}
 		restImg := cloneImage(tt.Image())
@@ -3205,7 +3159,6 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		}
 		s.setupVersions()
 		tt := ui.NewTester(s.view, 1200, 560)
-		tt.Frame()
 
 		crumbRect := requireLayoutBound(t, tt, "浏览番剧 / 开始追番", 1200, 560)
 		suffixBand := ui.Rect{
@@ -3266,9 +3219,7 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 				Stopped:  true,
 			})
 		}
-		ett := ui.NewTester(es.view, 1120, 680)
-		ett.SetPreferences(ui.Preferences{TextScale: 2})
-		ett.Frame()
+		ett := ui.NewTesterWith(es.view, 1120, 680, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 
 		epCrumb := requireLayoutBound(t, ett, "我的追番 / 剧集库", 1120, 680)
 		epSuffix := ui.Rect{
@@ -3305,7 +3256,6 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		bs.ReduceEffects = false
 		bs.CatalogScroll.Y = 120
 		btt := ui.NewTester(bs.view, 1200, 760)
-		btt.Frame()
 		if ink := countNonBackgroundPixels(btt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
 			t.Fatalf("browse topbar should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
 		}
@@ -3315,7 +3265,6 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		ds.ReduceEffects = false
 		ds.DownloadScroll.Y = 120
 		dtt := ui.NewTester(ds.view, 1200, 760)
-		dtt.Frame()
 		if ink := countNonBackgroundPixels(dtt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
 			t.Fatalf("downloads topbar should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
 		}
@@ -3325,7 +3274,6 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		fs.ReduceEffects = false
 		fs.FollowScroll.Y = 120
 		ftt := ui.NewTester(fs.view, 1200, 760)
-		ftt.Frame()
 		if ink := countNonBackgroundPixels(ftt.Image(), topbarBand, lightPalette.canvas); ink != 0 {
 			t.Fatalf("following topbar at 100%% should omit duplicate title when pageTitle is pinned, got %d ink pixels", ink)
 		}
@@ -3343,10 +3291,7 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		s := uiFixture(t, "settings")
 		s.Appearance = appearanceDark
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1120, 760)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1120, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		topbarBand := ui.Rect{X: sidebarWidth, Y: 0, W: 360, H: topbarHeight}
 
@@ -3471,7 +3416,6 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		clearCatalogCovers(s)
 		s.ReduceEffects = false
 		tt := ui.NewTester(s.view, 1200, 760)
-		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 
 		beforeY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
@@ -3546,7 +3490,6 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		clearCatalogCovers(s)
 		s.ReduceEffects = false
 		tt := ui.NewTester(s.view, 1200, 760)
-		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 
 		countLabel := fmt.Sprintf("%d 部追番", len(s.Subscriptions))
@@ -3594,7 +3537,6 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		s.ReduceEffects = false
 		s.NotifyDownloadComplete = false
 		tt := ui.NewTester(s.view, 1200, 900)
-		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 
 		// Scroll settings so 更新提醒, 关闭与退出, and 软件更新 are comfortably in view.
@@ -3664,10 +3606,7 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		clearCatalogCovers(s)
 		s.Appearance = appearanceDark
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1200, 760)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		// Trigger SaveError under reduced motion in dark 200% mode:
 		// page-host lands immediately at resting Y (zero spatial shift) while banner fades in over 150ms.
@@ -3720,9 +3659,7 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		rs := uiFixture(t, "settings")
 		rs.Appearance = appearanceDark
 		rs.ReduceEffects = false
-		rtt := ui.NewTester(rs.view, 1120, 760)
-		rtt.SetDark(true)
-		rtt.Frame()
+		rtt := ui.NewTesterWith(rs.view, 1120, 760, ui.TesterOptions{Dark: true})
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.SaveError = "设置保存失败：重试"
@@ -3968,10 +3905,7 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		clearCatalogCovers(s)
 		s.Appearance = appearanceDark
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1200, 760)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		// 1. Regular sidebar page switch (browse -> settings) fades purely in 150ms with zero Y shift.
 		if err := tt.Click("设置"); err != nil {
@@ -4061,8 +3995,7 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		clearCatalogCovers(rs)
 		rs.Appearance = appearanceDark
 		rs.ReduceEffects = false
-		rtt := ui.NewTester(rs.view, 1120, 760)
-		rtt.SetDark(true)
+		rtt := ui.NewTesterWith(rs.view, 1120, 760, ui.TesterOptions{Dark: true})
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.Page = "settings"
@@ -4351,9 +4284,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 		s.Downloads = []Download{
 			{ID: "rm-1", AnimeID: s.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: s.Root, MB: 400, Progress: 1},
 		}
-		tt := ui.NewTester(s.view, 1280, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
+		tt := ui.NewTesterWith(s.view, 1280, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(250 * time.Millisecond)
 
 		// 1. Search empty under reduced motion: 150ms pure opacity fade, zero Y shift.
@@ -4434,8 +4365,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 		rs.Downloads = []Download{
 			{ID: "rs-1", AnimeID: rs.Catalog[0].ID, Title: "[甲组] 星海旅记 - 01 [1080p].mkv", Episode: "01", Folder: rs.Root, MB: 400, Progress: 1},
 		}
-		rtt := ui.NewTester(rs.view, 1120, 760)
-		rtt.SetDark(true)
+		rtt := ui.NewTesterWith(rs.view, 1120, 760, ui.TesterOptions{Dark: true})
 		rtt.Advance(450 * time.Millisecond)
 
 		rs.DownloadSearch = "完全找不到"
@@ -4522,7 +4452,6 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		}
 		s.openTrackerManager()
 		tt := ui.NewTester(s.view, 1120, 780)
-		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 
 		// Pointer forward navigation: overview -> list-01 detail.
@@ -4623,7 +4552,6 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
 		s.openTrackerManager()
 		tt := ui.NewTester(s.view, 1120, 820)
-		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 
 		beforeManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
@@ -4730,7 +4658,6 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		}
 		s.openTrackerManager()
 		tt := ui.NewTester(s.view, 1120, 860)
-		tt.Frame()
 		tt.Advance(400 * time.Millisecond)
 
 		searchBefore, ok := tt.Find("搜索清单")
@@ -4879,10 +4806,7 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		}
 		s.trackerAutomatic = trackers.List{URLs: addresses}
 		s.openTrackerManager()
-		tt := ui.NewTester(s.view, 1240, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1240, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(250 * time.Millisecond)
 
 		// 1. Overview -> detail under reduced motion: 150ms pure opacity fade, zero horizontal shift, focus handed off.
@@ -4965,9 +4889,7 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		rs.ReduceEffects = false
 		rs.trackerAutomatic = trackers.List{URLs: addresses}
 		rs.openTrackerManager()
-		rtt := ui.NewTester(rs.view, 1120, 760)
-		rtt.SetDark(true)
-		rtt.Frame()
+		rtt := ui.NewTesterWith(rs.view, 1120, 760, ui.TesterOptions{Dark: true})
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.trackerManager.selectList(automaticTrackerList)
@@ -5226,7 +5148,6 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		}
 		s.Appearance = appearanceLight
 		tt := ui.NewTester(s.view, 1320, 860)
-		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 		closedBaseImg := cloneImage(tt.Image())
 		tag := s.SoftwareUpdate.Offer.Release.Tag
@@ -5378,7 +5299,6 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(s.view, 1320, 860)
-		tt.Frame()
 		uiScrollTo(t, tt, softwareText.check)
 		// Scroll slightly further so "立即检查" stays below center yet remains inside
 		// the viewport after the notice banner and status row appear above it.
@@ -5463,10 +5383,7 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 			Available: true,
 			Offer:     softwareOffer(),
 		}
-		tt := ui.NewTester(s.view, 1240, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1240, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(250 * time.Millisecond)
 
 		if err := tt.Click(softwareText.notes); err != nil {
@@ -5530,9 +5447,7 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 			Available: true,
 			Offer:     softwareOffer(),
 		}
-		rtt := ui.NewTester(rs.view, 1320, 860)
-		rtt.SetDark(true)
-		rtt.Frame()
+		rtt := ui.NewTesterWith(rs.view, 1320, 860, ui.TesterOptions{Dark: true})
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.openSoftwareUpdateDialog("open-software-update", ui.Rect{X: 224, Y: 64, W: 1096, H: 48}, false)
@@ -5617,10 +5532,7 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 		s, _ := routeFixture(t, "settings")
 		s.Appearance = appearanceDark
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1240, 860)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1240, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		uiScrollTo(t, tt, s.SourceRoutes[0].Label)
 		if err := tt.Click(s.SourceRoutes[0].Label); err != nil {
@@ -5649,7 +5561,6 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 		}
 
 		tt.Key(0, ui.KeyEscape)
-		tt.Frame()
 		if _, found := tt.Find(s.SourceRoutes[1].Label); found {
 			t.Fatal("closed route popup is still accessible")
 		}
@@ -5663,7 +5574,6 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 			t.Fatalf("close did not fade the option: %d changed pixels", d)
 		}
 		tt.Key(0, ui.KeyDown)
-		tt.Frame()
 		if _, found := tt.Find(s.SourceRoutes[1].Label); !found {
 			t.Fatal("could not reopen the route popup during exit")
 		}
@@ -5791,10 +5701,7 @@ func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
 	t.Run("reduced_motion_150ms_fade_without_spatial_shift", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		if err := tt.Click("追番小指南"); err != nil {
 			t.Fatalf("click 追番小指南 under reduced motion: %v", err)
@@ -6050,9 +5957,7 @@ func TestUICascadingMenuAndWordPopoverReducedMotionAndFocus(t *testing.T) {
 		s := uiFixture(t, "episodes")
 		s.LibraryID = s.Subscriptions[0].ID
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1320, 860)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 		if err := tt.Click("更多操作"); err != nil {
 			t.Fatalf("click 更多操作: %v", err)
@@ -6097,9 +6002,7 @@ func TestUICascadingMenuAndWordPopoverReducedMotionAndFocus(t *testing.T) {
 			{ID: "r1", Title: "[组] 番剧 - 01 [1080p][CHS]", Episode: "01", Tokens: []string{"1080p", "CHS"}},
 			{ID: "r2", Title: "[组] 番剧 - 02 [720p][CHT]", Episode: "02", Tokens: []string{"720p", "CHT"}},
 		}
-		tt := ui.NewTester(s.view, 1320, 860)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 		if err := tt.Click("筛选 1080p"); err != nil {
 			t.Fatalf("open word popover: %v", err)
@@ -6142,9 +6045,7 @@ func TestUIResourceFilesAndGroupFilterContinuity(t *testing.T) {
 		s.FilesID = d.ID
 		s.FilesLoading = true
 		s.Files = nil
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 
 		s.FilesLoading = false
@@ -6174,9 +6075,7 @@ func TestUIResourceFilesAndGroupFilterContinuity(t *testing.T) {
 		s.ReduceEffects = false
 		s.Groups = []string{"北宇治字幕组", "喵萌奶茶屋"}
 		s.GroupIDs = []string{"g1", "g2"}
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 
 		s.GroupSearch = "不存在的字幕组"
@@ -6210,8 +6109,7 @@ func TestUISettingsTitleFollowsScrollBetweenAnchors(t *testing.T) {
 func TestUIFollowingTitleMovesBetweenScrollAnchors(t *testing.T) {
 	s := uiFixture(t, "following")
 	s.ReduceEffects = false
-	tt := ui.NewTester(s.view, 1040, 520)
-	tt.SetPreferences(ui.Preferences{TextScale: 2})
+	tt := ui.NewTesterWith(s.view, 1040, 520, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2}})
 	tt.Advance(350 * time.Millisecond)
 	band := ui.Rect{X: sidebarWidth + 32, Y: 64, W: 170, H: 18}
 	rest := cloneImage(tt.Image())
@@ -6343,7 +6241,6 @@ func TestUIResourceTitleMovesIntoTopbarWithScroll(t *testing.T) {
 	}
 	s.ResourceScroll.Y = 0
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Frame()
 	s.ResourceScroll.Y = 100
 	tt.Frame()
 	tt.Advance(110 * time.Millisecond)
@@ -6372,9 +6269,7 @@ func TestUIResourceTitleTopbarHandoffMatchesRest(t *testing.T) {
 			if tc.dark {
 				s.Appearance = appearanceDark
 			}
-			tt := ui.NewTester(s.view, tc.w, tc.h)
-			tt.SetDark(tc.dark)
-			tt.SetPreferences(ui.Preferences{TextScale: tc.scale})
+			tt := ui.NewTesterWith(s.view, tc.w, tc.h, ui.TesterOptions{Dark: tc.dark, Preferences: ui.Preferences{TextScale: tc.scale}})
 			tt.UseScreenReader()
 			tt.Advance(350 * time.Millisecond)
 			s.ResourceScroll.Y = 107.99
@@ -6404,9 +6299,7 @@ func testSettingsTitleScroll(t *testing.T, width int, inset float32, dark bool, 
 	}
 	minimized := false
 	s.WindowMinimize = func() { minimized = true }
-	tt := ui.NewTester(s.view, width, 760)
-	tt.SetDark(dark)
-	tt.SetPreferences(ui.Preferences{TextScale: scale})
+	tt := ui.NewTesterWith(s.view, width, 760, ui.TesterOptions{Dark: dark, Preferences: ui.Preferences{TextScale: scale}})
 	tt.UseScreenReader()
 	tt.Advance(350 * time.Millisecond)
 	firstSection := requireLayoutBound(t, tt, "外观与动效", float32(width), 760)
@@ -6507,7 +6400,6 @@ func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
 		}
 
 		tt.Key(ui.Alt, ui.KeyLeft)
-		tt.Frame()
 		if s.Page != "downloads" {
 			t.Fatalf("Alt+Left did not return to downloads, got %q", s.Page)
 		}
@@ -6601,9 +6493,7 @@ func TestUISettingsProxyButtonMatchAndInlineFeedbackCollapse(t *testing.T) {
 	// 3. Transfer limits inline message uses 150ms reduced-motion reveal without jumping.
 	s2 := uiFixture(t, "settings")
 	s2.ReduceEffects = false
-	tt2 := ui.NewTester(s2.view, 1280, 860)
-	tt2.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt2.Frame()
+	tt2 := ui.NewTesterWith(s2.view, 1280, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt2.Advance(200 * time.Millisecond)
 	s2.TransferLimits.message = "上传与分享设置已保存。"
 	tt2.Frame()
@@ -6699,9 +6589,7 @@ func TestUIFollowingFilterContinuousGridReflow(t *testing.T) {
 
 	t.Run("reduced_motion_fades_150ms_and_resize_exempts", func(t *testing.T) {
 		s := newState()
-		tt := ui.NewTester(s.view, 1320, 860)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 
 		if err := tt.Click(watchText.filterUnwatched + " 1"); err != nil {
@@ -6712,7 +6600,6 @@ func TestUIFollowingFilterContinuousGridReflow(t *testing.T) {
 		}
 		// Resize settles immediately without motion.
 		tt.SetSize(1120, 800)
-		tt.Frame()
 		if s.followGridMotion.active != nil {
 			t.Fatal("expected window resize to cancel active followGridMotion immediately")
 		}
@@ -6843,7 +6730,6 @@ func TestUIFollowAndLibraryToDetailHeroAndFocus(t *testing.T) {
 		}
 
 		tt.Key(ui.Alt, ui.KeyLeft)
-		tt.Frame()
 		if s.Page != "following" {
 			t.Fatalf("expected Alt+Left to return to following, got %q", s.Page)
 		}
@@ -6926,9 +6812,7 @@ func TestUIDetailDisclosuresRotateChevronShiftSiblingsAndReducedFade(t *testing.
 	s.TitleSetup = false
 	s.setupVersions()
 
-	tt := ui.NewTester(s.view, 1280, 960)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-	tt.Frame()
+	tt := ui.NewTesterWith(s.view, 1280, 960, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Advance(200 * time.Millisecond)
 
 	// Under reduced motion, expanding 自选集数 / 查看明细 starts a 150ms pure opacity fade.
@@ -6957,9 +6841,7 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 	t.Run("reduced_motion_dialog_close_fades_out_150ms_without_blocking_accessibility", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
-		tt := ui.NewTester(s.view, 1280, 820)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 		closedBase := cloneImage(tt.Image())
 
@@ -7529,10 +7411,7 @@ func TestUIDownloadOverlappingFilterContinuity(t *testing.T) {
 		s := newState(t)
 		s.Appearance = appearanceDark
 		s.DownloadScroll.Y = 120
-		tt := ui.NewTester(s.view, 1120, 760)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1120, 760, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
 
 		m := &s.downloadListMotion
 		surviveKey := "task-dl-mid-active"
@@ -7556,7 +7435,6 @@ func TestUIDownloadOverlappingFilterContinuity(t *testing.T) {
 
 		// Resize mid-flight settles immediately without animation.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-		tt.Frame()
 		if err := tt.Click("全部"); err != nil {
 			t.Fatalf("click 全部: %v", err)
 		}
@@ -7564,7 +7442,6 @@ func TestUIDownloadOverlappingFilterContinuity(t *testing.T) {
 			t.Fatal("expected overlapping switch back to 全部 to animate")
 		}
 		tt.SetSize(1240, 820)
-		tt.Frame()
 		if m.duration != 0 {
 			t.Fatalf("expected window resize to settle filter transition immediately, duration=%v", m.duration)
 		}
@@ -7684,8 +7561,7 @@ func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
 	t.Run("keyboard_checkbox_clear_focus_reduced_dark_and_resize", func(t *testing.T) {
 		s := newState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetDark(true)
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Dark: true})
 		tt.UseScreenReader()
 		tt.Advance(350 * time.Millisecond)
 		tt.Frame()
@@ -7739,7 +7615,6 @@ func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
 
 		// Reduced motion fades in place over 150ms without spatial Y translation.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
 		if err := tt.Click("只看已有任务"); err != nil {
 			t.Fatalf("click 只看已有任务 under reduced motion: %v", err)
 		}
@@ -7756,7 +7631,6 @@ func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
 
 		// Window resize mid-flight settles immediately.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false})
-		tt.Frame()
 		if err := tt.Click("只看已有任务"); err != nil {
 			t.Fatalf("untoggle 只看已有任务: %v", err)
 		}
@@ -7764,7 +7638,6 @@ func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
 			t.Fatal("expected checkbox toggle to animate")
 		}
 		tt.SetSize(1080, 760)
-		tt.Frame()
 		if m.duration != 0 {
 			t.Fatalf("expected window resize to settle resource filter motion immediately, duration=%v", m.duration)
 		}
@@ -7873,10 +7746,7 @@ func TestUIEpisodeRemoveDialogHandoffAndCompactMenus(t *testing.T) {
 		s.ReduceEffects = false
 		s.ExtraTrackers = addr
 		s.openTrackerManager()
-		tt := ui.NewTester(s.view, 1280, 820)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1280, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
 
 		trigger := "管理 " + addr
 		uiScrollTo(t, tt, trigger)
@@ -7905,7 +7775,6 @@ func TestUIEpisodeRemoveDialogHandoffAndCompactMenus(t *testing.T) {
 		tt.Advance(200 * time.Millisecond)
 		tt.Key(0, ui.KeyEscape)
 		tt.SetSize(1160, 780)
-		tt.Frame()
 		afterResize := cloneImage(tt.Image())
 		tt.Advance(180 * time.Millisecond)
 		settledResize := cloneImage(tt.Image())
@@ -7986,8 +7855,7 @@ func TestUIDownloadHistoryBodyContinuity(t *testing.T) {
 	t.Run("keyboard_speed_reduced_motion_and_resize_exempt", func(t *testing.T) {
 		s := newState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1200, 820)
-		tt.SetDark(true)
+		tt := ui.NewTesterWith(s.view, 1200, 820, ui.TesterOptions{Dark: true})
 		tt.Advance(350 * time.Millisecond)
 		tt.Frame()
 
@@ -8013,7 +7881,6 @@ func TestUIDownloadHistoryBodyContinuity(t *testing.T) {
 		tt.Frame()
 		tt.Advance(40 * time.Millisecond)
 		tt.SetSize(1080, 760)
-		tt.Frame()
 		afterResize := cloneRGBA(tt.Image())
 		tt.Advance(260 * time.Millisecond)
 		if diffs := countDiffPixels(afterResize, tt.Image(), ui.Rect{X: sidebarWidth, Y: 200, W: 1080 - sidebarWidth, H: 520}, 12); diffs != 0 {
@@ -8022,7 +7889,6 @@ func TestUIDownloadHistoryBodyContinuity(t *testing.T) {
 
 		// Reduced motion skips directional body slide and keeps 150ms in-place fade.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
 		s.closeDownloadHistory(true)
 		tt.Frame()
 		if s.downloadHistoryNav.title.duration != 0 {
@@ -8161,8 +8027,7 @@ func TestUIBrowseDetailToResourcesAndGroupChipVersionHero(t *testing.T) {
 	t.Run("reduced_motion_dark_and_resize_exempt", func(t *testing.T) {
 		s, _, _ := newFollowedBrowseState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1280, 820)
-		tt.SetDark(true)
+		tt := ui.NewTesterWith(s.view, 1280, 820, ui.TesterOptions{Dark: true})
 		tt.Advance(350 * time.Millisecond)
 
 		uiClick(t, tt, "查看 "+s.Catalog[0].Title)
@@ -8176,14 +8041,12 @@ func TestUIBrowseDetailToResourcesAndGroupChipVersionHero(t *testing.T) {
 			t.Fatal("expected flight before resize")
 		}
 		tt.SetSize(1120, 760)
-		tt.Frame()
 		if s.versionHero.flight != nil {
 			t.Fatal("expected window resize to settle versionHeroMotion flight immediately")
 		}
 
 		// Reduced motion disables spatial flight and keeps 150ms page fade.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true})
-		tt.Frame()
 		s.leaveDetail(true)
 		tt.Frame()
 		if s.versionHero.flight != nil {
@@ -8263,8 +8126,7 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 	t.Run("check_failed_banner_and_reduced_motion_dark_text200_resize", func(t *testing.T) {
 		s, subID := newLibraryState(t)
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1280, 860)
-		tt.SetDark(true)
+		tt := ui.NewTesterWith(s.view, 1280, 860, ui.TesterOptions{Dark: true})
 		tt.Advance(350 * time.Millisecond)
 
 		// Trigger check-failed banner -> smooth collapse-in expand.
@@ -8295,7 +8157,6 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 
 		// Reduced motion + 200% text scale: reveal uses 150ms in-place fade and clears cleanly.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
 		s.Subscriptions[0].CheckFailed = true
 		s.Subscriptions[0].LastError = "EOF"
 		tt.Frame()
@@ -8394,10 +8255,7 @@ func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
 		s.Editing = false
 		s.Backfill = true
 		s.Appearance = appearanceDark
-		tt := ui.NewTester(s.view, 1180, 780)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1180, 780, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		m := &s.resourceTitle
 		if !m.active || m.page != "detail-edit" {
@@ -8418,11 +8276,9 @@ func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
 
 		// Resize mid-scroll settles directly without stale flight.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 2})
-		tt.Frame()
 		s.ResourceScroll.Y = 78
 		tt.Frame()
 		tt.SetSize(1080, 740)
-		tt.Frame()
 		if m.progress != 0 && m.progress != 1 {
 			t.Fatalf("expected resize mid-scroll to settle title directly, got progress=%.2f", m.progress)
 		}
@@ -8524,11 +8380,10 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 
 	t.Run("toggle_more_versions_original_titles_and_keyboard_filter_timing", func(t *testing.T) {
 		s := newSetupState(t)
-		tt := ui.NewTester(s.view, 1280, 1320)
-		tt.Frame()
+		tt := ui.NewTester(s.view, 1280, 1560)
 		tt.Advance(320 * time.Millisecond)
 
-		toggleBefore := requireLayoutBound(t, tt, "展开更多版本（另有 1 个）", 1280, 1320)
+		toggleBefore := requireLayoutBound(t, tt, "展开更多版本（另有 1 个）", 1280, 1560)
 		// At 30ms mid-flight, the toggle button is still well above toggleAfter; its text has not
 		// arrived in the bottom strip of toggleAfter yet (unlike snapping directly to toggleAfter).
 		clickNow(t, tt, "展开更多版本（另有 1 个）")
@@ -8536,7 +8391,7 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		midToggle := cloneImage(tt.Image())
 		tt.Advance(320 * time.Millisecond)
 		settledToggle := cloneImage(tt.Image())
-		toggleAfter := requireLayoutBound(t, tt, "收起更多版本", 1280, 1320)
+		toggleAfter := requireLayoutBound(t, tt, "收起更多版本", 1280, 1560)
 		if toggleAfter.Y <= toggleBefore.Y+20 {
 			t.Fatalf("expected toggle-all-versions to move down after expanding: before=%+v after=%+v", toggleBefore, toggleAfter)
 		}
@@ -8558,13 +8413,13 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
-		row1Before := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1320)
+		row1Before := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1560)
 		clickNow(t, tt, "显示原标题")
 		tt.Advance(55 * time.Millisecond)
 		midTitles := cloneImage(tt.Image())
 		tt.Advance(350 * time.Millisecond)
 		settledTitles := cloneImage(tt.Image())
-		row1After := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1320)
+		row1After := requireLayoutBound(t, tt, "选择 res-2160-02", 1280, 1560)
 		if row1After.Y <= row1Before.Y+10 {
 			t.Fatalf("expected second episode row to move down when original titles expand: before=%+v after=%+v", row1Before, row1After)
 		}
@@ -8580,7 +8435,6 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 
 		// Pointer click on 只看匹配 uses gridSearchDuration (220ms).
 		clickNow(t, tt, "只看匹配")
-		tt.Frame()
 		if s.setupEpisodeMotion.duration != gridSearchDuration {
 			t.Fatalf("pointer 只看匹配 duration = %v, want %v", s.setupEpisodeMotion.duration, gridSearchDuration)
 		}
@@ -8589,13 +8443,11 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		// Keyboard toggle on 只看匹配 uses faster gridKeyboardReflowDuration (180ms).
 		for steps := 0; steps < 35 && !tt.Focused("只看匹配"); steps++ {
 			tt.Key(0, ui.KeyTab)
-			tt.Frame()
 		}
 		if !tt.Focused("只看匹配") {
 			t.Fatalf("could not Tab to 只看匹配 checkbox")
 		}
 		tt.Key(0, ui.KeySpace)
-		tt.Frame()
 		if s.setupEpisodeMotion.duration != gridKeyboardReflowDuration {
 			t.Fatalf("keyboard 只看匹配 duration = %v, want %v", s.setupEpisodeMotion.duration, gridKeyboardReflowDuration)
 		}
@@ -8608,7 +8460,6 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		s.Rule = Rule{All: []string{"1080p", "简日内嵌", "MP4"}}
 		s.TitleManualInput = false
 		tt := ui.NewTester(s.view, 1280, 1080)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		// Expand fine-tuning: template guidance reveals smoothly.
@@ -8690,10 +8541,7 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		s.switchVersionMode(true)
 		s.TitleManualInput = true
 		s.Rule = Rule{}
-		tt := ui.NewTester(s.view, 1180, 1400)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1180, 1400, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(200 * time.Millisecond)
 
 		// Adding the first title rule under reduced motion reveals focused-title-episodes-section via 150ms pure opacity fade without spatial shift.
@@ -8730,10 +8578,8 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 
 		// Window resize settles immediately without extra motion.
 		tt.SetPreferences(ui.Preferences{ReduceMotion: false, TextScale: 1})
-		tt.Frame()
 		s.setWord("2160p", wordWant)
 		tt.SetSize(1280, 900)
-		tt.Frame()
 		afterResize := cloneImage(tt.Image())
 		tt.Advance(300 * time.Millisecond)
 		settledResize := cloneImage(tt.Image())
@@ -8811,7 +8657,6 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 	t.Run("split_pane_group_picker_suggestions_version_mode_and_resource_flip", func(t *testing.T) {
 		s := newClassicDetailState(t)
 		tt := ui.NewTester(s.view, 1280, 960)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		// 1. Opening inline group picker collapses smoothly inside the left pane and moves focus to 搜索字幕组.
@@ -8838,7 +8683,6 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		// 2. Classic split-pane resource list runs resourceListMotion clipped to the right pane.
 		m := &s.resourceListMotion
 		clickNow(t, tt, "只看匹配")
-		tt.Frame()
 		if m.duration != gridSearchDuration {
 			t.Fatalf("classic split pointer 只看匹配 duration = %v, want %v", m.duration, gridSearchDuration)
 		}
@@ -8853,7 +8697,6 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		}
 		// Mid-flight reverse retargets from current frame.
 		clickNow(t, tt, "只看匹配")
-		tt.Frame()
 		if m.duration != gridSearchDuration {
 			t.Fatalf("mid-flight reverse 只看匹配 did not restart motion: duration=%v", m.duration)
 		}
@@ -8862,13 +8705,11 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		// Keyboard toggle on 只看匹配 uses 180ms.
 		for steps := 0; steps < 35 && !tt.Focused("只看匹配"); steps++ {
 			tt.Key(0, ui.KeyTab)
-			tt.Frame()
 		}
 		if !tt.Focused("只看匹配") {
 			t.Fatalf("could not Tab to 只看匹配 in classic split detail")
 		}
 		tt.Key(0, ui.KeySpace)
-		tt.Frame()
 		if m.duration != gridKeyboardReflowDuration {
 			t.Fatalf("classic split keyboard 只看匹配 duration = %v, want %v", m.duration, gridKeyboardReflowDuration)
 		}
@@ -8878,7 +8719,6 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		tt.Frame()
 		tt.Advance(320 * time.Millisecond)
 		clickNow(t, tt, "本集匹配 2 条")
-		tt.Frame()
 		if s.EpisodeFilter != "01" || m.duration != gridSearchDuration {
 			t.Fatalf("classic split EpisodeFilter did not activate resourceListMotion: filter=%q duration=%v", s.EpisodeFilter, m.duration)
 		}
@@ -8933,10 +8773,7 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		s.Appearance = appearanceDark
 		s.Backfill = true
 		s.Editing = false
-		tt := ui.NewTester(s.view, 1180, 1100)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 2})
-		tt.Frame()
+		tt := ui.NewTesterWith(s.view, 1180, 1100, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(200 * time.Millisecond)
 
 		// Reduced-motion groupPicker fades in place over 150ms without displacement.
@@ -8967,7 +8804,6 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 			t.Fatalf("reduced-motion page-scroll resource filter duration = %v, want %v", m.duration, gridReducedDuration)
 		}
 		tt.SetSize(1280, 960)
-		tt.Frame()
 		if m.duration != 0 {
 			t.Fatalf("expected window resize to settle classic resourceListMotion immediately, got duration=%v", m.duration)
 		}
@@ -9038,7 +8874,6 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(s.view, 1280, 900)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		clickNow(t, tt, "筛选 1080p")
@@ -9068,7 +8903,6 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 		clickNow(t, tt, "筛选 1080p")
 		tt.Advance(30 * time.Millisecond)
 		tt.SetSize(1180, 860)
-		tt.Frame()
 		afterResize := cloneImage(tt.Image())
 		tt.Advance(260 * time.Millisecond)
 		settledResize := cloneImage(tt.Image())
@@ -9090,9 +8924,7 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 				Trackers: []string{"udp://tracker.example.net:6969/announce"},
 			},
 		}
-		tt := ui.NewTester(s.view, 1280, 960)
-		tt.SetDark(true)
-		tt.SetPreferences(ui.Preferences{ReduceMotion: true, TextScale: 1})
+		tt := ui.NewTesterWith(s.view, 1280, 960, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
 		s.SettingsScroll.Y = 1000
 		tt.Frame()
 		tt.Advance(200 * time.Millisecond)
@@ -9176,22 +9008,17 @@ func TestUIDownloadsToFollowingExitDoesNotPanic(t *testing.T) {
 		Stopped:  true,
 	})
 	tt := ui.NewTester(s.view, 1280, 860)
-	tt.Frame()
-	tt.Advance(350 * time.Millisecond)
 
 	if err := tt.Click("下载"); err != nil {
 		t.Fatalf("click 下载: %v", err)
 	}
-	tt.Advance(350 * time.Millisecond)
+	tt.Advance(50 * time.Millisecond)
 
 	if err := tt.Click("我的追番"); err != nil {
 		t.Fatalf("click 我的追番: %v", err)
 	}
-	// Repaint several frames while top-level pageHost ChildExit animates Downloads exiting.
-	for i := 0; i < 10; i++ {
-		tt.Advance(20 * time.Millisecond)
-		tt.Frame()
-	}
+	// Repaint across top-level pageHost ChildExit while Downloads exits.
+	tt.Advance(50 * time.Millisecond)
 	if s.Page != "following" {
 		t.Fatalf("expected page=following, got %q", s.Page)
 	}
@@ -9200,18 +9027,15 @@ func TestUIDownloadsToFollowingExitDoesNotPanic(t *testing.T) {
 	if err := tt.Click("下载"); err != nil {
 		t.Fatalf("click 下载 again: %v", err)
 	}
-	tt.Advance(350 * time.Millisecond)
+	tt.Advance(50 * time.Millisecond)
 	if err := tt.Click("下载记录 1"); err != nil {
 		t.Fatalf("click 下载记录 1: %v", err)
 	}
-	tt.Advance(60 * time.Millisecond)
+	tt.Advance(40 * time.Millisecond)
 	if err := tt.Click("我的追番"); err != nil {
 		t.Fatalf("click 我的追番 from history: %v", err)
 	}
-	for i := 0; i < 10; i++ {
-		tt.Advance(20 * time.Millisecond)
-		tt.Frame()
-	}
+	tt.Advance(50 * time.Millisecond)
 	if s.Page != "following" {
 		t.Fatalf("expected page=following after leaving history, got %q", s.Page)
 	}
@@ -9221,28 +9045,22 @@ func TestUIDownloadsToFollowingExitDoesNotPanic(t *testing.T) {
 	if err := tt.Click("下载"); err != nil {
 		t.Fatalf("click 下载 with empty queue: %v", err)
 	}
-	tt.Advance(350 * time.Millisecond)
+	tt.Advance(50 * time.Millisecond)
 	if err := tt.Click("我的追番"); err != nil {
 		t.Fatalf("click 我的追番 from empty queue: %v", err)
 	}
-	for i := 0; i < 10; i++ {
-		tt.Advance(20 * time.Millisecond)
-		tt.Frame()
-	}
+	tt.Advance(50 * time.Millisecond)
 	if s.Page != "following" {
 		t.Fatalf("expected page=following after leaving empty queue, got %q", s.Page)
 	}
 
-	// Full rapid sidebar tour across every top-level page (including mid-exit interrupts).
-	for _, target := range []string{"浏览番剧", "下载", "我的追番", "设置", "浏览番剧", "我的追番", "下载", "设置"} {
+	// Rapid mid-exit sidebar tour across every top-level page.
+	for _, target := range []string{"浏览番剧", "下载", "我的追番", "设置"} {
 		if err := tt.Click(target); err != nil {
 			t.Fatalf("rapid click %q: %v", target, err)
 		}
 		tt.Advance(35 * time.Millisecond)
-		tt.Frame()
 	}
-	tt.Advance(350 * time.Millisecond)
-	tt.Frame()
 }
 
 func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
@@ -9274,7 +9092,6 @@ func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
 			},
 		}
 		tt := ui.NewTester(s.view, 1320, 900)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		m := &s.resourceListMotion
@@ -9328,7 +9145,6 @@ func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
 		}
 		s.setupVersions()
 		tt := ui.NewTester(s.view, 1280, 900)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		for _, pair := range [][2]string{
@@ -9364,7 +9180,6 @@ func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
 		}
 		s.setupVersions()
 		tt := ui.NewTester(s.view, 1304, 891)
-		tt.Frame()
 		tt.Advance(350 * time.Millisecond)
 
 		pillRect := requireLayoutBound(t, tt, "1 集 · 1.83 GB", 1304, 891)

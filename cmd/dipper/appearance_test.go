@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/source"
@@ -202,6 +203,7 @@ func TestAppearanceDarkDialogAndPopoverRemainReadable(t *testing.T) {
 	uiClick(t, tt, "只要含「1080p」的")
 	s.Help = true
 	tt.Frame()
+	tt.Advance(200 * time.Millisecond)
 	requireAppearanceText(t, tt, "怎么追番", true)
 	requireAppearanceText(t, tt, "以后发布的资源会自动下载。在「我的追番」点海报，从剧集库播放下载完成的剧集。", true)
 	requireAppearanceTextSurface(t, tt, "怎么追番", true)

@@ -42,8 +42,7 @@ func TestUIEpisodeLibraryWatchProgressAndContinuePlay(t *testing.T) {
 		{ID: "ep-3", AnimeID: s.AnimeID, Episode: "03", Title: "星海旅记 - 03.mkv", Folder: folder, Progress: 1},
 	}
 
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiRequireText(t, tt, "未看 2 集", "继续观看 第 2 集 · 12:34", "看到 12:34 / 24:00", "已看", "重播", "继续播放")
 
 	// Clicking the hero primary CTA resumes episode 2 at 754 seconds via mpv.
@@ -103,8 +102,7 @@ func TestUIEpisodeLibraryMarkWatchedUpToAndDefaultFallback(t *testing.T) {
 		{ID: "ep-3", AnimeID: s.AnimeID, Episode: "03", Title: "星海旅记 - 03.mkv", Folder: folder, Progress: 1},
 	}
 
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 	// Mark up to episode 2 watched via 管理 menu: ep-1 and ep-2 become watched, ep-3 stays unwatched.
 	uiClick(t, tt, "剧集操作 ep-2")
@@ -146,8 +144,7 @@ func TestUIFollowingUnwatchedSortingFilterAndMarkAllWatched(t *testing.T) {
 	}
 	s.recomputeWatchSummaries()
 
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiRequireText(t, tt, "3 未看", "待看 3", "未看 2 集", "未看 1 集", "已追平")
 
 	// Newest unwatched (render-3) floats before older unwatched (render-2), which floats before caught-up (render-1).
@@ -420,8 +417,7 @@ func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
 		{Path: subPath, Size: 50_000},
 	}
 
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiRequireText(t, tt, "看到 8:32")
 
 	// Playing via "播放此文件" must resume at the task-level 512s position, not 0 or stale 90s.
@@ -493,8 +489,7 @@ func TestFollowsMarkAllWatchedSkipsUnsubscribedDownloads(t *testing.T) {
 	}
 	s.recomputeWatchSummaries()
 
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiClick(t, tt, "全部标为已看")
 
 	if !s.Downloads[0].Watched {
@@ -564,8 +559,7 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 		{Path: ep1, Size: 500_000_000},
 		{Path: ep2, Size: 500_000_000},
 	}
-	tt := ui.NewTester(s.view, 1320, 860)
-	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	tt := ui.NewTesterWith(s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	uiRequireText(t, tt, "看到 5:20")
 
 	uiClick(t, tt, "播放此文件 "+ep1)

@@ -332,7 +332,7 @@ func (m *gridContinuity) snapshotFrom(now time.Time) map[string]gridCardCapture 
 	return out
 }
 
-func (m *gridContinuity) captureCard(element ui.Element, id string) {
+func (m *gridContinuity) captureCard(element ui.Element, id string, cacheable, freezeRetain bool) {
 	row := m.rows[id]
 	if m.active != nil {
 		if m.cards == nil {
@@ -340,22 +340,36 @@ func (m *gridContinuity) captureCard(element ui.Element, id string) {
 		}
 		m.cards[id] = element
 	}
+	if cacheable {
+		element.Cache()
+	}
 	element.Effect(browseCaptureEffect{
 		margin: gridCardCaptureMargin,
 		paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+			if !element.Valid() {
+				part.draw(p, part.box, 1)
+				return
+			}
 			if m.current == nil {
 				m.current = make(map[string]gridCardCapture)
 			}
 			var prevImage browseImagePart
+			var prevBox ui.Rect
 			if existing, ok := m.current[id]; ok {
-				prevImage = existing.image
+				prevImage, prevBox = existing.image, existing.box
 			} else if prev, ok := m.previous[id]; ok {
-				prevImage = prev.image
+				prevImage, prevBox = prev.image, prev.box
 			}
 			if active := m.active; active != nil && active.from[id].image.canvas == prevImage.canvas {
 				prevImage = browseImagePart{}
 			}
-			retained := part.retain(p, prevImage)
+			var retained browseImagePart
+			if freezeRetain && m.active == nil && prevImage.bitmap != nil && prevImage.pixels == part.pixels && prevBox == box {
+				retained = prevImage
+				retained.box = part.box
+			} else {
+				retained = part.retain(p, prevImage)
+			}
 			var actionBox ui.Rect
 			if act := m.actions[id]; act.Valid() {
 				actionBox = act.LayoutBounds()

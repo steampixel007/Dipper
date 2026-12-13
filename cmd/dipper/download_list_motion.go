@@ -53,6 +53,7 @@ type downloadListMotion struct {
 	keyboard        bool
 	clipped         map[string]bool
 	ownsSearchExits bool
+	freezeRetain    bool
 }
 
 func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, resetGen int, ids []string, searchDuration, reflowDuration time.Duration, reduced, resized bool) {
@@ -227,7 +228,7 @@ func (m *downloadListMotion) chevron(c *ui.Context, group string, open bool, col
 func (m *downloadListMotion) capture(key, group string, element ui.Element, angle *float32) {
 	m.elements[key] = element
 	frame := m.frame
-	element.Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
+	element.Cache().Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		if m.frame != frame {
 			if !m.ownsSearchExits || !m.search || m.duration == 0 {
 				part.draw(p, part.box, 1)
@@ -246,15 +247,23 @@ func (m *downloadListMotion) capture(key, group string, element ui.Element, angl
 		windowPart.box.Y += global.Y - box.Y
 		if browseRectVisible(intersectBrowseRects(windowPart.box, m.viewport)) {
 			reuse := m.previous.pieces[key].image
+			prevBox := m.previous.pieces[key].box
 			if current, ok := m.current.pieces[key]; ok {
-				reuse = current.image
+				reuse, prevBox = current.image, current.box
 			} else {
 				m.current.order = append(m.current.order, key)
 			}
 			if reuse.canvas == m.from.pieces[key].image.canvas {
 				reuse = browseImagePart{}
 			}
-			item := downloadListPiece{image: windowPart.retain(p, reuse), box: global, opacity: 1, group: group}
+			var retained browseImagePart
+			if m.freezeRetain && atRest && reuse.bitmap != nil && reuse.pixels == windowPart.pixels && prevBox == global {
+				retained = reuse
+				retained.box = windowPart.box
+			} else {
+				retained = windowPart.retain(p, reuse)
+			}
+			item := downloadListPiece{image: retained, box: global, opacity: 1, group: group}
 			if angle != nil {
 				item.angle = *angle
 			}

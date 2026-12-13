@@ -255,7 +255,7 @@ func ambientCoverBackdrop(c *ui.Context, a Anime, height float32) {
 				{Color: ui.Transparent, At: 1},
 			},
 		}).Children(func() {
-		ui.Image(c, bitmap).Fill().Fit(ui.Cover).Blur(32).Opacity(opacity).IgnoreInput(true).AccessHidden(true)
+		ui.Image(c.Key("ambient-img-"+a.ID), bitmap).Fill().Fit(ui.Cover).Blur(32).Cache().Opacity(opacity).IgnoreInput(true).AccessHidden(true)
 	})
 }
 
@@ -1260,6 +1260,16 @@ func (s *State) browseDays(c *ui.Context) {
 	})
 }
 
+func (s *State) modalOverlayActive() bool {
+	return s.Help || s.ClosePrompt || s.CancelPrompt || s.RemovePrompt ||
+		s.FilesOpen || s.trackerManagerOpen || s.SoftwareUpdate.Dialog ||
+		s.helpDialogNav.fadeShown > 0 || s.closeDialogNav.fadeShown > 0 ||
+		s.cancelDialogNav.fadeShown > 0 || s.removeDialogNav.fadeShown > 0 ||
+		s.filesDialogNav.fadeShown > 0 || s.trackerDialogNav.fadeShown > 0 ||
+		s.softwareDialogNav.fadeShown > 0 ||
+		s.filesPanelMotion.duration > 0 || s.removePanelMotion.duration > 0
+}
+
 func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 	pal := colors(c)
 	b := ui.ButtonBase(c.Key("anime-" + a.ID)).Label("查看 " + a.Title).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
@@ -1281,7 +1291,9 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 	}
 	inFlight := motion.flight != nil && motion.flight.id == a.ID
 	if !inFlight {
-		s.browseGridMotion.captureCard(b, a.ID)
+		cacheable := s.reducedMotion(c) || (!b.Hovered() && !b.Pressed())
+		freeze := s.modalOverlayActive() || (s.browseDetail != nil && browseDetailWidth(c) == 0) || motion.flight != nil
+		s.browseGridMotion.captureCard(b, a.ID, cacheable, freeze)
 	}
 	captureTitle := inFlight || b.Pressed() || b.Focused()
 	titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
@@ -2241,9 +2253,13 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 	renderRows := func() {
 		var visible []Resource
 		var ids []string
+		dupCounts := map[string]int{}
 		list := s.previewResources()
 		for _, res := range list {
 			ok, _ := matchResource(res, s.Rule)
+			if ok && res.Episode != "" {
+				dupCounts[res.Episode]++
+			}
 			if !manual && s.OnlyMatches && !ok {
 				continue
 			}
@@ -2276,12 +2292,13 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		}
 		motion.sync(c, s.viewFrame, s.resourceFilterKey(), s.Group, ids, duration, 0, s.reducedMotion(c), s.windowResized)
 		motion.ownsSearchExits = true
+		motion.freezeRetain = s.modalOverlayActive()
 		s.resourceFilterKeyboard = false
 		rowsHost := ui.Column(c.Key("resource-rows-host")).FillWidth().Gap(0)
 		motion.measureClipTop(rowsHost)
 		rowsHost.Children(func() {
 			for _, res := range visible {
-				s.resourceRow(c, res, byEpisode[res.Episode].ID == res.ID, resourceViewport, motion)
+				s.resourceRow(c, res, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
 			}
 			if motion != nil {
 				s.resourceFilterFocus = ""
@@ -2376,7 +2393,7 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 	return Download{}, 0, false
 }
 
-func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewport ui.Rect, motion *downloadListMotion) {
+func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
 	pal := colors(c)
 	ok, reason := matchResource(r, s.Rule)
 	on := s.Checked[r.ID] && ok
@@ -2409,7 +2426,8 @@ func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, viewp
 			if s.Suggestions && s.SuggestedResource.ID == r.ID {
 				statusPill(c, "正在参考", pal.accentInk, pal.accentWash)
 			}
-			if count := s.duplicates(r.Episode); count > 1 && ok {
+			if dupCount > 1 && ok {
+				count := dupCount
 				ep := r.Episode
 				fg, bg := pal.warningInk, pal.warningWash
 				label := fmt.Sprintf("本集匹配 %d 条", count)
@@ -3111,7 +3129,8 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		pose.Scale = .985
 	}
 	tile.AnimatePose(pose, tactileMotion)
-	s.followGridMotion.captureCard(tile, sub.ID)
+	cacheable := s.reducedMotion(c) || (!tile.Hovered() && !tile.Pressed())
+	s.followGridMotion.captureCard(tile, sub.ID, cacheable, s.modalOverlayActive())
 	var openNew func()
 	tile.Children(func() {
 		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
@@ -4143,6 +4162,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 			searchDuration = gridKeyboardReflowDuration
 		}
 		listMotion.sync(c, s.viewFrame, filterQuery, s.downloadFilterNav.disjointGen, ids, searchDuration, reflowDuration, s.reducedMotion(c), s.windowResized)
+		listMotion.freezeRetain = s.modalOverlayActive()
 		if queued == 0 {
 			key, title, message, action := "downloads-idle-empty", "当前没有进行中的任务", "已结束的任务可在上方「下载记录」中查看。", "我的追番"
 			page := "following"

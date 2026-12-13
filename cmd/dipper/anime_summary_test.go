@@ -25,8 +25,7 @@ func TestUIGroupSetupAndResourcesKeepSynopsisInBrowse(t *testing.T) {
 			if !scenario.resources {
 				state.Group = -1
 			}
-			tester := ui.NewTester(state.view, 1320, 860)
-			tester.SetPreferences(ui.Preferences{TextScale: scenario.textScale, ReduceMotion: true})
+			tester := ui.NewTesterWith(state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scenario.textScale, ReduceMotion: true}})
 			uiRequireText(t, tester, title.Title, "字幕组", "可下载资源")
 			for _, text := range []string{"番剧简介", title.Summary, "查看完整简介"} {
 				if tester.HasText(text) {
