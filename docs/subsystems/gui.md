@@ -472,8 +472,17 @@ transfers have known sizes and measured speeds: the leftover bytes of every
 running transfer divided by their combined speed, reusing the row-level
 estimate's wording.
 Each group header also offers 打开番剧文件夹 for the anime's download directory, so a
-collapsed group still reaches its files. New transfers share a fansub folder
-under the anime directory; legacy transfers keep their saved hash directory.
+collapsed group still reaches its files. 批量暂停 pauses that anime's queued and
+downloading tasks, including those hidden by search or a status filter. It is
+available in a collapsed group whenever it has eligible tasks. A failed pause
+is reported after the remaining tasks have been attempted. 批量删除 in the same
+header confirms the anime and the number of tasks in the current queue,
+including those hidden by search or a status filter. It deletes those tasks
+and their files using the single-task removal path. Tasks already in download
+history and tasks added after the prompt opened stay in place. The batch
+continues after a failure and reports it when all attempts finish.
+New transfers share a fansub folder under the anime directory, and legacy
+transfers keep their saved hash directory.
 In both layouts the header opens the parent and is hidden when no transfer
 folder is known. The core adapter carries the task's shared-directory flag
 unchanged into the downloader.

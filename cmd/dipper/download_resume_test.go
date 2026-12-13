@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 )
@@ -17,6 +20,120 @@ type resumeTestEngine struct {
 	mu       sync.Mutex
 	snapshot downloader.Snapshot
 	commands []string
+}
+
+type groupPauseTestEngine struct {
+	*removalTestEngine
+	transfers map[string]downloader.Snapshot
+	paused    []string
+	failID    string
+}
+
+func (e *groupPauseTestEngine) Snapshot() []downloader.Snapshot {
+	snapshots := e.removalTestEngine.Snapshot()
+	for i, snapshot := range snapshots {
+		if state, ok := e.transfers[snapshot.ID]; ok {
+			state.ID, state.Folder = snapshot.ID, snapshot.Folder
+			snapshots[i] = state
+		}
+	}
+	return snapshots
+}
+
+func (e *groupPauseTestEngine) Pause(id string) error {
+	e.paused = append(e.paused, id)
+	if id == e.failID {
+		return errors.New("fixture pause error")
+	}
+	state := e.transfers[id]
+	state.Status, state.Paused = downloader.StatusPaused, true
+	e.transfers[id] = state
+	return nil
+}
+
+func TestUIBatchPauseDownloadGroup(t *testing.T) {
+	for _, name := range []string{"keyboard", "failure"} {
+		t.Run(name, func(t *testing.T) {
+			base := &removalTestEngine{}
+			s, tt, sub, running, updates := removalFixture(t, base)
+			const label = "批量暂停 删除任务"
+			queued := removalResource("搜索隐藏的排队任务", strings.Repeat("01", 20))
+			paused := removalResource("选择这个番剧", strings.Repeat("02", 20))
+			sharing := removalResource("已完成并分享", strings.Repeat("03", 20))
+			stopped := removalResource("已停止的下载", strings.Repeat("04", 20))
+			history := removalResource("历史任务", strings.Repeat("05", 20))
+			failed := removalResource("失败的下载", strings.Repeat("06", 20))
+			other := removalResource("另一部番剧的下载", strings.Repeat("07", 20))
+			addRemovalTasks(t, s, sub.ID, queued, paused, sharing, stopped, history, failed)
+			if _, err := s.Core.CreateSubscription(t.Context(), core.Anime{ID: "other", Title: "另一部番剧"},
+				core.Group{ID: "other-group"}, core.Rule{}, []core.Resource{other}, []string{other.ID}); err != nil {
+				t.Fatal(err)
+			}
+			engine := &groupPauseTestEngine{removalTestEngine: base, transfers: map[string]downloader.Snapshot{
+				running:    {Progress: .43},
+				queued.ID:  {Progress: .2, Status: downloader.StatusQueued},
+				paused.ID:  {Progress: .4, Paused: true},
+				sharing.ID: {Progress: 1},
+				stopped.ID: {Progress: .5, ManuallyStopped: true},
+				history.ID: {Progress: 1, AutoStopped: true},
+				failed.ID:  {Error: "连接失败"},
+				other.ID:   {Progress: .6},
+			}}
+			if name == "failure" {
+				engine.failID = queued.ID
+			}
+			s.Engine = engine
+			snapshot, err := s.Core.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			s.project(snapshot, engine.Snapshot())
+			s.DownloadFilter, s.DownloadSearch = downloadsPaused, paused.Title
+			s.CollapsedDownloads = map[string]bool{sub.Anime.ID: true}
+			tt.Frame()
+			uiRequireText(t, tt, "1 个下载任务，已暂停 1")
+			if name == "keyboard" {
+				for range 30 {
+					if tt.Focused(label) {
+						break
+					}
+					tt.Key(0, ui.KeyTab)
+				}
+				if !tt.Focused(label) {
+					t.Fatalf("collapsed group does not offer %q by keyboard", label)
+				}
+				tt.Key(0, ui.KeyEnter)
+			} else {
+				uiClick(t, tt, label)
+			}
+			awaitRemovalAction(t, s, updates)
+			if want := []string{queued.ID, running}; !slices.Equal(engine.paused, want) {
+				t.Fatalf("paused %v, want the group's queued then running task %v", engine.paused, want)
+			}
+			if !engine.transfers[running].Paused || engine.transfers[running].Progress != .43 {
+				t.Fatalf("running task did not pause with its progress: %+v", engine.transfers[running])
+			}
+			tt.Frame()
+			if name == "failure" {
+				if !strings.Contains(s.SaveError, "已暂停 1 个下载任务，另有 1 个暂停未完全成功") || !strings.Contains(s.SaveError, "fixture pause error") || s.Notice != "" {
+					t.Fatalf("partial failure result: notice=%q error=%q", s.Notice, s.SaveError)
+				}
+				if _, ok := tt.Find(label); !ok {
+					t.Fatal("remaining queued task cannot be paused")
+				}
+				return
+			}
+			if !tt.Focused("搜索下载") {
+				t.Fatal("keyboard focus was lost after the batch action disappeared")
+			}
+			if s.SaveError != "" || s.Notice != "已暂停 2 个下载任务" || !engine.transfers[queued.ID].Paused {
+				t.Fatalf("batch pause result: notice=%q error=%q", s.Notice, s.SaveError)
+			}
+			if _, ok := tt.Find(label); ok {
+				t.Fatal("fully paused group still offers batch pause")
+			}
+		})
+	}
 }
 
 func (e *resumeTestEngine) Ensure(task core.DownloadTask) error {

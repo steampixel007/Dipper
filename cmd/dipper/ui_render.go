@@ -82,7 +82,8 @@ func renderScreens(dir string) error {
 		name, page string
 		configure  func(*State)
 		narrow     bool
-		hover      bool
+		hover      string
+		click      string
 		scroll     float32
 		textScale  float32
 	}{
@@ -122,7 +123,7 @@ func renderScreens(dir string) error {
 			})
 			s.openBrowseDetail(s.Catalog[0])
 		}},
-		{name: "17-browse-hover", page: "browse", hover: true, configure: func(s *State) { s.IntroHidden = true }},
+		{name: "17-browse-hover", page: "browse", hover: "查看 星海旅记", configure: func(s *State) { s.IntroHidden = true }},
 		{name: "02-filter", page: "detail", configure: func(s *State) {
 			s.Subscriptions, s.Downloads = nil, nil
 			s.ResourceList = append(s.ResourceList, Resource{
@@ -149,7 +150,8 @@ func renderScreens(dir string) error {
 			s.Subscriptions[1].CheckFailed = true
 			s.Subscriptions[1].LastError = "RSS 请求超时"
 		}},
-		{name: "04-downloads", page: "downloads"},
+		{name: "04-downloads", page: "downloads", hover: "收起 星海旅记"},
+		{name: "24-download-group-removal", page: "downloads", hover: "收起 星海旅记", click: "批量删除 星海旅记"},
 		{name: "05-settings", page: "settings"},
 		{name: "06-source-error", page: "browse", configure: func(s *State) { s.SourceError = "无法连接番剧来源，请检查网络后重试。" }},
 		{name: "07-backfill", page: "detail", configure: func(s *State) {
@@ -249,13 +251,19 @@ func renderScreens(dir string) error {
 			if screen.scroll != 0 {
 				tt.Scroll(float32(width)*.6, float32(height)/2, 0, screen.scroll)
 			}
-			if screen.hover {
-				poster, found := tt.Find("查看 " + s.Catalog[0].Title)
-				if !found || poster.W <= 0 || poster.H <= 0 {
-					return fmt.Errorf("render %s: poster has no rendered bounds", screen.name)
+			if screen.hover != "" {
+				target, found := tt.Find(screen.hover)
+				if !found || target.W <= 0 || target.H <= 0 {
+					return fmt.Errorf("render %s: %q has no rendered bounds", screen.name, screen.hover)
 				}
-				tt.Move(poster.X+poster.W/2, poster.Y+poster.H/2)
+				tt.Move(target.X+target.W/2, target.Y+target.H/2)
 				tt.Advance(200 * time.Millisecond)
+			}
+			if screen.click != "" {
+				if err := tt.Click(screen.click); err != nil {
+					return fmt.Errorf("render %s: %w", screen.name, err)
+				}
+				tt.Advance(500 * time.Millisecond)
 			}
 			name := screen.name
 			if appearance == appearanceDark {

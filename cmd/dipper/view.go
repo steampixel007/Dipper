@@ -2778,17 +2778,30 @@ func (s *State) cancelDialog(c *ui.Context) {
 	})
 }
 
-func (s *State) removeDialog(c *ui.Context) {
-	var d Download
-	found := false
-	for _, v := range s.Downloads {
-		if v.ID == s.RemoveID {
-			d, found = v, true
-			break
+func (s *State) openDownloadGroupRemoval(animeID, key string, button ui.Element) {
+	batch := &downloadGroupRemoval{animeID: animeID}
+	for _, d := range s.Downloads {
+		if d.AnimeID == animeID && downloadInQueue(d) {
+			batch.ids = append(batch.ids, d.ID)
 		}
 	}
-	if !found {
-		s.RemovePrompt = false
+	if len(batch.ids) == 0 {
+		return
+	}
+	s.beginModalDialog(&s.removeDialogNav, key, button.Bounds(), button.FocusVisible())
+	s.RemovePrompt, s.RemoveID, s.removeGroup = true, "", batch
+}
+
+func (s *State) removeDialog(c *ui.Context) {
+	batch := s.removeGroup
+	var d Download
+	if s.RemovePrompt && batch == nil {
+		index := slices.IndexFunc(s.Downloads, func(d Download) bool { return d.ID == s.RemoveID })
+		if index >= 0 {
+			d = s.Downloads[index]
+		} else {
+			s.RemovePrompt = false
+		}
 	}
 	open := s.RemovePrompt
 	var measured measuredModalPanel
@@ -2799,28 +2812,40 @@ func (s *State) removeDialog(c *ui.Context) {
 	}
 	pal := colors(c)
 	dismiss := func() {
-		s.RemovePrompt = false
+		s.RemovePrompt, s.RemoveID, s.removeGroup = false, "", nil
 		s.closeModalDialog(&s.removeDialogNav)
 	}
 	s.modalDialogHost(c, "remove", &s.removeDialogNav, open, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, panelTransition, func() {
-			pageTitle(c, "删除任务和文件？")
-			heading(c, s.anime(d.AnimeID).Title)
+			title, animeID, detail := "删除任务和文件？", d.AnimeID, d.Title
+			if batch != nil {
+				title, animeID = "批量删除任务和文件？", batch.animeID
+				detail = fmt.Sprintf("将删除此番剧在当前下载中的 %d 个任务，包括筛选或搜索隐藏的任务。", len(batch.ids))
+			}
+			pageTitle(c, title)
+			heading(c, s.anime(animeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
-				ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.ink).LineHeight(1.5)
+				ui.Text(c, detail).FontSize(textSize(c, textBody)).TextColor(pal.ink).LineHeight(1.5)
 				ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
 			})
 		}, func() {
 			keepBtn := secondary(c, "keep-download", "保留任务", dismiss)
 			s.focusModalInitial(&s.removeDialogNav, keepBtn)
+			if batch != nil {
+				label := fmt.Sprintf("删除 %d 个任务和文件", len(batch.ids))
+				secondary(c, "confirm-remove-download-group", label, func() {
+					s.downloadReflowKeyboard = s.removeDialogNav.keyboard
+					dismiss()
+					s.removeDownloadGroup(batch)
+				}).Label("确认" + label).TextColor(pal.errorInk).Disabled(s.Busy)
+				return
+			}
 			secondary(c, "confirm-redownload", "删除并重新下载", func() {
-				s.RemovePrompt, s.RemoveID = false, ""
-				s.closeModalDialog(&s.removeDialogNav)
+				dismiss()
 				s.removeDownload(d.ID, true)
 			}).Label("确认删除并重新下载").Disabled(s.Busy)
 			secondary(c, "confirm-remove-download", "删除任务和文件", func() {
-				s.RemovePrompt, s.RemoveID = false, ""
-				s.closeModalDialog(&s.removeDialogNav)
+				dismiss()
 				s.removeDownload(d.ID, false)
 			}).Label("确认删除任务和文件").TextColor(pal.errorInk).Disabled(s.Busy)
 		}, measured.motion != nil && measured.motion.managed)
@@ -3626,6 +3651,10 @@ func downloadInQueue(d Download) bool {
 	return d.Failed || !(d.Progress >= 1 && d.Stopped)
 }
 
+func downloadCanPause(state DownloadFilter) bool {
+	return state == downloadsDownloading || state == downloadsQueued
+}
+
 // hasNewRelease reports whether the followed resource view has any release
 // still waiting in the subscription's pending set, so 只看新资源 only shows
 // when it can hide something.
@@ -3981,7 +4010,7 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 				continue
 			}
 			queued++
-			if !d.Paused && !d.Stopped && !d.Failed && d.Progress < 1 {
+			if downloadCanPause(downloadState(d)) {
 				active++
 			}
 			if !d.Failed && (d.Paused || d.Stopped && d.Progress < 1) {
@@ -4057,16 +4086,24 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap float32, active, resumable, queued int, bodyTransition ui.ElementTransition, returnDetailBtn, search *ui.Element) {
 	pal := colors(c)
 	listMotion := &s.downloadListMotion
+	winW, _ := c.Size()
+	availW := winW - sidebarWidth - insetX*2
+	summaryBesideTitle := availW >= 840
 	queueBody := ui.Column(c.Key("downloads-queue-body")).Fill().MinHeight(0).Padding(0, insetX, 20).Gap(outerGap).Transition(bodyTransition)
 	queueBody.Children(func() {
 		query := normalize(strings.TrimSpace(s.DownloadSearch))
 		visible := make([]int, 0, len(s.Downloads))
 		stateCounts := map[DownloadFilter]int{}
+		pausableGroups := map[string]bool{}
 		for i, d := range s.Downloads {
 			if !downloadInQueue(d) {
 				continue
 			}
-			stateCounts[downloadState(d)]++
+			state := downloadState(d)
+			stateCounts[state]++
+			if downloadCanPause(state) {
+				pausableGroups[d.AnimeID] = true
+			}
 			if s.downloadMatches(d) && s.downloadSearches(d) {
 				visible = append(visible, i)
 			}
@@ -4097,8 +4134,6 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 			selected := downloadFilterIndex(s.DownloadFilter)
 			filters := ui.SegmentedBase(c.Key("download-filter"), &selected, len(options))
 			filterKeyboard := filters.Track.FocusVisible()
-			winW, _ := c.Size()
-			availW := winW - sidebarWidth - insetX*2
 			track := filters.Track.Label("下载状态").Gap(4).Padding(4).Radius(radiusControl).Background(pal.sunken).Border(1, pal.line)
 			if downloadFilterNeedsWrap(availW, textSize(c, textControl), stateCounts, queued) {
 				track.Wrap().FillWidth()
@@ -4368,6 +4403,27 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 											if s.downloadDetailNav.animeID == group.animeID {
 												*returnDetailBtn = detailBtn
 											}
+											if pausableGroups[group.animeID] {
+												var pauseBtn ui.Element
+												pauseBtn = compactQuiet(c, "pause-group-"+group.animeID, "批量暂停", func() {
+													if pauseBtn.FocusVisible() && search.Valid() {
+														search.Focus(ui.FocusOptions{PreventScroll: true})
+													}
+													s.pauseDownloadGroup(group.animeID)
+												}).Label("批量暂停 " + s.anime(group.animeID).Title).Disabled(s.Busy)
+											}
+											var removeBtn ui.Element
+											removeKey := "remove-group-" + group.animeID
+											removeBtn = compactQuiet(c, removeKey, "批量删除", func() {
+												s.openDownloadGroupRemoval(group.animeID, removeKey, removeBtn)
+											}).Label("批量删除 " + s.anime(group.animeID).Title).Disabled(s.Busy)
+											if removeBtn.Hovered() {
+												removeBtn.TextColor(pal.errorInk)
+											}
+											if removeKey == s.removeDialogNav.triggerKey && removeBtn.InView() && !removeBtn.IsDisabled() {
+												s.removePanelMotion.returnTo = removeBtn.Bounds()
+												s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, removeKey, removeBtn)
+											}
 											disclosureOpen := open
 											disclosure := ui.CollapsibleBase(c.Key("toggle-group-"+group.animeID), &disclosureOpen)
 											button := disclosure.Trigger.Label(toggle).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).Cursor(ui.CursorPointer)
@@ -4400,18 +4456,23 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 											ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 												titleBtn := ui.ButtonBase(c.Key("toggle-group-title-"+group.animeID)).
 													Label(toggle+" "+s.anime(group.animeID).Title).
-													Row().AlignItems(ui.Center).Gap(12).Padding(4, 8, 4, 0).Radius(radiusSmall).Cursor(ui.CursorPointer)
+													Row().AlignItems(ui.Center).Gap(12).Padding(4, 8, 4, 0).MinWidth(0).Shrink(1).Radius(radiusSmall).Cursor(ui.CursorPointer)
 												if titleBtn.Hovered() {
 													titleBtn.Background(pal.chrome)
 												}
 												tactile(titleBtn).Children(func() {
 													chevron()
-													renderTitle()
-													caption(c, group.summary)
+													renderTitle().MinWidth(0).Shrink(1)
+													if summaryBesideTitle {
+														caption(c, group.summary).MinWidth(0).Shrink(1)
+													}
 												}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
 												ui.Spacer(c)
 												intentGroupIn(c, header, dlViewport, !open, actions)
 											})
+											if !summaryBesideTitle {
+												caption(c, group.summary)
+											}
 										}
 									})
 									if !open {

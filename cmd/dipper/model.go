@@ -167,6 +167,11 @@ type downloadEngine interface {
 
 var _ downloadEngine = (*downloader.Engine)(nil)
 
+type downloadGroupRemoval struct {
+	animeID string
+	ids     []string
+}
+
 type State struct {
 	Core               *core.Core
 	Engine             downloadEngine
@@ -276,6 +281,7 @@ type State struct {
 	CancelID                        string
 	RemovePrompt                    bool
 	RemoveID                        string
+	removeGroup                     *downloadGroupRemoval
 	DownloadFilter                  DownloadFilter
 	SuggestedResource               Resource
 	OnlyMatches                     bool
