@@ -424,7 +424,7 @@ func (s *State) view(c *ui.Context) {
 	if s.Page == "browse" && s.browseDetail != nil {
 		if browseDetailWidth(c) == 0 {
 			s.browseDetailDialog(c)
-		} else {
+		} else if !s.GlobalSearchOpen {
 			c.OnShortcut(0, ui.KeyEscape, func() { s.dismissBrowseDetail(c, true) })
 		}
 	}
@@ -467,7 +467,8 @@ func (s *State) view(c *ui.Context) {
 	s.filesDialog(c)
 	s.trackerDialog(c)
 	s.softwareUpdateDialog(c)
-	if s.Page == "detail" && !s.Help && !s.ClosePrompt {
+	s.globalSearchDialog(c)
+	if s.Page == "detail" && !s.Help && !s.ClosePrompt && !s.GlobalSearchOpen {
 		c.OnShortcut(ui.Ctrl, ui.KeyZ, func() {
 			s.resourceFilterKeyboard = true
 			s.undoFilter()
@@ -484,8 +485,11 @@ func (s *State) view(c *ui.Context) {
 			c.OnShortcut(0, ui.KeyEscape, func() { s.Suggestions = false })
 		}
 	}
-	noModal := !s.Help && !s.ClosePrompt && !s.CancelPrompt && !s.RemovePrompt && !s.FilesOpen && !s.trackerManagerOpen && !s.SoftwareUpdate.Dialog
+	noModal := !s.Help && !s.ClosePrompt && !s.CancelPrompt && !s.RemovePrompt && !s.FilesOpen && !s.trackerManagerOpen && !s.SoftwareUpdate.Dialog && !s.GlobalSearchOpen
 	if noModal {
+		c.OnShortcut(ui.Ctrl, ui.KeyK, func() {
+			s.openGlobalSearch("", ui.Rect{}, "sidebar-global-search", true, false)
+		})
 		if s.Page == "browse" || s.Page == "following" || (s.Page == "downloads" && !s.DownloadHistory) {
 			c.OnShortcut(ui.Ctrl, ui.KeyF, func() { s.focusSearch = true })
 			if !c.FocusTakesText() {
@@ -513,20 +517,22 @@ func (s *State) view(c *ui.Context) {
 
 func (s *State) detailBackPage() string {
 	switch s.DetailReturn {
-	case "following":
-		return "following"
-	case "downloads":
-		return "downloads"
+	case "following", "downloads", "settings", "browse":
+		return s.DetailReturn
 	default:
 		return "browse"
 	}
 }
 
 func (s *State) libraryBackPage() string {
-	if s.LibraryReturn == browseDetailReturn {
+	switch s.LibraryReturn {
+	case "browse", "downloads", "settings":
+		return s.LibraryReturn
+	case browseDetailReturn:
 		return "browse"
+	default:
+		return "following"
 	}
-	return "following"
 }
 
 func (s *State) sidebar(c *ui.Context) ui.Element {
@@ -540,6 +546,8 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 			selected = "following"
 		case s.DetailReturn == "downloads":
 			selected = "downloads"
+		case s.DetailReturn == "settings":
+			selected = "settings"
 		case s.ViewResources && s.DetailReturn != browseDetailReturn:
 			selected = "following"
 		default:
@@ -577,10 +585,29 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 		tree = ui.Sidebar(c.Key("sidebar-scroll"), &selected, func() {
 			rail := ui.Column(c.Key("sidebar-rail")).MinHeight(height).Padding(24, 16).Gap(4)
 			rail.Children(func() {
-				ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 4, 24).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(12).Padding(0, 4, 20).Children(func() {
 					ui.Image(c, brandApp).Size(40, 40)
 					ui.Text(c, "Dipper").FontSize(textSize(c, textSection)).FontWeight(600).TextColor(pal.ink).LineHeight(1.35).Grow(1).MinWidth(0)
 				})
+				var searchBtn ui.Element
+				searchBtn = ui.ButtonBase(c.Key("sidebar-global-search")).
+					Label("全站搜索").Tooltip("全站搜索番剧 (Ctrl+K)").
+					FillWidth().MinHeight(40).Padding(8, 12).Margin(0, 0, 12, 0).Gap(8).
+					AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).
+					Background(pal.surface).Border(1, pal.line).TextColor(pal.muted)
+				if searchBtn.Hovered() || searchBtn.FocusVisible() {
+					searchBtn.Background(pal.surfaceHover).BorderColor(pal.hoverLine).TextColor(pal.ink)
+				}
+				tactile(searchBtn).Children(func() {
+					icon(c, "search")
+					ui.Text(c, "全站搜索").FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
+					if textScale(c) <= 1.1 {
+						ui.Text(c, "Ctrl+K").SingleLine().FontSize(textSize(c, textMeta)).FontWeight(400).TextColor(pal.subtle).Shrink(0)
+					}
+				}).OnClick(func() {
+					s.openGlobalSearch("", searchBtn.Bounds(), "sidebar-global-search", searchBtn.FocusVisible(), false)
+				})
+				s.restoreModalDialogFocus(&s.globalSearchDialogNav, s.GlobalSearchOpen, "sidebar-global-search", searchBtn)
 				navItem("browse", "浏览番剧")
 				following := navItem("following", "我的追番")
 				failed := 0
@@ -1034,8 +1061,9 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 			s.browseSearchChanged = false
 			s.DayKeyboard = false
 			if len(filtered) == 0 {
-				title, body := "没有找到这部番剧", "缩短番名或切换全部星期。"
-				if strings.TrimSpace(s.Search) == "" {
+				trimmedSearch := strings.TrimSpace(s.Search)
+				title, body := "本季没有找到这部番剧", "可以直接在蜜柑全站搜索，或清除筛选。"
+				if trimmedSearch == "" {
 					title = "暂无番剧"
 					body = "当前季度或星期暂无番剧。"
 				}
@@ -1043,7 +1071,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.browseGridMotion.viewport = bounds })
 				s.browseGridMotion.emptyFade(emptyHost)
 				emptyHost.Children(func() {
-					s.empty(c, title, body, "清除筛选", func() {
+					clearAction := func() {
 						if s.Day != -1 {
 							s.DayDirection = -1
 						} else {
@@ -1054,6 +1082,22 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 						s.Search = ""
 						s.Day = -1
 						s.resetBrowseScroll()
+					}
+					if trimmedSearch == "" {
+						s.empty(c, title, body, "清除筛选", clearAction)
+						return
+					}
+					ui.Column(c).Grow(1).Center().Gap(16).Children(func() {
+						ui.Box(c).TextColor(pal.muted).Children(func() { icon(c, "browse") })
+						heading(c, title)
+						caption(c, body)
+						ui.Row(c).Wrap().Center().Gap(12).Children(func() {
+							var globalBtn ui.Element
+							globalBtn = primary(c, "browse-empty-global-search", "去蜜柑全站搜索", func() {
+								s.openGlobalSearch(trimmedSearch, globalBtn.Bounds(), "browse-empty-global-search", globalBtn.FocusVisible(), true)
+							})
+							secondary(c, "empty-action", "清除筛选", clearAction)
+						})
 					})
 				})
 			} else {
@@ -1169,7 +1213,7 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 			if !split {
 				ui.Spacer(c)
 			}
-			sf := ui.SearchField(c.Key("search"), &s.Search).Label("搜索番剧").Placeholder("搜索本季番剧").MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
+			sf := ui.SearchField(c.Key("search"), &s.Search).Label("搜索番剧").Placeholder("筛选本季番剧").MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.DayDirection = 0
 				s.DayKeyboard = false
 				s.browseSearchChanged = true
@@ -1262,11 +1306,11 @@ func (s *State) browseDays(c *ui.Context) {
 
 func (s *State) modalOverlayActive() bool {
 	return s.Help || s.ClosePrompt || s.CancelPrompt || s.RemovePrompt ||
-		s.FilesOpen || s.trackerManagerOpen || s.SoftwareUpdate.Dialog ||
+		s.FilesOpen || s.trackerManagerOpen || s.SoftwareUpdate.Dialog || s.GlobalSearchOpen ||
 		s.helpDialogNav.fadeShown > 0 || s.closeDialogNav.fadeShown > 0 ||
 		s.cancelDialogNav.fadeShown > 0 || s.removeDialogNav.fadeShown > 0 ||
 		s.filesDialogNav.fadeShown > 0 || s.trackerDialogNav.fadeShown > 0 ||
-		s.softwareDialogNav.fadeShown > 0 ||
+		s.softwareDialogNav.fadeShown > 0 || s.globalSearchDialogNav.fadeShown > 0 ||
 		s.filesPanelMotion.duration > 0 || s.removePanelMotion.duration > 0
 }
 
@@ -1581,6 +1625,8 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				backLabel = "返回我的追番"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
+			} else if s.DetailReturn == "settings" {
+				backLabel = "返回设置"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
@@ -1659,6 +1705,8 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 				backLabel = "返回我的追番"
 			} else if s.DetailReturn == "downloads" {
 				backLabel = "返回下载"
+			} else if s.DetailReturn == "settings" {
+				backLabel = "返回设置"
 			} else if s.DetailReturn == browseDetailReturn {
 				backLabel = "返回番剧详情"
 			}
@@ -3320,8 +3368,15 @@ func (s *State) library(c *ui.Context) {
 	renderBack := func() {
 		ui.Row(c).Padding(16, insetX, 0).Children(func() {
 			backLabel := "返回我的追番"
-			if s.LibraryReturn == browseDetailReturn {
+			switch s.LibraryReturn {
+			case browseDetailReturn:
 				backLabel = "返回番剧详情"
+			case "browse":
+				backLabel = "返回番剧列表"
+			case "downloads":
+				backLabel = "返回下载"
+			case "settings":
+				backLabel = "返回设置"
 			}
 			back := ui.ButtonBase(c.Key("back-following")).Label(backLabel).
 				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).

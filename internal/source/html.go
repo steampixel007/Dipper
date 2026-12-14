@@ -133,6 +133,59 @@ func (c *Client) Catalog(ctx context.Context, year int, season string) ([]Anime,
 	return items, nil
 }
 
+// Search queries Mikan's global search page (/Home/Search) and returns the
+// matching anime posters across all seasons. Results do not include a broadcast
+// weekday; callers load Detail for full metadata and subtitle groups.
+func (c *Client) Search(ctx context.Context, query string) ([]Anime, error) {
+	trimmed := strings.TrimSpace(query)
+	if trimmed == "" {
+		return nil, fmt.Errorf("mikan: empty search query")
+	}
+	doc, base, err := c.document(ctx, "/Home/Search", url.Values{"searchstr": {trimmed}})
+	if err != nil {
+		return nil, err
+	}
+	container := doc.Find(".central-container").First()
+	if container.Length() == 0 {
+		if doc.Find(".no-subscribe-bangumi").Length() > 0 {
+			return []Anime{}, nil
+		}
+		return nil, fmt.Errorf("%w: missing search result container", ErrStructure)
+	}
+	items := make([]Anime, 0)
+	seen := make(map[string]bool)
+	var parseErr error
+	container.Find(".an-ul > li").EachWithBreak(func(_ int, li *goquery.Selection) bool {
+		link := li.Find("a[href]").First()
+		id, idErr := idFromURL(link.AttrOr("href", ""), "/Home/Bangumi/")
+		title := clean(li.Find(".an-text").First().Text())
+		if title == "" {
+			title = clean(li.Find(".an-info-group [title], [title]").First().AttrOr("title", ""))
+		}
+		cover, coverErr := absoluteURL(base, li.Find("[data-src]").First().AttrOr("data-src", ""))
+		if idErr != nil || !numericID.MatchString(id) || title == "" || coverErr != nil {
+			parseErr = fmt.Errorf("%w: malformed search entry %q", ErrStructure, id)
+			return false
+		}
+		if seen[id] {
+			return true
+		}
+		seen[id] = true
+		items = append(items, Anime{ID: id, Title: title, Cover: cover})
+		return true
+	})
+	if parseErr != nil {
+		return nil, parseErr
+	}
+	if len(items) == 0 && container.Find(".an-ul a[href], .an-ul li").Length() > 0 {
+		return nil, fmt.Errorf("%w: unrecognized search cards", ErrStructure)
+	}
+	if len(items) == 0 && container.Find(".an-ul").Length() == 0 && container.Find(".episode-table").Length() == 0 {
+		return nil, fmt.Errorf("%w: missing search results content", ErrStructure)
+	}
+	return items, nil
+}
+
 func (c *Client) Detail(ctx context.Context, animeID string) (Detail, error) {
 	if !numericID.MatchString(animeID) {
 		return Detail{}, fmt.Errorf("mikan: invalid anime ID")

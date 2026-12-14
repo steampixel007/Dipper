@@ -1,7 +1,8 @@
 # source
 
-`internal/source` reads the public Mikan catalog, a group's episode history, and
-RSS feeds, and parses them into the types `core` consumes.
+`internal/source` reads the public Mikan catalog, global anime search, a group's
+episode history, and RSS feeds, and parses them into the types `core` and the
+GUI consume.
 
 ## What it owns
 
@@ -14,7 +15,7 @@ RSS feeds, and parses them into the types `core` consumes.
 | File | Holds |
 | --- | --- |
 | `client.go` | `Client`, the rate limit, redirect and size limits, the challenge check, `Cover` |
-| `html.go` | Catalog, detail page and episode-history parsing |
+| `html.go` | Catalog, global search, detail page and episode-history parsing |
 | `feed.go` | RSS parsing |
 
 ## Types and their traps
@@ -118,10 +119,19 @@ without userinfo and kept in `Anime.OfficialURL` and `Anime.BangumiURL`).
 Missing or unsafe optional metadata is ignored and does not block subtitle
 groups.
 
-The catalog and history parsers are positional: they read a table's rows and
-cells by their place in the markup. This is why `testdata/` holds saved pages —
-a parser change is checked against the real markup it must read, not against a
-fixture written from the same assumption as the parser.
+The catalog, global search and history parsers are positional: they read a
+table's rows and cells or card containers by their place in the markup. This is
+why `testdata/` holds saved pages — a parser change is checked against the real
+markup it must read, not against a fixture written from the same assumption as
+the parser.
+
+`Search` queries `/Home/Search?searchstr=...` and reads the anime cards under
+`.central-container .an-ul > li` (extracting each bangumi ID from
+`/Home/Bangumi/<id>`, title, and cover URL without a broadcast weekday). A real
+no-result page carrying `.no-subscribe-bangumi` or a `.central-container` with
+an `.episode-table` and no recommended anime cards returns an empty slice rather
+than an error; a missing or unrecognized structure returns `ErrStructure`, and a
+Cloudflare interstitial returns `ErrChallenge`.
 
 `document` guards one specific failure: the HTML parser repairs a truncated
 table, so a cut-off response would otherwise look like a legitimately short
