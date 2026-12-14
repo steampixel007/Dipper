@@ -72,6 +72,36 @@ func TestMultiSeasonCatalogCachePersistsAndFeedsLocalSearch(t *testing.T) {
 	}
 }
 
+func TestStartupSetCatalogPreservesHistoricalSeasonsInLocalSearch(t *testing.T) {
+	dir := t.TempDir()
+	origin := "https://mikanani.me"
+
+	var disk catalogDisk
+	disk.write(t.Context(), dir, catalogSnapshot{
+		Key:  catalogKey{Origin: origin, Year: 2025, Season: "秋"},
+		Rows: []source.Anime{{ID: "2001", Title: "强风吹拂 往季缓存", Cover: origin + "/images/run.jpg"}},
+	})
+
+	// Simulate app restart: startup refreshCatalog calls setCatalog for the current
+	// season before global search is ever opened.
+	restarted := uiFixture(t, "browse")
+	restarted.Dir = dir
+	restarted.Year, restarted.Season = "2026", "春"
+	restarted.Source = source.New(origin)
+	restarted.setCatalog(catalogKey{Origin: origin, Year: 2026, Season: "春"}, []source.Anime{
+		{ID: "2002", Title: "本季新番", Cover: origin + "/images/new.jpg"},
+	})
+
+	matches := restarted.localSearchMatches("强风吹拂")
+	if len(matches) != 1 || matches[0].anime.ID != "2001" || matches[0].season != "2025 秋季" {
+		t.Fatalf("historical season lost after startup setCatalog: got %+v, want anime 2001 (2025 秋季)", matches)
+	}
+	currentMatches := restarted.localSearchMatches("本季新番")
+	if len(currentMatches) != 1 || currentMatches[0].anime.ID != "2002" {
+		t.Fatalf("current season missing after merging historical seasons: got %+v", currentMatches)
+	}
+}
+
 func TestSearchCachePersistsTTLAndIgnoresCorruptFile(t *testing.T) {
 	dir := t.TempDir()
 	now := time.Now()

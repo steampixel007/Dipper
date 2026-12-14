@@ -41,10 +41,18 @@ func (s *State) ensureSearchCachesLoaded() {
 			s.searchCache = searchCacheFile{}
 		}
 	}
-	if s.cachedSeasonsLoadedDir != s.Dir || s.cachedSeasonsLoadedOrigin != origin {
+	if s.Dir != "" && (!s.cachedSeasonsLoaded || s.cachedSeasonsLoadedDir != s.Dir || s.cachedSeasonsLoadedOrigin != origin) {
+		s.cachedSeasonsLoaded = true
 		s.cachedSeasonsLoadedDir = s.Dir
 		s.cachedSeasonsLoadedOrigin = origin
-		s.cachedSeasons = readCachedCatalogSeasons(s.Dir, origin)
+		merged := readCachedCatalogSeasons(s.Dir, origin)
+		for i := len(s.cachedSeasons) - 1; i >= 0; i-- {
+			season := s.cachedSeasons[i]
+			if origin == "" || season.Key.Origin == origin {
+				merged = mergeCatalogSnapshots(merged, season)
+			}
+		}
+		s.cachedSeasons = merged
 	}
 }
 
@@ -55,10 +63,6 @@ func (s *State) rememberCatalogSeason(key catalogKey, rows []source.Anime) {
 	copied := make([]source.Anime, len(rows))
 	copy(copied, rows)
 	s.cachedSeasons = mergeCatalogSnapshots(s.cachedSeasons, catalogSnapshot{Key: key, Rows: copied})
-	if s.cachedSeasonsLoadedDir == "" {
-		s.cachedSeasonsLoadedDir = s.Dir
-	}
-	s.cachedSeasonsLoadedOrigin = key.Origin
 }
 
 func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey string, keyboard, autoRun bool) {

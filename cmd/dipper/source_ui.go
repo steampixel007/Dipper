@@ -422,6 +422,7 @@ func (s *State) switchSourceRoute(label string) {
 			s.GlobalSearchFromCache = false
 			s.globalSearchActiveQuery = ""
 			s.clearGlobalSearchPreview()
+			s.cachedSeasonsLoaded = false
 			s.cachedSeasonsLoadedOrigin = ""
 			s.save()
 			s.refreshCatalog()

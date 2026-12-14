@@ -207,6 +207,7 @@ type State struct {
 	catalogShown                                       catalogKey
 	catalogDisk                                        catalogDisk
 	cachedSeasons                                      []catalogSnapshot
+	cachedSeasonsLoaded                                bool
 	cachedSeasonsLoadedDir                             string
 	cachedSeasonsLoadedOrigin                          string
 	searchCache                                        searchCacheFile
