@@ -85,12 +85,19 @@ func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey strin
 }
 
 func (s *State) closeGlobalSearch(restoreFocus bool) {
+	canceledInFlight := s.GlobalSearchLoading || s.globalSearchCancel != nil
 	if s.globalSearchCancel != nil {
 		s.globalSearchCancel()
 		s.globalSearchCancel = nil
 	}
 	s.globalSearchRevision++
 	s.GlobalSearchLoading = false
+	if canceledInFlight {
+		s.globalSearchActiveQuery = ""
+		s.GlobalSearchError = ""
+		s.GlobalSearchResults = nil
+		s.GlobalSearchFromCache = false
+	}
 	s.GlobalSearchOpen = false
 	s.globalSearchSelected = -1
 	s.globalSearchScrollSelected = false
@@ -209,10 +216,19 @@ func (s *State) persistSearchCache() {
 	go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
 }
 
+func mergeKnownAnime(target, existing Anime, hasExisting bool) Anime {
+	target = mergeAnimeDetails(target, existing)
+	if hasExisting && target.Day < 0 && existing.Day >= 0 {
+		target.Day = existing.Day
+	}
+	return target
+}
+
 func (s *State) materializeSearchAnime(rows []source.Anime) []Anime {
 	out := make([]Anime, 0, len(rows))
 	for _, row := range rows {
-		anime := mergeAnimeDetails(fromAnime(row), s.KnownAnime[row.ID])
+		existing, ok := s.KnownAnime[row.ID]
+		anime := mergeKnownAnime(fromAnime(row), existing, ok)
 		s.KnownAnime[row.ID] = anime
 		out = append(out, anime)
 	}
@@ -227,14 +243,14 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 		return
 	}
 	s.clearGlobalSearchPreview()
-	if known, ok := s.KnownAnime[anime.ID]; ok {
-		anime = mergeAnimeDetails(anime, known)
-	}
+	known, hasKnown := s.KnownAnime[anime.ID]
+	anime = mergeKnownAnime(anime, known, hasKnown)
 	s.KnownAnime[anime.ID] = anime
 	preview := &globalSearchPreview{anime: anime}
 	s.globalSearchPreview = preview
 	if cached, ok := s.cachedDetail(anime.ID); ok {
-		preview.anime = mergeAnimeDetails(preview.anime, fromAnime(cached.Anime))
+		cachedAnime := fromAnime(cached.Anime)
+		preview.anime = mergeKnownAnime(preview.anime, cachedAnime, true)
 		preview.groups = slices.Clone(cached.Groups)
 		preview.loaded = true
 		return
@@ -318,10 +334,8 @@ func (s *State) jumpGlobalSearchVersionSetup(anime Anime) {
 	if anime.ID == "" {
 		return
 	}
-	if known, ok := s.KnownAnime[anime.ID]; ok {
-		anime = mergeAnimeDetails(anime, known)
-	}
-	s.KnownAnime[anime.ID] = anime
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openAnime(anime.ID, from)
@@ -331,10 +345,8 @@ func (s *State) jumpGlobalSearchFollowedResources(anime Anime) {
 	if anime.ID == "" {
 		return
 	}
-	if known, ok := s.KnownAnime[anime.ID]; ok {
-		anime = mergeAnimeDetails(anime, known)
-	}
-	s.KnownAnime[anime.ID] = anime
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openFollowedResources(anime.ID, from)
@@ -344,10 +356,8 @@ func (s *State) jumpGlobalSearchGroup(anime Anime, groupID string) {
 	if anime.ID == "" {
 		return
 	}
-	if known, ok := s.KnownAnime[anime.ID]; ok {
-		anime = mergeAnimeDetails(anime, known)
-	}
-	s.KnownAnime[anime.ID] = anime
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openAnimeGroup(anime.ID, groupID, from)
@@ -357,10 +367,8 @@ func (s *State) jumpGlobalSearchLibrary(anime Anime, subID string) {
 	if anime.ID == "" || subID == "" {
 		return
 	}
-	if known, ok := s.KnownAnime[anime.ID]; ok {
-		anime = mergeAnimeDetails(anime, known)
-	}
-	s.KnownAnime[anime.ID] = anime
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openLibraryFrom(subID, from)
@@ -406,13 +414,14 @@ func (s *State) localSearchMatches(query string) []localSearchItem {
 		if !ok {
 			return
 		}
-		a = mergeAnimeDetails(a, s.KnownAnime[a.ID])
+		known, hasKnown := s.KnownAnime[a.ID]
+		a = mergeKnownAnime(a, known, hasKnown)
 		followed := s.isFollowingAnime(a.ID)
 		if existing, exists := items[a.ID]; exists {
 			if existing.season == "" && season != "" {
 				existing.season = season
 			}
-			existing.anime = mergeAnimeDetails(existing.anime, a)
+			existing.anime = mergeKnownAnime(existing.anime, a, true)
 			if existing.anime.Cover == "" && a.Cover != "" {
 				existing.anime.Cover = a.Cover
 			}

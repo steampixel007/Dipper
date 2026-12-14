@@ -523,3 +523,72 @@ func TestUIGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *testing.T
 		t.Fatalf("selected last row %q not scrolled into visible dialog area: ok=%v bounds=%+v", lastTitle, ok, bounds)
 	}
 }
+
+func TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen(t *testing.T) {
+	started := make(chan struct{}, 1)
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case started <- struct{}{}:
+		default:
+		}
+		select {
+		case <-release:
+			w.WriteHeader(http.StatusOK)
+		case <-r.Context().Done():
+		}
+	}))
+	defer server.Close()
+	defer close(release)
+
+	state := uiFixture(t, "browse")
+	state.Dir = t.TempDir()
+	state.Source = source.New(server.URL)
+	updates := coverUpdates(t, state)
+	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+	state.openGlobalSearch("未完成搜索", ui.Rect{}, "", false, true)
+	<-started
+	if !state.GlobalSearchLoading {
+		t.Fatal("precondition: global search should be loading")
+	}
+
+	// Dismiss while still loading, drain the canceled callback on the UI thread,
+	// then reopen with Ctrl+K (empty query arg).
+	state.closeGlobalSearch(true)
+	select {
+	case fn := <-updates:
+		fn()
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for canceled search callback")
+	}
+	tt.Frame()
+	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Advance(200 * time.Millisecond)
+	tt.Frame()
+
+	if tt.HasText("没有找到相关番剧") {
+		t.Fatal("reopening after canceling an in-flight search falsely reported zero results")
+	}
+	uiRequireText(t, tt, "在蜜柑全站搜索「未完成搜索」")
+}
+
+func TestGlobalSearchMaterializePreservesKnownWeekday(t *testing.T) {
+	state := uiFixture(t, "browse")
+	state.KnownAnime["764"] = Anime{ID: "764", Title: "齐木楠雄的灾难", Day: 2, Summary: "已知简介"}
+	delete(state.KnownAnime, "999")
+
+	results := state.materializeSearchAnime([]source.Anime{
+		{ID: "764", Title: "齐木楠雄的灾难", Cover: "https://example.invalid/764.jpg", Day: ""},
+		{ID: "999", Title: "未知星期番剧", Cover: "https://example.invalid/999.jpg", Day: ""},
+	})
+	if len(results) != 2 {
+		t.Fatalf("results len = %d, want 2", len(results))
+	}
+	if state.KnownAnime["764"].Day != 2 || results[0].Day != 2 {
+		t.Fatalf("known weekday was overwritten: known=%d result=%d, want 2", state.KnownAnime["764"].Day, results[0].Day)
+	}
+	if state.KnownAnime["999"].Day != -1 || results[1].Day != -1 {
+		t.Fatalf("unknown weekday became %d / %d, want -1", state.KnownAnime["999"].Day, results[1].Day)
+	}
+}
