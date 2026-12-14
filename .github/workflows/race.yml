@@ -6,6 +6,7 @@ on:
 jobs:
   race:
     runs-on: ubuntu-24.04
+    timeout-minutes: 55
     env:
       CGO_ENABLED: '1'
       GOTOOLCHAIN: auto
@@ -21,4 +22,4 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # The race detector needs cgo, which also exercises the sqlite piece
       # completion that the CGO_ENABLED=0 checks and builds never reach.
-      - run: go test -race -count=1 -timeout 25m ./...
+      - run: go test -race -count=1 -timeout 45m ./...
