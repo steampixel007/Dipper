@@ -288,6 +288,18 @@ func (s *State) featuredCover(c *ui.Context, a Anime, w, h float32) ui.Element {
 	return drawCover(c, cachedCover(key), key != "", coverCanLoad(s.coverLoader.stages[key]), w, h, coverRadius)
 }
 
+func (s *State) listCover(c *ui.Context, row ui.Element, a Anime, w, h, radius float32) ui.Element {
+	key := coverURL(a.Cover)
+	visible := row.InView()
+	if key != "" && visible {
+		s.coverLoader.visible = append(s.coverLoader.visible, key)
+	} else if key != "" && row.InViewMargin(coverLookbehind, 0, coverLookahead, 0) {
+		s.coverLoader.nearby = append(s.coverLoader.nearby, key)
+	}
+	showLoading := (visible || s.Source == nil) && coverCanLoad(s.coverLoader.stages[key])
+	return drawCover(c, cachedCover(key), key != "", showLoading, w, h, radius)
+}
+
 func (s *State) posterCover(c *ui.Context, tile ui.Element, a Anime, width float32) ui.Element {
 	key := coverURL(a.Cover)
 	visible := tile.InView()

@@ -224,6 +224,7 @@ type State struct {
 	globalSearchCancel                                 context.CancelFunc
 	globalSearchActiveQuery                            string
 	globalSearchSelected                               int
+	globalSearchScrollSelected                         bool
 	globalSearchFocusInput                             bool
 	globalSearchPreview                                *globalSearchPreview
 

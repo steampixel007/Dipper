@@ -72,6 +72,7 @@ func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey strin
 	s.GlobalSearchOpen = true
 	s.GlobalSearchScroll = ui.ScrollState{}
 	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
 	s.globalSearchFocusInput = true
 	if query != "" {
 		s.GlobalSearchQuery = strings.TrimSpace(query)
@@ -92,6 +93,7 @@ func (s *State) closeGlobalSearch(restoreFocus bool) {
 	s.GlobalSearchLoading = false
 	s.GlobalSearchOpen = false
 	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
 	s.globalSearchFocusInput = false
 	s.clearGlobalSearchPreview()
 	if !restoreFocus {
@@ -124,6 +126,7 @@ func (s *State) syncGlobalSearchQueryState() {
 	}
 	s.clearGlobalSearchPreview()
 	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
 	s.GlobalSearchScroll = ui.ScrollState{}
 }
 
@@ -146,6 +149,7 @@ func (s *State) runGlobalSearch(forceRefresh bool) {
 	s.GlobalSearchError = ""
 	s.GlobalSearchScroll = ui.ScrollState{}
 	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
 
 	origin := s.sourceOriginKey()
 	if !forceRefresh {
@@ -597,6 +601,7 @@ func (s *State) globalSearchDialog(c *ui.Context) {
 		moveSelection := func(delta int) {
 			if len(items) == 0 {
 				s.globalSearchSelected = -1
+				s.globalSearchScrollSelected = false
 				return
 			}
 			if s.globalSearchSelected < 0 {
@@ -605,9 +610,11 @@ func (s *State) globalSearchDialog(c *ui.Context) {
 				} else {
 					s.globalSearchSelected = len(items) - 1
 				}
+				s.globalSearchScrollSelected = true
 				return
 			}
 			s.globalSearchSelected = (s.globalSearchSelected + delta + len(items)) % len(items)
+			s.globalSearchScrollSelected = true
 		}
 		c.OnWindowShortcut(0, ui.KeyDown, func() {
 			if !hasPreview || splitPreview {
@@ -1019,7 +1026,7 @@ func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, it
 	tactile(row).Children(func() {
 		ui.Box(c).Radius(radiusSmall).Clip().Shrink(0).
 			Shadow(0, 2, 8, -2, pal.cardShadow).Children(func() {
-			s.featuredCover(c, anime, 48, 68)
+			s.listCover(c, row, anime, 48, 68, radiusSmall)
 		})
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, anime.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.4).TextColor(pal.ink)
@@ -1046,6 +1053,11 @@ func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, it
 		chevron.Children(func() { icon(c, "next") })
 	}).OnClick(func() {
 		s.globalSearchSelected = index
+		s.globalSearchScrollSelected = false
 		s.previewGlobalSearchAnime(anime)
 	})
+	if selected && s.globalSearchScrollSelected {
+		row.ScrollIntoView()
+		s.globalSearchScrollSelected = false
+	}
 }

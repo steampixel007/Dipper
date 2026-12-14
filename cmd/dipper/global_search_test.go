@@ -439,3 +439,87 @@ func TestUIGlobalSearchKeyboardAndResponsiveLayout(t *testing.T) {
 		}
 	}
 }
+
+func TestUIGlobalSearchResultCoversUseViewportDemand(t *testing.T) {
+	state := uiFixture(t, "browse")
+	state.Dir = t.TempDir()
+	state.Catalog = nil
+	state.Subscriptions = nil
+	state.KnownAnime = map[string]Anime{}
+	for i := 1; i <= 30; i++ {
+		id := "cov-" + string(rune('a'+(i-1)/26)) + string(rune('a'+(i-1)%26))
+		a := Anime{
+			ID:    id,
+			Title: "封面测试番剧 " + id,
+			Cover: "https://example.invalid/images/" + id + ".jpg",
+		}
+		state.Catalog = append(state.Catalog, a)
+		state.KnownAnime[a.ID] = a
+	}
+
+	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Advance(200 * time.Millisecond)
+	tt.Type("封面测试番剧")
+	tt.Frame()
+	tt.Frame()
+
+	if len(state.coverLoader.featured) != 0 {
+		t.Fatalf("search result rows queued %d featured covers, want 0 (viewport demand only)", len(state.coverLoader.featured))
+	}
+	if len(state.coverLoader.visible) == 0 || len(state.coverLoader.visible) >= 30 {
+		t.Fatalf("visible cover count = %d, want subset of 30 rows in viewport", len(state.coverLoader.visible))
+	}
+
+	// Opening a preview promotes only the previewed artwork to featured priority.
+	uiClick(t, tt, "预览 "+state.Catalog[0].Title)
+	tt.Frame()
+	wantFeatured := coverURL(state.Catalog[0].Cover)
+	found := false
+	for _, u := range state.coverLoader.featured {
+		if u == wantFeatured {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("preview cover %q was not promoted to featured: %v", wantFeatured, state.coverLoader.featured)
+	}
+}
+
+func TestUIGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *testing.T) {
+	state := uiFixture(t, "browse")
+	state.Dir = t.TempDir()
+	state.Catalog = nil
+	state.Subscriptions = nil
+	state.KnownAnime = map[string]Anime{}
+	for i := 1; i <= 30; i++ {
+		id := "nav-" + string(rune('a'+(i-1)/26)) + string(rune('a'+(i-1)%26))
+		a := Anime{
+			ID:    id,
+			Title: "滚动测试番剧 " + id,
+		}
+		state.Catalog = append(state.Catalog, a)
+		state.KnownAnime[a.ID] = a
+	}
+
+	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Advance(200 * time.Millisecond)
+	tt.Type("滚动测试番剧")
+	tt.Frame()
+
+	// Up from initial state wraps selection to the last row far below the scroll viewport.
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	tt.Frame()
+
+	if state.GlobalSearchScroll.Y <= 0 {
+		t.Fatalf("keyboard Up to last result did not scroll list: scroll.Y=%v", state.GlobalSearchScroll.Y)
+	}
+	lastTitle := state.Catalog[len(state.Catalog)-1].Title
+	bounds, ok := tt.Find("预览 " + lastTitle)
+	if !ok || bounds.Y < 0 || bounds.Y+bounds.H > 860 {
+		t.Fatalf("selected last row %q not scrolled into visible dialog area: ok=%v bounds=%+v", lastTitle, ok, bounds)
+	}
+}
