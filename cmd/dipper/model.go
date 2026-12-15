@@ -206,6 +206,27 @@ type State struct {
 	catalogFromDisk                                    bool
 	catalogShown                                       catalogKey
 	catalogDisk                                        catalogDisk
+	cachedSeasons                                      []catalogSnapshot
+	cachedSeasonsLoaded                                bool
+	cachedSeasonsLoadedDir                             string
+	cachedSeasonsLoadedOrigin                          string
+	searchCache                                        searchCacheFile
+	searchCacheLoadedDir                               string
+	searchCacheDisk                                    searchCacheDisk
+	GlobalSearchOpen                                   bool
+	GlobalSearchQuery                                  string
+	GlobalSearchResults                                []Anime
+	GlobalSearchLoading                                bool
+	GlobalSearchError                                  string
+	GlobalSearchFromCache                              bool
+	GlobalSearchScroll                                 ui.ScrollState
+	globalSearchRevision                               uint64
+	globalSearchCancel                                 context.CancelFunc
+	globalSearchActiveQuery                            string
+	globalSearchSelected                               int
+	globalSearchScrollSelected                         bool
+	globalSearchFocusInput                             bool
+	globalSearchPreview                                *globalSearchPreview
 
 	Saved
 	Catalog                         []Anime
@@ -389,6 +410,7 @@ type State struct {
 	helpDialogNav                  modalDialogNavigation
 	closeDialogNav                 modalDialogNavigation
 	trackerDialogNav               modalDialogNavigation
+	globalSearchDialogNav          modalDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
 	SoftwareClient                 softwareClient
 	SoftwareExecutable             func() (string, error)

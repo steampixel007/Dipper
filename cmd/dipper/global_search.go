@@ -1,0 +1,1072 @@
+package main
+
+import (
+	"cmp"
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo/plugins/loading"
+	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/source"
+)
+
+type localSearchItem struct {
+	anime    Anime
+	season   string
+	followed bool
+	source   int // 0=followed, 1=current catalog, 2=cached season, 3=cached search, 4=known
+	rank     int // 0=exact, 1=prefix, 2=substring
+}
+
+type globalSearchPreview struct {
+	anime   Anime
+	groups  []source.Group
+	loaded  bool
+	loading bool
+	failed  bool
+	cancel  context.CancelFunc
+	scroll  ui.ScrollState
+}
+
+func (s *State) ensureSearchCachesLoaded() {
+	origin := s.sourceOriginKey()
+	if s.searchCacheLoadedDir != s.Dir {
+		s.searchCacheLoadedDir = s.Dir
+		if cache, ok := readSearchCache(s.Dir); ok {
+			s.searchCache = cache
+		} else {
+			s.searchCache = searchCacheFile{}
+		}
+	}
+	if s.Dir != "" && (!s.cachedSeasonsLoaded || s.cachedSeasonsLoadedDir != s.Dir || s.cachedSeasonsLoadedOrigin != origin) {
+		s.cachedSeasonsLoaded = true
+		s.cachedSeasonsLoadedDir = s.Dir
+		s.cachedSeasonsLoadedOrigin = origin
+		merged := readCachedCatalogSeasons(s.Dir, origin)
+		for i := len(s.cachedSeasons) - 1; i >= 0; i-- {
+			season := s.cachedSeasons[i]
+			if origin == "" || season.Key.Origin == origin {
+				merged = mergeCatalogSnapshots(merged, season)
+			}
+		}
+		s.cachedSeasons = merged
+	}
+}
+
+func (s *State) rememberCatalogSeason(key catalogKey, rows []source.Anime) {
+	if key.Origin == "" || len(rows) == 0 {
+		return
+	}
+	copied := make([]source.Anime, len(rows))
+	copy(copied, rows)
+	s.cachedSeasons = mergeCatalogSnapshots(s.cachedSeasons, catalogSnapshot{Key: key, Rows: copied})
+}
+
+func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey string, keyboard, autoRun bool) {
+	s.ensureSearchCachesLoaded()
+	s.clearGlobalSearchPreview()
+	s.beginModalDialog(&s.globalSearchDialogNav, triggerKey, trigger, keyboard)
+	s.GlobalSearchOpen = true
+	s.GlobalSearchScroll = ui.ScrollState{}
+	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
+	s.globalSearchFocusInput = true
+	if query != "" {
+		s.GlobalSearchQuery = strings.TrimSpace(query)
+		if autoRun {
+			s.runGlobalSearch(false)
+		} else {
+			s.syncGlobalSearchQueryState()
+		}
+	}
+}
+
+func (s *State) closeGlobalSearch(restoreFocus bool) {
+	canceledInFlight := s.GlobalSearchLoading || s.globalSearchCancel != nil
+	if s.globalSearchCancel != nil {
+		s.globalSearchCancel()
+		s.globalSearchCancel = nil
+	}
+	s.globalSearchRevision++
+	s.GlobalSearchLoading = false
+	if canceledInFlight {
+		s.globalSearchActiveQuery = ""
+		s.GlobalSearchError = ""
+		s.GlobalSearchResults = nil
+		s.GlobalSearchFromCache = false
+	}
+	s.GlobalSearchOpen = false
+	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
+	s.globalSearchFocusInput = false
+	s.clearGlobalSearchPreview()
+	if !restoreFocus {
+		s.globalSearchDialogNav.triggerKey = ""
+		s.globalSearchDialogNav.restoreFocus = false
+	}
+}
+
+func (s *State) clearGlobalSearchPreview() {
+	if s.globalSearchPreview != nil && s.globalSearchPreview.cancel != nil {
+		s.globalSearchPreview.cancel()
+		s.globalSearchPreview.cancel = nil
+	}
+	s.globalSearchPreview = nil
+}
+
+func (s *State) syncGlobalSearchQueryState() {
+	norm := normalize(strings.TrimSpace(s.GlobalSearchQuery))
+	if norm == "" || norm != s.globalSearchActiveQuery {
+		if s.globalSearchCancel != nil {
+			s.globalSearchCancel()
+			s.globalSearchCancel = nil
+		}
+		s.globalSearchRevision++
+		s.GlobalSearchLoading = false
+		s.GlobalSearchError = ""
+		s.GlobalSearchResults = nil
+		s.GlobalSearchFromCache = false
+		s.globalSearchActiveQuery = ""
+	}
+	s.clearGlobalSearchPreview()
+	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
+	s.GlobalSearchScroll = ui.ScrollState{}
+}
+
+func (s *State) runGlobalSearch(forceRefresh bool) {
+	s.ensureSearchCachesLoaded()
+	trimmed := strings.TrimSpace(s.GlobalSearchQuery)
+	norm := normalize(trimmed)
+	if norm == "" {
+		s.syncGlobalSearchQueryState()
+		return
+	}
+	if s.globalSearchCancel != nil {
+		s.globalSearchCancel()
+		s.globalSearchCancel = nil
+	}
+	s.clearGlobalSearchPreview()
+	s.globalSearchRevision++
+	rev := s.globalSearchRevision
+	s.globalSearchActiveQuery = norm
+	s.GlobalSearchError = ""
+	s.GlobalSearchScroll = ui.ScrollState{}
+	s.globalSearchSelected = -1
+	s.globalSearchScrollSelected = false
+
+	origin := s.sourceOriginKey()
+	if !forceRefresh {
+		if entry, ok := s.searchCache.lookup(origin, trimmed, time.Now()); ok {
+			s.GlobalSearchLoading = false
+			s.GlobalSearchFromCache = true
+			s.GlobalSearchResults = s.materializeSearchAnime(entry.Rows)
+			s.searchCache.recordQuery(trimmed)
+			s.persistSearchCache()
+			return
+		}
+	}
+	if s.Source == nil {
+		s.GlobalSearchLoading = false
+		s.GlobalSearchFromCache = false
+		s.GlobalSearchResults = nil
+		s.GlobalSearchError = "当前未连接番剧来源。"
+		return
+	}
+
+	s.GlobalSearchLoading = true
+	s.GlobalSearchFromCache = false
+	s.GlobalSearchResults = nil
+	ctx, cancel := context.WithCancel(s.Ctx)
+	s.globalSearchCancel = cancel
+	client, dir, update := s.Source, s.Dir, s.Update
+	go func() {
+		rows, err := client.Search(ctx, trimmed)
+		update(func() {
+			if rev != s.globalSearchRevision {
+				return
+			}
+			s.globalSearchCancel = nil
+			s.GlobalSearchLoading = false
+			if err != nil {
+				s.GlobalSearchError = sourceErrorMessage(err)
+				return
+			}
+			s.GlobalSearchError = ""
+			s.GlobalSearchFromCache = false
+			s.GlobalSearchResults = s.materializeSearchAnime(rows)
+			if client.Origin() == origin {
+				s.searchCache.put(origin, trimmed, rows, time.Now())
+				snapshot := s.searchCache.clone()
+				go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
+			}
+		})
+	}()
+}
+
+func (s *State) persistSearchCache() {
+	if s.Dir == "" {
+		return
+	}
+	snapshot := s.searchCache.clone()
+	dir := s.Dir
+	go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
+}
+
+func mergeKnownAnime(target, existing Anime, hasExisting bool) Anime {
+	target = mergeAnimeDetails(target, existing)
+	if hasExisting && target.Day < 0 && existing.Day >= 0 {
+		target.Day = existing.Day
+	}
+	return target
+}
+
+func (s *State) materializeSearchAnime(rows []source.Anime) []Anime {
+	out := make([]Anime, 0, len(rows))
+	for _, row := range rows {
+		existing, ok := s.KnownAnime[row.ID]
+		anime := mergeKnownAnime(fromAnime(row), existing, ok)
+		s.KnownAnime[row.ID] = anime
+		out = append(out, anime)
+	}
+	return out
+}
+
+func (s *State) previewGlobalSearchAnime(anime Anime) {
+	if anime.ID == "" {
+		return
+	}
+	if s.globalSearchPreview != nil && s.globalSearchPreview.anime.ID == anime.ID {
+		return
+	}
+	s.clearGlobalSearchPreview()
+	known, hasKnown := s.KnownAnime[anime.ID]
+	anime = mergeKnownAnime(anime, known, hasKnown)
+	s.KnownAnime[anime.ID] = anime
+	preview := &globalSearchPreview{anime: anime}
+	s.globalSearchPreview = preview
+	if cached, ok := s.cachedDetail(anime.ID); ok {
+		cachedAnime := fromAnime(cached.Anime)
+		preview.anime = mergeKnownAnime(preview.anime, cachedAnime, true)
+		preview.groups = slices.Clone(cached.Groups)
+		preview.loaded = true
+		return
+	}
+	s.loadGlobalSearchPreview(preview)
+}
+
+func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
+	if s.Source == nil || preview == nil {
+		return
+	}
+	if preview.cancel != nil {
+		preview.cancel()
+		preview.cancel = nil
+	}
+	client, id := s.Source, preview.anime.ID
+	origin := client.Origin()
+	ctx, cancel := context.WithCancel(s.Ctx)
+	preview.cancel = cancel
+	preview.loading, preview.failed = true, false
+	go func() {
+		result, err := client.Detail(ctx, id)
+		s.Update(func() {
+			if ctx.Err() != nil || s.globalSearchPreview != preview {
+				return
+			}
+			cancel()
+			preview.cancel = nil
+			preview.loading = false
+			preview.failed = err != nil
+			if err != nil {
+				return
+			}
+			fetched := fromAnime(result.Anime)
+			if fetched.Day < 0 {
+				fetched.Day = preview.anime.Day
+			}
+			preview.anime = mergeAnimeDetails(fetched, preview.anime)
+			preview.groups = slices.Clone(result.Groups)
+			preview.loaded = true
+			s.cacheDetail(id, origin, result)
+			known, ok := s.KnownAnime[id]
+			if !ok {
+				known = preview.anime
+			} else {
+				known.Summary = fetched.Summary
+				known.BroadcastStart = fetched.BroadcastStart
+				known.OfficialURL = fetched.OfficialURL
+				known.BangumiURL = fetched.BangumiURL
+				if fetched.Day >= 0 {
+					known.Day = fetched.Day
+				}
+			}
+			s.KnownAnime[id] = known
+		})
+	}()
+}
+
+func (s *State) globalSearchReturnPage() string {
+	switch s.Page {
+	case "browse", "following", "downloads", "settings":
+		return s.Page
+	default:
+		return "browse"
+	}
+}
+
+func (s *State) jumpGlobalSearchPrimary(anime Anime) {
+	if anime.ID == "" {
+		return
+	}
+	subs := s.animeSubscriptions(anime.ID)
+	if len(subs) > 0 {
+		s.jumpGlobalSearchLibrary(anime, subs[0].ID)
+		return
+	}
+	s.jumpGlobalSearchVersionSetup(anime)
+}
+
+func (s *State) jumpGlobalSearchVersionSetup(anime Anime) {
+	if anime.ID == "" {
+		return
+	}
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	from := s.globalSearchReturnPage()
+	s.closeGlobalSearch(false)
+	s.openAnime(anime.ID, from)
+}
+
+func (s *State) jumpGlobalSearchFollowedResources(anime Anime) {
+	if anime.ID == "" {
+		return
+	}
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	from := s.globalSearchReturnPage()
+	s.closeGlobalSearch(false)
+	s.openFollowedResources(anime.ID, from)
+}
+
+func (s *State) jumpGlobalSearchGroup(anime Anime, groupID string) {
+	if anime.ID == "" {
+		return
+	}
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	from := s.globalSearchReturnPage()
+	s.closeGlobalSearch(false)
+	s.openAnimeGroup(anime.ID, groupID, from)
+}
+
+func (s *State) jumpGlobalSearchLibrary(anime Anime, subID string) {
+	if anime.ID == "" || subID == "" {
+		return
+	}
+	known, hasKnown := s.KnownAnime[anime.ID]
+	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	from := s.globalSearchReturnPage()
+	s.closeGlobalSearch(false)
+	s.openLibraryFrom(subID, from)
+}
+
+func matchTitleRank(normTitle, normQuery string) (int, bool) {
+	if normTitle == "" || normQuery == "" {
+		return 0, false
+	}
+	if normTitle == normQuery {
+		return 0, true
+	}
+	if strings.HasPrefix(normTitle, normQuery) {
+		return 1, true
+	}
+	if strings.Contains(normTitle, normQuery) {
+		return 2, true
+	}
+	return 0, false
+}
+
+func formatCatalogSeasonTag(year int, season string) string {
+	if year <= 0 || season == "" {
+		return ""
+	}
+	return fmt.Sprintf("%d %s季", year, season)
+}
+
+func (s *State) localSearchMatches(query string) []localSearchItem {
+	norm := normalize(strings.TrimSpace(query))
+	if norm == "" {
+		return nil
+	}
+	s.ensureSearchCachesLoaded()
+	origin := s.sourceOriginKey()
+	items := map[string]localSearchItem{}
+
+	add := func(a Anime, season string, sourceRank int) {
+		if a.ID == "" || strings.TrimSpace(a.Title) == "" {
+			return
+		}
+		rank, ok := matchTitleRank(normalize(a.Title), norm)
+		if !ok {
+			return
+		}
+		known, hasKnown := s.KnownAnime[a.ID]
+		a = mergeKnownAnime(a, known, hasKnown)
+		followed := s.isFollowingAnime(a.ID)
+		if existing, exists := items[a.ID]; exists {
+			if existing.season == "" && season != "" {
+				existing.season = season
+			}
+			existing.anime = mergeKnownAnime(existing.anime, a, true)
+			if existing.anime.Cover == "" && a.Cover != "" {
+				existing.anime.Cover = a.Cover
+			}
+			if sourceRank < existing.source {
+				existing.source = sourceRank
+			}
+			if rank < existing.rank {
+				existing.rank = rank
+			}
+			existing.followed = existing.followed || followed
+			items[a.ID] = existing
+			return
+		}
+		items[a.ID] = localSearchItem{
+			anime:    a,
+			season:   season,
+			followed: followed,
+			source:   sourceRank,
+			rank:     rank,
+		}
+	}
+
+	// 1. Followed anime first.
+	for _, sub := range s.Subscriptions {
+		if a, ok := s.KnownAnime[sub.AnimeID]; ok {
+			add(a, "", 0)
+		}
+	}
+
+	// 2. Current season catalog.
+	currentYear := 0
+	_, _ = fmt.Sscanf(s.Year, "%d", &currentYear)
+	currentTag := formatCatalogSeasonTag(currentYear, s.Season)
+	for _, a := range s.Catalog {
+		add(a, currentTag, 1)
+	}
+
+	// 3. Cached multi-season catalogs for the active origin.
+	for _, season := range s.cachedSeasons {
+		if origin != "" && season.Key.Origin != "" && season.Key.Origin != origin {
+			continue
+		}
+		tag := formatCatalogSeasonTag(season.Key.Year, season.Key.Season)
+		for _, row := range season.Rows {
+			add(fromAnime(row), tag, 2)
+		}
+	}
+
+	// 4. Previously searched anime stored in search cache for the active origin.
+	for _, entry := range s.searchCache.Entries {
+		if entry.Origin != origin {
+			continue
+		}
+		for _, row := range entry.Rows {
+			add(fromAnime(row), "往次搜索", 3)
+		}
+	}
+
+	// 5. Remaining KnownAnime (e.g., seeded in-memory or from prior detail opens).
+	for _, a := range s.KnownAnime {
+		add(a, "", 4)
+	}
+
+	out := make([]localSearchItem, 0, len(items))
+	for _, item := range items {
+		out = append(out, item)
+	}
+	slices.SortFunc(out, func(a, b localSearchItem) int {
+		if a.followed != b.followed {
+			if a.followed {
+				return -1
+			}
+			return 1
+		}
+		if c := cmp.Compare(a.rank, b.rank); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.source, b.source); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.anime.Title, b.anime.Title)
+	})
+	return out
+}
+
+func (s *State) globalSearchVisibleItems() (items []localSearchItem, remoteActive bool) {
+	trimmed := strings.TrimSpace(s.GlobalSearchQuery)
+	norm := normalize(trimmed)
+	if norm == "" {
+		return nil, false
+	}
+	if s.globalSearchActiveQuery == norm {
+		remoteActive = true
+		if len(s.GlobalSearchResults) == 0 {
+			return nil, true
+		}
+		seasonByID := s.cachedSeasonTagsByAnimeID()
+		out := make([]localSearchItem, 0, len(s.GlobalSearchResults))
+		for _, a := range s.GlobalSearchResults {
+			out = append(out, localSearchItem{
+				anime:    a,
+				season:   seasonByID[a.ID],
+				followed: s.isFollowingAnime(a.ID),
+			})
+		}
+		return out, true
+	}
+	return s.localSearchMatches(trimmed), false
+}
+
+func (s *State) cachedSeasonTagsByAnimeID() map[string]string {
+	tags := map[string]string{}
+	origin := s.sourceOriginKey()
+	currentYear := 0
+	_, _ = fmt.Sscanf(s.Year, "%d", &currentYear)
+	currentTag := formatCatalogSeasonTag(currentYear, s.Season)
+	for _, a := range s.Catalog {
+		if currentTag != "" {
+			tags[a.ID] = currentTag
+		}
+	}
+	for _, season := range s.cachedSeasons {
+		if origin != "" && season.Key.Origin != "" && season.Key.Origin != origin {
+			continue
+		}
+		tag := formatCatalogSeasonTag(season.Key.Year, season.Key.Season)
+		if tag == "" {
+			continue
+		}
+		for _, row := range season.Rows {
+			if _, exists := tags[row.ID]; !exists {
+				tags[row.ID] = tag
+			}
+		}
+	}
+	return tags
+}
+
+func globalSearchSplitPreview(c *ui.Context) bool {
+	width, _ := c.Size()
+	return width >= 920 && textScale(c) <= 1.5
+}
+
+func (s *State) globalSearchDialog(c *ui.Context) {
+	dismiss := func() { s.closeGlobalSearch(true) }
+	onEscape := func() {
+		if s.globalSearchPreview != nil && !globalSearchSplitPreview(c) {
+			s.clearGlobalSearchPreview()
+			s.globalSearchFocusInput = true
+			return
+		}
+		dismiss()
+	}
+	s.modalDialogHost(c, "global-search", &s.globalSearchDialogNav, s.GlobalSearchOpen, onEscape, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
+		pal := colors(c)
+		windowWidth, windowHeight := c.Size()
+		hasPreview := s.globalSearchPreview != nil
+		splitPreview := hasPreview && globalSearchSplitPreview(c)
+
+		backdrop.Background(pal.scrim).Transition(s.dialogBackdropTransition(c)).OnClick(dismiss)
+		panelWidth := min(windowWidth-48, 660*max(1, min(textScale(c), 1.35)))
+		if splitPreview {
+			panelWidth = min(windowWidth-48, 940)
+			panel.Width(panelWidth).Height(min(windowHeight-64, 620))
+		} else if hasPreview {
+			panel.Width(panelWidth).Height(min(windowHeight-48, 620))
+		} else {
+			panel.Width(panelWidth).MaxHeight(min(windowHeight-64, 580))
+		}
+		panel.Radius(radiusSheet).
+			Background(pal.dialogSurface).
+			Border(1, pal.outline).
+			Shadow(0, 20, 48, 0, pal.popoverShadow).
+			Transition(panelTransition).
+			Clip()
+		if c.Theme().Dark {
+			panel.InsetShadow(0, 1, 0, 0, pal.topHighlight)
+		}
+
+		items, remoteActive := s.globalSearchVisibleItems()
+		if s.globalSearchSelected >= len(items) {
+			s.globalSearchSelected = -1
+		}
+		trimmed := strings.TrimSpace(s.GlobalSearchQuery)
+
+		moveSelection := func(delta int) {
+			if len(items) == 0 {
+				s.globalSearchSelected = -1
+				s.globalSearchScrollSelected = false
+				return
+			}
+			if s.globalSearchSelected < 0 {
+				if delta > 0 {
+					s.globalSearchSelected = 0
+				} else {
+					s.globalSearchSelected = len(items) - 1
+				}
+				s.globalSearchScrollSelected = true
+				return
+			}
+			s.globalSearchSelected = (s.globalSearchSelected + delta + len(items)) % len(items)
+			s.globalSearchScrollSelected = true
+		}
+		c.OnWindowShortcut(0, ui.KeyDown, func() {
+			if !hasPreview || splitPreview {
+				moveSelection(1)
+			}
+		})
+		c.OnWindowShortcut(0, ui.KeyUp, func() {
+			if !hasPreview || splitPreview {
+				moveSelection(-1)
+			}
+		})
+		c.OnWindowShortcut(ui.Ctrl, ui.KeyK, dismiss)
+
+		submit := func() {
+			if s.globalSearchSelected >= 0 && s.globalSearchSelected < len(items) {
+				chosen := items[s.globalSearchSelected].anime
+				if s.globalSearchPreview != nil && s.globalSearchPreview.anime.ID == chosen.ID {
+					s.jumpGlobalSearchPrimary(chosen)
+					return
+				}
+				s.previewGlobalSearchAnime(chosen)
+				return
+			}
+			if trimmed == "" {
+				return
+			}
+			if remoteActive && !s.GlobalSearchLoading && s.GlobalSearchError == "" && len(items) == 1 {
+				s.previewGlobalSearchAnime(items[0].anime)
+				return
+			}
+			s.runGlobalSearch(false)
+		}
+
+		bodyOpacity := s.dialogBodyOpacity(c, "global-search", panelTransition.Animation == &libraryKeyboardMotion)
+		ui.Column(c).Grow(1).MinHeight(0).Opacity(bodyOpacity).Children(func() {
+			// Seamless borderless Spotlight search header.
+			ui.Row(c).Padding(16, 20, 16, 28).Gap(12).AlignItems(ui.Center).Children(func() {
+				ui.Box(c).TextColor(pal.muted).Shrink(0).Children(func() { icon(c, "search") })
+				sf := ui.TextInput(c.Key("global-search-input"), &s.GlobalSearchQuery).
+					Label("全站搜索输入框").
+					Placeholder("搜索全部番剧，按回车查蜜柑全站").
+					Grow(1).MinWidth(0).MinHeight(36).Padding(4, 0).
+					FontSize(textSize(c, textSection)).FontWeight(400).
+					Background(ui.Transparent).Border(0, ui.Transparent).
+					OnChange(s.syncGlobalSearchQueryState).
+					OnSubmit(submit)
+				if s.globalSearchFocusInput || s.globalSearchDialogNav.focusInitial {
+					sf.Focus(ui.FocusOptions{PreventScroll: true})
+					s.globalSearchFocusInput = false
+					s.globalSearchDialogNav.focusInitial = false
+				}
+				if s.GlobalSearchQuery != "" {
+					compactQuiet(c, "global-search-clear", "清空", func() {
+						s.GlobalSearchQuery = ""
+						s.syncGlobalSearchQueryState()
+						s.globalSearchFocusInput = true
+					}).Label("清空搜索").TextColor(pal.muted)
+				}
+				iconButton(c, "close-global-search", "关闭全站搜索", "close", dismiss)
+			})
+			ui.Divider(c).Background(pal.line)
+
+			renderList := func() {
+				ui.Scroll(c.Key("global-search-scroll")).TrackScroll(&s.GlobalSearchScroll).Fill().Children(func() {
+					ui.Column(c).Padding(12, 16, 20).Gap(12).Children(func() {
+						if trimmed == "" {
+							s.globalSearchIdleContent(c)
+							return
+						}
+						if remoteActive {
+							s.globalSearchRemoteContent(c, trimmed, items)
+							return
+						}
+						s.globalSearchLocalContent(c, trimmed, items)
+					})
+				})
+				bottomScrollEdge(c, pal.dialogSurface)
+			}
+
+			switch {
+			case splitPreview:
+				ui.Row(c).Grow(1).MinHeight(0).FillWidth().Gap(0).Children(func() {
+					ui.Box(c).Width(360).Shrink(0).FillHeight().MinHeight(0).Children(renderList)
+					ui.Box(c).Width(1).FillHeight().Shrink(0).Background(pal.line)
+					ui.Column(c).Grow(1).MinWidth(0).FillHeight().MinHeight(0).Children(func() {
+						s.globalSearchPreviewPane(c, s.globalSearchPreview, false)
+					})
+				})
+			case hasPreview:
+				ui.Column(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+					s.globalSearchPreviewPane(c, s.globalSearchPreview, true)
+				})
+			default:
+				ui.Box(c).Grow(1).MinHeight(0).Children(renderList)
+			}
+		})
+	})
+}
+
+func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPreview, showBack bool) {
+	if preview == nil {
+		return
+	}
+	pal := colors(c)
+	anime := preview.anime
+	subs := s.animeSubscriptions(anime.ID)
+	following := len(subs) > 0
+
+	if showBack {
+		ui.Row(c).Padding(12, 20, 0).AlignItems(ui.Center).Children(func() {
+			back := ui.ButtonBase(c.Key("global-preview-back")).
+				Label("返回搜索结果").
+				Padding(6, 12, 6, 4).Gap(6).AlignItems(ui.Center).Radius(radiusSmall).
+				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+			if back.Hovered() || back.FocusVisible() {
+				back.Background(pal.chrome).TextColor(pal.ink)
+			}
+			tactile(back).Children(func() {
+				icon(c, "back")
+				ui.Text(c, "返回搜索结果")
+			}).OnClick(func() {
+				s.clearGlobalSearchPreview()
+				s.globalSearchFocusInput = true
+			})
+		})
+	}
+
+	ui.Box(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
+		ui.Scroll(c.Key("global-preview-scroll-" + anime.ID)).TrackScroll(&preview.scroll).Fill().Children(func() {
+			ui.Column(c.Key("global-preview-body-"+anime.ID)).Padding(20, 24, 28).Gap(24).Children(func() {
+				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
+					ui.Box(c).Radius(coverRadius).Clip().Shrink(0).
+						Shadow(0, 8, 20, -4, pal.cardShadowHover).Children(func() {
+						s.featuredCover(c, anime, 76, 106)
+					})
+					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
+						ui.Text(c, anime.Title).
+							FontSize(textSize(c, textSection)).FontWeight(700).LineHeight(1.35).TextColor(pal.ink)
+						var metaParts []string
+						if anime.Day >= 0 {
+							metaParts = append(metaParts, dayName(anime.Day))
+						}
+						if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
+							metaParts = append(metaParts, start)
+						}
+						if len(metaParts) > 0 {
+							caption(c, strings.Join(metaParts, " · "))
+						}
+						if following {
+							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+								ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).Shrink(0)
+								ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
+							})
+							if groupsText := followedGroupsText(subs); groupsText != "" {
+								caption(c, "正在追："+groupsText)
+							}
+						}
+					})
+				})
+
+				ui.Column(c).Gap(12).Children(func() {
+					heading(c, "简介")
+					switch {
+					case anime.Summary != "":
+						ui.Text(c, anime.Summary).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink)
+					case preview.loading:
+						caption(c, "正在加载简介…")
+					case preview.failed:
+						caption(c, "简介加载失败")
+						compactQuiet(c, "retry-global-preview-summary", "重试", func() {
+							s.loadGlobalSearchPreview(preview)
+						}).AlignSelf(ui.Start)
+					default:
+						caption(c, "暂无简介")
+					}
+				})
+
+				switch {
+				case preview.loaded:
+					ui.Column(c).Gap(12).Children(func() {
+						if len(preview.groups) > 0 {
+							heading(c, fmt.Sprintf("字幕组（%d）", len(preview.groups)))
+							ui.Row(c).Wrap().Gap(8).Children(func() {
+								for _, group := range preview.groups {
+									g := group
+									followedGroup := slices.ContainsFunc(subs, func(sub Subscription) bool { return sub.GroupID == g.ID })
+									btn := ui.ButtonBase(c.Key("global-preview-group-"+g.ID)).
+										Label("选择字幕组 "+g.Name).
+										Tooltip("查看「"+g.Name+"」的资源").
+										Padding(6, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
+										FontSize(textSize(c, textMeta)).FontWeight(500).
+										Disabled(s.Busy)
+									if followedGroup {
+										btn.Background(pal.accentWash).Border(1, pal.outline).TextColor(pal.accentInk)
+									} else {
+										btn.Background(pal.surface).Border(1, pal.line).TextColor(pal.ink)
+									}
+									if btn.Hovered() || btn.FocusVisible() {
+										btn.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+									}
+									tactile(btn).Children(func() {
+										ui.Text(c, g.Name)
+									}).OnClick(func() {
+										s.jumpGlobalSearchGroup(anime, g.ID)
+									})
+								}
+							})
+						} else {
+							heading(c, "字幕组")
+							caption(c, "暂无字幕组发布资源")
+						}
+					})
+				case preview.loading:
+					ui.Column(c).Gap(12).Children(func() {
+						heading(c, "字幕组")
+						caption(c, "正在加载字幕组…")
+					})
+				case preview.failed:
+					ui.Column(c).Gap(12).Children(func() {
+						heading(c, "字幕组")
+						caption(c, "字幕组加载失败")
+						compactQuiet(c, "retry-global-preview-groups", "重新加载字幕组", func() {
+							s.loadGlobalSearchPreview(preview)
+						}).AlignSelf(ui.Start)
+					})
+				}
+
+				if anime.BangumiURL != "" || anime.OfficialURL != "" {
+					ui.Column(c).Gap(12).Children(func() {
+						heading(c, "相关链接")
+						ui.Row(c).Wrap().Gap(8).Children(func() {
+							if anime.BangumiURL != "" {
+								compactSecondary(c, "global-preview-bangumi-link", "Bangumi 番组计划", func() {
+									s.openExternalURL(anime.BangumiURL)
+								}).Disabled(s.OpenURL == nil)
+							}
+							if anime.OfficialURL != "" {
+								compactSecondary(c, "global-preview-official-link", "官方网站", func() {
+									s.openExternalURL(anime.OfficialURL)
+								}).Disabled(s.OpenURL == nil)
+							}
+						})
+					})
+				}
+			})
+		})
+		bottomScrollEdge(c, pal.dialogSurface)
+	})
+
+	ui.Divider(c).Background(pal.line)
+	ui.Row(c).Padding(16, 24, 20).Wrap().Justify(ui.End).Gap(12).Background(pal.dialogSurface).Children(func() {
+		if following {
+			secondary(c, "global-preview-resources", "查看资源", func() {
+				s.jumpGlobalSearchFollowedResources(anime)
+			})
+			primary(c, "global-preview-library", "进入剧集库", func() {
+				s.jumpGlobalSearchLibrary(anime, subs[0].ID)
+			})
+		} else {
+			primary(c, "global-preview-subscribe", "选择观看版本", func() {
+				s.jumpGlobalSearchVersionSetup(anime)
+			})
+		}
+	})
+}
+
+func (s *State) globalSearchIdleContent(c *ui.Context) {
+	pal := colors(c)
+	if len(s.searchCache.Recent) == 0 {
+		ui.Column(c).Padding(28, 12).Center().Gap(8).Children(func() {
+			caption(c, "输入番剧名称搜索本地缓存，或按回车搜蜜柑全站")
+		})
+		return
+	}
+	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, "最近搜索").FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+		ui.Spacer(c)
+		compactQuiet(c, "global-search-clear-recent", "清空", func() {
+			s.searchCache.clearRecent()
+			s.persistSearchCache()
+		}).TextColor(pal.muted)
+	})
+	ui.Row(c).Padding(0, 12).Wrap().Gap(8).Children(func() {
+		for i, q := range s.searchCache.Recent {
+			query := q
+			btn := ui.ButtonBase(c.Key(fmt.Sprintf("global-recent-%d", i))).
+				Label("搜索 "+query).
+				Padding(6, 14).Radius(radiusSmall).Cursor(ui.CursorPointer).
+				Background(pal.chrome).
+				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
+			if btn.Hovered() || btn.FocusVisible() {
+				btn.Background(pal.accentWash)
+			}
+			tactile(btn).Children(func() {
+				ui.Text(c, query)
+			}).OnClick(func() {
+				s.GlobalSearchQuery = query
+				s.runGlobalSearch(false)
+			})
+		}
+	})
+}
+
+func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []localSearchItem) {
+	pal := colors(c)
+	if len(items) > 0 {
+		ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+			ui.Text(c, fmt.Sprintf("本地缓存 · %d", len(items))).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+		})
+		ui.Column(c).Gap(2).Children(func() {
+			for i, item := range items {
+				s.globalSearchResultRow(c, "local", i, item, i == s.globalSearchSelected)
+			}
+		})
+		ui.Box(c).Padding(4, 12).Children(func() {
+			ui.Divider(c).Background(pal.line)
+		})
+	} else {
+		ui.Column(c).Padding(12, 12, 4).Gap(4).Children(func() {
+			caption(c, "本地缓存中没有匹配番剧")
+		})
+	}
+	origin := s.sourceOriginKey()
+	_, hasFreshCache := s.searchCache.lookup(origin, trimmed, time.Now())
+	actionLabel := fmt.Sprintf("在蜜柑全站搜索「%s」", trimmed)
+	actionHint := "Enter"
+	if hasFreshCache {
+		actionHint = "已缓存 · Enter"
+	}
+	row := ui.ButtonBase(c.Key("global-search-remote-trigger")).
+		Label(actionLabel).
+		FillWidth().Padding(12, 12).Radius(radiusControl).
+		Gap(12).AlignItems(ui.Center).Cursor(ui.CursorPointer).
+		Background(pal.chrome)
+	if row.Hovered() || row.FocusVisible() {
+		row.Background(pal.accentWash)
+	}
+	tactile(row).Children(func() {
+		ui.Box(c).TextColor(pal.ink).Shrink(0).Children(func() { icon(c, "search") })
+		ui.Text(c, actionLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).Grow(1).MinWidth(0)
+		if textScale(c) <= 1.25 {
+			ui.Text(c, actionHint).SingleLine().FontSize(textSize(c, textMeta)).FontWeight(400).TextColor(pal.muted).Shrink(0)
+		}
+	}).OnClick(func() {
+		s.runGlobalSearch(false)
+	})
+}
+
+func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items []localSearchItem) {
+	pal := colors(c)
+	if s.GlobalSearchLoading {
+		ui.Row(c.Key("global-search-loading")).Padding(32, 12).Center().Gap(12).Children(func() {
+			loading.Blocks(c, loading.Options{Size: 20, Color: pal.muted}).Label("正在蜜柑全站搜索")
+			caption(c, fmt.Sprintf("正在蜜柑全站搜索「%s」…", trimmed))
+		})
+		return
+	}
+	if s.GlobalSearchError != "" {
+		ui.Column(c).Padding(20, 12).Gap(12).Children(func() {
+			ui.Text(c, "全站搜索失败").FontSize(textSize(c, textBody)).FontWeight(600).TextColor(pal.ink)
+			ui.Text(c, s.GlobalSearchError).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+			compactSecondary(c, "global-search-retry", "重试搜索", func() {
+				s.runGlobalSearch(true)
+			}).AlignSelf(ui.Start)
+		})
+		return
+	}
+	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+		header := fmt.Sprintf("蜜柑全站 · %d 部番剧", len(items))
+		if s.GlobalSearchFromCache {
+			header += " · 已缓存"
+		}
+		ui.Text(c, header).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+		ui.Spacer(c)
+		compactQuiet(c, "global-search-refresh", "刷新", func() {
+			s.runGlobalSearch(true)
+		}).TextColor(pal.muted).Disabled(s.Source == nil)
+	})
+	if len(items) == 0 {
+		ui.Column(c).Padding(28, 12).Center().Gap(8).Children(func() {
+			ui.Text(c, "没有找到相关番剧").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+			caption(c, "试试更短的番剧关键词。")
+		})
+		return
+	}
+	ui.Column(c).Gap(2).Children(func() {
+		for i, item := range items {
+			s.globalSearchResultRow(c, "remote", i, item, i == s.globalSearchSelected)
+		}
+	})
+}
+
+func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, item localSearchItem, selected bool) {
+	pal := colors(c)
+	anime := item.anime
+	subs := s.animeSubscriptions(anime.ID)
+	following := len(subs) > 0
+	previewed := s.globalSearchPreview != nil && s.globalSearchPreview.anime.ID == anime.ID
+	row := ui.ButtonBase(c.Key(fmt.Sprintf("global-result-%s-%s", scope, anime.ID))).
+		Label("预览 "+anime.Title).
+		FillWidth().Padding(10, 12).Radius(radiusControl).
+		Gap(16).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	active := previewed || selected || row.Hovered() || row.FocusVisible()
+	if previewed || selected {
+		row.Background(pal.accentWash)
+	} else if row.Hovered() || row.FocusVisible() {
+		row.Background(pal.chrome)
+	}
+	tactile(row).Children(func() {
+		ui.Box(c).Radius(radiusSmall).Clip().Shrink(0).
+			Shadow(0, 2, 8, -2, pal.cardShadow).Children(func() {
+			s.listCover(c, row, anime, 48, 68, radiusSmall)
+		})
+		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
+			ui.Text(c, anime.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.4).TextColor(pal.ink)
+			if following || item.season != "" {
+				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+					if following {
+						ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).Shrink(0)
+						ui.Text(c, "已追番").SingleLine().FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.accentInk).Shrink(0)
+					}
+					if item.season != "" {
+						if following {
+							caption(c, "· "+item.season).SingleLine()
+						} else {
+							caption(c, item.season).SingleLine()
+						}
+					}
+				})
+			}
+		})
+		chevron := ui.Box(c).TextColor(pal.muted).Shrink(0).AccessHidden(true)
+		if !active {
+			chevron.Opacity(0)
+		}
+		chevron.Children(func() { icon(c, "next") })
+	}).OnClick(func() {
+		s.globalSearchSelected = index
+		s.globalSearchScrollSelected = false
+		s.previewGlobalSearchAnime(anime)
+	})
+	if selected && s.globalSearchScrollSelected {
+		row.ScrollIntoView()
+		s.globalSearchScrollSelected = false
+	}
+}

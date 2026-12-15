@@ -24,6 +24,7 @@ components, and interaction conventions are specified in
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
+| `global_search.go`, `search_cache.go` | Sidebar `Ctrl+K` global search overlay, instant local multi-season index, and persisted Mikan search cache |
 | `grid_motion.go` | Poster-grid reflow (including wide split-drawer sync) and directional weekday transitions for browse and following |
 | `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
@@ -227,9 +228,9 @@ saved origin. An explicit `--source` takes precedence at startup.
 Each async load has a revision and a cancel pair:
 
 ```
-catalogRevision, detailRevision, historyRevision   uint64
-catalogCancel,  detailCancel,  historyCancel       context.CancelFunc
-filesRevision                                       int
+catalogRevision, detailRevision, historyRevision, globalSearchRevision uint64
+catalogCancel,  detailCancel,  historyCancel,  globalSearchCancel      context.CancelFunc
+filesRevision                                                           int
 ```
 
 Starting a load increments its revision and cancels the previous one. A result
@@ -405,9 +406,28 @@ path, library entry, metadata display, and detail reuse.
 
 The sidebar uses MyGo's Sidebar tree and badges. Detail selects Browse and
 the episode library selects Following. Arrow keys, Home, and End navigate
-the tree when it has focus.
-The browse page uses MyGo's SearchField: typing or clearing resets the
-catalog scroll to the top, and the field has a built-in clear button.
+the tree when it has focus. Directly below the app header, a `全站搜索`
+trigger (and global `Ctrl+K` shortcut from any page without an open modal)
+opens a centered global search overlay (`global_search.go`) backed by
+`modalDialogHost`. Typing filters local data with zero network calls across
+followed anime, the active season, cached historical seasons in `catalog.json`,
+and previously searched anime in `search-cache.json`. Pressing Enter or
+clicking `搜全站` / `在蜜柑全站搜索「…」` queries Mikan's `/Home/Search`
+endpoint (reusing fresh origin-scoped cached results within 24 hours unless
+`刷新` is clicked), drops stale responses via `globalSearchRevision` /
+`globalSearchCancel`, and previews the selected anime inside the same overlay
+(as a split right pane on wide windows, or a single-pane drill-in with
+`返回搜索结果` on narrow windows and enlarged text). The preview reuses
+`detailCache` per origin and shows cover, broadcast metadata, synopsis,
+clickable subtitle-group chips, and external links; choosing `选择观看版本`, a
+subtitle group, `进入剧集库`, or `查看资源` closes the overlay and navigates
+directly without re-fetching cached detail, returning to the originating page on
+Back. Escape steps back from narrow drill-in or dismisses the overlay, and
+`Ctrl+K` toggles it closed.
+The browse page uses MyGo's SearchField (`筛选本季番剧`): typing or clearing resets the
+catalog scroll to the top, the field has a built-in clear button, and an empty
+local search offers `去蜜柑全站搜索` beside `清除筛选` to jump straight into
+global search with the typed query.
 Year, season, and search share one band above a text-only weekday row.
 Season and weekday choices use MyGo segmented controls, so the
 poster grid keeps the visual weight; `browse_layout_test.go` pins that
@@ -729,10 +749,13 @@ network access.
 
 ## Covers
 
-The browse page restores the last successful catalog from `catalog.json`
-under the data directory only when the source origin, year, and season match.
-It refreshes in the background. If the refresh fails, cached rows remain
-available with a retry action. Older requests cannot replace a newer view.
+The browse page caches visited seasonal catalogs per `(origin, year, season)`
+in `catalog.json` under the data directory (retaining up to 64 seasons while
+staying readable from legacy single-season snapshots) and restores the matching
+season before refreshing in the background. If the refresh fails, cached rows
+remain available with a retry action. Older requests cannot replace a newer
+view. Cached seasons also feed instant local matching in global search,
+alongside origin-scoped search results persisted in `search-cache.json`.
 
 The view registers detail posters first, then visible grid posters, then grid
 posters up to 900 DIPs above or below the scroll viewport. MyGo

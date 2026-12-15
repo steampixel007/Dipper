@@ -214,6 +214,35 @@ func renderScreens(dir string) error {
 			s.trackerManager.selectList(automaticTrackerList)
 			s.trackerManager.showRemoved = true
 		}},
+		{name: "25-global-search", page: "browse", configure: func(s *State) {
+			s.searchCache.Recent = []string{"齐木楠雄", "葬送的芙莉莲"}
+			s.cachedSeasons = []catalogSnapshot{{
+				Key:  catalogKey{Origin: "", Year: 2024, Season: "秋"},
+				Rows: []source.Anime{{ID: "render-old-1", Title: "星海旅记 序章", Cover: "3984.jpg"}},
+			}}
+			s.openGlobalSearch("星海", ui.Rect{}, "", false, false)
+		}},
+		{name: "26-global-search-preview", page: "browse", configure: func(s *State) {
+			s.cachedSeasons = []catalogSnapshot{{
+				Key:  catalogKey{Origin: "", Year: 2024, Season: "秋"},
+				Rows: []source.Anime{{ID: "render-old-1", Title: "星海旅记 序章", Cover: "3984.jpg"}},
+			}}
+			s.cacheDetail(s.Catalog[0].ID, "", source.Detail{
+				Anime: source.Anime{
+					ID: s.Catalog[0].ID, Title: s.Catalog[0].Title, Cover: s.Catalog[0].Cover,
+					Summary: s.Catalog[0].Summary, BroadcastStart: s.Catalog[0].BroadcastStart,
+					OfficialURL: s.Catalog[0].OfficialURL, BangumiURL: s.Catalog[0].BangumiURL,
+				},
+				Groups: []source.Group{
+					{ID: s.GroupIDs[0], Name: s.Groups[0], Count: s.GroupCounts[0]},
+					{ID: s.GroupIDs[1], Name: s.Groups[1], Count: s.GroupCounts[1]},
+					{ID: s.GroupIDs[2], Name: s.Groups[2], Count: s.GroupCounts[2]},
+					{ID: s.GroupIDs[3], Name: s.Groups[3], Count: s.GroupCounts[3]},
+				},
+			})
+			s.openGlobalSearch("星海", ui.Rect{}, "", false, false)
+			s.previewGlobalSearchAnime(s.Catalog[0])
+		}},
 	} {
 		for _, appearance := range []string{appearanceLight, appearanceDark} {
 			s := uiRenderFixture()

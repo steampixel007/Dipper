@@ -191,6 +191,7 @@ func (s *State) setCatalog(key catalogKey, rows []source.Anime) {
 		s.KnownAnime[row.ID] = anime
 	}
 	s.catalogShown = key
+	s.rememberCatalogSeason(key, rows)
 }
 
 type sourceFailureKind int
@@ -410,6 +411,19 @@ func (s *State) switchSourceRoute(label string) {
 			s.SourceRouteError = ""
 			s.Notice = "已切换线路，现有追番不受影响。"
 			s.detailCache = nil
+			if s.globalSearchCancel != nil {
+				s.globalSearchCancel()
+				s.globalSearchCancel = nil
+			}
+			s.globalSearchRevision++
+			s.GlobalSearchLoading = false
+			s.GlobalSearchError = ""
+			s.GlobalSearchResults = nil
+			s.GlobalSearchFromCache = false
+			s.globalSearchActiveQuery = ""
+			s.clearGlobalSearchPreview()
+			s.cachedSeasonsLoaded = false
+			s.cachedSeasonsLoadedOrigin = ""
 			s.save()
 			s.refreshCatalog()
 		})
