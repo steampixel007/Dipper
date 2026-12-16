@@ -2601,7 +2601,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 			t.Fatalf("Escape did not restore focus to %q", trigger1)
 		}
 
-		// Outside click inside the dialog closes menu without stealing focus back to the trigger.
+		// Outside click on non-focusable dialog chrome closes the menu cleanly.
 		uiClick(t, tt, trigger1)
 		headingRect := requireLayoutBound(t, tt, "手动添加的地址", 1280, 820)
 		tt.ClickAt(headingRect.X+10, headingRect.Y+10)
@@ -2609,9 +2609,17 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 		if _, ok := tt.Find("复制地址"); ok {
 			t.Fatal("outside click did not close manual tracker menu")
 		}
-		if tt.Focused(trigger1) {
-			t.Fatal("outside click should not snap focus back to trigger")
+
+		// Outside click on another focusable control closes the menu without stealing focus back to its trigger.
+		trigger2 := "管理 " + addr2
+		uiClick(t, tt, trigger2)
+		uiClick(t, tt, trigger1)
+		tt.Advance(200 * time.Millisecond)
+		if tt.Focused(trigger2) {
+			t.Fatal("outside click on another control should not snap focus back to dismissed trigger")
 		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
 
 		// Copy address action works.
 		uiClick(t, tt, trigger1)
