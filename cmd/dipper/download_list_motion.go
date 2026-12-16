@@ -277,8 +277,9 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 		if !m.reduced {
 			m.keepActionHits(c)
 		}
-		ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, _ ui.Rect) {
+		var layerEl ui.Element
+		layerEl = ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			IgnoreInput(true).AccessHidden(true).Draw(func(p *ui.Painter, layerBox ui.Rect) {
 			if m.frame != frame || m.duration == 0 {
 				return
 			}
@@ -337,18 +338,32 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 					exit = .4*exit + .6*enter
 				}
 			}
+			var offset ui.Point
+			if !overlay && layerEl.Valid() {
+				if global := layerEl.Bounds(); global.W > 0 && global.H > 0 {
+					// Ancestor transitions can carry a subpixel pin transform on p;
+					// convert window-space snapshots back into p's local coordinates
+					// without cancelling p's transform (which would re-enable pixel snapping).
+					offset = ui.Point{X: layerBox.X - global.X, Y: layerBox.Y - global.Y}
+				}
+			}
+			shift := func(r ui.Rect) ui.Rect {
+				r.X += offset.X
+				r.Y += offset.Y
+				return r
+			}
 			draw := func(key string, item downloadListPiece) {
 				if item.opacity <= 0 || item.image.bitmap == nil {
 					return
 				}
-				paintItem := func() { item.image.draw(p, item.image.box, item.opacity) }
+				paintItem := func() { item.image.draw(p, shift(item.image.box), item.opacity) }
 				if m.clipped[item.group] && !m.reduced {
 					if clip := shown.bodies[item.group]; clip.H > 0 {
 						// Keep the paint margin of the first and last task at the full extent.
 						clip.X, clip.W = m.viewport.X, m.viewport.W
 						clip.Y -= 4
 						clip.H += 8
-						p.Clip(clip, 0, paintItem)
+						p.Clip(shift(clip), 0, paintItem)
 					}
 				} else {
 					paintItem()
@@ -390,12 +405,12 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 						to.opacity = from.opacity + (1-from.opacity)*progress
 						draw(key, to)
 						if m.search && progress < 1 && from.image.bitmap != nil && (from.image.bitmap != to.image.bitmap || from.image.pixels == to.image.pixels) {
-							from.image.draw(p, from.image.box, from.opacity*(1-progress))
+							from.image.draw(p, shift(from.image.box), from.opacity*(1-progress))
 						}
 						return
 					}
 					if m.search && progress < 1 && from.image.bitmap != nil && (from.image.bitmap != to.image.bitmap || from.image.pixels == to.image.pixels) {
-						from.image.draw(p, from.image.box, from.opacity*(1-progress))
+						from.image.draw(p, shift(from.image.box), from.opacity*(1-progress))
 					}
 					to.opacity = progress
 					draw(key, to)
@@ -411,7 +426,7 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 				clipRect.Y = m.clipTop
 				clipRect.H = max(0, clipRect.H-delta)
 			}
-			p.Clip(clipRect, 0, func() {
+			p.Clip(shift(clipRect), 0, func() {
 				for _, key := range m.from.order {
 					// Preserve the layering of a partially blended search frame when interrupted.
 					if _, exists := m.elements[key]; m.search || !exists {

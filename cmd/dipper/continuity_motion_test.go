@@ -2601,7 +2601,7 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 			t.Fatalf("Escape did not restore focus to %q", trigger1)
 		}
 
-		// Outside click inside the dialog closes menu without stealing focus back to the trigger.
+		// Outside click on non-focusable dialog chrome closes the menu cleanly.
 		uiClick(t, tt, trigger1)
 		headingRect := requireLayoutBound(t, tt, "手动添加的地址", 1280, 820)
 		tt.ClickAt(headingRect.X+10, headingRect.Y+10)
@@ -2609,9 +2609,17 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 		if _, ok := tt.Find("复制地址"); ok {
 			t.Fatal("outside click did not close manual tracker menu")
 		}
-		if tt.Focused(trigger1) {
-			t.Fatal("outside click should not snap focus back to trigger")
+
+		// Outside click on another focusable control closes the menu without stealing focus back to its trigger.
+		trigger2 := "管理 " + addr2
+		uiClick(t, tt, trigger2)
+		uiClick(t, tt, trigger1)
+		tt.Advance(200 * time.Millisecond)
+		if tt.Focused(trigger2) {
+			t.Fatal("outside click on another control should not snap focus back to dismissed trigger")
 		}
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(220 * time.Millisecond)
 
 		// Copy address action works.
 		uiClick(t, tt, trigger1)
@@ -4666,7 +4674,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		}
 		uiScrollTo(t, tt, "清单下一页")
 
-		// Overview list pagination forward: list-05.txt enters from right while search stays stationary.
+		// Overview list pagination forward: page 2 enters from right while search stays stationary.
+		// Probe the row's action button with padX=0 so full-width title columns do not bleed across
+		// the row gap into neighboring controls or overlap exiting captions from the previous page.
 		if err := tt.Click("清单下一页"); err != nil {
 			t.Fatalf("click next list page: %v", err)
 		}
@@ -4674,18 +4684,26 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected list pagination forward to animate mid-flight at 60ms")
 		}
-		listNextMidX := renderedCenterX(t, tt, "list-05.txt", lightPalette.dialogSurface, 20, 20)
+		listNextMidBox, ok := tt.Find("list-05.txt")
+		if !ok {
+			t.Fatal("list-05.txt not found mid-transition")
+		}
+		listNextMidX := renderedCenterX(t, tt, "查看 https://lists.example/list-05.txt", lightPalette.dialogSurface, 0, 20)
 		searchMid, _ := tt.Find("搜索清单")
 		if math.Abs(float64(searchMid.X-searchBefore.X)) > 0.6 {
 			t.Fatalf("expected search field outside page-host to stay stationary: beforeX=%.2f midX=%.2f", searchBefore.X, searchMid.X)
 		}
 		tt.Advance(360 * time.Millisecond)
-		listNextSettledX := renderedCenterX(t, tt, "list-05.txt", lightPalette.dialogSurface, 20, 20)
-		if listNextMidX <= listNextSettledX+2.0 {
-			t.Fatalf("expected next list page to enter from the right (+X): midX=%.2f settledX=%.2f", listNextMidX, listNextSettledX)
+		listNextSettledBox, ok := tt.Find("list-05.txt")
+		if !ok {
+			t.Fatal("list-05.txt not found after settle")
+		}
+		listNextSettledX := renderedCenterX(t, tt, "查看 https://lists.example/list-05.txt", lightPalette.dialogSurface, 0, 20)
+		if listNextMidBox.X <= listNextSettledBox.X+4.0 || listNextMidX <= listNextSettledX+2.0 {
+			t.Fatalf("expected next list page to enter from the right (+X): boxX=%.2f->%.2f midX=%.2f settledX=%.2f", listNextMidBox.X, listNextSettledBox.X, listNextMidX, listNextSettledX)
 		}
 
-		// Overview list pagination backward: list-01.txt enters from left.
+		// Overview list pagination backward: page 1 enters from left.
 		if err := tt.Click("清单上一页"); err != nil {
 			t.Fatalf("click previous list page: %v", err)
 		}
@@ -4693,11 +4711,19 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected list pagination backward to animate mid-flight at 60ms")
 		}
-		listPrevMidX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
+		listPrevMidBox, ok := tt.Find("list-01.txt")
+		if !ok {
+			t.Fatal("list-01.txt not found mid-transition")
+		}
+		listPrevMidX := renderedCenterX(t, tt, "查看 https://lists.example/list-01.txt", lightPalette.dialogSurface, 0, 20)
 		tt.Advance(360 * time.Millisecond)
-		listPrevSettledX := renderedCenterX(t, tt, "list-01.txt", lightPalette.dialogSurface, 20, 20)
-		if listPrevMidX >= listPrevSettledX-2.0 {
-			t.Fatalf("expected previous list page to enter from the left (-X): midX=%.2f settledX=%.2f", listPrevMidX, listPrevSettledX)
+		listPrevSettledBox, ok := tt.Find("list-01.txt")
+		if !ok {
+			t.Fatal("list-01.txt not found after settle")
+		}
+		listPrevSettledX := renderedCenterX(t, tt, "查看 https://lists.example/list-01.txt", lightPalette.dialogSurface, 0, 20)
+		if listPrevMidBox.X >= listPrevSettledBox.X-4.0 || listPrevMidX >= listPrevSettledX-2.0 {
+			t.Fatalf("expected previous list page to enter from the left (-X): boxX=%.2f->%.2f midX=%.2f settledX=%.2f", listPrevMidBox.X, listPrevSettledBox.X, listPrevMidX, listPrevSettledX)
 		}
 
 		// Open list-01 detail and verify address pagination, row delete glide, and removed toggle transition.
