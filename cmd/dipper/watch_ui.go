@@ -1030,34 +1030,54 @@ func (s *State) unwatchedDownloads(animeID string) int {
 	return n
 }
 
-func (s *State) lastWatchedEpisode(animeID string) string {
-	bestNum := -1.0
-	best := ""
-	for _, d := range s.Downloads {
-		if d.AnimeID != animeID || !d.isCompleted() || !d.Watched || d.Episode == "" {
-			continue
-		}
-		if num, ok := episodeNumber(d.Episode); ok {
-			if best == "" || num > bestNum {
-				bestNum = num
-				best = d.Episode
-			}
-		} else if best == "" {
-			best = d.Episode
-		}
-	}
-	return best
+type animeWatchSummary struct {
+	completed, unwatched int
+	lastWatched          string
+	lastWatchedNum       float64
 }
 
-func (s *State) totalUnwatchedEpisodes() int {
+type watchSummaries map[string]animeWatchSummary
+
+func (s *State) watchSummaries() watchSummaries {
+	if len(s.Subscriptions) == 0 {
+		return nil
+	}
+	summaries := make(watchSummaries, len(s.Subscriptions))
+	for _, sub := range s.Subscriptions {
+		summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
+	}
+	for _, d := range s.Downloads {
+		summary, followed := summaries[d.AnimeID]
+		if !followed || !d.isCompleted() {
+			continue
+		}
+		summary.completed++
+		if !d.Watched {
+			summary.unwatched++
+		} else if d.Episode != "" {
+			if num, ok := episodeNumber(d.Episode); ok {
+				if summary.lastWatched == "" || num > summary.lastWatchedNum {
+					summary.lastWatchedNum = num
+					summary.lastWatched = d.Episode
+				}
+			} else if summary.lastWatched == "" {
+				summary.lastWatched = d.Episode
+			}
+		}
+		summaries[d.AnimeID] = summary
+	}
+	return summaries
+}
+
+func (summaries watchSummaries) totalUnwatchedEpisodes(subscriptions []Subscription) int {
 	seen := map[string]bool{}
 	total := 0
-	for _, sub := range s.Subscriptions {
+	for _, sub := range subscriptions {
 		if seen[sub.AnimeID] {
 			continue
 		}
 		seen[sub.AnimeID] = true
-		n := s.unwatchedDownloads(sub.AnimeID)
+		n := summaries[sub.AnimeID].unwatched
 		if n == 0 && sub.Unwatched > 0 {
 			n = sub.Unwatched
 		}
@@ -1066,26 +1086,16 @@ func (s *State) totalUnwatchedEpisodes() int {
 	return total
 }
 
-func (s *State) subUnwatched(sub Subscription) int {
-	n := s.unwatchedDownloads(sub.AnimeID)
-	if n > 0 {
-		return n
+func (summaries watchSummaries) forSubscription(sub Subscription) animeWatchSummary {
+	summary := summaries[sub.AnimeID]
+	if summary.completed == 0 {
+		summary.completed = sub.Completed
+		summary.unwatched = sub.Unwatched
 	}
-	// If downloads are present for this anime, trust the live slice.
-	for _, d := range s.Downloads {
-		if d.AnimeID == sub.AnimeID && d.isCompleted() {
-			return 0
-		}
+	if summary.lastWatched == "" {
+		summary.lastWatched = sub.LastWatchedEpisode
 	}
-	return sub.Unwatched
-}
-
-func (s *State) subCompleted(sub Subscription) int {
-	n := s.completedDownloads(sub.AnimeID)
-	if n > 0 {
-		return n
-	}
-	return sub.Completed
+	return summary
 }
 
 func (s *State) setPlayerMode(mode string) {

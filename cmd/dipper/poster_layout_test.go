@@ -42,7 +42,8 @@ func TestUIPosterTilesFitArtworkWithoutMargins(t *testing.T) {
 						if page == "browse" {
 							state.animeCard(c, anime, width)
 						} else {
-							state.followTile(c, Subscription{ID: "poster", AnimeID: anime.ID, GroupName: "字幕组"}, width)
+							sub := Subscription{ID: "poster", AnimeID: anime.ID, GroupName: "字幕组"}
+							state.followTile(c, sub, width, state.watchSummaries().forSubscription(sub))
 						}
 					}, width, 600)
 					tester.SetPreferences(ui.Preferences{ReduceMotion: true})

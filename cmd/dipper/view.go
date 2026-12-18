@@ -371,9 +371,11 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.prepareDownloadDetailTitle(c)
 	pal := colors(c)
+	watch := s.watchSummaries()
+	unwatchedTotal := watch.totalUnwatchedEpisodes(s.Subscriptions)
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
-		sidebar := s.sidebar(c)
+		sidebar := s.sidebar(c, unwatchedTotal)
 		s.prepareSettingsTitle(c)
 		if s.Page == "following" && textScale(c) > 1 {
 			end := topbarPageCollapseEnd
@@ -418,7 +420,7 @@ func (s *State) view(c *ui.Context) {
 					case "detail":
 						s.detail(c)
 					case "following":
-						s.following(c, sidebar)
+						s.following(c, sidebar, watch, unwatchedTotal)
 					case "episodes":
 						s.library(c)
 					case "downloads":
@@ -442,7 +444,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintGridMotions(c)
 	s.paintBrowseMotion(c)
-	s.paintLibraryCoverMotion(c)
+	s.paintLibraryCoverMotion(c, watch)
 	s.settingsTitle.paint(c, "settings-title-motion", settingsTitle)
 	s.followingTitle.paint(c, "following-title-motion", followingTitle)
 	if s.groupListMotion.frame != s.viewFrame {
@@ -547,7 +549,7 @@ func (s *State) libraryBackPage() string {
 	}
 }
 
-func (s *State) sidebar(c *ui.Context) ui.Element {
+func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 	_, height := c.Size()
 	pal := colors(c)
 	selected := s.Page
@@ -628,7 +630,7 @@ func (s *State) sidebar(c *ui.Context) ui.Element {
 						failed++
 					}
 				}
-				sidebarFollowingCount(c, following, len(s.Subscriptions), failed, s.totalUnwatchedEpisodes())
+				sidebarFollowingCount(c, following, len(s.Subscriptions), failed, unwatchedTotal)
 				downloads := navItem("downloads", "下载")
 				count, failed := 0, 0
 				for _, download := range s.Downloads {
@@ -2950,7 +2952,7 @@ func (s *State) retryableChecks() []string {
 	return pending
 }
 
-func (s *State) following(c *ui.Context, sidebar ui.Element) {
+func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummaries, unwatchedTotal int) {
 	s.followDetailNav.newResources = ui.Element{}
 	var returnPoster ui.Element
 	defer func() {
@@ -2968,7 +2970,6 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		if textScale(c) > 1 {
 			s.followingTitle.pageTitle(title)
 		}
-		unwatchedTotal := s.totalUnwatchedEpisodes()
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := ui.SearchField(c.Key("follow-search"), &s.FollowSearch).Label("搜索追番").Placeholder("搜索已追番剧").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.followSearchChanged = true
@@ -3026,7 +3027,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		if !s.follows(sub) {
 			continue
 		}
-		if s.FollowOnlyUnwatched && s.subUnwatched(sub) == 0 {
+		if s.FollowOnlyUnwatched && watch.forSubscription(sub).unwatched == 0 {
 			continue
 		}
 		subs = append(subs, sub)
@@ -3038,7 +3039,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		case !a.CheckFailed && b.CheckFailed:
 			return 1
 		}
-		ua, ub := s.subUnwatched(a), s.subUnwatched(b)
+		ua, ub := watch.forSubscription(a).unwatched, watch.forSubscription(b).unwatched
 		switch {
 		case ua > 0 && ub == 0:
 			return -1
@@ -3103,7 +3104,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element) {
 		s.followGridMotion.measureGrid(grid)
 		grid.Children(func() {
 			for _, sub := range subs {
-				tile := s.followTile(c, sub, cardWidth)
+				tile := s.followTile(c, sub, cardWidth, watch.forSubscription(sub))
 				if sub.ID == s.libraryPoster.id || sub.ID == s.followDetailNav.subID {
 					returnPoster = tile
 				}
@@ -3189,7 +3190,7 @@ func gridColumnsForInner(innerWidth float32) (int, float32) {
 	return cols, (innerWidth - float32(cols-1)*posterGapX) / float32(cols)
 }
 
-func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.Element {
+func (s *State) followTile(c *ui.Context, sub Subscription, width float32, watch animeWatchSummary) ui.Element {
 	a := s.anime(sub.AnimeID)
 	pal := colors(c)
 	var coverTransition, titleTransition ui.ElementTransition
@@ -3231,7 +3232,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 		s.trackLibraryCover(c, frame, frame, sub, false, tile.Hovered(), tile.Hovered() || tile.FocusVisible())
 		frame.Children(func() {
 			s.posterCover(c, tile, a, width)
-			s.followCoverDetails(c, sub, tile.Hovered() || tile.FocusVisible(), true)
+			s.followCoverDetails(c, sub, watch.unwatched, tile.Hovered() || tile.FocusVisible(), true)
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
@@ -3246,12 +3247,7 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 			}
 			caption(c, group)
 		})
-		completed := s.subCompleted(sub)
-		unwatched := s.subUnwatched(sub)
-		lastWatched := s.lastWatchedEpisode(sub.AnimeID)
-		if lastWatched == "" {
-			lastWatched = sub.LastWatchedEpisode
-		}
+		completed, unwatched, lastWatched := watch.completed, watch.unwatched, watch.lastWatched
 		if sub.NewCount > 0 || completed > 0 {
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
@@ -3285,9 +3281,8 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32) ui.El
 	return tile.OnClick(func() { s.openLibraryPoster(sub.ID, tile.FocusVisible()) })
 }
 
-func (s *State) followCoverDetails(c *ui.Context, sub Subscription, showCTA, animate bool) {
+func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched int, showCTA, animate bool) {
 	pal := colors(c)
-	unwatched := s.subUnwatched(sub)
 	ui.Column(c).Absolute().Top(8).Left(8).Right(8).Gap(4).AlignItems(ui.Start).Children(func() {
 		if sub.CheckFailed {
 			posterGlassPill(c, "检查失败", darkPalette.warningInk, true)

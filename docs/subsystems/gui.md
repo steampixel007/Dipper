@@ -747,6 +747,13 @@ without a live source or database. It is how a layout change is checked in
 isolation, and it is the reason `view_test.go` can assert on rendering without
 network access.
 
+Each view rebuild aggregates completed and unwatched downloads for followed
+anime once for sidebar counts, following filters, sorting, posters and cover
+flights.
+The version setup episode comparison counts matching alternatives by episode
+while filtering the resource list. Both computations use current state, so
+live updates and filter changes are reflected in the next rebuild.
+
 ## Covers
 
 The browse page caches visited seasonal catalogs per `(origin, year, season)`

@@ -698,20 +698,6 @@ func (s *State) groupFolder(animeID string) string {
 	return ""
 }
 
-func (s *State) duplicates(ep string) int {
-	if ep == "" {
-		return 0
-	}
-	n := 0
-	for _, r := range s.resources() {
-		ok, _ := matchResource(r, s.Rule)
-		if ok && r.Episode == ep {
-			n++
-		}
-	}
-	return n
-}
-
 // speedText formats a transfer speed measured in decimal MB/s with binary
 // byte units, matching the value the engine actually applies. A stopped or
 // invalid transfer shows a dash instead of "0 KiB/s".

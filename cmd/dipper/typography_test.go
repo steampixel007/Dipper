@@ -78,7 +78,7 @@ func TestTypographyPosterTitlesAndGroupsReflowAndPosterOpensLibrary(t *testing.T
 					if kind == "browse" {
 						state.animeCard(c, anime, 240)
 					} else {
-						state.followTile(c, sub, 240)
+						state.followTile(c, sub, 240, state.watchSummaries().forSubscription(sub))
 					}
 				})
 			}, 1040, 720)

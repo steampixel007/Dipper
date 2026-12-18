@@ -293,7 +293,7 @@ func (s *State) measureLibraryCover(endpoint libraryCoverEndpoint, featured bool
 	}
 }
 
-func (s *State) paintLibraryCoverMotion(c *ui.Context) {
+func (s *State) paintLibraryCoverMotion(c *ui.Context, watch watchSummaries) {
 	m := &s.libraryCover
 	flight := m.flight
 	if flight == nil {
@@ -358,7 +358,7 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context) {
 					p.Clip(frame.clip, 0, func() { part.draw(p, frame.box, frame.details) })
 				}
 			}})
-			decorations.Children(func() { s.followCoverDetails(c, sub, showCTA, false) })
+			decorations.Children(func() { s.followCoverDetails(c, sub, watch.forSubscription(sub).unwatched, showCTA, false) })
 		}
 	})
 }
