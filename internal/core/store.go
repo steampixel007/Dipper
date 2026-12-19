@@ -22,9 +22,10 @@ import (
 )
 
 type Core struct {
-	db   *sql.DB
-	opts Options
-	mu   sync.Mutex
+	db       *sql.DB
+	opts     Options
+	mu       sync.Mutex
+	revision uint64
 	// delivery is the single slot that serializes every admission and removal.
 	// A transaction that records or forgets a task holds it until the intent
 	// has been submitted, so a removal's finalize can never land between an
@@ -130,7 +131,7 @@ func Open(path string, opts Options) (*Core, error) {
 	}
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int)}
+	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 		CREATE TABLE IF NOT EXISTS core_state (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS core_tasks (hash TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -222,7 +223,11 @@ func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) err
 	if _, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	c.revision++
+	return nil
 }
 
 func taskByHash(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
@@ -266,9 +271,31 @@ func readTasks(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
 }
 
 func (c *Core) Snapshot() (State, error) {
-	var out State
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.snapshotLocked()
+}
+
+// SnapshotSince returns nil when no transaction has committed since revision.
+// The revision belongs to this Core instance; zero requests the initial state.
+func (c *Core) SnapshotSince(revision uint64) (*State, uint64, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, revision, ErrClosed
+	}
+	if revision == c.revision {
+		return nil, revision, nil
+	}
+	state, err := c.snapshotLocked()
+	if err != nil {
+		return nil, revision, err
+	}
+	return &state, c.revision, nil
+}
+
+func (c *Core) snapshotLocked() (State, error) {
+	var out State
 	if c.closed {
 		return out, ErrClosed
 	}

@@ -194,6 +194,7 @@ Check(ctx, subscriptionID) error
 RetryPending(ctx) error
 PreviewDirectory(anime) (string, error)
 Snapshot() (State, error)
+SnapshotSince(revision) (*State, uint64, error)
 GetSettings() (Settings, error)
 SetSettings(settings) error
 Subscriptions() ([]Subscription, error)
@@ -208,8 +209,11 @@ Close() error
 ```
 
 `Snapshot` is an independent read transaction and is safe to call from a UI
-worker. Settings, anime directories, subscriptions and outbox task records are
-durable.
+worker. `SnapshotSince` returns the same independent state together with an
+instance-local revision. The revision advances after a successful transaction
+commit, including watch records. Passing the current revision returns nil
+without querying SQLite. Settings, anime directories, subscriptions and
+outbox task records are durable.
 
 The default upload limit is 1 MiB/s. A saved limit of zero means unlimited, and
 the UI adapter must translate that to the downloader's unlimited value: core

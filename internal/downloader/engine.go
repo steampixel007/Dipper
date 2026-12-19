@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -162,6 +163,7 @@ type Engine struct {
 	remoteTrackers   []string
 	disabledTrackers []string
 	checkpointErr    error
+	savedCheckpoint  checkpoint
 	ownership        *ownership
 	removals         map[string]*entry
 	downloadLimit    int
@@ -911,7 +913,7 @@ func (e *Engine) run() {
 					e.sampleLocked(j, now, awake, online)
 				}
 				e.scheduleLocked(online)
-				e.checkpointErr = e.saveLocked()
+				e.checkpointErr = e.saveChangedLocked()
 			}
 			e.mu.Unlock()
 		}
@@ -1197,6 +1199,47 @@ func (e *Engine) saveLocked() error {
 	}
 	if err = atomicWrite(filepath.Join(e.dir, "tasks.json"), b); err != nil {
 		return fmt.Errorf("save download checkpoint: %w", err)
+	}
+	for _, tasks := range [][]savedTask{state.Tasks, state.Removing} {
+		for i := range tasks {
+			tasks[i].AppliedExtra = slices.Clone(tasks[i].AppliedExtra)
+			tasks[i].AppliedRemote = slices.Clone(tasks[i].AppliedRemote)
+			tasks[i].AppliedBuiltin = slices.Clone(tasks[i].AppliedBuiltin)
+		}
+	}
+	e.savedCheckpoint = state
+	return nil
+}
+
+func sameSavedTask(a, b savedTask) bool {
+	a.Task.Context, b.Task.Context = nil, nil
+	return a.Task == b.Task && a.Policy == b.Policy && a.Name == b.Name &&
+		a.InfoHash == b.InfoHash && a.TotalBytes == b.TotalBytes &&
+		a.CompletedBytes == b.CompletedBytes && a.Complete == b.Complete &&
+		slices.Equal(a.AppliedExtra, b.AppliedExtra) &&
+		slices.Equal(a.AppliedRemote, b.AppliedRemote) &&
+		slices.Equal(a.AppliedBuiltin, b.AppliedBuiltin)
+}
+
+func (e *Engine) saveChangedLocked() error {
+	saved := e.savedCheckpoint
+	if e.checkpointErr != nil || saved.Version != 3 ||
+		len(saved.Tasks) != len(e.tasks) || len(saved.Removing) != len(e.removals) {
+		return e.saveLocked()
+	}
+	var previousOrder uint64
+	for _, task := range saved.Tasks {
+		j := e.tasks[task.ID]
+		if j == nil || j.queueOrder < previousOrder || !sameSavedTask(task, j.savedTask) {
+			return e.saveLocked()
+		}
+		previousOrder = j.queueOrder
+	}
+	for _, task := range saved.Removing {
+		j := e.removals[task.ID]
+		if j == nil || !sameSavedTask(task, j.savedTask) {
+			return e.saveLocked()
+		}
 	}
 	return nil
 }

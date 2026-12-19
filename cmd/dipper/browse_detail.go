@@ -242,7 +242,7 @@ func (s *State) applyBrowseDetailResult(detail *browseDetail, origin string, res
 		known.OfficialURL = fetched.OfficialURL
 		known.BangumiURL = fetched.BangumiURL
 	}
-	s.KnownAnime[id] = known
+	s.setKnownAnime(id, known)
 }
 
 func (s *State) animeSubscriptions(id string) []Subscription {

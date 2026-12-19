@@ -151,6 +151,7 @@ func (s *State) refreshCatalog() {
 	key := catalogKey{Origin: client.Origin(), Year: year, Season: s.Season}
 	if s.catalogShown != key || len(s.Catalog) == 0 {
 		s.Catalog = nil
+		s.invalidateGlobalSearch()
 		s.catalogShown = catalogKey{}
 		s.catalogFromCache = false
 		s.showCachedCatalog(key)
@@ -202,11 +203,12 @@ func (s *State) showCachedCatalog(key catalogKey) {
 }
 
 func (s *State) setCatalog(key catalogKey, rows []source.Anime) {
+	s.invalidateGlobalSearch()
 	s.Catalog = make([]Anime, 0, len(rows))
 	for _, row := range rows {
 		anime := mergeAnimeDetails(fromAnime(row), s.KnownAnime[row.ID])
 		s.Catalog = append(s.Catalog, anime)
-		s.KnownAnime[row.ID] = anime
+		s.setKnownAnime(row.ID, anime)
 	}
 	s.catalogShown = key
 	s.rememberCatalogSeason(key, rows)
@@ -417,6 +419,7 @@ func (s *State) switchSourceRoute(label string) {
 				if rollbackErr := s.Source.Retarget(previousOrigin); rollbackErr != nil {
 					s.SourceRoute = s.sourceLabel(s.Source.Origin())
 					s.Catalog = nil
+					s.invalidateGlobalSearch()
 					s.catalogShown = catalogKey{}
 					s.catalogFromCache = false
 					s.SourceRouteError += "；切回原线路失败：" + routeError(rollbackErr)
@@ -722,7 +725,7 @@ func (s *State) applyDetail(id string, d source.Detail, folder, previousGroupID 
 	if old, ok := s.KnownAnime[id]; ok && a.Day < 0 {
 		a.Day = old.Day
 	}
-	s.KnownAnime[id] = a
+	s.setKnownAnime(id, a)
 	if s.browseDetail != nil && s.browseDetail.anime.ID == id {
 		s.browseDetail.anime.Summary = a.Summary
 		s.browseDetail.anime.BroadcastStart = a.BroadcastStart
