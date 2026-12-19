@@ -10,6 +10,7 @@
     <a href="#download"><img src="https://img.shields.io/badge/Platform-Windows%20%C2%B7%20macOS%20%C2%B7%20Linux-615B52?style=flat-square&labelColor=23201C" alt="Platforms"></a>
     <a href="go.mod"><img src="https://img.shields.io/badge/Go-1.27.3-615B52?style=flat-square&labelColor=23201C" alt="Go 1.27.3"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-615B52?style=flat-square&labelColor=23201C" alt="MIT License"></a>
+    <a href="https://awesomemygo.dev/apps/dipper"><img src="https://awesomemygo.dev/badge.svg" alt="Listed on Awesome MyGo"></a>
   </p>
   <p align="center" style="text-align: center;">
     <a href="https://github.com/steampixel007/Dipper/releases/latest"><strong>Download Latest</strong></a> &nbsp;·&nbsp;
