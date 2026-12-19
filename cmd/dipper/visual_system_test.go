@@ -182,7 +182,7 @@ func TestUISidebarCountSharesRowAndLargeTextRemainsReachable(t *testing.T) {
 		state.Downloads[1].Error = "连接超时，请重试"
 		tester := newTestUIWith(t, func(c *ui.Context) {
 			installTheme(c, false)
-			state.sidebar(c)
+			state.sidebar(c, state.watchSummaries().totalUnwatchedEpisodes(state.Subscriptions))
 		}, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale, ReduceMotion: true}})
 		download := requireLayoutBound(t, tester, "下载", sidebarWidth, 720)
 		failure := requireLayoutBound(t, tester, "1 失败", sidebarWidth, 720)

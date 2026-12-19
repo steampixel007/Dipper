@@ -1488,9 +1488,13 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	all := len(choices) > 0 && len(selected) == len(choices)
 	var visible []Resource
 	var ids []string
+	dupCounts := map[string]int{}
 	resources := s.previewResources()
 	for _, resource := range resources {
 		ok, _ := matchResource(resource, s.Rule)
+		if ok && resource.Episode != "" {
+			dupCounts[resource.Episode]++
+		}
 		if s.OnlyMatches && !ok || s.EpisodeFilter != "" && resource.Episode != s.EpisodeFilter {
 			continue
 		}
@@ -1544,7 +1548,7 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 
 	ui.Column(c).FillWidth().Gap(0).Children(func() {
 		for _, res := range visible {
-			s.focusedResourceRow(c, res, byEpisode[res.Episode].ID == res.ID)
+			s.focusedResourceRow(c, res, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
 		}
 		if s.resourceFilterFocus != "" {
 			target := selectAll
@@ -1575,7 +1579,7 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 }
 
-func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool) {
+func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool, dupCount int) {
 	ok, reason := matchResource(r, s.Rule)
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
@@ -1601,12 +1605,12 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() { pick(on) })
 			motion.bindAction(pickKey, checkbox, func() { pick(!on) })
 			ui.Text(c, episodeLabel(r.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
-			if count := s.duplicates(r.Episode); count > 1 && ok && episodeChoice {
+			if dupCount > 1 && ok && episodeChoice {
 				ep := r.Episode
 				fg, bg := pal.warningInk, pal.warningWash
-				label := fmt.Sprintf("同集 %d 条 · 更换", count)
+				label := fmt.Sprintf("同集 %d 条 · 更换", dupCount)
 				if rev := episodeRevision(r); rev > 1 {
-					label = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, count)
+					label = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, dupCount)
 				}
 				if s.EpisodeFilter == ep {
 					fg, bg = pal.accentInk, pal.accentWash
