@@ -231,7 +231,7 @@ func (s *State) saveDownloadLimit() {
 }
 
 func (s *State) loadSaved() error {
-	state, err := s.Core.Snapshot()
+	state, revision, err := s.Core.SnapshotSince(0)
 	if err != nil {
 		return err
 	}
@@ -256,7 +256,9 @@ func (s *State) loadSaved() error {
 	if err := s.loadPreferences(); err != nil {
 		return err
 	}
-	s.project(state, s.Engine.Snapshot())
+	snapshots := s.Engine.Snapshot()
+	s.project(*state, snapshots)
+	s.refreshRevision, s.refreshSnapshots = revision, snapshots
 	return nil
 }
 
@@ -387,8 +389,9 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		if n, err := strconv.Atoi(a.Day); err == nil {
 			day = n
 		}
-		s.KnownAnime[a.ID] = mergeAnimeDetails(Anime{ID: a.ID, Title: a.Title, Cover: a.Cover, Day: day, Source: "蜜柑计划"}, s.KnownAnime[a.ID])
+		s.setKnownAnime(a.ID, mergeAnimeDetails(Anime{ID: a.ID, Title: a.Title, Cover: a.Cover, Day: day, Source: "蜜柑计划"}, s.KnownAnime[a.ID]))
 	}
+	previousSubscriptions := s.Subscriptions
 	s.Subscriptions = nil
 	for _, sub := range state.Subscriptions {
 		check := "尚未检查"
@@ -411,23 +414,12 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 				}
 			}
 		}
-		if !sub.Paused {
-			for _, d := range s.Downloads {
-				if d.AnimeID == sub.Anime.ID {
-					switch downloadState(d) {
-					case downloadsDownloading:
-						v.Active = true
-					case downloadsQueued:
-						v.Queued = true
-					}
-				}
-			}
-		}
 		s.Subscriptions = append(s.Subscriptions, v)
 	}
-	byID := map[string]downloader.Snapshot{}
-	for _, snap := range snapshots {
-		byID[snap.ID] = snap
+	if !slices.EqualFunc(previousSubscriptions, s.Subscriptions, func(a, b Subscription) bool {
+		return a.AnimeID == b.AnimeID
+	}) {
+		s.searchMatches = searchMatchesCache{}
 	}
 	s.WatchByFile = make(map[string]core.WatchRecord, len(state.Watch))
 	watchByTask := make(map[string]core.WatchRecord, len(state.Watch))
@@ -437,11 +429,17 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			watchByTask[strings.ToLower(w.TaskHash)] = w
 		}
 	}
-	s.Downloads = nil
+	episodes := make(map[string]string, len(state.Tasks))
+	s.downloadBases = make([]Download, 0, len(state.Tasks))
 	for _, record := range state.Tasks {
 		task := record.Task
 		r := task.Resource
-		d := Download{ID: task.Hash, AnimeID: task.AnimeID, ResourceID: r.ID, Title: r.Title, Episode: core.ParseEpisode(r.Title), Folder: task.Directory, Bytes: r.Size, MB: legacySizeMB(r.Size), Error: record.LastError, Failed: record.LastError != ""}
+		episode, ok := s.parsedEpisodes[r.Title]
+		if !ok {
+			episode = core.ParseEpisode(r.Title)
+		}
+		episodes[r.Title] = episode
+		d := Download{ID: task.Hash, AnimeID: task.AnimeID, ResourceID: r.ID, Title: r.Title, Episode: episode, Folder: task.Directory, Bytes: r.Size, MB: legacySizeMB(r.Size), Error: record.LastError, Failed: record.LastError != ""}
 		if w, ok := watchByTask[strings.ToLower(task.Hash)]; ok {
 			d.Watched = w.Watched
 			d.WatchPosSec = w.PositionSec
@@ -449,7 +447,28 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			d.LastPlayedAt = w.LastPlayedAt
 			d.CompletedAt = w.CompletedAt
 		}
-		if snap, ok := byID[task.Hash]; ok {
+		s.downloadBases = append(s.downloadBases, d)
+	}
+	s.parsedEpisodes = episodes
+	s.Downloads = slices.Clone(s.downloadBases)
+	s.downloadLookup = indexDownloads(s.Downloads)
+	s.projectedSnapshots = nil
+	s.projectTransfers(snapshots)
+}
+
+func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
+	byID := make(map[string]downloader.Snapshot, len(snapshots))
+	for _, snap := range snapshots {
+		byID[snap.ID] = snap
+	}
+	for i, base := range s.downloadBases {
+		snap, exists := byID[base.ID]
+		previous, hadPrevious := s.projectedSnapshots[base.ID]
+		if exists == hadPrevious && snap == previous {
+			continue
+		}
+		d := base
+		if exists {
 			d.Progress = snap.Progress
 			d.Queued = snap.Status == downloader.StatusQueued
 			if d.Queued && d.Progress >= 1 {
@@ -475,47 +494,44 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 				d.Failed = true
 			}
 		}
-		s.Downloads = append(s.Downloads, d)
+		s.Downloads[i] = d
 	}
-	type followProgress struct{ known, done float64 }
-	weights := map[string]*followProgress{}
+	s.projectedSnapshots = byID
+	type followProgress struct {
+		known, done, count, sum float64
+		completed               int
+		active, queued          bool
+	}
+	weights := make(map[string]followProgress, len(s.Subscriptions))
 	for _, d := range s.Downloads {
 		w := weights[d.AnimeID]
-		if w == nil {
-			w = &followProgress{}
-			weights[d.AnimeID] = w
-		}
+		w.count++
+		w.sum += d.Progress
 		if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {
 			w.known += float64(bytes)
 			w.done += float64(downloadDoneBytes(d))
 		}
-	}
-	completed := map[string]int{}
-	for _, d := range s.Downloads {
 		if d.Progress >= 1 && !d.Failed {
-			completed[d.AnimeID]++
+			w.completed++
 		}
+		switch downloadState(d) {
+		case downloadsDownloading:
+			w.active = true
+		case downloadsQueued:
+			w.queued = true
+		}
+		weights[d.AnimeID] = w
 	}
 	for i := range s.Subscriptions {
 		v := &s.Subscriptions[i]
-		v.Completed = completed[v.AnimeID]
 		w := weights[v.AnimeID]
-		if w == nil {
-			continue
-		}
+		v.Active, v.Queued = !v.Paused && w.active, !v.Paused && w.queued
+		v.Completed = w.completed
+		v.Progress = 0
 		if w.known > 0 {
 			v.Progress = w.done / w.known
-			continue
-		}
-		var count, sum float64
-		for _, d := range s.Downloads {
-			if d.AnimeID == v.AnimeID {
-				count++
-				sum += d.Progress
-			}
-		}
-		if count > 0 {
-			v.Progress = sum / count
+		} else if w.count > 0 {
+			v.Progress = w.sum / w.count
 		}
 	}
 	s.recomputeWatchSummaries()
@@ -526,13 +542,26 @@ func (s *State) refreshState() {
 	if s.Core == nil {
 		return
 	}
-	state, err := s.Core.Snapshot()
+	// Collect and enqueue in order so a poll cannot overwrite a later action.
+	s.refreshMu.Lock()
+	defer s.refreshMu.Unlock()
+	state, revision, err := s.Core.SnapshotSince(s.refreshRevision)
 	if err != nil {
 		s.Update(func() { s.SaveError = err.Error() })
 		return
 	}
 	snaps := s.Engine.Snapshot()
-	s.Update(func() { s.project(state, snaps) })
+	if state == nil && slices.Equal(s.refreshSnapshots, snaps) {
+		return
+	}
+	s.refreshRevision, s.refreshSnapshots = revision, snaps
+	s.Update(func() {
+		if state != nil {
+			s.project(*state, snaps)
+		} else {
+			s.projectTransfers(snaps)
+		}
+	})
 }
 
 func (s *State) targetFolder() string {

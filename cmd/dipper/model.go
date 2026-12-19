@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -188,6 +189,13 @@ type State struct {
 	// resourceHashes bridges a viewed resource to the info hash the core
 	// resolved for it, so resource rows match downloads by content identity.
 	resourceHashes                                     map[string]string
+	downloadLookup                                     downloadLookup
+	downloadBases                                      []Download
+	projectedSnapshots                                 map[string]downloader.Snapshot
+	parsedEpisodes                                     map[string]string
+	refreshMu                                          sync.Mutex
+	refreshRevision                                    uint64
+	refreshSnapshots                                   []downloader.Snapshot
 	KnownAnime                                         map[string]Anime
 	SourceLoading, DetailLoading, HistoryLoading, Busy bool
 	SourceError, DetailError, HistoryError             string
@@ -213,6 +221,8 @@ type State struct {
 	searchCache                                        searchCacheFile
 	searchCacheLoadedDir                               string
 	searchCacheDisk                                    searchCacheDisk
+	searchMatches                                      searchMatchesCache
+	searchNormalizedTitles                             map[string]string
 	GlobalSearchOpen                                   bool
 	GlobalSearchQuery                                  string
 	GlobalSearchResults                                []Anime
@@ -220,6 +230,7 @@ type State struct {
 	GlobalSearchError                                  string
 	GlobalSearchFromCache                              bool
 	GlobalSearchScroll                                 ui.ScrollState
+	globalSearchList                                   ui.ListState
 	globalSearchRevision                               uint64
 	globalSearchCancel                                 context.CancelFunc
 	globalSearchActiveQuery                            string
@@ -336,6 +347,7 @@ type State struct {
 	DownloadScroll                  ui.ScrollState
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
+	downloadHistoryList             ui.ListState
 	SettingsScroll                  ui.ScrollState
 	settingsTitle                   scrollTitleMotion
 	followingTitle                  scrollTitleMotion

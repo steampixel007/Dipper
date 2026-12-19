@@ -345,6 +345,10 @@ func drawCover(c *ui.Context, b *ui.Bitmap, hasURL, showLoading bool, w, h, radi
 }
 
 func (s *State) view(c *ui.Context) {
+	if s.Page == "detail" && s.downloadLookup.byHash == nil {
+		s.downloadLookup = indexDownloads(s.Downloads)
+		defer func() { s.downloadLookup = downloadLookup{} }()
+	}
 	s.viewFrame++
 	s.filesPanelMotion.returnTo = ui.Rect{}
 	s.removePanelMotion.returnTo = ui.Rect{}
@@ -2442,7 +2446,38 @@ func episodeLabel(episode string) string {
 	return "第 " + episode + " 集"
 }
 
+type downloadLookup struct {
+	byHash, byResource map[string]int
+}
+
+func indexDownloads(downloads []Download) downloadLookup {
+	lookup := downloadLookup{
+		byHash:     make(map[string]int, len(downloads)),
+		byResource: make(map[string]int, len(downloads)),
+	}
+	for i, d := range downloads {
+		if _, exists := lookup.byHash[d.ID]; !exists {
+			lookup.byHash[d.ID] = i
+		}
+		if _, exists := lookup.byResource[d.ResourceID]; !exists {
+			lookup.byResource[d.ResourceID] = i
+		}
+	}
+	return lookup
+}
+
 func (s *State) downloadForResource(r Resource) (Download, int, bool) {
+	if s.downloadLookup.byHash != nil {
+		if hash := s.resourceHashes[r.ID]; hash != "" {
+			if i, ok := s.downloadLookup.byHash[hash]; ok {
+				return s.Downloads[i], i, true
+			}
+		}
+		if i, ok := s.downloadLookup.byResource[r.ID]; ok {
+			return s.Downloads[i], i, true
+		}
+		return Download{}, 0, false
+	}
 	if hash := s.resourceHashes[r.ID]; hash != "" {
 		for i, d := range s.Downloads {
 			if d.ID == hash {
@@ -3932,6 +3967,7 @@ func (s *State) openDownloadHistory(keyboard, slide bool) {
 	}
 	s.DownloadHistory = true
 	s.DownloadHistoryScroll = ui.ScrollState{}
+	s.downloadHistoryList = ui.ListState{}
 	s.downloadFilterNav = downloadFilterNavigation{}
 	title := s.downloadHistoryNav.title
 	title.begin(keyboard, slide)
@@ -4759,6 +4795,8 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 
 const downloadHistoryMenuPrefix = "download-history-menu-"
 
+const virtualListThreshold = 48
+
 func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32, bodyTransition ui.ElementTransition) {
 	pal := colors(c)
 	motion := &s.downloadHistoryNav.title
@@ -4780,75 +4818,88 @@ func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32,
 			return
 		}
 		s.clearReducedReveal("downloads-history-empty")
-		histScroll := ui.Scroll(c.Key("download-history-list")).TrackScroll(&s.DownloadHistoryScroll).Grow(1).MinHeight(0)
+		buildRow := func(c *ui.Context, pos int) {
+			idx := hidden[pos]
+			d := s.Downloads[idx]
+			if pos > 0 {
+				ui.Divider(c.Key("download-history-sep-" + d.ID)).Background(pal.line).Transition(reorderRowTransition(s.windowResized))
+			}
+			title := s.anime(d.AnimeID).Title
+			if title == "" {
+				title = d.Title
+			}
+			row := ui.Column(c.Key("download-history-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Transition(reorderRowTransition(s.windowResized))
+			menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
+			if row.Hovered() || *menuOpen {
+				row.Background(pal.chrome)
+			}
+			row.Children(func() {
+				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+					heading(c, title)
+					if d.Episode != "" {
+						caption(c, episodeLabel(d.Episode))
+					}
+					ui.Spacer(c)
+					menuKey := downloadHistoryMenuPrefix + d.ID
+					var menuTrigger ui.Element
+					menuTrigger = s.compactRowActionMenu(
+						c,
+						menuKey,
+						"管理",
+						"下载记录操作 "+d.ID,
+						menuOpen,
+						s.Busy,
+						ui.AnchorBottomEnd,
+						ui.AnchorTopEnd,
+						[]cascadingMenuItem{
+							{Key: "files", Label: "查看文件", Disabled: s.Busy, ActionFrom: func(item ui.Element) {
+								s.beginModalDialog(&s.filesDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
+								s.openFiles(idx)
+							}},
+							{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
+							{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
+							{Key: "remove-divider", Separator: true},
+							{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
+								s.beginModalDialog(&s.removeDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
+								s.RemovePrompt, s.RemoveID = true, d.ID
+							}},
+						},
+						true,
+					)
+					s.trackFilesPanelTrigger(menuKey, menuTrigger)
+					s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
+					if s.removeDialogNav.triggerKey == menuKey && menuTrigger.InView() && !menuTrigger.IsDisabled() {
+						s.removePanelMotion.returnTo = menuTrigger.Bounds()
+						s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
+					}
+				})
+				ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.muted).LineHeight(1.5)
+				caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB))))
+				caption(c, "保存位置："+d.Folder)
+			})
+		}
+		var histScroll ui.Element
+		if len(hidden) >= virtualListThreshold {
+			histScroll = ui.List(c.Key("download-history-list"), &s.downloadHistoryList, len(hidden)).
+				TrackScroll(&s.DownloadHistoryScroll).Grow(1).MinHeight(0).
+				ItemKey(func(pos int) any { return s.Downloads[hidden[pos]].ID })
+			histScroll.Rows(func(row ui.ListRow) {
+				ui.Column(row.Context).Gap(0).FillWidth().Children(func() { buildRow(row.Context, row.Index) })
+			})
+		} else {
+			histScroll = ui.Scroll(c.Key("download-history-list")).TrackScroll(&s.DownloadHistoryScroll).Grow(1).MinHeight(0)
+			histScroll.Children(func() {
+				ui.Column(c).Gap(0).Children(func() {
+					for pos := range hidden {
+						buildRow(c, pos)
+					}
+				})
+			})
+		}
 		if motion.duration == 0 {
 			histScroll.Transition(s.listBodyTransition(c, true))
 			s.applyReducedReveal(c, "download-history-list", histScroll)
 		}
-		histScroll.Children(func() {
-			ui.Column(c).Gap(0).Children(func() {
-				for pos, i := range hidden {
-					idx := i
-					d := s.Downloads[idx]
-					if pos > 0 {
-						ui.Divider(c.Key("download-history-sep-" + d.ID)).Background(pal.line).Transition(reorderRowTransition(s.windowResized))
-					}
-					title := s.anime(d.AnimeID).Title
-					if title == "" {
-						title = d.Title
-					}
-					row := ui.Column(c.Key("download-history-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Transition(reorderRowTransition(s.windowResized))
-					menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
-					if row.Hovered() || *menuOpen {
-						row.Background(pal.chrome)
-					}
-					row.Children(func() {
-						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-							heading(c, title)
-							if d.Episode != "" {
-								caption(c, episodeLabel(d.Episode))
-							}
-							ui.Spacer(c)
-							menuKey := downloadHistoryMenuPrefix + d.ID
-							var menuTrigger ui.Element
-							menuTrigger = s.compactRowActionMenu(
-								c,
-								menuKey,
-								"管理",
-								"下载记录操作 "+d.ID,
-								menuOpen,
-								s.Busy,
-								ui.AnchorBottomEnd,
-								ui.AnchorTopEnd,
-								[]cascadingMenuItem{
-									{Key: "files", Label: "查看文件", Disabled: s.Busy, ActionFrom: func(item ui.Element) {
-										s.beginModalDialog(&s.filesDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
-										s.openFiles(idx)
-									}},
-									{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
-									{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
-									{Key: "remove-divider", Separator: true},
-									{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
-										s.beginModalDialog(&s.removeDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
-										s.RemovePrompt, s.RemoveID = true, d.ID
-									}},
-								},
-								true,
-							)
-							s.trackFilesPanelTrigger(menuKey, menuTrigger)
-							s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
-							if s.removeDialogNav.triggerKey == menuKey && menuTrigger.InView() && !menuTrigger.IsDisabled() {
-								s.removePanelMotion.returnTo = menuTrigger.Bounds()
-								s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
-							}
-						})
-						ui.Text(c, d.Title).FontSize(textSize(c, textBody)).TextColor(pal.muted).LineHeight(1.5)
-						caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB))))
-						caption(c, "保存位置："+d.Folder)
-					})
-				}
-			})
-		})
 	})
 }
 

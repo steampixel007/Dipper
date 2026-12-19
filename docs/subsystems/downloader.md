@@ -139,9 +139,11 @@ contains active tasks and pending removals. Versions 1 and 2 still load.
 Their saved task folders remain unchanged, and saved torrent metadata supplies
 the legacy file manifest for version 1.
 
-The engine samples every 500 ms and persists on a sample, and also on pause,
-stop and a clean exit. A crash can lose the payload and time counters of the most
-recent sampling window; recovery re-verifies the files' pieces rather than
+The engine samples every 500 ms and persists when the saved task records,
+queue order or removal journal change. A failed checkpoint is retried on the
+next sample. Explicit durability operations, including pause, stop and a
+clean exit, still write the checkpoint synchronously. A crash can lose the
+payload and time counters of the most recent sampling window; recovery re-verifies the files' pieces rather than
 trusting the checkpoint. Pause, manual stop and auto-stop survive a restart. A
 clean `Close` does not change the user's intent, and resuming a running task does
 not count the down time or double-count.
