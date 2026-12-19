@@ -47,6 +47,23 @@ components, and interaction conventions are specified in
 | `ui_render.go` | Deterministic sample state for layout rendering |
 | `startup_error_windows.go`, `startup_error_other.go` | Reporting a failure before the window exists |
 
+## State refresh and long lists
+
+The periodic refresh and action-triggered refresh share an ordered collection
+path. The core revision skips unchanged SQLite reads. When both core state and
+downloader snapshots are unchanged, the window update is skipped. A transfer-only change updates download rows
+from the last core projection and recomputes the subscription summaries.
+Resource lookups use the current projection's hash and resource ID indexes,
+with resolved content identity taking precedence. Episode parsing is reused
+for unchanged release titles.
+
+Global search reuses its matching results until the query, active origin,
+season, remote results, catalog or followed anime change. Download history and
+search result lists with at least 48 records use keyed virtual rows to build
+the viewport and overscan, retaining focused rows as needed. Their scroll
+positions, keyboard selection, and row actions use the same state and handlers
+as the shorter lists.
+
 ## Visual system
 
 `appearance.go` owns both palettes (warm Xuan Paper Light and Pine-Soot Dark)

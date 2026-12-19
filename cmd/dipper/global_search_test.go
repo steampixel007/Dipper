@@ -524,6 +524,47 @@ func TestUIGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *testing.T
 	}
 }
 
+func TestUIVirtualGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *testing.T) {
+	state := uiFixture(t, "browse")
+	state.Dir = t.TempDir()
+	state.Catalog = nil
+	state.Subscriptions = nil
+	state.KnownAnime = map[string]Anime{}
+	for i := 1; i <= 240; i++ {
+		id := "nav-" + string(rune('a'+(i-1)/26)) + string(rune('a'+(i-1)%26))
+		a := Anime{
+			ID:    id,
+			Title: "滚动测试番剧 " + id,
+		}
+		state.Catalog = append(state.Catalog, a)
+		state.KnownAnime[a.ID] = a
+	}
+
+	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Advance(200 * time.Millisecond)
+	tt.Type("滚动测试番剧")
+	tt.Advance(500 * time.Millisecond)
+
+	lastTitle := state.Catalog[len(state.Catalog)-1].Title
+	if _, found := tt.Find("预览 " + lastTitle); found {
+		t.Fatal("offscreen search result was built")
+	}
+
+	// Up from initial state wraps selection to the last row far below the scroll viewport.
+	tt.Key(0, ui.KeyUp)
+	tt.Frame()
+	tt.Frame()
+
+	if state.GlobalSearchScroll.Y <= 0 {
+		t.Fatalf("keyboard Up to last result did not scroll list: scroll.Y=%v", state.GlobalSearchScroll.Y)
+	}
+	bounds, ok := tt.Find("预览 " + lastTitle)
+	if !ok || bounds.Y < 0 || bounds.Y+bounds.H > 860 {
+		t.Fatalf("selected last row %q not scrolled into visible dialog area: ok=%v bounds=%+v", lastTitle, ok, bounds)
+	}
+}
+
 func TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen(t *testing.T) {
 	started := make(chan struct{}, 1)
 	release := make(chan struct{})

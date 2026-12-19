@@ -21,6 +21,25 @@ type localSearchItem struct {
 	rank     int // 0=exact, 1=prefix, 2=substring
 }
 
+type searchMatchesCache struct {
+	query, origin, year, season string
+	remote                      bool
+	items                       []localSearchItem
+}
+
+func (s *State) invalidateGlobalSearch() {
+	s.searchMatches = searchMatchesCache{}
+	s.searchNormalizedTitles = nil
+}
+
+func (s *State) setKnownAnime(id string, anime Anime) {
+	if previous, exists := s.KnownAnime[id]; exists && previous == anime {
+		return
+	}
+	s.KnownAnime[id] = anime
+	s.invalidateGlobalSearch()
+}
+
 type globalSearchPreview struct {
 	anime   Anime
 	groups  []source.Group
@@ -34,6 +53,7 @@ type globalSearchPreview struct {
 func (s *State) ensureSearchCachesLoaded() {
 	origin := s.sourceOriginKey()
 	if s.searchCacheLoadedDir != s.Dir {
+		s.invalidateGlobalSearch()
 		s.searchCacheLoadedDir = s.Dir
 		if cache, ok := readSearchCache(s.Dir); ok {
 			s.searchCache = cache
@@ -51,6 +71,9 @@ func (s *State) needsCatalogCache(origin string) bool {
 }
 
 func (s *State) restoreCatalogCache(origin string, merged []catalogSnapshot) {
+	s.cachedSeasonsLoaded = true
+	s.cachedSeasonsLoadedDir = s.Dir
+	s.cachedSeasonsLoadedOrigin = origin
 	if merged == nil {
 		return
 	}
@@ -61,9 +84,7 @@ func (s *State) restoreCatalogCache(origin string, merged []catalogSnapshot) {
 		}
 	}
 	s.cachedSeasons = merged
-	s.cachedSeasonsLoaded = true
-	s.cachedSeasonsLoadedDir = s.Dir
-	s.cachedSeasonsLoadedOrigin = origin
+	s.invalidateGlobalSearch()
 }
 
 func (s *State) rememberCatalogSeason(key catalogKey, rows []source.Anime) {
@@ -73,6 +94,7 @@ func (s *State) rememberCatalogSeason(key catalogKey, rows []source.Anime) {
 	copied := make([]source.Anime, len(rows))
 	copy(copied, rows)
 	s.cachedSeasons = mergeCatalogSnapshots(s.cachedSeasons, catalogSnapshot{Key: key, Rows: copied})
+	s.invalidateGlobalSearch()
 }
 
 func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey string, keyboard, autoRun bool) {
@@ -81,6 +103,7 @@ func (s *State) openGlobalSearch(query string, trigger ui.Rect, triggerKey strin
 	s.beginModalDialog(&s.globalSearchDialogNav, triggerKey, trigger, keyboard)
 	s.GlobalSearchOpen = true
 	s.GlobalSearchScroll = ui.ScrollState{}
+	s.globalSearchList = ui.ListState{}
 	s.globalSearchSelected = -1
 	s.globalSearchScrollSelected = false
 	s.globalSearchFocusInput = true
@@ -109,6 +132,7 @@ func (s *State) closeGlobalSearch(restoreFocus bool) {
 		s.GlobalSearchFromCache = false
 	}
 	s.GlobalSearchOpen = false
+	s.searchMatches = searchMatchesCache{}
 	s.globalSearchSelected = -1
 	s.globalSearchScrollSelected = false
 	s.globalSearchFocusInput = false
@@ -128,6 +152,7 @@ func (s *State) clearGlobalSearchPreview() {
 }
 
 func (s *State) syncGlobalSearchQueryState() {
+	s.searchMatches = searchMatchesCache{}
 	norm := normalize(strings.TrimSpace(s.GlobalSearchQuery))
 	if norm == "" || norm != s.globalSearchActiveQuery {
 		if s.globalSearchCancel != nil {
@@ -145,10 +170,12 @@ func (s *State) syncGlobalSearchQueryState() {
 	s.globalSearchSelected = -1
 	s.globalSearchScrollSelected = false
 	s.GlobalSearchScroll = ui.ScrollState{}
+	s.globalSearchList = ui.ListState{}
 }
 
 func (s *State) runGlobalSearch(forceRefresh bool) {
 	s.ensureSearchCachesLoaded()
+	s.searchMatches = searchMatchesCache{}
 	trimmed := strings.TrimSpace(s.GlobalSearchQuery)
 	norm := normalize(trimmed)
 	if norm == "" {
@@ -165,6 +192,7 @@ func (s *State) runGlobalSearch(forceRefresh bool) {
 	s.globalSearchActiveQuery = norm
 	s.GlobalSearchError = ""
 	s.GlobalSearchScroll = ui.ScrollState{}
+	s.globalSearchList = ui.ListState{}
 	s.globalSearchSelected = -1
 	s.globalSearchScrollSelected = false
 
@@ -210,6 +238,7 @@ func (s *State) runGlobalSearch(forceRefresh bool) {
 			s.GlobalSearchResults = s.materializeSearchAnime(rows)
 			if client.Origin() == origin {
 				s.searchCache.put(origin, trimmed, rows, time.Now())
+				s.invalidateGlobalSearch()
 				snapshot := s.searchCache.clone()
 				go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
 			}
@@ -239,7 +268,7 @@ func (s *State) materializeSearchAnime(rows []source.Anime) []Anime {
 	for _, row := range rows {
 		existing, ok := s.KnownAnime[row.ID]
 		anime := mergeKnownAnime(fromAnime(row), existing, ok)
-		s.KnownAnime[row.ID] = anime
+		s.setKnownAnime(row.ID, anime)
 		out = append(out, anime)
 	}
 	return out
@@ -255,7 +284,7 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 	s.clearGlobalSearchPreview()
 	known, hasKnown := s.KnownAnime[anime.ID]
 	anime = mergeKnownAnime(anime, known, hasKnown)
-	s.KnownAnime[anime.ID] = anime
+	s.setKnownAnime(anime.ID, anime)
 	preview := &globalSearchPreview{anime: anime}
 	s.globalSearchPreview = preview
 	if cached, ok := s.cachedDetail(anime.ID); ok {
@@ -314,7 +343,7 @@ func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
 					known.Day = fetched.Day
 				}
 			}
-			s.KnownAnime[id] = known
+			s.setKnownAnime(id, known)
 		})
 	}()
 }
@@ -345,7 +374,7 @@ func (s *State) jumpGlobalSearchVersionSetup(anime Anime) {
 		return
 	}
 	known, hasKnown := s.KnownAnime[anime.ID]
-	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	s.setKnownAnime(anime.ID, mergeKnownAnime(anime, known, hasKnown))
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openAnime(anime.ID, from)
@@ -356,7 +385,7 @@ func (s *State) jumpGlobalSearchFollowedResources(anime Anime) {
 		return
 	}
 	known, hasKnown := s.KnownAnime[anime.ID]
-	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	s.setKnownAnime(anime.ID, mergeKnownAnime(anime, known, hasKnown))
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openFollowedResources(anime.ID, from)
@@ -367,7 +396,7 @@ func (s *State) jumpGlobalSearchGroup(anime Anime, groupID string) {
 		return
 	}
 	known, hasKnown := s.KnownAnime[anime.ID]
-	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	s.setKnownAnime(anime.ID, mergeKnownAnime(anime, known, hasKnown))
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openAnimeGroup(anime.ID, groupID, from)
@@ -378,7 +407,7 @@ func (s *State) jumpGlobalSearchLibrary(anime Anime, subID string) {
 		return
 	}
 	known, hasKnown := s.KnownAnime[anime.ID]
-	s.KnownAnime[anime.ID] = mergeKnownAnime(anime, known, hasKnown)
+	s.setKnownAnime(anime.ID, mergeKnownAnime(anime, known, hasKnown))
 	from := s.globalSearchReturnPage()
 	s.closeGlobalSearch(false)
 	s.openLibraryFrom(subID, from)
@@ -415,18 +444,30 @@ func (s *State) localSearchMatches(query string) []localSearchItem {
 	s.ensureSearchCachesLoaded()
 	origin := s.sourceOriginKey()
 	items := map[string]localSearchItem{}
+	followedIDs := make(map[string]bool, len(s.Subscriptions))
+	for _, sub := range s.Subscriptions {
+		followedIDs[sub.AnimeID] = true
+	}
+	if s.searchNormalizedTitles == nil {
+		s.searchNormalizedTitles = make(map[string]string)
+	}
 
 	add := func(a Anime, season string, sourceRank int) {
 		if a.ID == "" || strings.TrimSpace(a.Title) == "" {
 			return
 		}
-		rank, ok := matchTitleRank(normalize(a.Title), norm)
+		title, exists := s.searchNormalizedTitles[a.Title]
+		if !exists {
+			title = normalize(a.Title)
+			s.searchNormalizedTitles[a.Title] = title
+		}
+		rank, ok := matchTitleRank(title, norm)
 		if !ok {
 			return
 		}
 		known, hasKnown := s.KnownAnime[a.ID]
 		a = mergeKnownAnime(a, known, hasKnown)
-		followed := s.isFollowingAnime(a.ID)
+		followed := followedIDs[a.ID]
 		if existing, exists := items[a.ID]; exists {
 			if existing.season == "" && season != "" {
 				existing.season = season
@@ -523,6 +564,14 @@ func (s *State) globalSearchVisibleItems() (items []localSearchItem, remoteActiv
 	if norm == "" {
 		return nil, false
 	}
+	s.ensureSearchCachesLoaded()
+	origin := s.sourceOriginKey()
+	remoteActive = s.globalSearchActiveQuery == norm
+	cached := s.searchMatches
+	if cached.query == norm && cached.origin == origin && cached.year == s.Year &&
+		cached.season == s.Season && cached.remote == remoteActive {
+		return cached.items, remoteActive
+	}
 	if s.globalSearchActiveQuery == norm {
 		remoteActive = true
 		if len(s.GlobalSearchResults) == 0 {
@@ -537,9 +586,12 @@ func (s *State) globalSearchVisibleItems() (items []localSearchItem, remoteActiv
 				followed: s.isFollowingAnime(a.ID),
 			})
 		}
-		return out, true
+		items = out
+	} else {
+		items = s.localSearchMatches(trimmed)
 	}
-	return s.localSearchMatches(trimmed), false
+	s.searchMatches = searchMatchesCache{query: norm, origin: origin, year: s.Year, season: s.Season, remote: remoteActive, items: items}
+	return items, remoteActive
 }
 
 func (s *State) cachedSeasonTagsByAnimeID() map[string]string {
@@ -697,19 +749,23 @@ func (s *State) globalSearchDialog(c *ui.Context) {
 			ui.Divider(c).Background(pal.line)
 
 			renderList := func() {
-				ui.Scroll(c.Key("global-search-scroll")).TrackScroll(&s.GlobalSearchScroll).Fill().Children(func() {
-					ui.Column(c).Padding(12, 16, 20).Gap(12).Children(func() {
-						if trimmed == "" {
-							s.globalSearchIdleContent(c)
-							return
-						}
-						if remoteActive {
-							s.globalSearchRemoteContent(c, trimmed, items)
-							return
-						}
-						s.globalSearchLocalContent(c, trimmed, items)
+				if len(items) >= virtualListThreshold && trimmed != "" && (!remoteActive || !s.GlobalSearchLoading && s.GlobalSearchError == "") {
+					s.globalSearchVirtualResults(c, trimmed, items, remoteActive)
+				} else {
+					ui.Scroll(c.Key("global-search-scroll")).TrackScroll(&s.GlobalSearchScroll).Fill().Children(func() {
+						ui.Column(c).Padding(12, 16, 20).Gap(12).Children(func() {
+							if trimmed == "" {
+								s.globalSearchIdleContent(c)
+								return
+							}
+							if remoteActive {
+								s.globalSearchRemoteContent(c, trimmed, items)
+								return
+							}
+							s.globalSearchLocalContent(c, trimmed, items)
+						})
 					})
-				})
+				}
 				bottomScrollEdge(c, pal.dialogSurface)
 			}
 
@@ -940,9 +996,7 @@ func (s *State) globalSearchIdleContent(c *ui.Context) {
 func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []localSearchItem) {
 	pal := colors(c)
 	if len(items) > 0 {
-		ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Text(c, fmt.Sprintf("本地缓存 · %d", len(items))).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
-		})
+		s.globalSearchLocalHeader(c, len(items))
 		ui.Column(c).Gap(2).Children(func() {
 			for i, item := range items {
 				s.globalSearchResultRow(c, "local", i, item, i == s.globalSearchSelected)
@@ -956,6 +1010,18 @@ func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []
 			caption(c, "本地缓存中没有匹配番剧")
 		})
 	}
+	s.globalSearchRemoteTrigger(c, trimmed)
+}
+
+func (s *State) globalSearchLocalHeader(c *ui.Context, count int) {
+	pal := colors(c)
+	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+		ui.Text(c, fmt.Sprintf("本地缓存 · %d", count)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+	})
+}
+
+func (s *State) globalSearchRemoteTrigger(c *ui.Context, trimmed string) {
+	pal := colors(c)
 	origin := s.sourceOriginKey()
 	_, hasFreshCache := s.searchCache.lookup(origin, trimmed, time.Now())
 	actionLabel := fmt.Sprintf("在蜜柑全站搜索「%s」", trimmed)
@@ -1001,17 +1067,7 @@ func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items [
 		})
 		return
 	}
-	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-		header := fmt.Sprintf("蜜柑全站 · %d 部番剧", len(items))
-		if s.GlobalSearchFromCache {
-			header += " · 已缓存"
-		}
-		ui.Text(c, header).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
-		ui.Spacer(c)
-		compactQuiet(c, "global-search-refresh", "刷新", func() {
-			s.runGlobalSearch(true)
-		}).TextColor(pal.muted).Disabled(s.Source == nil)
-	})
+	s.globalSearchRemoteHeader(c, len(items))
 	if len(items) == 0 {
 		ui.Column(c).Padding(28, 12).Center().Gap(8).Children(func() {
 			ui.Text(c, "没有找到相关番剧").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
@@ -1026,11 +1082,78 @@ func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items [
 	})
 }
 
+func (s *State) globalSearchRemoteHeader(c *ui.Context, count int) {
+	pal := colors(c)
+	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
+		header := fmt.Sprintf("蜜柑全站 · %d 部番剧", count)
+		if s.GlobalSearchFromCache {
+			header += " · 已缓存"
+		}
+		ui.Text(c, header).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+		ui.Spacer(c)
+		compactQuiet(c, "global-search-refresh", "刷新", func() {
+			s.runGlobalSearch(true)
+		}).TextColor(pal.muted).Disabled(s.Source == nil)
+	})
+}
+
+func (s *State) globalSearchVirtualResults(c *ui.Context, trimmed string, items []localSearchItem, remote bool) {
+	scope := "local"
+	count := len(items) + 2
+	if remote {
+		scope = "remote"
+		count--
+	}
+	if s.globalSearchScrollSelected && s.globalSearchSelected >= 0 {
+		s.globalSearchList.ScrollIntoView(s.globalSearchSelected + 1)
+		s.globalSearchScrollSelected = false
+	}
+	ui.List(c.Key("global-search-scroll"), &s.globalSearchList, count).
+		TrackScroll(&s.GlobalSearchScroll).Fill().
+		ItemKey(func(pos int) any {
+			if pos == 0 {
+				return 0
+			}
+			if pos > len(items) {
+				return 1
+			}
+			return items[pos-1].anime.ID
+		}).Rows(func(row ui.ListRow) {
+		c := row.Context
+		switch {
+		case row.Index == 0:
+			ui.Column(c).FillWidth().Padding(12, 16, 12).Children(func() {
+				if remote {
+					s.globalSearchRemoteHeader(c, len(items))
+				} else {
+					s.globalSearchLocalHeader(c, len(items))
+				}
+			})
+		case row.Index > len(items):
+			ui.Column(c).FillWidth().Padding(12, 16, 20).Gap(12).Children(func() {
+				ui.Box(c).Padding(4, 12).Children(func() { ui.Divider(c).Background(colors(c).line) })
+				s.globalSearchRemoteTrigger(c, trimmed)
+			})
+		default:
+			index := row.Index - 1
+			bottom := float32(2)
+			if index == len(items)-1 {
+				bottom = 0
+				if remote {
+					bottom = 20
+				}
+			}
+			ui.Column(c).FillWidth().Padding(0, 16, bottom).Children(func() {
+				s.globalSearchResultRow(c, scope, index, items[index], index == s.globalSearchSelected)
+			})
+		}
+	})
+}
+
 func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, item localSearchItem, selected bool) {
 	pal := colors(c)
 	anime := item.anime
-	subs := s.animeSubscriptions(anime.ID)
-	following := len(subs) > 0
+	following := item.followed
 	previewed := s.globalSearchPreview != nil && s.globalSearchPreview.anime.ID == anime.ID
 	row := ui.ButtonBase(c.Key(fmt.Sprintf("global-result-%s-%s", scope, anime.ID))).
 		Label("预览 "+anime.Title).

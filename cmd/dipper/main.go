@@ -410,15 +410,7 @@ func main() {
 				case <-ctx.Done():
 					return
 				case <-ticker.C:
-					state, e := kernel.Snapshot()
-					snapshots := engine.Snapshot()
-					s.Update(func() {
-						if e != nil {
-							s.SaveError = e.Error()
-							return
-						}
-						s.project(state, snapshots)
-					})
+					s.refreshState()
 				}
 			}
 		}()
