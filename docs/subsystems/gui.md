@@ -758,23 +758,27 @@ live updates and filter changes are reflected in the next rebuild.
 
 The browse page caches visited seasonal catalogs per `(origin, year, season)`
 in `catalog.json` under the data directory (retaining up to 64 seasons while
-staying readable from legacy single-season snapshots) and restores the matching
-season before refreshing in the background. If the refresh fails, cached rows
+staying readable from legacy single-season snapshots). The initial load reads
+the origin's saved seasons off the UI thread. Returning to a season in the
+memory cache restores its rows during the navigation action, before refreshing
+in the background. If the refresh fails, cached rows
 remain available with a retry action. Older requests cannot replace a newer
 view. Cached seasons also feed instant local matching in global search,
 alongside origin-scoped search results persisted in `search-cache.json`.
 
 The view registers detail posters first, then visible grid posters, then grid
-posters up to 900 DIPs above or below the scroll viewport. MyGo
+posters within 240 DIPs above or 640 DIPs below the scroll viewport. MyGo
 reevaluates the viewport after layout and scrolling. The scheduler deduplicates demand by original
 URL and withdraws queued requests that leave the demand range or yield to a
 higher priority. A started download can finish into disk cache after scrolling
 away. It is canceled when no covers are wanted or when a newly visible cover
 needs a full download slot and the started download is outside the demand
 range. Up to six disk probes are scheduled while at most two covers decode at
-once, independently of up to six cover downloads. At most one cover waits for
+once, independently of up to six cover downloads. A disk probe leaves the
+decode queue when its poster moves outside the demand range. At most one cover waits for
 request admission so a newly visible cover can move ahead of a queued
-prefetch. Up to five offscreen downloads use idle slots after visible requests
+prefetch. A visible disk miss can start its request while another visible
+poster is still being read or decoded. Up to five offscreen downloads use idle slots after visible requests
 have been admitted, leaving a slot available for new visible demand. The UI
 thread keeps finished bitmaps in the bounded memory cache even if they finish
 just after scrolling away.
@@ -799,7 +803,11 @@ above 96 MiB. Disk reads update recency in memory and persist it at most
 hourly per file.
 
 Large non-JPEG bitmaps are scaled proportionally to a 512-pixel long edge.
-JPEGs retain MyGo's EXIF orientation handling. The bitmap LRU targets 128 MiB
+The scaled artwork is also encoded as a lossless PNG in the versioned
+`prepared-v1` subdirectory, with its own 128 MiB disk budget. Subsequent
+loads try this display-sized artwork first, falling back to the original if
+the prepared file is missing or corrupt. JPEGs are scaled using MyGo's EXIF
+orientation handling. The bitmap LRU targets 128 MiB
 of estimated pixel storage and keeps the current demand resident. Grid cards
 retain the decoded aspect ratio across bitmap eviction. Detail slots keep a
 fixed contain frame.

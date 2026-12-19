@@ -132,6 +132,8 @@ func removalFixture(t *testing.T, engine *removalTestEngine) (*State, *ui.Tester
 	}
 	s := uiFixture(t, "downloads")
 	s.Core, s.Engine, s.Ctx = kernel, engine, t.Context()
+	s.notifyDebounce = time.Hour
+	t.Cleanup(s.cancelNotifyTimers)
 	updates := make(chan func(), 2)
 	s.Update = func(fn func()) { updates <- fn }
 	s.project(state, engine.Snapshot())
@@ -140,9 +142,12 @@ func removalFixture(t *testing.T, engine *removalTestEngine) (*State, *ui.Tester
 
 func awaitRemovalAction(t *testing.T, s *State, updates <-chan func()) {
 	t.Helper()
+	if !s.Busy {
+		t.Fatal("removal action did not start")
+	}
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
-	for range 2 {
+	for s.Busy {
 		select {
 		case fn := <-updates:
 			fn()
@@ -294,6 +299,8 @@ func removalResource(name, hash string) core.Resource {
 func TestUIBatchRemoveDownloadGroup(t *testing.T) {
 	engine := &removalTestEngine{}
 	s, tt, sub, _, updates := removalFixture(t, engine)
+	notified := false
+	s.SendNotification = func(downloadNotice) { notified = true }
 	hiddenHash, historyHash, otherHash, lateHash := strings.Repeat("01", 20), strings.Repeat("02", 20), strings.Repeat("03", 20), strings.Repeat("04", 20)
 	addRemovalTasks(t, s, sub.ID, removalResource("被筛选隐藏的任务", hiddenHash), removalResource("以前下载的任务", historyHash))
 	other := removalResource("另一部番剧的任务", otherHash)
@@ -334,8 +341,13 @@ func TestUIBatchRemoveDownloadGroup(t *testing.T) {
 	addRemovalTasks(t, s, sub.ID, removalResource("确认过程中新增的任务", lateHash))
 	project()
 	tt.Frame()
+	// Simulate the completion notification timer firing before deletion settles.
+	s.Update(func() { s.flushNotifyBatch(sub.Anime.ID) })
 	uiClick(t, tt, "确认删除 2 个任务和文件")
 	awaitRemovalAction(t, s, updates)
+	if !notified {
+		t.Fatal("the queued completion notification was not delivered")
+	}
 	if s.SaveError != "" || s.Notice != "已删除 2 个下载任务" {
 		t.Fatalf("batch removal result: notice=%q error=%q", s.Notice, s.SaveError)
 	}

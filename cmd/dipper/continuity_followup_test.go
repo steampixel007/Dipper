@@ -411,6 +411,70 @@ func TestUISeasonLoadCarriesSharedPostersWithoutKeepingTheirActions(t *testing.T
 	}
 }
 
+func TestUISlowSeasonLoadReleasesOutgoingGrid(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+	m := &s.browseGridMotion
+	outgoing := s.Catalog[0]
+	s.changeSeason(-1)
+	s.Catalog, s.SourceLoading = nil, true
+	tt.Frame()
+	if _, ok := m.held[outgoing.ID]; !ok {
+		t.Fatal("the outgoing poster was not held during the initial transition")
+	}
+
+	// Delay the response beyond both the snapshot hold and grid exit animation.
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	if len(m.held) != 0 || m.active != nil || len(m.shown) != 0 {
+		t.Fatal("the old grid is still painted during a slow catalog request")
+	}
+	status := requireLayoutBound(t, tt, "正在加载番剧目录…", 1320, 860)
+	if status.Y < 300 {
+		t.Fatalf("the waiting catalog did not reveal its loading view: %+v", status)
+	}
+	uiClick(t, tt, "周三")
+	if s.Day != 3 {
+		t.Fatal("weekday selection did not respond during loading")
+	}
+	before := s.Year + s.Season
+	uiClick(t, tt, "上一季")
+	if s.Year+s.Season == before {
+		t.Fatal("season navigation did not respond during loading")
+	}
+	uiClick(t, tt, "设置")
+	if s.Page != "settings" {
+		t.Fatal("sidebar navigation did not respond during loading")
+	}
+}
+
+func TestUISlowSeasonLoadDoesNotHoldExitingGridAgain(t *testing.T) {
+	s := uiFixture(t, "browse")
+	s.ReduceEffects = false
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(350 * time.Millisecond)
+	tt.Frame()
+	s.changeSeason(-1)
+	s.Catalog, s.SourceLoading = nil, true
+	tt.Frame()
+	tt.Advance(gridSeasonHoldLimit + time.Millisecond)
+	tt.Frame()
+	m := &s.browseGridMotion
+	if m.active == nil || len(m.held) != 0 {
+		t.Fatal("the outgoing grid did not begin exiting")
+	}
+	s.changeSeason(-1)
+	tt.Frame()
+	if len(m.held) != 0 {
+		t.Fatal("another season change brought the outgoing grid back")
+	}
+}
+
 func TestUIHistoryRemovalPanelUsesTheMenuItemAndReturnsFocus(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.ReduceEffects = false
