@@ -1,4 +1,4 @@
-<!-- reviewed-through: 057281f (2026-12-05 15:57 +0800) -->
+<!-- reviewed-through: 5ebae8f (2026-12-19 21:48 +0800) -->
 # Lessons from merged work
 
 Each day the commits since the `reviewed-through` mark above are reviewed:
@@ -130,10 +130,11 @@ once it moves.
 - 2aee3cf fetches and caches original artwork, sizes browse and following covers by natural aspect ratio, and covers artwork edges and cached thumbnails in regression tests.
 - Seen 1× (2026-11-20).
 
-**Wait for the durable effect before asserting recovery.**
+**Wait for the operation's completion state before asserting its effects.**
 - The interrupted removal and redownload tests polled downloader call counts before checking stored records. A count could change before startup recovery had finished writing those records, so a correct recovery could fail the test.
 - 334c6bb waits for startup work to finish in both tests with the scheduler disabled, then checks the counts and the committed state.
-- Seen 1× (2026-11-20).
+- Recurred in `TestUIBatchRemoveDownloadGroup` from 64fe748: a notification callback could run between the two UI updates the test awaited, leaving the deletion's notice and error empty when asserted. Fixed in 79a52ac: require `Busy` at the start, drain updates until it clears, control the notification timer, and inject a completion notification before confirming deletion. The old wait produced a real red, and the fix passed 20 race-detector runs.
+- Seen 2× (2026-11-20, 2026-12-19).
 
 **Classify permanent conflicts separately from transient failures so retry loops terminate.**
 - Before 7722587, `ownership.conflicts` returned a plain error when a second task collided with an existing file claim; `core.flush` treated every submit error as transient, kept the duplicate `ItemPending`, and retried it on backoff indefinitely.
@@ -145,10 +146,11 @@ once it moves.
 - Fixed in f8bc473: `releaseAudioValue` removes matched spans before testing subsequent patterns, and `releasePrefixedEpisodeRange` handles `EP`-prefixed ranges (`TestReleaseVersionAudioAliases`, `TestReleaseVersionEpisodePrefixedCollections`).
 - Seen 1× (2026-12-05).
 
-**A cache invalidation clears every gate that suppresses a reload, not only the cache map.**
+**A cache's reload gate reflects whether the required data has actually been loaded.**
 - 3803c96 added a per-origin `detailCache` cleared on source-route switch, while `openBrowseDetail` still gated `loadBrowseSummary` on `anime.Summary == ""`. Because `KnownAnime` retained synopses across route switches, reopening a poster skipped the reload and left subtitle groups permanently unloaded with no retry button.
 - Fixed in da856f0: trigger `loadBrowseSummary` on every `detailCache` miss, keep the retained synopsis visible while reloading, and show loading and retry states for subtitle groups (`TestUIBrowseDetailReloadsAfterCacheInvalidation`).
-- Seen 1× (2026-12-05).
+- Recurred in c38456a: startup `setCatalog` recorded the current season and populated the directory/origin fields that also gated disk loading, so global search skipped the persisted historical seasons on restart. Fixed in dbb4006: track whether the historical cache was loaded explicitly and merge the in-memory seasons over the disk entries (`TestStartupSetCatalogPreservesHistoricalSeasonsInLocalSearch`).
+- Seen 2× (2026-12-05, 2026-12-19).
 
 **Fence third-party background work on your own canceled context; `Close()` may not stop it.**
 - `anacrolix/torrent`'s `regularTrackerAnnounceDispatcher` keeps running after `Client.Close()`, and after a dropped torrent finishes a stopped announce, `nextAnnounceEvent` returns `(None, zero time)` which the dispatcher treats as overdue until GC collects the torrent. Under `-race`, `TestTrackerRestartStopsHTTPAnnouncesToDisabledAddress` caught a stray announce from the closed first engine after restart.
@@ -174,6 +176,67 @@ once it moves.
 - b86e292 added overlapped `ReadFile`/`WriteFile` in `windowsPipeConn`, where `Close()` called `CancelIoEx(h, nil)` and waited for `inflight` to reach zero. If `Close()` ran `CancelIoEx` between `acquire()` and `ReadFile`/`WriteFile`, the newly submitted I/O missed cancellation and hung indefinitely while `Close()` waited on `inflight`.
 - Fixed in 648c7ed (PR #160): create the event before `acquire()`, re-check `isClosed()` whenever `ReadFile`/`WriteFile` returns `ERROR_IO_PENDING`, and issue `CancelIoEx(h, &ov)` before `GetOverlappedResult` (`TestWindowsNamedPipeCloseBeforeReadSubmissionCancelsPromptly`). Follow-up b0d7421 guarded the test's timeout cleanup from draining channels already received by the select loop.
 - Seen 1× (2026-12-05).
+
+**A single-row control enforces that layout across fractional measurements.**
+- d5ba1cb put `Wrap()` on the new animated segmented tracks. A two-digit unread count measured 66.77 DIP and wrapped the second segment below the first even at the ordinary window size.
+- Fixed in 53c9762: use `Shrink(0)` on the gliding track and `FillWidth()` on the suggested-word track. `TestUIFollowingFilterStaysSingleRowAcrossCountsAndScales` exercises four counts, three window/text-scale combinations, and 1×, 1.25× and 1.5× DPI.
+- Seen 1× (2026-12-19).
+
+**Captured images, their destination rectangles and their clips use explicit coordinate spaces.**
+- The elastic indicator offset inside offscreen effect layers was corrected in 0260c2c by deriving its local target from both elements' `LayoutBounds()`. 8e9f059 also corrected window-space clipping of resource list captures.
+- a20d0b4 fixed another conversion in `browseImagePart.retain`: a crop copied into a crop-sized canvas must reset its source pixel origin to zero (`TestUILibraryCoverFlightPreservesLoadingPlaceholder`).
+- After the MyGo upgrade, 24d4eab converted window-space list snapshots and clips into painter-local coordinates consistently, preserving the ancestor's subpixel transform. Removing this conversion made `TestUIResourceAndTrackerContinuity` fail with 1,446 changed pixels.
+- Seen 1× (2026-12-19).
+
+**Test an animated handoff while its content, input and direction can still change.**
+- 9b27289 passed its initial grid reflow checks, but the follow-up bd7ed80 found a cross-row frame with a missing cover and lost pointer targets. It splits the moving card across row edges, resumes from the painted frame, and retains the original targets for surviving actions (`TestUIBrowseCrossRowPosterStaysVisible`, `TestUIFollowingReflowKeepsOriginalNewResourcesTarget`, `TestUIBrowseReflowKeepsOriginalPointerTarget`).
+- 27c4aca replaced the Following-to-library cover handoff with one retained cover through late artwork arrival and reversal. `TestUIEpisodeLibraryFlightKeepsOneCoverWhenArtworkRefreshes` caught the earlier handoff and a broken reversal. `TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize` caught a duplicate exit cover.
+- Seen 1× (2026-12-19).
+
+**A visual test isolates the target pixels from its neighbors and checks the intended geometry.**
+- Under Linux Pango metrics, the tracker pagination test's padded title probe reached an adjacent action button. Its border shifted the measured center by 27 px, obscuring an actual 11 px slide, after the MyGo upgrade in 24d4eab.
+- Fixed in 4d9dc6f: sample the row's specific action button with zero horizontal padding, and also check the title's intermediate and settled bounds in both directions. `TestUITrackerDialogContinuityNavigationEditorsAndPagination` produced a real red with the slide direction forced to zero.
+- Seen 1× (2026-12-19).
+
+**Canceling a request clears the state that would present it as a completed result.**
+- c38456a canceled global search on closing the popup and rejected stale callbacks by revision, but retained the active query while clearing `GlobalSearchLoading`. Reopening then displayed the canceled search as having found zero results.
+- Fixed in d82aa0f: clear the active query, remote results, error and cache flag when dismissing in-flight work. `TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen` holds a local HTTP request, dismisses the popup, drains the canceled callback and reopens it.
+- Seen 1× (2026-12-19).
+
+**Merging a partial record preserves the known value of each omitted field.**
+- c38456a merged search records without accounting for their missing broadcast weekday. Materializing a search result could replace a known day with `-1`, while substituting a missing map entry's zero value as the fallback would invent Sunday.
+- Fixed in d82aa0f: `mergeKnownAnime` takes both the previous record and whether it exists, preserving a known day when the incoming day is unknown. `TestGlobalSearchMaterializePreservesKnownWeekday` checks both a known anime and one absent from the map.
+- Seen 1× (2026-12-19).
+
+**Artwork priority follows the viewport, and obsolete work yields capacity to visible items.**
+- c38456a registered every global search result thumbnail as featured, so a broad query could pin offscreen artwork ahead of the visible rows. 528ceba switched them to viewport demand and reserved featured priority for the selected preview (`TestUIGlobalSearchResultCoversUseViewportDemand`).
+- 44b7a4f further separated cache probes from network admission, prevented queued requests from overfilling admission capacity, and canceled obsolete cache probes before decoding. Its regression checks cover a visible miss waiting for an unrelated probe, an exceeded admission limit, and a canceled probe taking a decode slot.
+- Seen 1× (2026-12-19).
+
+**A retained loading transition has its own deadline independent of the request.**
+- The season-change motion in PR #169 held the outgoing non-interactive poster grid until the replacement arrived. With a slow catalog response, the grid could remain indefinitely. An isolated Windows run with a 20 s loopback delay exercised navigation and repeated season changes.
+- Fixed in 44b7a4f: show a visited season from memory immediately, release the outgoing grid after at most 350 ms when waiting for a new season, and keep the loading view navigable. `TestUISlowSeasonLoadReleasesOutgoingGrid` and `TestUISlowSeasonLoadDoesNotHoldExitingGridAgain` caught both the indefinite hold and a subsequent change bringing that grid back.
+- Seen 1× (2026-12-19).
+
+**A large-list performance check measures work as the data grows and rechecks behavior.**
+- Following rebuilt its watch summaries by repeatedly scanning downloads, and episode comparison counted alternatives by scanning resources for every row. 9026937 aggregates them once per rebuild. The old comparison more than tripled frame allocations when the input doubled (`TestUIVersionComparisonRebuildAllocationsScaleWithList`); the follow summary regression also checks live updates, failed tasks and saved fallback counts.
+- d8141d9 eliminated repeated idle snapshots and periodic checkpoint writes, indexed resource lookups and virtualized history and search. Its regression tests cover committed revisions, changed transfers, unchanged checkpoints, cache invalidation, navigation to the last history record and keyboard selection of offscreen search results. Its large fixtures included 5,760 tasks and 800 search results.
+- Done right: these commits recorded synthetic benchmark sizes and limits separately from native Windows acceptance, and compared resting fixture renders while optimizing the existing interactions.
+- Seen 1× (2026-12-19).
+
+**A dependency upgrade is verified against the source it will actually integrate with.**
+- PR #166's MyGo dependency checks predated the large motion change in PR #169. When both changes met in 24d4eab, MyGo v0.11.1 changed the interaction between painter transforms and retained list images, and changed focus behavior when clicking non-focusable modal chrome.
+- 24d4eab repaired the paint conversion (`TestUIResourceAndTrackerContinuity`) and made the outside-click test check menu dismissal on chrome and focus transfer to another focusable control (`TestUIRowActionMenuContinuity`). The follow-up 4d9dc6f fixed a Linux-specific visual probe. The combined change also ran the torrent writer regressions and the pinned packaging tool check.
+- Seen 1× (2026-12-19).
+
+**An expanded rendering suite is measured under race instrumentation on the runner that executes it.**
+- The motion tests added in PR #169 increased the reported two-core Linux race run from about 6.5 minutes to 13–16 minutes. 7eea4d7, a20d0b4 and 464e024 reduced repeated blur, bitmap copying and font initialization by reusing capture layers and warm testers.
+- 8ec926d increased the race timeout to 25 minutes, but the run on main and PR #171 still reached that limit. 6bcfdb5 raised the test timeout to 45 minutes and the job timeout to 55 minutes. The commit records the timeout on `window_ui_test.go` and reports zero detected races before termination.
+- Seen 1× (2026-12-19).
+
+## Review findings covered by existing standards
+
+- 2026-12-19: PR #169 contains 16 UI change commits whose bodies lack recorded verification runs or results: 4272bdb, 4a51f30, 5a67612, 6cfbef6, e331d1b, a9e06b4, 6d4491d, a5928a7, 0260c2c, a5b7afa, 782d14f, a8f7fca, 636c432, 8e9f059, 7eea4d7 and 464e024. Their individual regression proof cannot be reconstructed from those bodies. Later commits contain verification records for overlapping behavior. The [Commits rule](docs/code-standards.md#commits) already requires recording the checks, real red and checks omitted with each change.
 
 ## Moved to the code standards
 
