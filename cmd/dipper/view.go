@@ -994,13 +994,24 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 	origin := s.sourceOriginKey()
 	motion := &s.browseGridMotion
 	const loadingText = "正在加载番剧目录…"
-	noCatalog := !s.catalogFromDisk && len(s.Catalog) == 0
+	noCatalog := !s.catalogFromCache && len(s.Catalog) == 0
 	loading := s.SourceLoading && noCatalog
 	held := loading && s.SourceError == "" && (motion.lastCtx.major != major || motion.held != nil) && motion.holdSeason(c, origin)
 	insetX := pageInsetX(c)
 	topPad := float32(36)
 	if textScale(c) > 1.5 {
 		topPad = 24
+	}
+	cols, cardWidth := gridColumnsForInner(width - insetX*2)
+	gridCtx := gridContextKey{
+		major:     major,
+		origin:    origin,
+		split:     split,
+		cols:      cols,
+		cardWidth: int(cardWidth + 0.5),
+	}
+	if loading && !held && motion.held != nil {
+		motion.sync(c, gridCtx, nil, s.SeasonDirection, false, s.SeasonKeyboard, s.reducedMotion(c))
 	}
 	ui.Column(c).Width(width).Shrink(0).FillHeight().MinHeight(0).Padding(topPad, insetX, 0).Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Margin(0, 0, 16, 0).Children(func() {
@@ -1050,7 +1061,6 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 					filtered = append(filtered, a)
 				}
 			}
-			cols, cardWidth := gridColumnsForInner(width - insetX*2)
 			filteredIDs := make([]string, len(filtered))
 			for i, a := range filtered {
 				filteredIDs[i] = a.ID
@@ -1065,13 +1075,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				}
 				gridKeyboard = s.SeasonKeyboard
 			}
-			motion.sync(c, gridContextKey{
-				major:     major,
-				origin:    origin,
-				split:     split,
-				cols:      cols,
-				cardWidth: int(cardWidth + 0.5),
-			}, filteredIDs, direction, s.browseSearchChanged, gridKeyboard, s.reducedMotion(c))
+			motion.sync(c, gridCtx, filteredIDs, direction, s.browseSearchChanged, gridKeyboard, s.reducedMotion(c))
 			s.browseSearchChanged = false
 			s.DayKeyboard = false
 			if len(filtered) == 0 {

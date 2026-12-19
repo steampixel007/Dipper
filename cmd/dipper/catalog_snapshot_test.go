@@ -150,3 +150,33 @@ func TestCatalogSnapshotRendersBeforeRefresh(t *testing.T) {
 		t.Fatal("catalog snapshot was reused for another year")
 	}
 }
+
+func TestCatalogSwitchRestoresVisitedSeasonImmediately(t *testing.T) {
+	s := uiFixture(t, "browse")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	defer server.CloseClientConnections()
+	s.Source = source.New(server.URL)
+	coverUpdates(t, s)
+	previous := catalogKey{Origin: server.URL, Year: 2026, Season: "夏"}
+	current := catalogKey{Origin: server.URL, Year: 2026, Season: "秋"}
+	s.rememberCatalogSeason(previous, []source.Anime{{ID: "previous", Title: "上一季番剧"}})
+	s.setCatalog(current, []source.Anime{{ID: "current", Title: "当季番剧"}})
+	s.Year, s.Season = "2026", "秋"
+	s.changeSeason(-1)
+	defer func() {
+		if s.catalogCancel != nil {
+			s.catalogCancel()
+		}
+	}()
+	if !s.SourceLoading || s.catalogShown != previous || len(s.Catalog) != 1 || s.Catalog[0].ID != "previous" {
+		t.Fatalf("returning to a visited season waited for background work: shown=%+v catalog=%+v", s.catalogShown, s.Catalog)
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiRequireText(t, tt, "上一季番剧")
+	if tt.HasText("正在加载番剧目录…") {
+		t.Fatal("cached season was replaced by a loader")
+	}
+}

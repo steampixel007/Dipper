@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"image"
 	"net/http"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,7 +87,7 @@ func TestUIPosterReturnKeepsDecodedArtwork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bitmap, err := decodeCover(data)
+	bitmap, _, err := decodeCover(data)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,6 +280,184 @@ func TestCoverWarmHitBypassesColdRequest(t *testing.T) {
 		t.Fatalf("unexpected duplicate or cache-hit request: %s", path)
 	default:
 	}
+}
+
+func TestCoverPreparedCacheRestoresAndRepairsArtwork(t *testing.T) {
+	resetCoverCache(t)
+	state := uiFixture(t, "browse")
+	original, err := os.ReadFile("../../internal/source/testdata/poster-original.webp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	state.Source = source.New(server.URL)
+	updates := coverUpdates(t, state)
+	key := server.URL + "/poster.webp"
+	hash := coverCacheKey(key)
+	originalPath := filepath.Join(state.CoverDir, hash)
+	preparedPath := filepath.Join(preparedCoverDir(state.CoverDir), hash)
+	state.coverLoader.disk.write(state.CoverDir, hash, original)
+	state.coverLoader.visible = []string{key}
+	load := func() {
+		t.Helper()
+		coversMu.Lock()
+		delete(covers, key)
+		coversMu.Unlock()
+		state.syncCovers()
+		awaitCoverUpdate(t, updates, func() bool {
+			return cachedCover(key) != nil || state.coverLoader.stages[key] == coverFailed
+		})
+		bitmap := cachedCover(key)
+		if bitmap == nil {
+			t.Fatal("cached artwork did not load")
+		}
+		if w, h := bitmap.Size(); w != 362 || h != 512 {
+			t.Fatalf("poster dimensions = %dx%d, want 362x512", w, h)
+		}
+	}
+	load()
+	prepared, err := os.ReadFile(preparedPath)
+	if err != nil {
+		t.Fatalf("prepared artwork was not cached: %v", err)
+	}
+	config, format, err := image.DecodeConfig(bytes.NewReader(prepared))
+	if err != nil || format != "png" || config.Width != 362 || config.Height != 512 {
+		t.Fatalf("prepared cache does not contain proportional display-sized artwork: %+v %s %v", config, format, err)
+	}
+	if data, err := os.ReadFile(originalPath); err != nil || !bytes.Equal(data, original) {
+		t.Fatalf("original artwork was lost while preparing the cache: %v", err)
+	}
+	if err := os.WriteFile(originalPath, []byte("unreadable original"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	load()
+	if err := os.Remove(originalPath); err != nil {
+		t.Fatal(err)
+	}
+	state.KnownAnime["prepared"] = Anime{ID: "prepared", Cover: key}
+	if got := state.cachedCoverBytes("prepared"); !bytes.Equal(got, prepared) {
+		t.Fatal("notification could not use the cached artwork after original eviction")
+	}
+	if err := os.WriteFile(originalPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(preparedPath, []byte("unreadable prepared artwork"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	load()
+	repaired, err := os.ReadFile(preparedPath)
+	if err != nil || !bytes.Equal(repaired, prepared) {
+		t.Fatalf("invalid prepared cache was not repaired from the original: %v", err)
+	}
+	if got := requests.Load(); got != 0 {
+		t.Fatalf("cache hits caused %d requests", got)
+	}
+}
+
+func TestCoverVisibleMissStartsWhileEarlierProbeWaits(t *testing.T) {
+	resetCoverCache(t)
+	state := uiFixture(t, "browse")
+	poster, err := os.ReadFile("../../internal/source/testdata/poster-original.webp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write(poster)
+	}))
+	defer server.Close()
+	state.Source = source.New(server.URL)
+	updates := coverUpdates(t, state)
+	first, second := server.URL+"/first", server.URL+"/second"
+	loader := &state.coverLoader
+	loader.visible = []string{first, second}
+	loader.wanted = slices.Clone(loader.visible)
+	loader.keep = map[string]bool{first: true, second: true}
+	loader.stages = map[string]coverStage{first: coverProbe, second: coverMiss}
+	loader.probes = 1
+	state.pumpCovers()
+	if loader.fetching[second] == nil {
+		t.Fatal("known visible miss waited for an unrelated disk probe")
+	}
+	awaitCoverUpdate(t, updates, func() bool { return cachedCover(second) != nil })
+}
+
+func TestCoverVisibleRequestsRespectAdmissionLimit(t *testing.T) {
+	resetCoverCache(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	for _, tc := range []struct {
+		name   string
+		count  int
+		status uint32
+	}{
+		{"started", source.MaxConcurrentCovers, coverStarted},
+		{"queued", 1, coverQueued},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			state := uiFixture(t, "browse")
+			state.Source = source.New(server.URL)
+			coverUpdates(t, state)
+			loader := &state.coverLoader
+			loader.fetching = make(map[string]*coverFlight)
+			for i := range tc.count {
+				key := fmt.Sprintf("%s/cover-%d", server.URL, i)
+				flight := &coverFlight{}
+				flight.start.Store(tc.status)
+				loader.fetching[key] = flight
+				loader.visible = append(loader.visible, key)
+			}
+			next := server.URL + "/next"
+			loader.visible = append(loader.visible, next)
+			loader.wanted = slices.Clone(loader.visible)
+			loader.stages = map[string]coverStage{next: coverMiss}
+			state.pumpCovers()
+			if loader.fetching[next] != nil {
+				t.Fatal("visible requests exceeded the admission limit")
+			}
+		})
+	}
+}
+
+func TestCoverScrollingCancelsUnneededDiskProbe(t *testing.T) {
+	resetCoverCache(t)
+	state := uiFixture(t, "browse")
+	poster, err := os.ReadFile("../../internal/source/testdata/poster-original.webp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	state.Source = source.New(server.URL)
+	updates := coverUpdates(t, state)
+	loader := &state.coverLoader
+	loader.decodeGate = make(chan struct{}, 1)
+	loader.decodeGate <- struct{}{}
+	key := server.URL + "/old"
+	loader.disk.write(state.CoverDir, coverCacheKey(key), poster)
+	loader.visible = []string{key}
+	state.syncCovers()
+	if loader.probes != 1 {
+		t.Fatal("visible poster did not start a disk probe")
+	}
+	loader.visible = nil
+	state.syncCovers()
+	awaitCoverUpdate(t, updates, func() bool { return loader.probes == 0 })
+	if cachedCover(key) != nil {
+		t.Fatal("a canceled probe consumed a decode slot after scrolling away")
+	}
+	<-loader.decodeGate
+	loader.visible = []string{key}
+	state.syncCovers()
+	awaitCoverUpdate(t, updates, func() bool { return cachedCover(key) != nil })
 }
 
 func TestCoverColdFirstBatchStartsBeforeAnyResponse(t *testing.T) {
@@ -605,8 +785,11 @@ func TestUIPosterDemandFollowsViewport(t *testing.T) {
 			if len(state.coverLoader.nearby) == 0 {
 				t.Fatal("first layout did not register any near-viewport posters")
 			}
-			if !slices.Contains(state.coverLoader.nearby, "fixture-15") {
-				t.Fatalf("second offscreen row was not registered for prefetch: %v", state.coverLoader.nearby)
+			if !slices.Contains(state.coverLoader.nearby, "fixture-8") {
+				t.Fatalf("next offscreen row was not registered for prefetch: %v", state.coverLoader.nearby)
+			}
+			if slices.Contains(state.coverLoader.nearby, "fixture-15") {
+				t.Fatalf("farther offscreen row loaded before scrolling: %v", state.coverLoader.nearby)
 			}
 			if slices.Contains(state.coverLoader.visible, "fixture-47") || slices.Contains(state.coverLoader.nearby, "fixture-47") {
 				t.Fatal("far poster scheduled at startup")

@@ -10,6 +10,7 @@ import (
 const (
 	gridCardCaptureMargin = float32(32)
 	gridTabSlideDistance  = float32(16)
+	gridSeasonHoldLimit   = 350 * time.Millisecond
 )
 
 type gridContextKey struct {
@@ -74,6 +75,7 @@ type gridContinuity struct {
 	shownOrder []string
 	held       map[string]gridCardCapture
 	heldOrder  []string
+	heldUntil  time.Time
 	cards      map[string]ui.Element
 	actions    map[string]ui.Element
 	clicks     map[string]gridClick
@@ -158,14 +160,22 @@ func (m *gridContinuity) holdSeason(c *ui.Context, origin string) bool {
 		return false
 	}
 	if m.held == nil {
+		if len(m.lastIDs) == 0 {
+			return false
+		}
 		m.held = m.snapshotFrom(c.Now())
 		m.heldOrder = m.lastIDs
+		m.heldUntil = c.Now().Add(gridSeasonHoldLimit)
 		if m.active != nil && m.shownOrder != nil {
 			m.heldOrder = m.shownOrder
 		}
 		m.cancelActive()
 	}
-	return len(m.held) > 0
+	if remaining := m.heldUntil.Sub(c.Now()); len(m.held) > 0 && remaining > 0 {
+		c.After(remaining)
+		return true
+	}
+	return false
 }
 
 func (m *gridContinuity) paintHeldSeason(element ui.Element) {

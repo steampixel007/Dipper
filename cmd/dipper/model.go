@@ -203,7 +203,7 @@ type State struct {
 	detailCache                                        map[string]cachedDetail
 	catalogRevision, detailRevision, historyRevision   uint64
 	catalogCancel, detailCancel, historyCancel         context.CancelFunc
-	catalogFromDisk                                    bool
+	catalogFromCache                                   bool
 	catalogShown                                       catalogKey
 	catalogDisk                                        catalogDisk
 	cachedSeasons                                      []catalogSnapshot

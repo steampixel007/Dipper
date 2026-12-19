@@ -398,8 +398,11 @@ interpolation. Do not animate decoration.
    row's trailing edge and enter from the next row's leading edge rather than
    crossing diagonally over the grid.
    During a season or year change, the outgoing grid stays visible as a
-   non-interactive snapshot. The loading status sits beside the catalog heading
-   above the grid. Shared posters then move to their new positions by anime ID.
+   non-interactive snapshot for up to `350 ms`. The loading status sits beside
+   the catalog heading above the grid. If rows arrive during this interval,
+   shared posters move to their new positions by anime ID. If loading takes
+   longer, the outgoing posters fade away and the catalog shows its loading
+   state until rows arrive. Navigation and filters remain available.
 7. **Live data and inline state.** Progress bars (follow tiles, episode watch
    resume, downloads, software updates) interpolate smoothly (`Animate`) instead
    of snapping; live speeds and counts use `ContentTransition{Numeric: true}`;

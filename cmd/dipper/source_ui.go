@@ -62,6 +62,7 @@ func newState(dir string) *State {
 		s.CoverDir = filepath.Join(dir, "covers")
 	}
 	s.Update = func(fn func()) { fn() }
+	s.coverLoader.preparedDisk.limit = coverPreparedCap
 	s.setCurrentSeason()
 	s.Root, s.SaveError = initialDownloadRoot()
 	s.downloadLimitDraft = downloadLimitText(s.DownloadLimit)
@@ -151,18 +152,25 @@ func (s *State) refreshCatalog() {
 	if s.catalogShown != key || len(s.Catalog) == 0 {
 		s.Catalog = nil
 		s.catalogShown = catalogKey{}
-		s.catalogFromDisk = false
+		s.catalogFromCache = false
+		s.showCachedCatalog(key)
 	}
 	s.SourceLoading = true
 	s.SourceError = ""
+	loadDisk := s.needsCatalogCache(key.Origin)
 	go func() {
-		if snapshot, ok := readCatalogSnapshot(dir, key); ok {
-			update(func() {
-				if rev == s.catalogRevision && s.SourceLoading {
-					s.setCatalog(key, snapshot.Rows)
-					s.catalogFromDisk = true
-				}
-			})
+		if loadDisk {
+			seasons := readCachedCatalogSeasons(dir, key.Origin)
+			if len(seasons) != 0 {
+				update(func() {
+					if rev == s.catalogRevision && s.SourceLoading && dir == s.Dir {
+						s.restoreCatalogCache(key.Origin, seasons)
+						if s.catalogShown != key {
+							s.showCachedCatalog(key)
+						}
+					}
+				})
+			}
 		}
 		rows, err := client.Catalog(ctx, key.Year, key.Season)
 		if err == nil && client.Origin() == key.Origin {
@@ -178,9 +186,19 @@ func (s *State) refreshCatalog() {
 				return
 			}
 			s.setCatalog(key, rows)
-			s.catalogFromDisk = false
+			s.catalogFromCache = false
 		})
 	}()
+}
+
+func (s *State) showCachedCatalog(key catalogKey) {
+	for _, snapshot := range s.cachedSeasons {
+		if snapshot.Key == key && snapshot.Rows != nil {
+			s.setCatalog(key, snapshot.Rows)
+			s.catalogFromCache = true
+			return
+		}
+	}
 }
 
 func (s *State) setCatalog(key catalogKey, rows []source.Anime) {
@@ -400,7 +418,7 @@ func (s *State) switchSourceRoute(label string) {
 					s.SourceRoute = s.sourceLabel(s.Source.Origin())
 					s.Catalog = nil
 					s.catalogShown = catalogKey{}
-					s.catalogFromDisk = false
+					s.catalogFromCache = false
 					s.SourceRouteError += "；切回原线路失败：" + routeError(rollbackErr)
 				} else {
 					s.SourceRoute = previousLabel

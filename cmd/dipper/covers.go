@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/png"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -20,11 +22,12 @@ import (
 const (
 	coverMemoryCap     = 128 << 20
 	coverDiskCap       = 96 << 20
+	coverPreparedCap   = 128 << 20
 	coverFileCap       = 5 << 20
 	coverPixelCap      = 16 << 20
 	coverBitmapEdge    = 512
-	coverLookbehind    = 900
-	coverLookahead     = 900
+	coverLookbehind    = 240
+	coverLookahead     = 640
 	coverProbeLimit    = source.MaxConcurrentCovers
 	coverDecodeLimit   = 2
 	coverPrefetchLimit = source.MaxConcurrentCovers - 1
@@ -48,11 +51,13 @@ type coverLoader struct {
 	ratios                    map[string]float32
 	stages                    map[string]coverStage
 	probes                    int
+	probeCancels              map[string]context.CancelFunc
 	fetching                  map[string]*coverFlight
 	pauseUntil                time.Time
 	resume                    *time.Timer
 	decodeGate                chan struct{}
 	disk                      coverDisk
+	preparedDisk              coverDisk
 }
 
 type coverFlight struct {
@@ -121,6 +126,11 @@ func (s *State) syncCovers() {
 		for key, stage := range loader.stages {
 			if !loader.keep[key] && stage != coverProbe {
 				delete(loader.stages, key)
+			}
+		}
+		for key, cancel := range loader.probeCancels {
+			if !loader.keep[key] {
+				cancel()
 			}
 		}
 		for key, flight := range loader.fetching {
@@ -203,10 +213,7 @@ func (s *State) pumpCovers() {
 		}
 		stage, scheduled := loader.stages[key]
 		if !scheduled || stage == coverProbe {
-			if fetch == "" {
-				return
-			}
-			break
+			continue
 		}
 		if stage == coverMiss {
 			fetch = key
@@ -238,17 +245,6 @@ func (s *State) pumpCovers() {
 		}
 		return
 	}
-	prefetches := 0
-	active := 0
-	for key, flight := range loader.fetching {
-		state := flight.start.Load()
-		if state == coverQueued || state == coverStarted {
-			active++
-			if !loader.isVisible(key) {
-				prefetches++
-			}
-		}
-	}
 	visible := loader.isVisible(fetch)
 	if visible {
 		for key, flight := range loader.fetching {
@@ -260,17 +256,35 @@ func (s *State) pumpCovers() {
 			}
 		}
 	}
+	prefetches := 0
+	active := 0
+	for key, flight := range loader.fetching {
+		switch flight.start.Load() {
+		case coverQueued:
+			return
+		case coverStarted:
+			active++
+			if !loader.isVisible(key) {
+				prefetches++
+			}
+		}
+	}
 	if active >= source.MaxConcurrentCovers {
 		if !visible {
 			return
 		}
+		withdrawn := false
 		for key, flight := range loader.fetching {
 			if !loader.isVisible(key) {
 				if flight.start.CompareAndSwap(coverStarted, coverWithdrawn) {
 					flight.cancel()
+					withdrawn = true
 					break
 				}
 			}
+		}
+		if !withdrawn {
+			return
 		}
 	}
 	if !visible && prefetches >= coverPrefetchLimit {
@@ -300,21 +314,25 @@ func (s *State) probeCover(key string) {
 	loader := &s.coverLoader
 	loader.stages[key] = coverProbe
 	loader.probes++
-	dir, update, ctx := s.CoverDir, s.Update, s.Ctx
+	dir, update := s.CoverDir, s.Update
+	ctx, cancel := context.WithCancel(s.Ctx)
+	if loader.probeCancels == nil {
+		loader.probeCancels = make(map[string]context.CancelFunc)
+	}
+	loader.probeCancels[key] = cancel
+	keep := slices.Clone(loader.wanted)
 	go func() {
-		data, ok := loader.disk.read(dir, coverCacheKey(key))
-		var bitmap *ui.Bitmap
-		if ok {
-			bitmap, _ = s.decodeCoverData(ctx, data)
-		}
+		bitmap := s.readCover(ctx, dir, key, keep)
 		update(func() {
 			loader.probes--
+			delete(loader.probeCancels, key)
 			delete(loader.stages, key)
 			if bitmap != nil {
 				s.admitCover(key, bitmap)
-			} else if loader.keep[key] {
+			} else if loader.keep[key] && ctx.Err() == nil {
 				loader.stages[key] = coverMiss
 			}
+			cancel()
 			s.pumpCovers()
 		})
 	}()
@@ -345,7 +363,7 @@ func (s *State) fetchCover(key string) {
 			if flight.start.CompareAndSwap(coverStarted, coverDecoding) {
 				go update(s.pumpCovers)
 			}
-			bitmap, err = s.decodeCoverData(ctx, data)
+			bitmap, err = s.decodeAndPrepareCover(ctx, dir, key, data, keep)
 			if err == nil {
 				loader.disk.write(dir, coverCacheKey(key), data, keep...)
 			}
@@ -384,18 +402,69 @@ func recoverableCoverError(err error) bool {
 	return status.StatusCode == 429 || status.StatusCode >= 500
 }
 
-func (s *State) decodeCoverData(ctx context.Context, data []byte) (*ui.Bitmap, error) {
+func preparedCoverDir(dir string) string {
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "prepared-v1")
+}
+
+func (s *State) readCover(ctx context.Context, dir, key string, keep []string) *ui.Bitmap {
+	if ctx.Err() != nil {
+		return nil
+	}
+	loader := &s.coverLoader
+	hash := coverCacheKey(key)
+	if data, ok := loader.preparedDisk.read(preparedCoverDir(dir), hash); ok {
+		config, format, err := image.DecodeConfig(bytes.NewReader(data))
+		if err == nil && format == "png" && max(config.Width, config.Height) <= coverBitmapEdge {
+			bitmap, err := s.decodeAndPrepareCover(ctx, dir, key, data, keep)
+			if err == nil {
+				return bitmap
+			}
+		}
+	}
+	if ctx.Err() != nil {
+		return nil
+	}
+	if data, ok := loader.disk.read(dir, hash); ok {
+		bitmap, _ := s.decodeAndPrepareCover(ctx, dir, key, data, keep)
+		return bitmap
+	}
+	return nil
+}
+
+func (s *State) decodeAndPrepareCover(ctx context.Context, dir, key string, data []byte, keep []string) (*ui.Bitmap, error) {
+	bitmap, prepared, err := s.decodeCoverData(ctx, data, dir != "")
+	if len(prepared) != 0 && ctx.Err() == nil {
+		s.coverLoader.preparedDisk.write(preparedCoverDir(dir), coverCacheKey(key), prepared, keep...)
+	}
+	return bitmap, err
+}
+
+func (s *State) decodeCoverData(ctx context.Context, data []byte, prepare bool) (*ui.Bitmap, []byte, error) {
 	gate := s.coverLoader.decodeGate
-	if gate == nil {
-		return decodeCover(data)
+	if gate != nil {
+		select {
+		case gate <- struct{}{}:
+		case <-ctx.Done():
+			return nil, nil, ctx.Err()
+		}
+		defer func() { <-gate }()
 	}
-	select {
-	case gate <- struct{}{}:
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	if ctx.Err() != nil {
+		return nil, nil, ctx.Err()
 	}
-	defer func() { <-gate }()
-	return decodeCover(data)
+	bitmap, scaled, err := decodeCover(data)
+	if err != nil || scaled == nil || !prepare || ctx.Err() != nil {
+		return bitmap, nil, err
+	}
+	var encoded bytes.Buffer
+	encoder := png.Encoder{CompressionLevel: png.BestSpeed}
+	if encoder.Encode(&encoded, scaled) != nil {
+		return bitmap, nil, nil
+	}
+	return bitmap, encoded.Bytes(), nil
 }
 
 func (s *State) admitCover(key string, bitmap *ui.Bitmap) {
@@ -414,27 +483,28 @@ func (s *State) admitCover(key string, bitmap *ui.Bitmap) {
 	s.coverLoader.ratios[key] = float32(height) / float32(width)
 }
 
-func decodeCover(data []byte) (*ui.Bitmap, error) {
+func decodeCover(data []byte) (*ui.Bitmap, *image.RGBA, error) {
 	config, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if config.Width <= 0 || config.Height <= 0 || config.Width > coverPixelCap/config.Height {
-		return nil, source.ErrResponseTooLarge
+		return nil, nil, source.ErrResponseTooLarge
 	}
 	edge := max(config.Width, config.Height)
 	if format == "jpeg" || edge <= coverBitmapEdge {
-		return ui.DecodeBitmap(data)
+		bitmap, err := ui.DecodeBitmapScaled(data, coverBitmapEdge)
+		return bitmap, nil, err
 	}
 	original, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	width := max(1, (config.Width*coverBitmapEdge+edge/2)/edge)
 	height := max(1, (config.Height*coverBitmapEdge+edge/2)/edge)
 	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.CatmullRom.Scale(scaled, scaled.Bounds(), original, original.Bounds(), draw.Src, nil)
-	return ui.NewBitmap(scaled), nil
+	return ui.NewBitmap(scaled), scaled, nil
 }
 
 func touchCover(key string) {

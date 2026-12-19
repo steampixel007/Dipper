@@ -41,23 +41,33 @@ func (s *State) ensureSearchCachesLoaded() {
 			s.searchCache = searchCacheFile{}
 		}
 	}
-	if s.Dir != "" && (!s.cachedSeasonsLoaded || s.cachedSeasonsLoadedDir != s.Dir || s.cachedSeasonsLoadedOrigin != origin) {
-		s.cachedSeasonsLoaded = true
-		s.cachedSeasonsLoadedDir = s.Dir
-		s.cachedSeasonsLoadedOrigin = origin
-		merged := readCachedCatalogSeasons(s.Dir, origin)
-		for i := len(s.cachedSeasons) - 1; i >= 0; i-- {
-			season := s.cachedSeasons[i]
-			if origin == "" || season.Key.Origin == origin {
-				merged = mergeCatalogSnapshots(merged, season)
-			}
-		}
-		s.cachedSeasons = merged
+	if s.needsCatalogCache(origin) {
+		s.restoreCatalogCache(origin, readCachedCatalogSeasons(s.Dir, origin))
 	}
 }
 
+func (s *State) needsCatalogCache(origin string) bool {
+	return s.Dir != "" && (!s.cachedSeasonsLoaded || s.cachedSeasonsLoadedDir != s.Dir || s.cachedSeasonsLoadedOrigin != origin)
+}
+
+func (s *State) restoreCatalogCache(origin string, merged []catalogSnapshot) {
+	if merged == nil {
+		return
+	}
+	for i := len(s.cachedSeasons) - 1; i >= 0; i-- {
+		season := s.cachedSeasons[i]
+		if origin == "" || season.Key.Origin == origin {
+			merged = mergeCatalogSnapshots(merged, season)
+		}
+	}
+	s.cachedSeasons = merged
+	s.cachedSeasonsLoaded = true
+	s.cachedSeasonsLoadedDir = s.Dir
+	s.cachedSeasonsLoadedOrigin = origin
+}
+
 func (s *State) rememberCatalogSeason(key catalogKey, rows []source.Anime) {
-	if key.Origin == "" || len(rows) == 0 {
+	if key.Origin == "" || rows == nil {
 		return
 	}
 	copied := make([]source.Anime, len(rows))

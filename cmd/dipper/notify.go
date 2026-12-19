@@ -200,7 +200,11 @@ func (s *State) cachedCoverBytes(animeID string) []byte {
 	if url == "" {
 		return nil
 	}
-	data, ok := s.coverLoader.disk.read(s.CoverDir, coverCacheKey(url))
+	hash := coverCacheKey(url)
+	data, ok := s.coverLoader.disk.read(s.CoverDir, hash)
+	if !ok || len(data) == 0 {
+		data, ok = s.coverLoader.preparedDisk.read(preparedCoverDir(s.CoverDir), hash)
+	}
 	if !ok || len(data) == 0 {
 		return nil
 	}
