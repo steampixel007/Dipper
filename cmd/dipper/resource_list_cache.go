@@ -10,6 +10,9 @@ type resourceListCache struct {
 	signature        uint64
 	sorted           []Resource
 	matching         []Resource
+	matchingIDs      map[string]struct{}
+	evaluations      map[string]resourceEvaluation
+	episodeRevisions map[string]int
 	visibleSignature uint64
 	visibleReady     bool
 	visible          []Resource
@@ -17,8 +20,22 @@ type resourceListCache struct {
 	duplicateCounts  map[string]int
 }
 
+type resourceEvaluation struct {
+	matches bool
+	reason  string
+}
+
 func (s *State) resourceListSnapshot() resourceListCache {
-	signature := resourceListSignature(s)
+	contentSignature := s.resourceListContentSignatureValue
+	if s.viewFrame == 0 || !s.resourceListContentSignatureReady || s.resourceListContentSignatureFrame != s.viewFrame {
+		contentSignature = resourceListContentSignature(s)
+		if s.viewFrame != 0 {
+			s.resourceListContentSignatureFrame = s.viewFrame
+			s.resourceListContentSignatureValue = contentSignature
+			s.resourceListContentSignatureReady = true
+		}
+	}
+	signature := hashUint64(contentSignature, hashRule(resourceHashOffset, s.Rule))
 	cache := s.resourceListCache
 	if cache.signature == signature {
 		return cache
@@ -41,16 +58,23 @@ func (s *State) resourceListSnapshot() resourceListCache {
 	})
 
 	matching := make([]Resource, 0, len(sorted))
+	matchingIDs := make(map[string]struct{})
+	evaluations := make(map[string]resourceEvaluation, len(sorted))
 	for _, resource := range sorted {
-		if ok, _ := matchResource(resource, s.Rule); ok {
+		ok, reason := matchResource(resource, s.Rule)
+		evaluations[resource.ID] = resourceEvaluation{matches: ok, reason: reason}
+		if ok {
 			matching = append(matching, resource)
+			matchingIDs[resource.ID] = struct{}{}
 		}
 	}
 
 	cache = resourceListCache{
-		signature: signature,
-		sorted:    sorted,
-		matching:  matching,
+		signature:   signature,
+		sorted:      sorted,
+		matching:    matching,
+		matchingIDs: matchingIDs,
+		evaluations: evaluations,
 	}
 	s.resourceListCache = cache
 	return cache
@@ -67,7 +91,7 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	ids := make([]string, 0, len(cache.sorted))
 	duplicateCounts := make(map[string]int)
 	for _, resource := range cache.sorted {
-		ok, _ := matchResource(resource, s.Rule)
+		ok := cache.evaluations[resource.ID].matches
 		if ok && resource.Episode != "" {
 			duplicateCounts[resource.Episode]++
 		}
@@ -102,15 +126,37 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	return visible, duplicateCounts, ids
 }
 
-func resourceListSignature(s *State) uint64 {
+func resourceListContentSignature(s *State) uint64 {
 	hash := resourceHashOffset
 	hash = hashString(hash, s.AnimeID)
-	hash = hashRule(hash, s.Rule)
 	hash = hashUint64(hash, uint64(len(s.resources())))
 	for _, resource := range s.resources() {
 		hash = hashResource(hash, resource)
 	}
 	return hash
+}
+
+func (s *State) resourceEvaluation(resource Resource) resourceEvaluation {
+	cache := s.resourceListSnapshot()
+	if evaluation, ok := cache.evaluations[resource.ID]; ok {
+		return evaluation
+	}
+	ok, reason := matchResource(resource, s.Rule)
+	return resourceEvaluation{matches: ok, reason: reason}
+}
+
+func (s *State) cachedEpisodeRevision(resource Resource) int {
+	cache := s.resourceListSnapshot()
+	if revision, ok := cache.episodeRevisions[resource.ID]; ok {
+		return revision
+	}
+	revision := episodeRevision(resource)
+	if cache.episodeRevisions == nil {
+		cache.episodeRevisions = make(map[string]int)
+	}
+	cache.episodeRevisions[resource.ID] = revision
+	s.resourceListCache = cache
+	return revision
 }
 
 func resourceFilterSignature(s *State, sorted []Resource, base uint64, manual bool, byEpisode map[string]Resource) uint64 {

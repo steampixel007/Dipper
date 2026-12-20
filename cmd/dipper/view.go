@@ -2452,7 +2452,8 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 
 func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
 	pal := colors(c)
-	ok, reason := matchResource(r, s.Rule)
+	evaluation := s.resourceEvaluation(r)
+	ok, reason := evaluation.matches, evaluation.reason
 	on := s.Checked[r.ID] && ok
 	working := on || s.ActiveTitleRow == r.ID || (s.WordOpen && strings.HasPrefix(s.WordAnchor, "tag-"+r.ID+"-"))
 	transition := reorderRowTransition(s.windowResized)

@@ -39,7 +39,7 @@ func (s *State) episodeChoices(matches []Resource) ([]Resource, map[string]Resou
 		current, exists := byEpisode[resource.Episode]
 		picked, currentPicked := s.Checked[resource.ID], s.Checked[current.ID]
 		if !exists || (picked && !currentPicked) ||
-			(picked == currentPicked && preferredEpisodeRelease(resource, current)) {
+			(picked == currentPicked && s.preferredEpisodeRelease(resource, current)) {
 			byEpisode[resource.Episode] = resource
 		}
 	}
@@ -50,6 +50,14 @@ func (s *State) episodeChoices(matches []Resource) ([]Resource, map[string]Resou
 		}
 	}
 	return choices, byEpisode
+}
+
+func (s *State) preferredEpisodeRelease(candidate, current Resource) bool {
+	revision, currentRevision := s.cachedEpisodeRevision(candidate), s.cachedEpisodeRevision(current)
+	if revision != currentRevision {
+		return revision > currentRevision
+	}
+	return candidate.Published > current.Published
 }
 
 func preferredEpisodeRelease(candidate, current Resource) bool {
