@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/source"
 )
 
 func versionComparisonFixture(episodes int) *State {
@@ -332,6 +333,23 @@ func TestResourceListAndFilterReuseCache(t *testing.T) {
 	afterHash, _, _ := s.previewResourceRows(false, byEpisode)
 	if len(afterHash) != 1 || afterHash[0].ID != visible[0].ID {
 		t.Fatalf("resourceHashes update did not refresh OnlyDownloaded rows: %+v", afterHash)
+	}
+}
+
+func TestSetHistoryInvalidatesResourceListCacheBeforeSelection(t *testing.T) {
+	s := versionComparisonFixture(2)
+	s.viewFrame = 1
+	_ = s.resourceListSnapshot()
+
+	s.setHistory([]source.Resource{{
+		ID:     "replacement",
+		Title:  "[测试组] 星海日记 - 01 [1080p].mkv",
+		Magnet: "magnet:?xt=urn:btih:replacement",
+	}})
+
+	cache := s.resourceListSnapshot()
+	if len(cache.sorted) != 1 || cache.sorted[0].ID != "replacement" {
+		t.Fatalf("resource cache retained the previous history after setHistory: %+v", cache.sorted)
 	}
 }
 

@@ -471,6 +471,7 @@ func (s *State) prepareAnimeDetail(id, from string) {
 	s.History = nil
 	s.historyHashes = nil
 	s.HistoryPreviewOnly = false
+	s.invalidateResourceListCache()
 	s.ResourceList = nil
 	s.ChoosingGroup = false
 	s.GroupSearch = ""
@@ -869,6 +870,7 @@ func (s *State) refreshHistory() {
 	s.History = nil
 	s.historyHashes = nil
 	if !s.HistoryPreviewOnly {
+		s.invalidateResourceListCache()
 		s.ResourceList = nil
 	}
 	go func() {
@@ -880,6 +882,7 @@ func (s *State) refreshHistory() {
 			s.HistoryLoading = false
 			if err != nil {
 				s.HistoryPreviewOnly = false
+				s.invalidateResourceListCache()
 				s.ResourceList = nil
 				s.HistoryError = sourceErrorMessage(err)
 				return
@@ -908,6 +911,7 @@ func (s *State) setPreviewHistory(rows []source.Resource) {
 	s.HistoryPreviewOnly = true
 	s.HistoryError = ""
 	s.History = nil
+	s.invalidateResourceListCache()
 	s.ResourceList = buildResources(rows)
 	s.setupVersions()
 	s.initSelection()
@@ -919,6 +923,7 @@ func (s *State) setHistory(rows []source.Resource) {
 	s.HistoryError = ""
 	s.History = rows
 	s.historyHashes = buildResourceHashes(coreResources(rows))
+	s.invalidateResourceListCache()
 	s.ResourceList = buildResources(rows)
 	s.setupVersions()
 	s.initSelection()

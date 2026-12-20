@@ -41,6 +41,11 @@ func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
 	return matchResource(resource, rule)
 }
 
+func (s *State) invalidateResourceListCache() {
+	s.resourceListCache = resourceListCache{}
+	s.resourceListContentSignatureReady = false
+}
+
 func (s *State) resourceListSnapshot() resourceListCache {
 	contentSignature := s.resourceListContentSignatureValue
 	if s.viewFrame == 0 || !s.resourceListContentSignatureReady || s.resourceListContentSignatureFrame != s.viewFrame {
