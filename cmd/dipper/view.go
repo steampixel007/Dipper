@@ -375,8 +375,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.prepareDownloadDetailTitle(c)
 	pal := colors(c)
-	watch := s.watchSummaries()
-	unwatchedTotal := watch.totalUnwatchedEpisodes(s.Subscriptions)
+	watch, unwatchedTotal := s.watchSummariesWithTotal()
 	ui.Overlay(c, func() {})
 	ui.Row(c).Fill().Gap(0).Background(pal.canvas).Children(func() {
 		sidebar := s.sidebar(c, unwatchedTotal)
@@ -1669,7 +1668,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				Transition(coverTransition).Children(func() {
 				cover := s.featuredCover(c, a, 56, 76)
 				if fromPoster {
-					s.trackLibraryCover(c, cover, cover, sub, true, false, false)
+					s.trackLibraryCover(c, cover, cover, sub.ID, sub.AnimeID, true, false, false)
 				}
 			})
 			s.trackVersionHero(coverBox, ui.Element{})
@@ -2339,7 +2338,8 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		motion.measureClipTop(rowsHost)
 		rowsHost.Children(func() {
 			for _, res := range visible {
-				s.resourceRow(c, res, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
+				ok, reason := resourceList.match(res, s.Rule)
+				s.resourceRow(c, res, ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
 			}
 			if motion != nil {
 				s.resourceFilterFocus = ""
@@ -2450,10 +2450,8 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 	return Download{}, 0, false
 }
 
-func (s *State) resourceRow(c *ui.Context, r Resource, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
+func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
 	pal := colors(c)
-	evaluation := s.resourceEvaluation(r)
-	ok, reason := evaluation.matches, evaluation.reason
 	on := s.Checked[r.ID] && ok
 	working := on || s.ActiveTitleRow == r.ID || (s.WordOpen && strings.HasPrefix(s.WordAnchor, "tag-"+r.ID+"-"))
 	transition := reorderRowTransition(s.windowResized)
@@ -2752,6 +2750,8 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 							s.WordOpen, s.Suggestions = false, false
 							s.DownloadFilter = downloadsFailed
 							s.DownloadSearch = ""
+							s.DownloadScroll = ui.ScrollState{}
+							s.downloadQueueList = ui.ListState{}
 							s.enterPage("downloads")
 						}).Disabled(s.Busy)
 					}
@@ -3019,53 +3019,18 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			s.clearReducedReveal("following-notice-banner")
 		}
 	}
-	var subs []Subscription
-	for _, sub := range s.Subscriptions {
-		if !s.follows(sub) {
-			continue
-		}
-		if s.FollowOnlyUnwatched && watch.forSubscription(sub).unwatched == 0 {
-			continue
-		}
-		subs = append(subs, sub)
-	}
-	slices.SortStableFunc(subs, func(a, b Subscription) int {
-		switch {
-		case a.CheckFailed && !b.CheckFailed:
-			return -1
-		case !a.CheckFailed && b.CheckFailed:
-			return 1
-		}
-		ua, ub := watch.forSubscription(a).unwatched, watch.forSubscription(b).unwatched
-		switch {
-		case ua > 0 && ub == 0:
-			return -1
-		case ua == 0 && ub > 0:
-			return 1
-		case ua > 0 && ub > 0:
-			if !a.LastCompletedAt.Equal(b.LastCompletedAt) {
-				if a.LastCompletedAt.After(b.LastCompletedAt) {
-					return -1
-				}
-				return 1
-			}
-		}
-		return 0
-	})
+	list := s.followingListSnapshot(watch)
+	subIndices := list.indices
 	width, _ := c.Size()
 	cols, cardWidth := gridColumnsForInner(width - sidebarWidth - insetX*2)
 	if len(s.Subscriptions) == 0 {
 		s.followGridMotion.reset()
 	} else {
-		subIDs := make([]string, len(subs))
-		for i, sub := range subs {
-			subIDs[i] = sub.ID
-		}
 		s.followGridMotion.sync(c, gridContextKey{
 			major:     "following",
 			cols:      cols,
 			cardWidth: int(cardWidth + 0.5),
-		}, subIDs, s.FollowFilterDirection, s.followSearchChanged, s.followFilterKeyboard, s.reducedMotion(c))
+		}, list.ids, s.FollowFilterDirection, s.followSearchChanged, s.followFilterKeyboard, s.reducedMotion(c))
 		s.followSearchChanged = false
 		s.followFilterKeyboard = false
 	}
@@ -3100,8 +3065,9 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 		grid := ui.Grid(c.Key("following-grid")).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 		s.followGridMotion.measureGrid(grid)
 		grid.Children(func() {
-			for _, sub := range subs {
-				tile := s.followTile(c, sub, cardWidth, watch.forSubscription(sub))
+			for _, idx := range subIndices {
+				sub := &s.Subscriptions[idx]
+				tile := s.followTileRef(c, sub, cardWidth, watch.forSubscription(*sub))
 				if sub.ID == s.libraryPoster.id || sub.ID == s.followDetailNav.subID {
 					returnPoster = tile
 				}
@@ -3114,7 +3080,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
 			return
 		}
-		caption(c, fmt.Sprintf("%d 部追番", len(subs)))
+		caption(c, fmt.Sprintf("%d 部追番", len(subIndices)))
 		ui.Column(c.Key("following-content-host")).FillWidth().
 			Draw(func(_ *ui.Painter, bounds ui.Rect) {
 				if browseRectVisible(enlargedScrollBounds) {
@@ -3123,7 +3089,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 					s.followGridMotion.viewport = bounds
 				}
 			}).Children(func() {
-			if len(subs) == 0 {
+			if len(subIndices) == 0 {
 				renderEmptyFiltered()
 				return
 			}
@@ -3153,8 +3119,8 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 				s.empty(c, "还没有追番", "", "浏览番剧", func() { s.enterPage("browse") })
 				return
 			}
-			caption(c, fmt.Sprintf("%d 部追番", len(subs)))
-			if len(subs) == 0 {
+			caption(c, fmt.Sprintf("%d 部追番", len(subIndices)))
+			if len(subIndices) == 0 {
 				ui.Column(c.Key("following-empty-host")).Grow(1).FillWidth().
 					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
 				return
@@ -3188,20 +3154,26 @@ func gridColumnsForInner(innerWidth float32) (int, float32) {
 }
 
 func (s *State) followTile(c *ui.Context, sub Subscription, width float32, watch animeWatchSummary) ui.Element {
-	a := s.anime(sub.AnimeID)
+	return s.followTileRef(c, &sub, width, watch)
+}
+
+func (s *State) followTileRef(c *ui.Context, sub *Subscription, width float32, watch animeWatchSummary) ui.Element {
+	subID := sub.ID
+	animeID := sub.AnimeID
+	a := s.anime(animeID)
 	pal := colors(c)
 	var coverTransition, titleTransition ui.ElementTransition
 	if s.windowResized || s.reducedMotion(c) {
 		coverTransition, titleTransition = ui.ElementTransition{Duration: -1}, ui.ElementTransition{Duration: -1}
 	} else {
-		heroKeyboard := (s.libraryPoster.id == sub.ID && s.libraryPoster.keyboard) || (s.followDetailNav.subID == sub.ID && s.followDetailNav.keyboard)
-		coverTransition, titleTransition = followHeroTransitions(sub, heroKeyboard)
+		heroKeyboard := (s.libraryPoster.id == subID && s.libraryPoster.keyboard) || (s.followDetailNav.subID == subID && s.followDetailNav.keyboard)
+		coverTransition, titleTransition = followHeroTransitions(*sub, heroKeyboard)
 	}
-	if s.libraryCover.navigation == sub.ID || (s.followDetailNav.fromNewResources && s.followDetailNav.subID == sub.ID) {
+	if s.libraryCover.navigation == subID || (s.followDetailNav.fromNewResources && s.followDetailNav.subID == subID) {
 		coverTransition = ui.ElementTransition{Duration: -1}
 		titleTransition = ui.ElementTransition{Duration: -1}
 	}
-	tile := ui.ButtonBase(c.Key("subscription-" + sub.ID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
+	tile := ui.ButtonBase(c.Key("subscription-" + subID)).Label("打开追番 " + sub.GroupName).Width(width).Column().Justify(ui.Start).Gap(12).Padding(0).AlignItems(ui.Stretch).Radius(coverRadius).Cursor(ui.CursorPointer)
 	pose := ui.Pose{}
 	if tile.Hovered() {
 		pose.Y = -4
@@ -3212,31 +3184,31 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32, watch
 	}
 	tile.AnimatePose(pose, tactileMotion)
 	cacheable := s.reducedMotion(c) || !tile.Pressed()
-	s.followGridMotion.captureCard(tile, sub.ID, cacheable, s.modalOverlayActive() || s.libraryCover.flight != nil)
+	s.followGridMotion.captureCard(tile, subID, cacheable, s.modalOverlayActive() || s.libraryCover.flight != nil)
 	captureTitle := tile.Hovered() || tile.Pressed() || tile.Focused() ||
-		(s.libraryCover.flight != nil && s.libraryCover.flight.id == sub.ID) ||
-		s.departedLibraryCover(sub.ID, false) ||
-		s.libraryPoster.id == sub.ID ||
-		(s.followDetailNav.fromNewResources && s.followDetailNav.subID == sub.ID)
+		(s.libraryCover.flight != nil && s.libraryCover.flight.id == subID) ||
+		s.departedLibraryCover(subID, false) ||
+		s.libraryPoster.id == subID ||
+		(s.followDetailNav.fromNewResources && s.followDetailNav.subID == subID)
 	var openNew func()
 	tile.Children(func() {
-		frame := ui.Box(c.Key("follow-cover-"+sub.ID)).Radius(coverRadius).
+		frame := ui.Box(c.Key("follow-cover-"+subID)).Radius(coverRadius).
 			Shadow(0, 4, 12, -3, pal.cardShadow).
 			IgnoreInput(true).Transition(coverTransition)
 		if tile.Hovered() {
 			frame.NoShadow().Shadow(0, 14, 28, -6, pal.cardShadowHover)
 		}
-		s.trackLibraryCover(c, frame, frame, sub, false, tile.Hovered(), tile.Hovered() || tile.FocusVisible())
+		s.trackLibraryCover(c, frame, frame, subID, animeID, false, tile.Hovered(), tile.Hovered() || tile.FocusVisible())
 		frame.Children(func() {
 			s.posterCover(c, tile, a, width)
-			s.followCoverDetails(c, sub, watch.unwatched, tile.Hovered() || tile.FocusVisible(), true)
+			s.followCoverDetails(c, *sub, watch.unwatched, tile.Hovered() || tile.FocusVisible(), true)
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
-			title := ui.Text(c.Key("follow-title-"+sub.ID), a.Title).FontSize(titleFont.Size).FontWeight(titleFont.Weight).LineHeight(titleFont.LineHeight).TextColor(pal.ink).
+			title := ui.Text(c.Key("follow-title-"+subID), a.Title).FontSize(titleFont.Size).FontWeight(titleFont.Weight).LineHeight(titleFont.LineHeight).TextColor(pal.ink).
 				IgnoreInput(true).Transition(titleTransition).ContentTransition(ui.ContentTransition{Morph: true})
 			if captureTitle {
-				s.trackLibraryTitle(c, title, sub.ID, titleFont, false, ui.Element{})
+				s.trackLibraryTitle(c, title, subID, titleFont, false, ui.Element{})
 			}
 			group := sub.GroupName
 			if group == "" {
@@ -3249,14 +3221,14 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32, watch
 			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 				if sub.NewCount > 0 {
 					openResources := func(keyboard bool) {
-						s.openPosterResources(sub.ID, keyboard)
+						s.openPosterResources(subID, keyboard)
 					}
 					var newBtn ui.Element
-					newBtn = compactQuiet(c, "open-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
+					newBtn = compactQuiet(c, "open-new-"+subID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
 						openResources(newBtn.FocusVisible())
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
-					s.followGridMotion.measureAction(newBtn, sub.ID)
-					if s.followDetailNav.subID == sub.ID && s.followDetailNav.fromNewResources {
+					s.followGridMotion.measureAction(newBtn, subID)
+					if s.followDetailNav.subID == subID && s.followDetailNav.fromNewResources {
 						s.followDetailNav.newResources = newBtn
 					}
 					if !s.Busy {
@@ -3274,8 +3246,10 @@ func (s *State) followTile(c *ui.Context, sub Subscription, width float32, watch
 			})
 		}
 	})
-	s.followGridMotion.bindCardHit(sub.ID, func() { s.openLibraryPoster(sub.ID, false) }, openNew)
-	return tile.OnClick(func() { s.openLibraryPoster(sub.ID, tile.FocusVisible()) })
+	if s.followGridMotion.active != nil && !s.followGridMotion.active.reduced {
+		s.followGridMotion.bindCardHit(subID, func() { s.openLibraryPoster(subID, false) }, openNew)
+	}
+	return tile.OnClick(func() { s.openLibraryPoster(subID, tile.FocusVisible()) })
 }
 
 func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched int, showCTA, animate bool) {
@@ -4073,6 +4047,7 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 		if s.DownloadFilterLast != s.DownloadFilter {
 			s.DownloadFilterLast = s.DownloadFilter
 			s.DownloadScroll = ui.ScrollState{}
+			s.downloadQueueList = ui.ListState{}
 		}
 		motion := &s.downloadHistoryNav.title
 		if finished == 0 {
@@ -4318,6 +4293,309 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 				listBody := ui.Column(c.Key("downloads-list-body")).Grow(1).MinHeight(0).FillWidth().Gap(outerGap)
 				listBody.Children(func() {
 					var dlScroll ui.Element
+					renderGroupHeader := func(c *ui.Context, group downloadQueueGroup, open, animateCollapse bool, dlScroll ui.Element, dlViewport ui.Rect) {
+						setCollapsed := func(collapsed, keyboard bool) {
+							if s.CollapsedDownloads == nil {
+								s.CollapsedDownloads = make(map[string]bool)
+							}
+							s.CollapsedDownloads[group.animeID] = collapsed
+							if animateCollapse {
+								listMotion.pending, listMotion.keyboard = group.animeID, keyboard
+								listMotion.taskCount = len(group.indices)
+							}
+						}
+						toggle := "收起"
+						if !open {
+							toggle = "展开"
+						}
+						header := ui.Column(c.Key(fmt.Sprintf("download-group-header-%s-f%d", group.animeID, s.DownloadFilter))).Gap(4).Background(pal.canvas)
+						var chevronAngle float32
+						listMotion.capture("header-"+group.animeID, "", header, &chevronAngle)
+						chevron := func() {
+							listMotion.chevron(c, group.animeID, open, pal.muted, &chevronAngle)
+						}
+						header.Children(func() {
+							actions := func() {
+								if folder := group.folder; folder != "" {
+									compactQuiet(c, "open-group-folder-"+group.animeID, "打开番剧文件夹", func() {
+										if s.OpenFolder != nil {
+											s.OpenFolder(folder)
+										}
+									}).Disabled(s.OpenFolder == nil)
+								}
+								var detailBtn ui.Element
+								detailBtn = compactQuiet(c, "group-detail-"+group.animeID, "查看详情", func() {
+									s.downloadDetailNav = downloadDetailNavigation{
+										animeID:   group.animeID,
+										keyboard:  detailBtn.FocusVisible(),
+										focusBack: true,
+									}
+									s.openFollowedResources(group.animeID, "downloads")
+								})
+								if s.downloadDetailNav.animeID == group.animeID {
+									*returnDetailBtn = detailBtn
+								}
+								if pausableGroups[group.animeID] {
+									var pauseBtn ui.Element
+									pauseBtn = compactQuiet(c, "pause-group-"+group.animeID, "批量暂停", func() {
+										if pauseBtn.FocusVisible() && search.Valid() {
+											search.Focus(ui.FocusOptions{PreventScroll: true})
+										}
+										s.pauseDownloadGroup(group.animeID)
+									}).Label("批量暂停 " + s.anime(group.animeID).Title).Disabled(s.Busy)
+								}
+								var removeBtn ui.Element
+								removeKey := "remove-group-" + group.animeID
+								removeBtn = compactQuiet(c, removeKey, "批量删除", func() {
+									s.openDownloadGroupRemoval(group.animeID, removeKey, removeBtn)
+								}).Label("批量删除 " + s.anime(group.animeID).Title).Disabled(s.Busy)
+								if removeBtn.Hovered() {
+									removeBtn.TextColor(pal.errorInk)
+								}
+								if removeKey == s.removeDialogNav.triggerKey && removeBtn.InView() && !removeBtn.IsDisabled() {
+									s.removePanelMotion.returnTo = removeBtn.Bounds()
+									s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, removeKey, removeBtn)
+								}
+								disclosureOpen := open
+								disclosure := ui.CollapsibleBase(c.Key("toggle-group-"+group.animeID), &disclosureOpen)
+								button := disclosure.Trigger.Label(toggle).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).Cursor(ui.CursorPointer)
+								if button.Hovered() {
+									button.Background(pal.chrome)
+								}
+								tactile(button).Children(func() {
+									ui.Text(c, toggle)
+								}).OnChange(func() {
+									setCollapsed(!disclosureOpen, button.FocusVisible())
+								})
+							}
+							renderTitle := func() ui.Element {
+								title := heading(c.Key("download-group-title-"+group.animeID), s.anime(group.animeID).Title).Transition(ui.ElementTransition{Duration: -1})
+								font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textSection), Weight: 600, LineHeight: 1.35}
+								s.trackDownloadDetailTitle(c, title, dlScroll, group.animeID, font)
+								return title
+							}
+							if textScale(c) > 1 {
+								titleBtn := ui.ButtonBase(c.Key("toggle-group-title-" + group.animeID)).
+									Label(toggle + " " + s.anime(group.animeID).Title).
+									FillWidth().Row().AlignItems(ui.Center).Gap(8).Radius(radiusSmall).Cursor(ui.CursorPointer)
+								titleBtn.Children(func() {
+									chevron()
+									renderTitle().Grow(1).MinWidth(0)
+								}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
+								caption(c, group.summary)
+								intentGroupIn(c, header, dlViewport, !open, actions).Wrap()
+							} else {
+								ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+									titleBtn := ui.ButtonBase(c.Key("toggle-group-title-"+group.animeID)).
+										Label(toggle+" "+s.anime(group.animeID).Title).
+										Row().AlignItems(ui.Center).Gap(12).Padding(4, 8, 4, 0).MinWidth(0).Shrink(1).Radius(radiusSmall).Cursor(ui.CursorPointer)
+									if titleBtn.Hovered() {
+										titleBtn.Background(pal.chrome)
+									}
+									tactile(titleBtn).Children(func() {
+										chevron()
+										renderTitle().MinWidth(0).Shrink(1)
+										if summaryBesideTitle {
+											caption(c, group.summary).MinWidth(0).Shrink(1)
+										}
+									}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
+									ui.Spacer(c)
+									intentGroupIn(c, header, dlViewport, !open, actions)
+								})
+								if !summaryBesideTitle {
+									caption(c, group.summary)
+								}
+							}
+						})
+					}
+					renderGroupMeta := func(c *ui.Context, group downloadQueueGroup) {
+						totals := ""
+						if group.overflow {
+							totals = "总大小超出可显示范围"
+						} else if group.bytes > 0 {
+							share := float64(group.done) / float64(group.bytes)
+							box := ui.Box(c.Key("download-group-progress-" + group.animeID)).Height(4)
+							listMotion.capture("progress-"+group.animeID, group.animeID, box, nil)
+							value := box.Animate("value", float32(share), 360*time.Millisecond)
+							box.Children(func() {
+								ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(pal.accent).Background(pal.sunken)
+							})
+							totals = "已下载 " + byteSizeText(group.done) + " / " + byteSizeText(group.bytes)
+							if group.done == 0 {
+								totals = "已下载 0 B / " + byteSizeText(group.bytes)
+							}
+							if group.unknown > 0 {
+								totals = fmt.Sprintf("%s（另有 %d 条大小未知）", totals, group.unknown)
+							}
+						} else {
+							totals = fmt.Sprintf("%d 条大小未知", group.unknown)
+						}
+						summary := ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Background(pal.canvas)
+						listMotion.capture("summary-"+group.animeID, group.animeID, summary, nil)
+						summary.Children(func() {
+							caption(c, totals)
+							if group.sharedFolder != "" {
+								caption(c, "保存位置："+group.sharedFolder)
+							}
+						})
+					}
+					rowMotion := reorderRowTransition(s.windowResized)
+					rowMotion.Enter, rowMotion.Exit = nil, nil
+					if listMotion.duration > 0 {
+						rowMotion = ui.ElementTransition{Duration: -1}
+					}
+					renderTaskRow := func(c *ui.Context, group downloadQueueGroup, pos int, dlViewport ui.Rect) {
+						idx := group.indices[pos]
+						d := s.Downloads[idx]
+						if pos > 0 {
+							line := ui.Divider(c.Key("download-sep-" + d.ID)).Background(pal.line).Transition(rowMotion)
+							listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
+						}
+						row := ui.Column(c.Key("download-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
+						listMotion.capture("task-"+d.ID, group.animeID, row, nil)
+						if row.Hovered() {
+							row.Background(pal.chrome)
+						}
+						row.Children(func() {
+							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+								ui.Text(c, d.Title).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink).Grow(1).MinWidth(0)
+								if d.Episode != "" {
+									caption(c, episodeLabel(d.Episode))
+								}
+								switch {
+								case d.Failed:
+									statusPill(c, "失败", pal.warningInk, pal.warningWash)
+								case d.Stopped && d.Progress < 1:
+									caption(c, "已停止")
+								case d.Paused:
+									caption(c, "已暂停")
+								case d.Queued:
+									caption(c, "排队中")
+								case d.Progress >= 1:
+									ui.Text(c, "已完成，分享中").FontSize(textSize(c, textMeta)).TextColor(pal.ink)
+								default:
+									statusPill(c, "下载中", pal.accentInk, pal.accentWash)
+								}
+							})
+							barCol := pal.accent
+							switch {
+							case d.Failed:
+								barCol = pal.warningInk
+							case d.Stopped && d.Progress < 1, d.Paused, d.Queued:
+								barCol = pal.subtle
+							case d.Progress >= 1:
+								barCol = pal.muted
+							}
+							progress := ui.Box(c.Key("transfer-progress")).Height(4)
+							value := progress.Animate("value", float32(d.Progress), 360*time.Millisecond)
+							progress.Children(func() { ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(barCol).Background(pal.sunken) })
+							metrics := func() {
+								ui.Textf(c, "%.0f%%", d.Progress*100).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
+								if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {
+									done := byteSizeText(downloadDoneBytes(d))
+									if downloadDoneBytes(d) == 0 {
+										done = "0 B"
+									}
+									caption(c, done+" / "+byteSizeText(bytes))
+								} else {
+									caption(c, "大小未知")
+								}
+								speeds := speedText(d.DownSpeed, false) + "   " + speedText(d.UpSpeed, true)
+								if eta := downloadETA(d); eta != "" {
+									speeds += "   " + eta
+								}
+								caption(c, speeds)
+							}
+							button := func(key, label string, run func()) ui.Element {
+								control := compactQuiet(c, key, label, run)
+								listMotion.bindAction(key, control, run)
+								return control
+							}
+							secondaryActions := func() {
+								if !d.Failed {
+									if d.Paused || d.Stopped && d.Progress < 1 {
+										button("pause-"+d.ID, "继续", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+									} else if d.Progress < 1 {
+										button("pause-"+d.ID, "暂停", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+									} else if !d.Stopped {
+										var stop ui.Element
+										stop = button("stop-seed-"+d.ID, "停止分享", func() {
+											s.downloadReflowKeyboard = stop.FocusVisible()
+											s.stopDownload(idx)
+										}).Disabled(s.Busy)
+									}
+								}
+								var rm ui.Element
+								rmKey := "remove-" + d.ID
+								rm = button(rmKey, "删除", func() {
+									s.beginModalDialog(&s.removeDialogNav, rmKey, rm.Bounds(), rm.FocusVisible())
+									s.RemovePrompt, s.RemoveID = true, d.ID
+								}).Disabled(s.Busy)
+								if rm.Hovered() {
+									rm.TextColor(pal.errorInk)
+								}
+								if rmKey == s.removeDialogNav.triggerKey && rm.InView() && !rm.IsDisabled() {
+									s.removePanelMotion.returnTo = rm.Bounds()
+									s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, rmKey, rm)
+								}
+								button("open-folder-"+d.ID, "打开文件夹", func() {
+									if s.OpenFolder != nil {
+										s.OpenFolder(d.Folder)
+									}
+								}).Disabled(s.OpenFolder == nil || d.Folder == "")
+								if d.Progress >= 1 && !d.Failed {
+									var filesBtn ui.Element
+									filesKey := "files-" + d.ID
+									filesBtn = button(filesKey, "查看文件", func() {
+										s.beginModalDialog(&s.filesDialogNav, filesKey, filesBtn.Bounds(), filesBtn.FocusVisible())
+										s.openFiles(idx)
+									}).Disabled(s.Busy)
+									s.trackFilesPanelTrigger(filesKey, filesBtn)
+									s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, filesKey, filesBtn)
+									button("play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+								}
+							}
+							actionRow := func() {
+								if d.Failed {
+									button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+								}
+								intentGroupIn(c, row, dlViewport, false, secondaryActions).Wrap()
+							}
+							if textScale(c) > 1 {
+								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(metrics)
+								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(actionRow)
+							} else {
+								ui.Row(c).AlignItems(ui.Center).Gap(16).Children(func() {
+									metrics()
+									ui.Spacer(c)
+									actionRow()
+								})
+							}
+							if d.Folder != "" && d.Folder != group.sharedFolder {
+								caption(c, "保存位置："+d.Folder)
+							}
+							if d.Progress >= 1 && !d.Stopped {
+								uploaded := d.UploadedMB * 1e6
+								if d.UploadedBytes != 0 {
+									uploaded = float64(d.UploadedBytes)
+								}
+								bytes := d.DownloadedBytes
+								if bytes == 0 {
+									bytes = sizeBytes(d.Bytes, d.MB)
+								}
+								if bytes > 0 && uploaded >= 0 {
+									caption(c, fmt.Sprintf("分享率 %.2f，%s", uploaded/float64(bytes), seedTimeText(d.SeedSeconds)))
+								} else {
+									caption(c, "大小未知，分享率未知，"+seedTimeText(d.SeedSeconds))
+								}
+							}
+							if d.Error != "" {
+								ui.Text(c, d.Error).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+							} else if d.Failed {
+								ui.Text(c, "下载失败，请检查网络后重试。").FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+							}
+						})
+					}
 					renderGroup := func(c *ui.Context, group downloadQueueGroup, dlScroll ui.Element, dlViewport ui.Rect) {
 						open := !s.CollapsedDownloads[group.animeID]
 						groupCol := ui.Column(c.Key("download-group-" + group.animeID)).Gap(12)
@@ -4328,324 +4606,66 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 						} else {
 							groupCol.Transition(ui.ElementTransition{Duration: -1})
 						}
-						setCollapsed := func(collapsed, keyboard bool) {
-							if s.CollapsedDownloads == nil {
-								s.CollapsedDownloads = make(map[string]bool)
-							}
-							s.CollapsedDownloads[group.animeID] = collapsed
-							listMotion.pending, listMotion.keyboard = group.animeID, keyboard
-							listMotion.taskCount = len(group.indices)
-						}
 						groupCol.Children(func() {
-							toggle := "收起"
-							if !open {
-								toggle = "展开"
-							}
-							header := ui.Column(c.Key(fmt.Sprintf("download-group-header-%s-f%d", group.animeID, s.DownloadFilter))).Gap(4).Background(pal.canvas)
-							var chevronAngle float32
-							listMotion.capture("header-"+group.animeID, "", header, &chevronAngle)
-							chevron := func() {
-								listMotion.chevron(c, group.animeID, open, pal.muted, &chevronAngle)
-							}
-							header.Children(func() {
-								actions := func() {
-									if folder := s.groupFolder(group.animeID); folder != "" {
-										compactQuiet(c, "open-group-folder-"+group.animeID, "打开番剧文件夹", func() {
-											if s.OpenFolder != nil {
-												s.OpenFolder(folder)
-											}
-										}).Disabled(s.OpenFolder == nil)
-									}
-									var detailBtn ui.Element
-									detailBtn = compactQuiet(c, "group-detail-"+group.animeID, "查看详情", func() {
-										s.downloadDetailNav = downloadDetailNavigation{
-											animeID:   group.animeID,
-											keyboard:  detailBtn.FocusVisible(),
-											focusBack: true,
-										}
-										s.openFollowedResources(group.animeID, "downloads")
-									})
-									if s.downloadDetailNav.animeID == group.animeID {
-										*returnDetailBtn = detailBtn
-									}
-									if pausableGroups[group.animeID] {
-										var pauseBtn ui.Element
-										pauseBtn = compactQuiet(c, "pause-group-"+group.animeID, "批量暂停", func() {
-											if pauseBtn.FocusVisible() && search.Valid() {
-												search.Focus(ui.FocusOptions{PreventScroll: true})
-											}
-											s.pauseDownloadGroup(group.animeID)
-										}).Label("批量暂停 " + s.anime(group.animeID).Title).Disabled(s.Busy)
-									}
-									var removeBtn ui.Element
-									removeKey := "remove-group-" + group.animeID
-									removeBtn = compactQuiet(c, removeKey, "批量删除", func() {
-										s.openDownloadGroupRemoval(group.animeID, removeKey, removeBtn)
-									}).Label("批量删除 " + s.anime(group.animeID).Title).Disabled(s.Busy)
-									if removeBtn.Hovered() {
-										removeBtn.TextColor(pal.errorInk)
-									}
-									if removeKey == s.removeDialogNav.triggerKey && removeBtn.InView() && !removeBtn.IsDisabled() {
-										s.removePanelMotion.returnTo = removeBtn.Bounds()
-										s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, removeKey, removeBtn)
-									}
-									disclosureOpen := open
-									disclosure := ui.CollapsibleBase(c.Key("toggle-group-"+group.animeID), &disclosureOpen)
-									button := disclosure.Trigger.Label(toggle).Padding(compactPaddingY, compactPaddingX).Radius(radiusSmall).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).Cursor(ui.CursorPointer)
-									if button.Hovered() {
-										button.Background(pal.chrome)
-									}
-									tactile(button).Children(func() {
-										ui.Text(c, toggle)
-									}).OnChange(func() {
-										setCollapsed(!disclosureOpen, button.FocusVisible())
-									})
-								}
-								renderTitle := func() ui.Element {
-									title := heading(c.Key("download-group-title-"+group.animeID), s.anime(group.animeID).Title).Transition(ui.ElementTransition{Duration: -1})
-									font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textSection), Weight: 600, LineHeight: 1.35}
-									s.trackDownloadDetailTitle(c, title, dlScroll, group.animeID, font)
-									return title
-								}
-								if textScale(c) > 1 {
-									titleBtn := ui.ButtonBase(c.Key("toggle-group-title-" + group.animeID)).
-										Label(toggle + " " + s.anime(group.animeID).Title).
-										FillWidth().Row().AlignItems(ui.Center).Gap(8).Radius(radiusSmall).Cursor(ui.CursorPointer)
-									titleBtn.Children(func() {
-										chevron()
-										renderTitle().Grow(1).MinWidth(0)
-									}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
-									caption(c, group.summary)
-									intentGroupIn(c, header, dlViewport, !open, actions).Wrap()
-								} else {
-									ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-										titleBtn := ui.ButtonBase(c.Key("toggle-group-title-"+group.animeID)).
-											Label(toggle+" "+s.anime(group.animeID).Title).
-											Row().AlignItems(ui.Center).Gap(12).Padding(4, 8, 4, 0).MinWidth(0).Shrink(1).Radius(radiusSmall).Cursor(ui.CursorPointer)
-										if titleBtn.Hovered() {
-											titleBtn.Background(pal.chrome)
-										}
-										tactile(titleBtn).Children(func() {
-											chevron()
-											renderTitle().MinWidth(0).Shrink(1)
-											if summaryBesideTitle {
-												caption(c, group.summary).MinWidth(0).Shrink(1)
-											}
-										}).OnClick(func() { setCollapsed(open, titleBtn.FocusVisible()) })
-										ui.Spacer(c)
-										intentGroupIn(c, header, dlViewport, !open, actions)
-									})
-									if !summaryBesideTitle {
-										caption(c, group.summary)
-									}
-								}
-							})
+							renderGroupHeader(c, group, open, true, dlScroll, dlViewport)
 							if !open {
 								return
 							}
-							renderTasks := func() {
-								totals := ""
-								if group.overflow {
-									totals = "总大小超出可显示范围"
-								} else if group.bytes > 0 {
-									share := float64(group.done) / float64(group.bytes)
-									box := ui.Box(c.Key("download-group-progress-" + group.animeID)).Height(4)
-									listMotion.capture("progress-"+group.animeID, group.animeID, box, nil)
-									value := box.Animate("value", float32(share), 360*time.Millisecond)
-									box.Children(func() {
-										ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(pal.accent).Background(pal.sunken)
-									})
-									totals = "已下载 " + byteSizeText(group.done) + " / " + byteSizeText(group.bytes)
-									if group.done == 0 {
-										totals = "已下载 0 B / " + byteSizeText(group.bytes)
-									}
-									if group.unknown > 0 {
-										totals = fmt.Sprintf("%s（另有 %d 条大小未知）", totals, group.unknown)
-									}
-								} else {
-									totals = fmt.Sprintf("%d 条大小未知", group.unknown)
-								}
-								summary := ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Background(pal.canvas)
-								listMotion.capture("summary-"+group.animeID, group.animeID, summary, nil)
-								summary.Children(func() {
-									caption(c, totals)
-									if group.sharedFolder != "" {
-										caption(c, "保存位置："+group.sharedFolder)
-									}
-								})
-								rowMotion := reorderRowTransition(s.windowResized)
-								rowMotion.Enter, rowMotion.Exit = nil, nil
-								if listMotion.duration > 0 {
-									rowMotion = ui.ElementTransition{Duration: -1}
-								}
-								ui.Column(c).Gap(0).Children(func() {
-									for pos, i := range group.indices {
-										idx := i
-										d := s.Downloads[idx]
-										if pos > 0 {
-											line := ui.Divider(c.Key("download-sep-" + d.ID)).Background(pal.line).Transition(rowMotion)
-											listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
-										}
-										row := ui.Column(c.Key("download-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
-										listMotion.capture("task-"+d.ID, group.animeID, row, nil)
-										if row.Hovered() {
-											row.Background(pal.chrome)
-										}
-										row.Children(func() {
-											ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-												ui.Text(c, d.Title).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink).Grow(1).MinWidth(0)
-												if d.Episode != "" {
-													caption(c, episodeLabel(d.Episode))
-												}
-												switch {
-												case d.Failed:
-													statusPill(c, "失败", pal.warningInk, pal.warningWash)
-												case d.Stopped && d.Progress < 1:
-													caption(c, "已停止")
-												case d.Paused:
-													caption(c, "已暂停")
-												case d.Queued:
-													caption(c, "排队中")
-												case d.Progress >= 1:
-													ui.Text(c, "已完成，分享中").FontSize(textSize(c, textMeta)).TextColor(pal.ink)
-												default:
-													statusPill(c, "下载中", pal.accentInk, pal.accentWash)
-												}
-											})
-											barCol := pal.accent
-											switch {
-											case d.Failed:
-												barCol = pal.warningInk
-											case d.Stopped && d.Progress < 1, d.Paused, d.Queued:
-												barCol = pal.subtle
-											case d.Progress >= 1:
-												barCol = pal.muted
-											}
-											progress := ui.Box(c.Key("transfer-progress")).Height(4)
-											value := progress.Animate("value", float32(d.Progress), 360*time.Millisecond)
-											progress.Children(func() { ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(barCol).Background(pal.sunken) })
-											metrics := func() {
-												ui.Textf(c, "%.0f%%", d.Progress*100).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
-												if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {
-													done := byteSizeText(downloadDoneBytes(d))
-													if downloadDoneBytes(d) == 0 {
-														done = "0 B"
-													}
-													caption(c, done+" / "+byteSizeText(bytes))
-												} else {
-													caption(c, "大小未知")
-												}
-												speeds := speedText(d.DownSpeed, false) + "   " + speedText(d.UpSpeed, true)
-												if eta := downloadETA(d); eta != "" {
-													speeds += "   " + eta
-												}
-												caption(c, speeds)
-											}
-											button := func(key, label string, run func()) ui.Element {
-												control := compactQuiet(c, key, label, run)
-												listMotion.bindAction(key, control, run)
-												return control
-											}
-											secondaryActions := func() {
-												if !d.Failed {
-													if d.Paused || d.Stopped && d.Progress < 1 {
-														button("pause-"+d.ID, "继续", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
-													} else if d.Progress < 1 {
-														button("pause-"+d.ID, "暂停", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
-													} else if !d.Stopped {
-														var stop ui.Element
-														stop = button("stop-seed-"+d.ID, "停止分享", func() {
-															s.downloadReflowKeyboard = stop.FocusVisible()
-															s.stopDownload(idx)
-														}).Disabled(s.Busy)
-													}
-												}
-												var rm ui.Element
-												rmKey := "remove-" + d.ID
-												rm = button(rmKey, "删除", func() {
-													s.beginModalDialog(&s.removeDialogNav, rmKey, rm.Bounds(), rm.FocusVisible())
-													s.RemovePrompt, s.RemoveID = true, d.ID
-												}).Disabled(s.Busy)
-												if rm.Hovered() {
-													rm.TextColor(pal.errorInk)
-												}
-												if rmKey == s.removeDialogNav.triggerKey && rm.InView() && !rm.IsDisabled() {
-													s.removePanelMotion.returnTo = rm.Bounds()
-													s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, rmKey, rm)
-												}
-												button("open-folder-"+d.ID, "打开文件夹", func() {
-													if s.OpenFolder != nil {
-														s.OpenFolder(d.Folder)
-													}
-												}).Disabled(s.OpenFolder == nil || d.Folder == "")
-												if d.Progress >= 1 && !d.Failed {
-													var filesBtn ui.Element
-													filesKey := "files-" + d.ID
-													filesBtn = button(filesKey, "查看文件", func() {
-														s.beginModalDialog(&s.filesDialogNav, filesKey, filesBtn.Bounds(), filesBtn.FocusVisible())
-														s.openFiles(idx)
-													}).Disabled(s.Busy)
-													s.trackFilesPanelTrigger(filesKey, filesBtn)
-													s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, filesKey, filesBtn)
-													button("play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
-												}
-											}
-											actionRow := func() {
-												if d.Failed {
-													button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
-												}
-												intentGroupIn(c, row, dlViewport, false, secondaryActions).Wrap()
-											}
-											if textScale(c) > 1 {
-												ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(metrics)
-												ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(actionRow)
-											} else {
-												ui.Row(c).AlignItems(ui.Center).Gap(16).Children(func() {
-													metrics()
-													ui.Spacer(c)
-													actionRow()
-												})
-											}
-											if d.Folder != "" && d.Folder != group.sharedFolder {
-												caption(c, "保存位置："+d.Folder)
-											}
-											if d.Progress >= 1 && !d.Stopped {
-												uploaded := d.UploadedMB * 1e6
-												if d.UploadedBytes != 0 {
-													uploaded = float64(d.UploadedBytes)
-												}
-												bytes := d.DownloadedBytes
-												if bytes == 0 {
-													bytes = sizeBytes(d.Bytes, d.MB)
-												}
-												if bytes > 0 && uploaded >= 0 {
-													caption(c, fmt.Sprintf("分享率 %.2f，%s", uploaded/float64(bytes), seedTimeText(d.SeedSeconds)))
-												} else {
-													caption(c, "大小未知，分享率未知，"+seedTimeText(d.SeedSeconds))
-												}
-											}
-											if d.Error != "" {
-												ui.Text(c, d.Error).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-											} else if d.Failed {
-												ui.Text(c, "下载失败，请检查网络后重试。").FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-											}
-										})
-									}
-								})
-							}
 							panel := ui.Column(c.Key("download-group-tasks-" + group.animeID)).Shrink(0).Gap(12)
 							listMotion.measureBody(group.animeID, panel)
-							panel.Children(renderTasks)
+							panel.Children(func() {
+								renderGroupMeta(c, group)
+								ui.Column(c).Gap(0).Children(func() {
+									for pos := range group.indices {
+										renderTaskRow(c, group, pos, dlViewport)
+									}
+								})
+							})
 						})
 					}
-					if len(queue.groups) >= virtualListThreshold {
-						dlScroll = ui.List(c.Key("download-list"), &s.downloadQueueList, len(queue.groups)).TrackScroll(&s.DownloadScroll).Grow(1).MinHeight(0).
-							ItemKey(func(pos int) any { return queue.groups[pos].animeID })
+					if len(visible) >= virtualListThreshold {
+						rows := s.downloadQueueRows(queue)
+						dlScroll = ui.List(c.Key("download-list"), &s.downloadQueueList, len(rows)).TrackScroll(&s.DownloadScroll).Grow(1).MinHeight(0).
+							ItemKey(func(pos int) any {
+								item := rows[pos]
+								group := queue.groups[item.groupIndex]
+								switch item.kind {
+								case downloadQueueRowHeader:
+									return "header-" + group.animeID
+								case downloadQueueRowMeta:
+									return "meta-" + group.animeID
+								default:
+									return "task-" + s.Downloads[group.indices[item.taskPos]].ID
+								}
+							})
 						listMotion.measureViewport(dlScroll)
 						dlScroll.Rows(func(row ui.ListRow) {
-							ui.Column(row.Context).FillWidth().Padding(0, 0, groupGap, 0).Children(func() {
-								renderGroup(row.Context, queue.groups[row.Index], dlScroll, dlScroll.Bounds())
-							})
+							item := rows[row.Index]
+							group := queue.groups[item.groupIndex]
+							dlViewport := dlScroll.Bounds()
+							switch item.kind {
+							case downloadQueueRowHeader:
+								open := !s.CollapsedDownloads[group.animeID]
+								topPad := float32(0)
+								if item.groupIndex > 0 {
+									topPad = groupGap
+								}
+								bottomPad := float32(0)
+								if open {
+									bottomPad = 12
+								}
+								ui.Column(row.Context).FillWidth().Padding(topPad, 0, bottomPad, 0).Children(func() {
+									renderGroupHeader(row.Context, group, open, false, dlScroll, dlViewport)
+								})
+							case downloadQueueRowMeta:
+								ui.Column(row.Context).FillWidth().Gap(12).Padding(0, 0, 12, 0).Children(func() {
+									renderGroupMeta(row.Context, group)
+								})
+							case downloadQueueRowTask:
+								ui.Column(row.Context).FillWidth().Gap(0).Children(func() {
+									renderTaskRow(row.Context, group, item.taskPos, dlViewport)
+								})
+							}
 						})
 					} else {
 						dlScroll = ui.Scroll(c.Key("download-list")).TrackScroll(&s.DownloadScroll).Grow(1).MinHeight(0)
@@ -5150,6 +5170,10 @@ func (s *State) follows(sub Subscription) bool {
 	if query == "" {
 		return true
 	}
+	return s.followsQuery(sub, query)
+}
+
+func (s *State) followsQuery(sub Subscription, query string) bool {
 	a := s.anime(sub.AnimeID)
 	if strings.Contains(normalize(a.Title), query) {
 		return true

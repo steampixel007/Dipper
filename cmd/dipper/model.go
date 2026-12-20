@@ -383,8 +383,12 @@ type State struct {
 	PlayerManager                     *player.Manager
 	WatchByFile                       map[string]core.WatchRecord
 	watchSummaryCache                 watchSummaries
-	watchSummaryCacheSignature        uint64
+	watchSummaryTotalUnwatched        int
+	watchSummaryRevision              uint64
+	watchSummaryCacheRevision         uint64
 	watchSummaryCacheReady            bool
+	followingListCache                followingListCache
+	episodeRevisionCache              map[episodeRevisionKey]int
 	downloadQueueCache                downloadQueueCache
 	downloadQueueRevision             uint64
 	resourceListCache                 resourceListCache

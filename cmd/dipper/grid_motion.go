@@ -129,9 +129,9 @@ func (s *State) paintGridMotions(c *ui.Context) {
 }
 
 func (m *gridContinuity) prepare(c *ui.Context, keep, reduced, resized bool) {
-	m.clicks = nil
-	m.cards = nil
-	m.actions = nil
+	clear(m.clicks)
+	clear(m.cards)
+	clear(m.actions)
 	if !keep || resized {
 		m.reset()
 		return
@@ -145,8 +145,14 @@ func (m *gridContinuity) prepare(c *ui.Context, keep, reduced, resized bool) {
 		}
 	}
 	if len(m.current) > 0 {
+		oldPrev := m.previous
 		m.previous = m.current
-		m.current = nil
+		if m.active == nil && m.held == nil && oldPrev != nil {
+			clear(oldPrev)
+			m.current = oldPrev
+		} else {
+			m.current = nil
+		}
 	}
 }
 

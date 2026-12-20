@@ -9,6 +9,12 @@ import (
 
 var episodeRevisionPattern = regexp.MustCompile(`(?i)(?:\[|\s-\s|\bs\d{1,2}[\s._-]*e\s*p?\s*)(\d{1,4}(?:\.\d+)?)v(\d+)\b`)
 
+type episodeRevisionKey struct {
+	id      string
+	title   string
+	episode string
+}
+
 func episodeRevision(resource Resource) int {
 	episode, known := episodeNumber(resource.Episode)
 	if known {
@@ -23,6 +29,19 @@ func episodeRevision(resource Resource) int {
 	return 1
 }
 
+func (s *State) cachedEpisodeRevision(resource Resource) int {
+	if s.episodeRevisionCache == nil {
+		s.episodeRevisionCache = make(map[episodeRevisionKey]int)
+	}
+	key := episodeRevisionKey{id: resource.ID, title: resource.Title, episode: resource.Episode}
+	if revision, ok := s.episodeRevisionCache[key]; ok {
+		return revision
+	}
+	revision := episodeRevision(resource)
+	s.episodeRevisionCache[key] = revision
+	return revision
+}
+
 func (s *State) selectsOnePerEpisode() bool {
 	return s.VersionSetup && !s.Editing && !s.Backfill && (s.Rule.Version != nil || (s.TitleSetup && hasTitleConditions(s.Rule)))
 }
@@ -31,6 +50,25 @@ func (s *State) episodeChoices(matches []Resource) ([]Resource, map[string]Resou
 	if !s.selectsOnePerEpisode() {
 		return matches, nil
 	}
+	cache := s.resourceListSnapshot()
+	useCache := len(matches) == len(cache.matching) && (len(matches) == 0 || &matches[0] == &cache.matching[0])
+	if useCache {
+		signature := checkedResourcesSignature(cache.signature, cache.matching, s.Checked)
+		if cache.choicesReady && cache.choicesSignature == signature {
+			return cache.choices, cache.byEpisode
+		}
+		choices, byEpisode := s.computeEpisodeChoices(matches)
+		cache.choicesSignature = signature
+		cache.choicesReady = true
+		cache.choices = choices
+		cache.byEpisode = byEpisode
+		s.resourceListCache = cache
+		return choices, byEpisode
+	}
+	return s.computeEpisodeChoices(matches)
+}
+
+func (s *State) computeEpisodeChoices(matches []Resource) ([]Resource, map[string]Resource) {
 	byEpisode := make(map[string]Resource)
 	for _, resource := range matches {
 		if resource.Episode == "" {

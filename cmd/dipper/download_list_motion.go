@@ -16,6 +16,7 @@ type downloadListPiece struct {
 }
 
 type downloadListFrame struct {
+	gen    uint64
 	pieces map[string]downloadListPiece
 	order  []string
 	boxes  map[string]ui.Rect
@@ -42,9 +43,10 @@ type downloadListMotion struct {
 	duration        time.Duration
 	from            downloadListFrame
 	shown           downloadListFrame
-	previous        downloadListFrame
+	spare           downloadListFrame
 	current         downloadListFrame
 	lastRest        downloadListFrame
+	frameGen        uint64
 	elements        map[string]ui.Element
 	bodyElements    map[string]ui.Element
 	actions         map[string]downloadListAction
@@ -100,14 +102,45 @@ func (m *downloadListMotion) sync(c *ui.Context, frame uint64, query string, res
 	if membershipChanged {
 		m.ids = slices.Clone(ids)
 	}
-	m.previous, m.current = m.current, downloadListFrame{
-		pieces: make(map[string]downloadListPiece),
-		boxes:  make(map[string]ui.Rect),
-		bodies: make(map[string]ui.Rect),
+	oldCurrent := m.current
+	if m.spare.pieces != nil &&
+		m.spare.gen != m.from.gen &&
+		m.spare.gen != m.shown.gen &&
+		m.spare.gen != m.lastRest.gen &&
+		m.spare.gen != oldCurrent.gen {
+		next := m.spare
+		clear(next.pieces)
+		clear(next.boxes)
+		clear(next.bodies)
+		clear(next.hits)
+		next.order = next.order[:0]
+		m.frameGen++
+		next.gen = m.frameGen
+		m.current = next
+		m.spare = oldCurrent
+	} else {
+		m.frameGen++
+		m.current = downloadListFrame{
+			gen:    m.frameGen,
+			pieces: make(map[string]downloadListPiece),
+			boxes:  make(map[string]ui.Rect),
+			bodies: make(map[string]ui.Rect),
+		}
+		if m.spare.pieces == nil {
+			m.spare = oldCurrent
+		}
 	}
-	m.elements = make(map[string]ui.Element)
-	m.bodyElements = make(map[string]ui.Element)
-	m.actions = nil
+	if m.elements == nil {
+		m.elements = make(map[string]ui.Element)
+	} else {
+		clear(m.elements)
+	}
+	if m.bodyElements == nil {
+		m.bodyElements = make(map[string]ui.Element)
+	} else {
+		clear(m.bodyElements)
+	}
+	clear(m.actions)
 	m.clipTop = 0
 	if m.duration > 0 {
 		c.After(m.duration - now.Sub(m.start))
@@ -140,7 +173,11 @@ func (m *downloadListMotion) measureViewport(element ui.Element) {
 				}
 			}
 			if len(m.actions) > 0 {
-				m.current.hits = make(map[string]ui.Rect, len(m.actions))
+				if m.current.hits == nil {
+					m.current.hits = make(map[string]ui.Rect, len(m.actions))
+				} else {
+					clear(m.current.hits)
+				}
 				for key, action := range m.actions {
 					if !action.element.Valid() {
 						continue
@@ -168,6 +205,9 @@ func (m *downloadListMotion) measureClipTop(element ui.Element) {
 }
 
 func (m *downloadListMotion) bindAction(key string, element ui.Element, run func()) {
+	if m.reduced {
+		return
+	}
 	if m.actions == nil {
 		m.actions = make(map[string]downloadListAction)
 	}
@@ -288,7 +328,7 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 			}
 			progress := m.progress(p.Now())
 			travel := gridEaseInOut(progress)
-			shown := downloadListFrame{pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect), hits: m.from.hits}
+			shown := downloadListFrame{gen: m.from.gen, pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect), hits: m.from.hits}
 			if !m.search {
 				shown.boxes = make(map[string]ui.Rect, len(m.current.boxes))
 				for key, to := range m.current.boxes {

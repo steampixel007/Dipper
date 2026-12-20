@@ -63,6 +63,30 @@ func TestUIVersionComparisonRebuildAllocationsScaleWithList(t *testing.T) {
 	}
 }
 
+func TestUIVersionComparisonCachesCollisionScan(t *testing.T) {
+	uiTestImages.Do(loadImages)
+	s := versionComparisonFixture(120)
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	if !s.resourceListCache.collisionReady {
+		t.Fatal("initial collision scan was not cached")
+	}
+	initial := s.resourceListCache.collisions
+	for range 3 {
+		tt.Frame()
+	}
+	if !s.resourceListCache.collisionReady || s.resourceListCache.collisions != initial {
+		t.Fatalf("unchanged frames changed the cached collision result: got %d, want %d", s.resourceListCache.collisions, initial)
+	}
+
+	s.ResourceList[0].Title = s.ResourceList[1].Title
+	s.ResourceList[2].Title = s.ResourceList[1].Title
+	tt.Frame()
+	if !s.resourceListCache.collisionReady || s.resourceListCache.collisions != initial-1 {
+		t.Fatalf("resource change did not refresh the collision result: got %d, want %d", s.resourceListCache.collisions, initial-1)
+	}
+}
+
 func followingHistoryFixture(animeCount, episodes int) *State {
 	s := uiRenderFixture()
 	s.Page = "following"
@@ -168,12 +192,102 @@ func BenchmarkUIDownloadQueueRebuild(b *testing.B) {
 
 func TestWatchSummariesReuseCache(t *testing.T) {
 	s := followingHistoryFixture(120, 48)
-	s.watchSummaries()
+	s.recomputeWatchSummaries()
+	if got := s.watchSummaryCache["anime-0"].lastWatched; got != "48" {
+		t.Fatalf("recomputeWatchSummaries cached lastWatched = %q, want %q", got, "48")
+	}
+	_, total := s.watchSummariesWithTotal()
+	if total != 1920 {
+		t.Fatalf("watchSummariesWithTotal = %d, want 1920", total)
+	}
 	allocations := testing.AllocsPerRun(5, func() {
-		s.watchSummaries()
+		_, got := s.watchSummariesWithTotal()
+		if got != total {
+			t.Fatalf("cached total = %d, want %d", got, total)
+		}
 	})
 	if allocations != 0 {
 		t.Fatalf("unchanged watch summaries allocated %.0f times per call", allocations)
+	}
+
+	saved := s.Subscriptions
+	s.Subscriptions = nil
+	if _, emptyTotal := s.watchSummariesWithTotal(); emptyTotal != 0 {
+		t.Fatalf("empty subscriptions total = %d, want 0", emptyTotal)
+	}
+	s.Subscriptions = saved
+	if _, restoredTotal := s.watchSummariesWithTotal(); restoredTotal != total {
+		t.Fatalf("restored subscriptions total = %d, want %d", restoredTotal, total)
+	}
+}
+
+func TestSubmissionPlanAndEpisodeChoicesReuseCache(t *testing.T) {
+	s := versionComparisonFixture(40)
+	matches := s.matchingResources()
+	choicesFirst, byEpFirst := s.episodeChoices(matches)
+	choicesSecond, byEpSecond := s.episodeChoices(matches)
+	if len(choicesFirst) == 0 || &choicesFirst[0] != &choicesSecond[0] {
+		t.Fatal("unchanged episode choices rebuilt choice slice")
+	}
+	if len(byEpFirst) != len(byEpSecond) {
+		t.Fatalf("unchanged episode choices changed map size: %d vs %d", len(byEpFirst), len(byEpSecond))
+	}
+
+	planFirst := s.planSubmission()
+	planSecond := s.planSubmission()
+	if len(planFirst.Selected) == 0 || &planFirst.Selected[0] != &planSecond.Selected[0] {
+		t.Fatal("unchanged submission plan rebuilt Selected slice")
+	}
+	if len(planFirst.IDs) == 0 || &planFirst.IDs[0] != &planSecond.IDs[0] {
+		t.Fatal("unchanged submission plan rebuilt IDs slice")
+	}
+
+	firstID := choicesFirst[0].ID
+	s.Checked[firstID] = false
+	planUnchecked := s.planSubmission()
+	if len(planUnchecked.Selected) != len(planFirst.Selected)-1 {
+		t.Fatalf("unchecking a resource did not refresh submission plan: got %d, want %d", len(planUnchecked.Selected), len(planFirst.Selected)-1)
+	}
+	choicesAfterUncheck, _ := s.episodeChoices(matches)
+	if &choicesAfterUncheck[0] == &choicesFirst[0] {
+		t.Fatal("unchecking a resource reused the previous episode choices")
+	}
+
+	s.Checked[firstID] = true
+	s.Downloads = append(s.Downloads, Download{ID: "dl-1", ResourceID: firstID, Progress: 1})
+	planWithDownload := s.planSubmission()
+	if planWithDownload.Completed != 1 || len(planWithDownload.New) != len(planFirst.New)-1 {
+		t.Fatalf("adding a completed download did not refresh submission plan: %+v", planWithDownload)
+	}
+}
+
+func TestFollowingListSnapshotReusesCacheAndInvalidates(t *testing.T) {
+	s := followingHistoryFixture(60, 12)
+	s.recomputeWatchSummaries()
+	watch, _ := s.watchSummariesWithTotal()
+	first := s.followingListSnapshot(watch)
+	second := s.followingListSnapshot(watch)
+	if len(first.indices) != 60 || &first.indices[0] != &second.indices[0] || &first.ids[0] != &second.ids[0] {
+		t.Fatal("unchanged following list rebuilt indices or ids")
+	}
+	allocations := testing.AllocsPerRun(5, func() {
+		_ = s.followingListSnapshot(watch)
+	})
+	if allocations != 0 {
+		t.Fatalf("unchanged following list allocated %.0f times per call", allocations)
+	}
+
+	s.FollowOnlyUnwatched = true
+	filtered := s.followingListSnapshot(watch)
+	if len(filtered.indices) >= len(first.indices) {
+		t.Fatalf("unwatched filter did not narrow following list: %d vs %d", len(filtered.indices), len(first.indices))
+	}
+
+	s.FollowOnlyUnwatched = false
+	s.FollowSearch = "星海旅记 5"
+	searched := s.followingListSnapshot(watch)
+	if len(searched.indices) == 0 || len(searched.indices) >= len(first.indices) {
+		t.Fatalf("search filter did not narrow following list: %d vs %d", len(searched.indices), len(first.indices))
 	}
 }
 
@@ -204,6 +318,21 @@ func TestResourceListAndFilterReuseCache(t *testing.T) {
 	if len(changed) == 0 || &visible[0] == &changed[0] {
 		t.Fatal("resource filter change reused the previous visible rows")
 	}
+
+	s.EpisodeFilter = ""
+	s.OnlyDownloaded = true
+	s.Downloads = []Download{{ID: "hash-resolved", ResourceID: "other-id", Progress: 1}}
+	s.downloadLookup = indexDownloads(s.Downloads)
+	s.resourceHashes = map[string]string{}
+	beforeHash, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(beforeHash) != 0 {
+		t.Fatalf("expected 0 downloaded rows before hash resolution, got %d", len(beforeHash))
+	}
+	s.resourceHashes[visible[0].ID] = "hash-resolved"
+	afterHash, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(afterHash) != 1 || afterHash[0].ID != visible[0].ID {
+		t.Fatalf("resourceHashes update did not refresh OnlyDownloaded rows: %+v", afterHash)
+	}
 }
 
 func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
@@ -229,6 +358,17 @@ func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
 	if &first.visible[0] == &changed.visible[0] {
 		t.Fatal("invalidated download queue reused visible indexes")
 	}
+
+	targetID := s.Downloads[0].AnimeID
+	beforeRename := s.downloadQueueSnapshot("重命名后的番剧")
+	if len(beforeRename.visible) != 0 {
+		t.Fatalf("unexpected match before title update: %d", len(beforeRename.visible))
+	}
+	s.setKnownAnime(targetID, Anime{ID: targetID, Title: "重命名后的番剧"})
+	afterRename := s.downloadQueueSnapshot("重命名后的番剧")
+	if len(afterRename.visible) == 0 {
+		t.Fatal("setKnownAnime title update did not invalidate downloadQueueSnapshot")
+	}
 }
 
 func TestUIFollowingSummariesTrackLiveDownloadsAndFallbacks(t *testing.T) {
@@ -251,6 +391,7 @@ func TestUIFollowingSummariesTrackLiveDownloadsAndFallbacks(t *testing.T) {
 	s.Downloads[1].Watched = true
 	s.Downloads[3].Progress = 1
 	s.Downloads = append(s.Downloads, Download{AnimeID: "render-2", Episode: "06", Progress: 1})
+	s.recomputeWatchSummaries()
 	tt.Frame()
 	uiRequireText(t, tt, "2 未看", "待看 2", "已完成 3 个下载", "已完成 1 个下载", "看到第 3 集")
 	if tt.HasText("未看 2 集") || tt.HasText("已完成 4 个下载") {

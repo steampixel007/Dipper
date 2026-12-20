@@ -16,22 +16,27 @@ func (s *State) planSubmission() submissionPlan {
 	if s.VersionSetup && s.TitleSetup && !s.Backfill && !hasTitleConditions(s.Rule) {
 		return plan
 	}
+	cache := s.resourceListSnapshot()
+	signature := submissionPlanSignature(s, cache)
+	if cache.planReady && cache.planSignature == signature {
+		return cache.plan
+	}
 	hashes := s.historyHashes
 	if hashes == nil && len(s.History) > 0 {
 		hashes = buildResourceHashes(coreResources(s.History))
 		s.historyHashes = hashes
 	}
-	matching := s.resourceListSnapshot().matchingIDs
-	if matching == nil {
-		matching = make(map[string]struct{})
-	}
-	downloadLookup := s.downloadLookup
-	if downloadLookup.byHash == nil && len(s.Downloads) > 0 {
-		downloadLookup = indexDownloads(s.Downloads)
+	var downloadLookup downloadLookup
+	if !s.Editing || s.Backfill {
+		downloadLookup = s.downloadLookup
+		if downloadLookup.byHash == nil && len(s.Downloads) > 0 {
+			downloadLookup = indexDownloads(s.Downloads)
+		}
 	}
 	seen := make(map[string]bool)
 	for _, resource := range s.resources() {
-		if _, matches := matching[resource.ID]; !matches || !s.Checked[resource.ID] {
+		matches, _ := cache.match(resource, s.Rule)
+		if !matches || !s.Checked[resource.ID] {
 			continue
 		}
 		plan.Selected = append(plan.Selected, resource)
@@ -79,6 +84,10 @@ func (s *State) planSubmission() submissionPlan {
 		plan.New = append(plan.New, resource)
 		plan.IDs = append(plan.IDs, resource.ID)
 	}
+	cache.planSignature = signature
+	cache.planReady = true
+	cache.plan = plan
+	s.resourceListCache = cache
 	return plan
 }
 
@@ -90,4 +99,54 @@ func buildResourceHashes(resources []core.Resource) map[string]string {
 		}
 	}
 	return hashes
+}
+
+func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
+	hash := cache.signature
+	for _, value := range []bool{s.Editing, s.Backfill, s.VersionSetup, s.TitleSetup} {
+		if value {
+			hash = hashUint64(hash, 1)
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	needDownloadIdentity := !s.Editing || s.Backfill
+	for _, resource := range cache.matching {
+		if s.Checked[resource.ID] {
+			hash = hashUint64(hash, 1)
+			if needDownloadIdentity {
+				hash = hashString(hash, s.resourceHashes[resource.ID])
+			}
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	if !needDownloadIdentity {
+		return hash
+	}
+	hash = hashUint64(hash, uint64(len(s.History)))
+	for _, resource := range s.History {
+		hash = hashString(hash, resource.ID)
+		hash = hashString(hash, resource.Magnet)
+	}
+	if s.downloadQueueRevision != 0 {
+		hash = hashUint64(hash, 1)
+		hash = hashUint64(hash, s.downloadQueueRevision)
+		return hash
+	}
+	hash = hashUint64(hash, 0)
+	hash = hashUint64(hash, uint64(len(s.Downloads)))
+	for _, download := range s.Downloads {
+		hash = hashString(hash, download.ID)
+		hash = hashString(hash, download.ResourceID)
+		flags := uint64(0)
+		if download.Failed {
+			flags |= 1
+		}
+		if download.Progress >= 1 {
+			flags |= 2
+		}
+		hash = hashUint64(hash, flags)
+	}
+	return hash
 }
