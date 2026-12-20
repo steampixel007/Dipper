@@ -209,6 +209,16 @@ func TestWatchSummariesReuseCache(t *testing.T) {
 	if allocations != 0 {
 		t.Fatalf("unchanged watch summaries allocated %.0f times per call", allocations)
 	}
+
+	saved := s.Subscriptions
+	s.Subscriptions = nil
+	if _, emptyTotal := s.watchSummariesWithTotal(); emptyTotal != 0 {
+		t.Fatalf("empty subscriptions total = %d, want 0", emptyTotal)
+	}
+	s.Subscriptions = saved
+	if _, restoredTotal := s.watchSummariesWithTotal(); restoredTotal != total {
+		t.Fatalf("restored subscriptions total = %d, want %d", restoredTotal, total)
+	}
 }
 
 func TestSubmissionPlanAndEpisodeChoicesReuseCache(t *testing.T) {
@@ -308,6 +318,21 @@ func TestResourceListAndFilterReuseCache(t *testing.T) {
 	if len(changed) == 0 || &visible[0] == &changed[0] {
 		t.Fatal("resource filter change reused the previous visible rows")
 	}
+
+	s.EpisodeFilter = ""
+	s.OnlyDownloaded = true
+	s.Downloads = []Download{{ID: "hash-resolved", ResourceID: "other-id", Progress: 1}}
+	s.downloadLookup = indexDownloads(s.Downloads)
+	s.resourceHashes = map[string]string{}
+	beforeHash, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(beforeHash) != 0 {
+		t.Fatalf("expected 0 downloaded rows before hash resolution, got %d", len(beforeHash))
+	}
+	s.resourceHashes[visible[0].ID] = "hash-resolved"
+	afterHash, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(afterHash) != 1 || afterHash[0].ID != visible[0].ID {
+		t.Fatalf("resourceHashes update did not refresh OnlyDownloaded rows: %+v", afterHash)
+	}
 }
 
 func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
@@ -332,6 +357,17 @@ func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
 	changed := s.downloadQueueSnapshot("")
 	if &first.visible[0] == &changed.visible[0] {
 		t.Fatal("invalidated download queue reused visible indexes")
+	}
+
+	targetID := s.Downloads[0].AnimeID
+	beforeRename := s.downloadQueueSnapshot("重命名后的番剧")
+	if len(beforeRename.visible) != 0 {
+		t.Fatalf("unexpected match before title update: %d", len(beforeRename.visible))
+	}
+	s.setKnownAnime(targetID, Anime{ID: targetID, Title: "重命名后的番剧"})
+	afterRename := s.downloadQueueSnapshot("重命名后的番剧")
+	if len(afterRename.visible) == 0 {
+		t.Fatal("setKnownAnime title update did not invalidate downloadQueueSnapshot")
 	}
 }
 

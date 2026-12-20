@@ -323,6 +323,8 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Action: func() {
 					s.DownloadFilter = downloadsAll
 					s.DownloadSearch = anime.Title
+					s.DownloadScroll = ui.ScrollState{}
+					s.downloadQueueList = ui.ListState{}
 					s.enterPage("downloads")
 				},
 			},

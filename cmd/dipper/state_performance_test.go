@@ -107,6 +107,20 @@ func TestUIVirtualDownloadQueueVirtualizesLargeSingleGroup(t *testing.T) {
 	if tt.HasText(s.Downloads[queue.groups[0].indices[0]].Title) {
 		t.Fatal("collapsed virtualized download group still rendered task rows")
 	}
+	uiClick(t, tt, "展开")
+	tt.Frame()
+	s.downloadQueueList.ScrollTo(len(rows)-1, ui.End)
+	tt.Frame()
+	tt.Frame()
+	if s.DownloadScroll.Y <= 0 {
+		t.Fatal("expanded virtualized download group did not scroll")
+	}
+	s.DownloadFilter = downloadsDownloading
+	tt.Frame()
+	tt.Frame()
+	if s.DownloadScroll.Y != 0 {
+		t.Fatalf("filter change left stale virtualized scroll offset: %.1f", s.DownloadScroll.Y)
+	}
 }
 
 func TestGlobalSearchCacheTracksKnownAnimeAndCatalog(t *testing.T) {

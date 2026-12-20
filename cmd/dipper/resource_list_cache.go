@@ -194,6 +194,9 @@ func resourceFilterSignature(s *State, sorted []Resource, base uint64, manual bo
 		}
 	}
 	if s.OnlyDownloaded {
+		for _, resource := range sorted {
+			hash = hashString(hash, s.resourceHashes[resource.ID])
+		}
 		hash = hashUint64(hash, uint64(len(s.Downloads)))
 		for _, download := range s.Downloads {
 			hash = hashString(hash, download.ID)

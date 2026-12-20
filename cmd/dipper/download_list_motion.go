@@ -328,7 +328,7 @@ func (m *downloadListMotion) paintLayer(c *ui.Context, key string, bridgeEmpty, 
 			}
 			progress := m.progress(p.Now())
 			travel := gridEaseInOut(progress)
-			shown := downloadListFrame{pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect), hits: m.from.hits}
+			shown := downloadListFrame{gen: m.from.gen, pieces: make(map[string]downloadListPiece), bodies: make(map[string]ui.Rect), hits: m.from.hits}
 			if !m.search {
 				shown.boxes = make(map[string]ui.Rect, len(m.current.boxes))
 				for key, to := range m.current.boxes {

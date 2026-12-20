@@ -1054,7 +1054,9 @@ type watchSummaries map[string]animeWatchSummary
 
 func (s *State) watchSummaries() watchSummaries {
 	if len(s.Subscriptions) == 0 {
+		s.watchSummaryCache = nil
 		s.watchSummaryTotalUnwatched = 0
+		s.watchSummaryCacheReady = false
 		return nil
 	}
 	if !s.watchSummaryCacheReady || s.watchSummaryCacheRevision != s.watchSummaryRevision {

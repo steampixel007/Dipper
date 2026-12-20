@@ -2750,6 +2750,8 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 							s.WordOpen, s.Suggestions = false, false
 							s.DownloadFilter = downloadsFailed
 							s.DownloadSearch = ""
+							s.DownloadScroll = ui.ScrollState{}
+							s.downloadQueueList = ui.ListState{}
 							s.enterPage("downloads")
 						}).Disabled(s.Busy)
 					}
@@ -4045,6 +4047,7 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 		if s.DownloadFilterLast != s.DownloadFilter {
 			s.DownloadFilterLast = s.DownloadFilter
 			s.DownloadScroll = ui.ScrollState{}
+			s.downloadQueueList = ui.ListState{}
 		}
 		motion := &s.downloadHistoryNav.title
 		if finished == 0 {
