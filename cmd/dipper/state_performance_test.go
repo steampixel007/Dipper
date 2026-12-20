@@ -63,18 +63,50 @@ func TestUIVirtualDownloadQueueReachesLastGroup(t *testing.T) {
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.Advance(500 * time.Millisecond)
 	queue := s.downloadQueueSnapshot("")
+	rows := s.downloadQueueRows(queue)
 	last := queue.groups[len(queue.groups)-1]
 	lastTitle := s.anime(last.animeID).Title
 	if tt.HasText(lastTitle) {
 		t.Fatal("offscreen download group was built")
 	}
-	s.downloadQueueList.ScrollTo(len(queue.groups)-1, ui.End)
+	s.downloadQueueList.ScrollTo(len(rows)-1, ui.End)
 	tt.Frame()
 	tt.Frame()
 	if s.DownloadScroll.Y <= 0 {
 		t.Fatal("download queue did not scroll")
 	}
 	uiRequireText(t, tt, lastTitle)
+}
+
+func TestUIVirtualDownloadQueueVirtualizesLargeSingleGroup(t *testing.T) {
+	s := downloadQueueFixture(1, 120)
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Advance(500 * time.Millisecond)
+	queue := s.downloadQueueSnapshot("")
+	rows := s.downloadQueueRows(queue)
+	lastTask := s.Downloads[queue.groups[0].indices[len(queue.groups[0].indices)-1]]
+	if tt.HasText(lastTask.Title) {
+		t.Fatal("offscreen task in large single download group was built")
+	}
+	s.downloadQueueList.ScrollTo(len(rows)-1, ui.End)
+	tt.Frame()
+	tt.Frame()
+	if s.DownloadScroll.Y <= 0 {
+		t.Fatal("large single download group did not scroll")
+	}
+	uiRequireText(t, tt, lastTask.Title)
+
+	s.downloadQueueList.ScrollTo(0, ui.Start)
+	tt.Frame()
+	tt.Frame()
+	uiClick(t, tt, "收起")
+	tt.Frame()
+	if !s.CollapsedDownloads[queue.groups[0].animeID] {
+		t.Fatal("clicking collapse did not collapse the virtualized download group")
+	}
+	if tt.HasText(s.Downloads[queue.groups[0].indices[0]].Title) {
+		t.Fatal("collapsed virtualized download group still rendered task rows")
+	}
 }
 
 func TestGlobalSearchCacheTracksKnownAnimeAndCatalog(t *testing.T) {

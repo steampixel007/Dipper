@@ -195,12 +195,12 @@ func (s *State) libraryCoverFromGrid(id string, from libraryCoverFrame) libraryC
 	return from
 }
 
-func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, sub Subscription, featured, hovered, showCTA bool) {
+func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, subID, animeID string, featured, hovered, showCTA bool) {
 	m := &s.libraryCover
 	if s.reducedMotion(c) {
 		return
 	}
-	key := coverURL(s.anime(sub.AnimeID).Cover)
+	key := coverURL(s.anime(animeID).Cover)
 	endpoint := libraryCoverEndpoint{
 		element: element, bitmap: cachedCover(key), missing: key == "",
 		hovered: hovered, showCTA: showCTA,
@@ -208,7 +208,7 @@ func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, su
 	if m.endpoints == nil {
 		m.endpoints = make(map[string]libraryCoverEndpoint)
 	}
-	m.endpoints[sub.ID] = endpoint
+	m.endpoints[subID] = endpoint
 	frame := s.viewFrame
 	margin := float32(0)
 	if !featured {
@@ -227,16 +227,16 @@ func (s *State) trackLibraryCover(c *ui.Context, element, surface ui.Element, su
 				// The loading glyph is centered in the existing cover.
 				// Retain only that area so the artwork stays independent of the frame.
 				local := ui.Rect{X: (part.box.W - 26) / 2, Y: (part.box.H - 26) / 2, W: 26, H: 26}
-				reuse := m.painted[sub.ID].placeholder
+				reuse := m.painted[subID].placeholder
 				if flight := m.flight; flight != nil &&
 					(flight.from.placeholder.canvas == reuse.canvas || m.shown.placeholder.canvas == reuse.canvas) {
 					reuse = browseImagePart{}
 				}
 				saved.placeholder = part.crop(local, part.box, p.Scale()).retain(p, reuse)
 			}
-			m.painted[sub.ID] = saved
+			m.painted[subID] = saved
 		}
-		if !s.hideLibraryCover(sub.ID, featured, p.Now()) {
+		if !s.hideLibraryCover(subID, featured, p.Now()) {
 			part.draw(p, part.box, 1)
 		}
 	}})

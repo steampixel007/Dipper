@@ -16,25 +16,36 @@ func (s *State) planSubmission() submissionPlan {
 	if s.VersionSetup && s.TitleSetup && !s.Backfill && !hasTitleConditions(s.Rule) {
 		return plan
 	}
+	cache := s.resourceListSnapshot()
+	signature := submissionPlanSignature(s, cache)
+	if cache.planReady && cache.planSignature == signature {
+		return cache.plan
+	}
 	hashes := make(map[string]string, len(s.History))
-	for _, resource := range coreResources(s.History) {
-		if hash, err := core.ResourceHash(resource); err == nil {
+	for _, resource := range s.History {
+		if resource.Magnet == "" {
+			continue
+		}
+		if hash, err := core.ResourceHash(core.Resource{ID: resource.ID, Magnet: resource.Magnet}); err == nil {
 			hashes[resource.ID] = hash
 		}
 	}
-	byHash := make(map[string]Download, len(s.Downloads))
-	byResource := make(map[string]Download, len(s.Downloads))
-	for _, download := range s.Downloads {
-		if download.ID != "" {
-			byHash[download.ID] = download
-		}
-		if download.ResourceID != "" {
-			byResource[download.ResourceID] = download
+	var byHash, byResource map[string]Download
+	if len(s.Downloads) > 0 && (!s.Editing || s.Backfill) {
+		byHash = make(map[string]Download, len(s.Downloads))
+		byResource = make(map[string]Download, len(s.Downloads))
+		for _, download := range s.Downloads {
+			if download.ID != "" {
+				byHash[download.ID] = download
+			}
+			if download.ResourceID != "" {
+				byResource[download.ResourceID] = download
+			}
 		}
 	}
 	seen := make(map[string]bool)
 	for _, resource := range s.resources() {
-		matches, _ := matchResource(resource, s.Rule)
+		matches, _ := cache.match(resource, s.Rule)
 		if !matches || !s.Checked[resource.ID] {
 			continue
 		}
@@ -75,5 +86,59 @@ func (s *State) planSubmission() submissionPlan {
 		plan.New = append(plan.New, resource)
 		plan.IDs = append(plan.IDs, resource.ID)
 	}
+	cache.planSignature = signature
+	cache.planReady = true
+	cache.plan = plan
+	s.resourceListCache = cache
 	return plan
+}
+
+func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
+	hash := cache.signature
+	for _, value := range []bool{s.Editing, s.Backfill, s.VersionSetup, s.TitleSetup} {
+		if value {
+			hash = hashUint64(hash, 1)
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	needDownloadIdentity := !s.Editing || s.Backfill
+	for _, resource := range cache.matching {
+		if s.Checked[resource.ID] {
+			hash = hashUint64(hash, 1)
+			if needDownloadIdentity {
+				hash = hashString(hash, s.resourceHashes[resource.ID])
+			}
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	if !needDownloadIdentity {
+		return hash
+	}
+	hash = hashUint64(hash, uint64(len(s.History)))
+	for _, resource := range s.History {
+		hash = hashString(hash, resource.ID)
+		hash = hashString(hash, resource.Magnet)
+	}
+	if s.downloadQueueRevision != 0 {
+		hash = hashUint64(hash, 1)
+		hash = hashUint64(hash, s.downloadQueueRevision)
+		return hash
+	}
+	hash = hashUint64(hash, 0)
+	hash = hashUint64(hash, uint64(len(s.Downloads)))
+	for _, download := range s.Downloads {
+		hash = hashString(hash, download.ID)
+		hash = hashString(hash, download.ResourceID)
+		flags := uint64(0)
+		if download.Failed {
+			flags |= 1
+		}
+		if download.Progress >= 1 {
+			flags |= 2
+		}
+		hash = hashUint64(hash, flags)
+	}
+	return hash
 }

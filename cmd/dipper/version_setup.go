@@ -685,7 +685,7 @@ func (s *State) groupPreviewSummary(index int) string {
 	return strings.Join(parts, " · ")
 }
 
-func collisionEpisodes(matches []Resource) int {
+func collisionEpisodes(s *State, matches []Resource) int {
 	byEpisode := map[string][]Resource{}
 	for _, r := range matches {
 		if r.Episode == "" {
@@ -700,7 +700,7 @@ func collisionEpisodes(matches []Resource) int {
 		}
 		titlesByRev := map[int]string{}
 		for _, r := range list {
-			rev := episodeRevision(r)
+			rev := s.cachedEpisodeRevision(r)
 			norm := normalize(r.Title)
 			if prev, exists := titlesByRev[rev]; exists && prev != norm {
 				collisions++
@@ -1261,7 +1261,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				})
 			}
 			if s.Rule.Version != nil {
-				if collisions := collisionEpisodes(s.matchingResources()); collisions > 0 {
+				if collisions := s.collisionEpisodeCount(); collisions > 0 {
 					warn := ui.Column(c.Key("version-collision-warning")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.warningWash).Transition(s.collapseShiftTransition(c)).Children(func() {
 						ui.Textf(c, "这个版本下有 %d 集存在多条不同发布，可能包含未识别的版本差异。", collisions).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk)
 						ui.Row(c).Wrap().Gap(8).Children(func() {
@@ -1465,7 +1465,7 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 		if s.ShowEpisodeDetails {
 			panel := ui.Column(c.Key("episode-details-panel")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Divider(c).Background(pal.line)
-				s.focusedEpisodesDetailList(c, choices, byEpisode)
+				s.focusedEpisodesDetailList(c, choices, byEpisode, selected)
 			})
 			s.applyReducedReveal(c, "episode-details-panel", panel)
 		} else {
@@ -1483,33 +1483,11 @@ func (s *State) hasAnyDownloadForResources() bool {
 	return false
 }
 
-func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byEpisode map[string]Resource) {
-	selected, _ := s.selected()
+func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byEpisode map[string]Resource, selected []Resource) {
 	all := len(choices) > 0 && len(selected) == len(choices)
-	var visible []Resource
-	var ids []string
-	dupCounts := map[string]int{}
-	resources := s.previewResources()
-	for _, resource := range resources {
-		ok, _ := matchResource(resource, s.Rule)
-		if ok && resource.Episode != "" {
-			dupCounts[resource.Episode]++
-		}
-		if s.OnlyMatches && !ok || s.EpisodeFilter != "" && resource.Episode != s.EpisodeFilter {
-			continue
-		}
-		if choice, exists := byEpisode[resource.Episode]; exists && s.EpisodeFilter == "" &&
-			!s.OnlyDownloaded && choice.ID != resource.ID {
-			continue
-		}
-		if s.OnlyDownloaded {
-			if _, _, found := s.downloadForResource(resource); !found {
-				continue
-			}
-		}
-		visible = append(visible, resource)
-		ids = append(ids, resource.ID)
-	}
+	cache := s.resourceListSnapshot()
+	resources := cache.sorted
+	visible, dupCounts, ids := s.previewResourceRows(false, byEpisode)
 	motion := &s.setupEpisodeMotion
 	duration := gridSearchDuration
 	if s.resourceFilterKeyboard {
@@ -1548,7 +1526,8 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 
 	ui.Column(c).FillWidth().Gap(0).Children(func() {
 		for _, res := range visible {
-			s.focusedResourceRow(c, res, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
+			ok, reason := cache.match(res, s.Rule)
+			s.focusedResourceRow(c, res, ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
 		}
 		if s.resourceFilterFocus != "" {
 			target := selectAll
@@ -1579,8 +1558,7 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 }
 
-func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool, dupCount int) {
-	ok, reason := matchResource(r, s.Rule)
+func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason string, episodeChoice bool, dupCount int) {
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
 	motion := &s.setupEpisodeMotion
@@ -1609,7 +1587,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, episodeChoice bool
 				ep := r.Episode
 				fg, bg := pal.warningInk, pal.warningWash
 				label := fmt.Sprintf("同集 %d 条 · 更换", dupCount)
-				if rev := episodeRevision(r); rev > 1 {
+				if rev := s.cachedEpisodeRevision(r); rev > 1 {
 					label = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, dupCount)
 				}
 				if s.EpisodeFilter == ep {

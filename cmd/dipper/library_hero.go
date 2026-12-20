@@ -263,7 +263,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		cover.Children(func() {
 			art := s.featuredCover(c, anime, 96, 132)
 			if s.libraryPoster.id == sub.ID {
-				s.trackLibraryCover(c, cover, art, sub, true, false, false)
+				s.trackLibraryCover(c, cover, art, sub.ID, sub.AnimeID, true, false, false)
 			}
 		})
 		if embedded {
