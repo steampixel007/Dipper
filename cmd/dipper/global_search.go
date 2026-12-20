@@ -33,11 +33,15 @@ func (s *State) invalidateGlobalSearch() {
 }
 
 func (s *State) setKnownAnime(id string, anime Anime) {
-	if previous, exists := s.KnownAnime[id]; exists && previous == anime {
+	previous, exists := s.KnownAnime[id]
+	if exists && previous == anime {
 		return
 	}
 	s.KnownAnime[id] = anime
 	s.invalidateGlobalSearch()
+	if !exists || previous.Title != anime.Title {
+		s.invalidateDownloadQueueCache()
+	}
 }
 
 type globalSearchPreview struct {

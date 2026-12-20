@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -341,44 +342,50 @@ func (s *State) applyInMemoryWatch(hash, fileKey string, pos, dur float64, watch
 }
 
 func (s *State) recomputeWatchSummaries() {
-	unwatchedByAnime := map[string]int{}
-	lastCompletedByAnime := map[string]time.Time{}
-	lastWatchedEpByAnime := map[string]string{}
-	lastWatchedNumByAnime := map[string]float64{}
+	summaries := make(watchSummaries, len(s.Subscriptions))
+	for _, sub := range s.Subscriptions {
+		summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
+	}
 	for _, d := range s.Downloads {
 		if !d.isCompleted() {
 			continue
 		}
+		summary, followed := summaries[d.AnimeID]
+		if !followed {
+			continue
+		}
+		summary.completed++
 		if d.Watched {
 			if d.Episode != "" {
 				if num, ok := episodeNumber(d.Episode); ok {
-					if lastWatchedEpByAnime[d.AnimeID] == "" || num > lastWatchedNumByAnime[d.AnimeID] {
-						lastWatchedNumByAnime[d.AnimeID] = num
-						lastWatchedEpByAnime[d.AnimeID] = d.Episode
+					if summary.lastWatched == "" || num > summary.lastWatchedNum {
+						summary.lastWatchedNum = num
+						summary.lastWatched = d.Episode
 					}
-				} else if lastWatchedEpByAnime[d.AnimeID] == "" {
-					lastWatchedEpByAnime[d.AnimeID] = d.Episode
+				} else if summary.lastWatched == "" {
+					summary.lastWatched = d.Episode
 				}
 			}
-			continue
+		} else {
+			summary.unwatched++
+			if d.CompletedAt.After(summary.lastCompletedAt) {
+				summary.lastCompletedAt = d.CompletedAt
+			}
 		}
-		unwatchedByAnime[d.AnimeID]++
-		if d.CompletedAt.After(lastCompletedByAnime[d.AnimeID]) {
-			lastCompletedByAnime[d.AnimeID] = d.CompletedAt
-		}
+		summaries[d.AnimeID] = summary
 	}
 	for i := range s.Subscriptions {
 		sub := &s.Subscriptions[i]
-		sub.Unwatched = unwatchedByAnime[sub.AnimeID]
-		sub.LastCompletedAt = lastCompletedByAnime[sub.AnimeID]
-		sub.LastWatchedEpisode = lastWatchedEpByAnime[sub.AnimeID]
+		summary := summaries[sub.AnimeID]
+		sub.Unwatched = summary.unwatched
+		sub.LastCompletedAt = summary.lastCompletedAt
+		sub.LastWatchedEpisode = summary.lastWatched
 	}
-	s.invalidateWatchSummaries()
-}
-
-func (s *State) invalidateWatchSummaries() {
-	s.watchSummaryCache = nil
-	s.watchSummaryCacheReady = false
+	s.watchSummaryRevision++
+	s.watchSummaryCache = summaries
+	s.watchSummaryTotalUnwatched = summaries.totalUnwatchedEpisodes(s.Subscriptions)
+	s.watchSummaryCacheRevision = s.watchSummaryRevision
+	s.watchSummaryCacheReady = true
 }
 
 type playbackTarget struct {
@@ -1040,16 +1047,19 @@ type animeWatchSummary struct {
 	completed, unwatched int
 	lastWatched          string
 	lastWatchedNum       float64
+	lastCompletedAt      time.Time
 }
 
 type watchSummaries map[string]animeWatchSummary
 
 func (s *State) watchSummaries() watchSummaries {
 	if len(s.Subscriptions) == 0 {
+		s.watchSummaryCache = nil
+		s.watchSummaryTotalUnwatched = 0
+		s.watchSummaryCacheReady = false
 		return nil
 	}
-	signature := watchSummarySignature(s)
-	if !s.watchSummaryCacheReady || s.watchSummaryCacheSignature != signature {
+	if !s.watchSummaryCacheReady || s.watchSummaryCacheRevision != s.watchSummaryRevision {
 		summaries := make(watchSummaries, len(s.Subscriptions))
 		for _, sub := range s.Subscriptions {
 			summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
@@ -1075,35 +1085,106 @@ func (s *State) watchSummaries() watchSummaries {
 			summaries[d.AnimeID] = summary
 		}
 		s.watchSummaryCache = summaries
-		s.watchSummaryCacheSignature = signature
+		s.watchSummaryTotalUnwatched = summaries.totalUnwatchedEpisodes(s.Subscriptions)
+		s.watchSummaryCacheRevision = s.watchSummaryRevision
 		s.watchSummaryCacheReady = true
 	}
 	return s.watchSummaryCache
 }
 
-func watchSummarySignature(s *State) uint64 {
-	hash := resourceHashOffset
-	hash = hashUint64(hash, uint64(len(s.Subscriptions)))
-	for _, sub := range s.Subscriptions {
-		hash = hashString(hash, sub.AnimeID)
-		hash = hashUint64(hash, uint64(sub.Completed))
-		hash = hashUint64(hash, uint64(sub.Unwatched))
-		hash = hashString(hash, sub.LastWatchedEpisode)
+func (s *State) watchSummariesWithTotal() (watchSummaries, int) {
+	return s.watchSummaries(), s.watchSummaryTotalUnwatched
+}
+
+type followingListCache struct {
+	signature uint64
+	ready     bool
+	indices   []int
+	ids       []string
+}
+
+func (s *State) followingListSnapshot(watch watchSummaries) followingListCache {
+	query := normalize(strings.TrimSpace(s.FollowSearch))
+	signature := followingListSignature(s, watch, query)
+	if s.followingListCache.ready && s.followingListCache.signature == signature {
+		return s.followingListCache
 	}
-	hash = hashUint64(hash, uint64(len(s.Downloads)))
-	for _, download := range s.Downloads {
-		hash = hashString(hash, download.AnimeID)
-		hash = hashString(hash, download.Episode)
-		hash = hashUint64(hash, math.Float64bits(download.Progress))
-		if download.Failed {
+	indices := make([]int, 0, len(s.Subscriptions))
+	for i := range s.Subscriptions {
+		sub := &s.Subscriptions[i]
+		if query != "" && !s.followsQuery(*sub, query) {
+			continue
+		}
+		if s.FollowOnlyUnwatched && watch.forSubscription(*sub).unwatched == 0 {
+			continue
+		}
+		indices = append(indices, i)
+	}
+	slices.SortStableFunc(indices, func(i, j int) int {
+		a, b := &s.Subscriptions[i], &s.Subscriptions[j]
+		switch {
+		case a.CheckFailed && !b.CheckFailed:
+			return -1
+		case !a.CheckFailed && b.CheckFailed:
+			return 1
+		}
+		ua, ub := watch.forSubscription(*a).unwatched, watch.forSubscription(*b).unwatched
+		switch {
+		case ua > 0 && ub == 0:
+			return -1
+		case ua == 0 && ub > 0:
+			return 1
+		case ua > 0 && ub > 0:
+			if !a.LastCompletedAt.Equal(b.LastCompletedAt) {
+				if a.LastCompletedAt.After(b.LastCompletedAt) {
+					return -1
+				}
+				return 1
+			}
+		}
+		return 0
+	})
+	ids := make([]string, len(indices))
+	for i, idx := range indices {
+		ids[i] = s.Subscriptions[idx].ID
+	}
+	cache := followingListCache{
+		signature: signature,
+		ready:     true,
+		indices:   indices,
+		ids:       ids,
+	}
+	s.followingListCache = cache
+	return cache
+}
+
+func followingListSignature(s *State, watch watchSummaries, query string) uint64 {
+	hash := resourceHashOffset
+	hash = hashString(hash, query)
+	if s.FollowOnlyUnwatched {
+		hash = hashUint64(hash, 1)
+	} else {
+		hash = hashUint64(hash, 0)
+	}
+	hash = hashUint64(hash, uint64(len(s.Subscriptions)))
+	for i := range s.Subscriptions {
+		sub := &s.Subscriptions[i]
+		hash = hashString(hash, sub.ID)
+		hash = hashString(hash, sub.AnimeID)
+		if sub.CheckFailed {
 			hash = hashUint64(hash, 1)
 		} else {
 			hash = hashUint64(hash, 0)
 		}
-		if download.Watched {
-			hash = hashUint64(hash, 1)
-		} else {
-			hash = hashUint64(hash, 0)
+		hash = hashUint64(hash, uint64(sub.LastCompletedAt.UnixNano()))
+		hash = hashUint64(hash, uint64(watch.forSubscription(*sub).unwatched))
+		if query != "" {
+			hash = hashString(hash, s.anime(sub.AnimeID).Title)
+			hash = hashString(hash, sub.GroupName)
+			hash = hashUint64(hash, uint64(len(sub.Rule.All)))
+			for _, w := range sub.Rule.All {
+				hash = hashString(hash, w)
+			}
 		}
 	}
 	return hash

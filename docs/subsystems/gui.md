@@ -52,17 +52,21 @@ components, and interaction conventions are specified in
 The periodic refresh and action-triggered refresh share an ordered collection
 path. The core revision skips unchanged SQLite reads. When both core state and
 downloader snapshots are unchanged, the window update is skipped. A transfer-only change updates download rows
-from the last core projection and recomputes the subscription summaries.
+from the last core projection and recomputes the subscription summaries,
+populating the watch summary cache and total unwatched count in the same pass.
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
-for unchanged release titles.
+for unchanged release titles. Resource sorting, rule matching, collision counts,
+episode choices, submission plans, filtered following lists, and download queue
+snapshots are cached until their underlying inputs change.
 
 Global search reuses its matching results until the query, active origin,
-season, remote results, catalog or followed anime change. Download history and
-search result lists with at least 48 records use keyed virtual rows to build
-the viewport and overscan, retaining focused rows as needed. Their scroll
-positions, keyboard selection, and row actions use the same state and handlers
-as the shorter lists.
+season, remote results, catalog or followed anime change. Download queues,
+download history, and search result lists with at least 48 visible records use
+keyed virtual rows to build the viewport and overscan (flattening large download
+queues into group header, group summary, and task rows), retaining focused rows
+as needed. Their scroll positions, keyboard selection, and row actions use the
+same state and handlers as the shorter lists.
 
 ## Visual system
 

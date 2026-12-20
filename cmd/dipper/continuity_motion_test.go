@@ -1740,6 +1740,7 @@ func TestUIPosterGridContinuityReflow(t *testing.T) {
 		// Mark sub-0 watched so sub-1 (green) slides left from col 1 into col 0.
 		s.Downloads[0].Watched = true
 		s.Subscriptions[0].Unwatched = 0
+		s.recomputeWatchSummaries()
 		tt.Frame()
 		tt.Advance(110 * time.Millisecond)
 		if mid := countSolidGreenPixels(tt.Image(), gap); mid < 200 {

@@ -4,16 +4,32 @@ import (
 	"cmp"
 	"fmt"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 )
 
 const downloadFilterCount = int(downloadsQueued) + 1
 
+type downloadQueueRowKind uint8
+
+const (
+	downloadQueueRowHeader downloadQueueRowKind = iota
+	downloadQueueRowMeta
+	downloadQueueRowTask
+)
+
+type downloadQueueRow struct {
+	kind       downloadQueueRowKind
+	groupIndex int
+	taskPos    int
+}
+
 type downloadQueueGroup struct {
 	animeID      string
 	indices      []int
 	summary      string
+	folder       string
 	sharedFolder string
 	bytes        int64
 	done         int64
@@ -31,6 +47,9 @@ type downloadQueueCache struct {
 	stateCounts    map[DownloadFilter]int
 	pausableGroups map[string]bool
 	groups         []downloadQueueGroup
+	rowsSignature  uint64
+	rowsReady      bool
+	rows           []downloadQueueRow
 	active         int
 	resumable      int
 	queued         int
@@ -61,7 +80,13 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 	} else {
 		cache.signature = downloadQueueSignature(s)
 	}
+	groupFolders := make(map[string]string)
 	for index, d := range s.Downloads {
+		if d.Folder != "" {
+			if _, exists := groupFolders[d.AnimeID]; !exists {
+				groupFolders[d.AnimeID] = filepath.Dir(d.Folder)
+			}
+		}
 		if !downloadInQueue(d) {
 			cache.finished++
 			continue
@@ -93,7 +118,7 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 		if !ok {
 			groupIndex = len(cache.groups)
 			byAnime[d.AnimeID] = groupIndex
-			cache.groups = append(cache.groups, downloadQueueGroup{animeID: d.AnimeID})
+			cache.groups = append(cache.groups, downloadQueueGroup{animeID: d.AnimeID, folder: groupFolders[d.AnimeID]})
 		}
 		cache.groups[groupIndex].indices = append(cache.groups[groupIndex].indices, index)
 	}
@@ -152,6 +177,46 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 	}
 	s.downloadQueueCache = cache
 	return cache
+}
+
+func (s *State) downloadQueueRows(queue downloadQueueCache) []downloadQueueRow {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(queue.groups)))
+	for _, group := range queue.groups {
+		if s.CollapsedDownloads[group.animeID] {
+			hash = hashUint64(hash, 1)
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	if s.downloadQueueCache.rowsReady && s.downloadQueueCache.rowsSignature == hash {
+		return s.downloadQueueCache.rows
+	}
+	rows := make([]downloadQueueRow, 0, len(queue.groups)*2+len(queue.visible))
+	for groupIndex, group := range queue.groups {
+		rows = append(rows, downloadQueueRow{
+			kind:       downloadQueueRowHeader,
+			groupIndex: groupIndex,
+		})
+		if s.CollapsedDownloads[group.animeID] {
+			continue
+		}
+		rows = append(rows, downloadQueueRow{
+			kind:       downloadQueueRowMeta,
+			groupIndex: groupIndex,
+		})
+		for pos := range group.indices {
+			rows = append(rows, downloadQueueRow{
+				kind:       downloadQueueRowTask,
+				groupIndex: groupIndex,
+				taskPos:    pos,
+			})
+		}
+	}
+	s.downloadQueueCache.rowsSignature = hash
+	s.downloadQueueCache.rowsReady = true
+	s.downloadQueueCache.rows = rows
+	return rows
 }
 
 func (s *State) invalidateDownloadQueueCache() {
