@@ -536,6 +536,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	}
 	s.recomputeWatchSummaries()
 	s.observeDownloadCompletions(s.Downloads)
+	s.invalidateDownloadQueueCache()
 }
 
 func (s *State) refreshState() {

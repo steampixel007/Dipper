@@ -348,6 +348,7 @@ type State struct {
 	DownloadHistory                 bool
 	DownloadHistoryScroll           ui.ScrollState
 	downloadHistoryList             ui.ListState
+	downloadQueueList               ui.ListState
 	SettingsScroll                  ui.ScrollState
 	settingsTitle                   scrollTitleMotion
 	followingTitle                  scrollTitleMotion
@@ -380,6 +381,12 @@ type State struct {
 	PickPlayerPath             func()
 	PlayerManager              *player.Manager
 	WatchByFile                map[string]core.WatchRecord
+	watchSummaryCache          watchSummaries
+	watchSummaryCacheSignature uint64
+	watchSummaryCacheReady     bool
+	downloadQueueCache         downloadQueueCache
+	downloadQueueRevision      uint64
+	resourceListCache          resourceListCache
 	playerPathDraft            string
 	playerNotice               string
 	playerError                bool
@@ -501,13 +508,7 @@ func (s *State) initSelection() {
 }
 
 func (s *State) matchingResources() []Resource {
-	var matches []Resource
-	for _, resource := range s.resources() {
-		if ok, _ := matchResource(resource, s.Rule); ok {
-			matches = append(matches, resource)
-		}
-	}
-	return matches
+	return s.resourceListSnapshot().matching
 }
 
 type wordChoice uint8
@@ -658,16 +659,13 @@ func (s *State) selected() ([]Resource, int) {
 	return plan.Selected, total
 }
 func (s *State) matchSummary() (int, int, int) {
-	n, total := 0, 0
+	matches := s.resourceListSnapshot().matching
+	n, total := len(matches), 0
 	eps := map[string]bool{}
-	for _, r := range s.resources() {
-		ok, _ := matchResource(r, s.Rule)
-		if ok {
-			n++
-			total += r.MB
-			if r.Episode != "" {
-				eps[r.Episode] = true
-			}
+	for _, r := range matches {
+		total += r.MB
+		if r.Episode != "" {
+			eps[r.Episode] = true
 		}
 	}
 	return n, len(eps), total
