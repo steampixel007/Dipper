@@ -21,26 +21,16 @@ func (s *State) planSubmission() submissionPlan {
 	if cache.planReady && cache.planSignature == signature {
 		return cache.plan
 	}
-	hashes := make(map[string]string, len(s.History))
-	for _, resource := range s.History {
-		if resource.Magnet == "" {
-			continue
-		}
-		if hash, err := core.ResourceHash(core.Resource{ID: resource.ID, Magnet: resource.Magnet}); err == nil {
-			hashes[resource.ID] = hash
-		}
+	hashes := s.historyHashes
+	if hashes == nil && len(s.History) > 0 {
+		hashes = buildResourceHashes(coreResources(s.History))
+		s.historyHashes = hashes
 	}
-	var byHash, byResource map[string]Download
-	if len(s.Downloads) > 0 && (!s.Editing || s.Backfill) {
-		byHash = make(map[string]Download, len(s.Downloads))
-		byResource = make(map[string]Download, len(s.Downloads))
-		for _, download := range s.Downloads {
-			if download.ID != "" {
-				byHash[download.ID] = download
-			}
-			if download.ResourceID != "" {
-				byResource[download.ResourceID] = download
-			}
+	var downloadLookup downloadLookup
+	if !s.Editing || s.Backfill {
+		downloadLookup = s.downloadLookup
+		if downloadLookup.byHash == nil && len(s.Downloads) > 0 {
+			downloadLookup = indexDownloads(s.Downloads)
 		}
 	}
 	seen := make(map[string]bool)
@@ -61,9 +51,17 @@ func (s *State) planSubmission() submissionPlan {
 		if hash != "" {
 			identity = "hash:" + hash
 		}
-		download, exists := byHash[hash]
+		var download Download
+		var exists bool
+		if hash != "" {
+			if index, ok := downloadLookup.byHash[hash]; ok {
+				download, exists = s.Downloads[index], true
+			}
+		}
 		if !exists {
-			download, exists = byResource[resource.ID]
+			if index, ok := downloadLookup.byResource[resource.ID]; ok {
+				download, exists = s.Downloads[index], true
+			}
 		}
 		if exists && download.ID != "" {
 			identity = "hash:" + download.ID
@@ -91,6 +89,16 @@ func (s *State) planSubmission() submissionPlan {
 	cache.plan = plan
 	s.resourceListCache = cache
 	return plan
+}
+
+func buildResourceHashes(resources []core.Resource) map[string]string {
+	hashes := make(map[string]string, len(resources))
+	for _, resource := range resources {
+		if hash, err := core.ResourceHash(resource); err == nil {
+			hashes[resource.ID] = hash
+		}
+	}
+	return hashes
 }
 
 func submissionPlanSignature(s *State, cache resourceListCache) uint64 {

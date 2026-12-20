@@ -41,8 +41,22 @@ func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
 	return matchResource(resource, rule)
 }
 
+func (s *State) invalidateResourceListCache() {
+	s.resourceListCache = resourceListCache{}
+	s.resourceListContentSignatureReady = false
+}
+
 func (s *State) resourceListSnapshot() resourceListCache {
-	signature := resourceListSignature(s)
+	contentSignature := s.resourceListContentSignatureValue
+	if s.viewFrame == 0 || !s.resourceListContentSignatureReady || s.resourceListContentSignatureFrame != s.viewFrame {
+		contentSignature = resourceListContentSignature(s)
+		if s.viewFrame != 0 {
+			s.resourceListContentSignatureFrame = s.viewFrame
+			s.resourceListContentSignatureValue = contentSignature
+			s.resourceListContentSignatureReady = true
+		}
+	}
+	signature := hashUint64(contentSignature, hashRule(resourceHashOffset, s.Rule))
 	cache := s.resourceListCache
 	if cache.signature == signature {
 		return cache
@@ -155,10 +169,9 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	return visible, duplicateCounts, ids
 }
 
-func resourceListSignature(s *State) uint64 {
+func resourceListContentSignature(s *State) uint64 {
 	hash := resourceHashOffset
 	hash = hashString(hash, s.AnimeID)
-	hash = hashRule(hash, s.Rule)
 	hash = hashUint64(hash, uint64(len(s.resources())))
 	for _, resource := range s.resources() {
 		hash = hashResource(hash, resource)

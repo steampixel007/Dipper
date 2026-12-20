@@ -189,6 +189,7 @@ type State struct {
 	// resourceHashes bridges a viewed resource to the info hash the core
 	// resolved for it, so resource rows match downloads by content identity.
 	resourceHashes                                     map[string]string
+	historyHashes                                      map[string]string
 	downloadLookup                                     downloadLookup
 	downloadBases                                      []Download
 	projectedSnapshots                                 map[string]downloader.Snapshot
@@ -365,51 +366,54 @@ type State struct {
 	DownloadSearch                  string
 	// CollapsedDownloads hides one anime's download rows on the downloads
 	// page; the choice is per-session.
-	CollapsedDownloads         map[string]bool
-	Dir                        string
-	ConfigDir                  string
-	CoverDir                   string
-	coverLoader                coverLoader
-	ApplyAppearance            func(string)
-	PickFolder                 func()
-	OpenFolder                 func(string)
-	RevealFile                 func(string)
-	OpenURL                    func(string)
-	PlayFile                   func(string) error
-	DetectPlayer               func(mode, customPath string) player.Detected
-	LaunchPlayer               func(target player.Detected, opts player.LaunchOptions) (*player.Session, error)
-	PickPlayerPath             func()
-	PlayerManager              *player.Manager
-	WatchByFile                map[string]core.WatchRecord
-	watchSummaryCache          watchSummaries
-	watchSummaryTotalUnwatched int
-	watchSummaryRevision       uint64
-	watchSummaryCacheRevision  uint64
-	watchSummaryCacheReady     bool
-	followingListCache         followingListCache
-	episodeRevisionCache       map[episodeRevisionKey]int
-	downloadQueueCache         downloadQueueCache
-	downloadQueueRevision      uint64
-	resourceListCache          resourceListCache
-	playerPathDraft            string
-	playerNotice               string
-	playerError                bool
-	knownCompletion            map[string]bool
-	completionInitialized      bool
-	notifyDebounce             time.Duration
-	notifyBatches              map[string]*notifyBatch
-	SendNotification           func(downloadNotice)
-	CopyText                   func(string)
-	copiedTarget               string
-	copiedUntil                time.Time
-	focusSearch                bool
-	Quit                       func()
-	Platform                   string
-	ClosePrompt, RememberClose bool
-	TrayAvailable              bool
-	CheckTray                  func() bool
-	HideWindow                 func()
-	ShowWindow                 func()
+	CollapsedDownloads                map[string]bool
+	Dir                               string
+	ConfigDir                         string
+	CoverDir                          string
+	coverLoader                       coverLoader
+	ApplyAppearance                   func(string)
+	PickFolder                        func()
+	OpenFolder                        func(string)
+	RevealFile                        func(string)
+	OpenURL                           func(string)
+	PlayFile                          func(string) error
+	DetectPlayer                      func(mode, customPath string) player.Detected
+	LaunchPlayer                      func(target player.Detected, opts player.LaunchOptions) (*player.Session, error)
+	PickPlayerPath                    func()
+	PlayerManager                     *player.Manager
+	WatchByFile                       map[string]core.WatchRecord
+	watchSummaryCache                 watchSummaries
+	watchSummaryTotalUnwatched        int
+	watchSummaryRevision              uint64
+	watchSummaryCacheRevision         uint64
+	watchSummaryCacheReady            bool
+	followingListCache                followingListCache
+	episodeRevisionCache              map[episodeRevisionKey]int
+	downloadQueueCache                downloadQueueCache
+	downloadQueueRevision             uint64
+	resourceListCache                 resourceListCache
+	resourceListContentSignatureFrame uint64
+	resourceListContentSignatureValue uint64
+	resourceListContentSignatureReady bool
+	playerPathDraft                   string
+	playerNotice                      string
+	playerError                       bool
+	knownCompletion                   map[string]bool
+	completionInitialized             bool
+	notifyDebounce                    time.Duration
+	notifyBatches                     map[string]*notifyBatch
+	SendNotification                  func(downloadNotice)
+	CopyText                          func(string)
+	copiedTarget                      string
+	copiedUntil                       time.Time
+	focusSearch                       bool
+	Quit                              func()
+	Platform                          string
+	ClosePrompt, RememberClose        bool
+	TrayAvailable                     bool
+	CheckTray                         func() bool
+	HideWindow                        func()
+	ShowWindow                        func()
 	// CustomWindowControls is set when the view owns the window buttons because
 	// the platform's title bar is hidden without its native controls.
 	CustomWindowControls           bool
