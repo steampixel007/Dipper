@@ -116,6 +116,121 @@ func BenchmarkUIFollowingFilterTransition(b *testing.B) {
 	}
 }
 
+func downloadQueueFixture(animeCount, episodes int) *State {
+	s := uiRenderFixture()
+	s.Page = "downloads"
+	s.Subscriptions, s.Downloads = nil, nil
+	for i := 0; i < animeCount; i++ {
+		id := fmt.Sprintf("download-anime-%d", i)
+		s.KnownAnime[id] = Anime{ID: id, Title: fmt.Sprintf("下载性能测试番剧 %d", i), Cover: s.Catalog[i%len(s.Catalog)].Cover}
+		for episode := 1; episode <= episodes; episode++ {
+			d := Download{
+				ID:        fmt.Sprintf("%s-%d", id, episode),
+				AnimeID:   id,
+				Title:     fmt.Sprintf("[测试字幕组] 下载性能测试番剧 - %02d [1080p].mkv", episode),
+				Episode:   fmt.Sprintf("%02d", episode),
+				Folder:    fmt.Sprintf(`C:\Downloads\Dipper\%s`, id),
+				MB:        480,
+				Progress:  float64((episode+i)%10) / 10,
+				DownSpeed: 2.4,
+				UpSpeed:   .08,
+			}
+			switch episode % 12 {
+			case 0:
+				d.Progress, d.Paused = .4, true
+			case 1:
+				d.Progress, d.Queued = .2, true
+			case 2:
+				d.Progress, d.Stopped = .7, true
+			case 3:
+				d.Progress, d.Failed, d.Error = .6, true, "连接超时"
+			case 4:
+				d.Progress = 1
+			}
+			s.Downloads = append(s.Downloads, d)
+		}
+	}
+	s.downloadQueueRevision = 1
+	return s
+}
+
+func BenchmarkUIDownloadQueueRebuild(b *testing.B) {
+	uiTestImages.Do(loadImages)
+	s := downloadQueueFixture(120, 48)
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		tt.Frame()
+	}
+}
+
+func TestWatchSummariesReuseCache(t *testing.T) {
+	s := followingHistoryFixture(120, 48)
+	s.watchSummaries()
+	allocations := testing.AllocsPerRun(5, func() {
+		s.watchSummaries()
+	})
+	if allocations != 0 {
+		t.Fatalf("unchanged watch summaries allocated %.0f times per call", allocations)
+	}
+}
+
+func TestResourceListAndFilterReuseCache(t *testing.T) {
+	s := versionComparisonFixture(40)
+	first := s.resourceListSnapshot()
+	second := s.resourceListSnapshot()
+	if len(first.sorted) == 0 || len(first.matching) == 0 {
+		t.Fatal("resource fixture did not produce sorted matches")
+	}
+	if &first.sorted[0] != &second.sorted[0] {
+		t.Fatal("unchanged resource list rebuilt sorted resources")
+	}
+	if &first.matching[0] != &second.matching[0] {
+		t.Fatal("unchanged resource list rebuilt matching resources")
+	}
+
+	matches := s.matchingResources()
+	_, byEpisode := s.episodeChoices(matches)
+	visible, _, _ := s.previewResourceRows(false, byEpisode)
+	reused, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(visible) == 0 || &visible[0] != &reused[0] {
+		t.Fatal("unchanged resource filters rebuilt visible rows")
+	}
+
+	s.EpisodeFilter = visible[0].Episode
+	changed, _, _ := s.previewResourceRows(false, byEpisode)
+	if len(changed) == 0 || &visible[0] == &changed[0] {
+		t.Fatal("resource filter change reused the previous visible rows")
+	}
+}
+
+func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
+	s := downloadQueueFixture(4, 8)
+	first := s.downloadQueueSnapshot("")
+	second := s.downloadQueueSnapshot("")
+	if len(first.visible) == 0 || len(first.groups) == 0 || len(first.groups[0].indices) == 0 {
+		t.Fatal("download queue fixture did not produce a visible group")
+	}
+	if &first.visible[0] != &second.visible[0] {
+		t.Fatal("unchanged download queue rebuilt visible indexes")
+	}
+	if &first.groups[0].indices[0] != &second.groups[0].indices[0] {
+		t.Fatal("unchanged download queue rebuilt group indexes")
+	}
+	if first.active != second.active || first.queued != second.queued || first.finished != second.finished {
+		t.Fatalf("unchanged download queue changed its cached counts: first=%+v second=%+v", first, second)
+	}
+
+	s.Downloads[0].Progress = 1
+	s.invalidateDownloadQueueCache()
+	changed := s.downloadQueueSnapshot("")
+	if &first.visible[0] == &changed.visible[0] {
+		t.Fatal("invalidated download queue reused visible indexes")
+	}
+}
+
 func TestUIFollowingSummariesTrackLiveDownloadsAndFallbacks(t *testing.T) {
 	s := uiFixture(t, "following")
 	s.Subscriptions = []Subscription{

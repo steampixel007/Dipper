@@ -58,6 +58,25 @@ func TestRefreshStateSkipsIdleAndProjectsChangedTransfer(t *testing.T) {
 	}
 }
 
+func TestUIVirtualDownloadQueueReachesLastGroup(t *testing.T) {
+	s := downloadQueueFixture(60, 2)
+	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	tt.Advance(500 * time.Millisecond)
+	queue := s.downloadQueueSnapshot("")
+	last := queue.groups[len(queue.groups)-1]
+	lastTitle := s.anime(last.animeID).Title
+	if tt.HasText(lastTitle) {
+		t.Fatal("offscreen download group was built")
+	}
+	s.downloadQueueList.ScrollTo(len(queue.groups)-1, ui.End)
+	tt.Frame()
+	tt.Frame()
+	if s.DownloadScroll.Y <= 0 {
+		t.Fatal("download queue did not scroll")
+	}
+	uiRequireText(t, tt, lastTitle)
+}
+
 func TestGlobalSearchCacheTracksKnownAnimeAndCatalog(t *testing.T) {
 	s := newState(t.TempDir())
 	s.GlobalSearchQuery = "星海"
