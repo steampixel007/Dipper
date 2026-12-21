@@ -68,6 +68,15 @@ func uiRenderFixture() *State {
 	return s
 }
 
+func fileConflictRenderFixture(s *State) {
+	s.LibraryID = s.Subscriptions[0].ID
+	s.Downloads = s.Downloads[:1]
+	d := &s.Downloads[0]
+	d.Progress, d.DownSpeed, d.UpSpeed = 0, 0, 0
+	d.Failed, d.NeedsManualRetry, d.UnownedFile = true, true, true
+	d.Error = core.FileConflictMessage("[回归测试组甲] 星海旅记 - 01 [WebRip 1080p HEVC-10bit AAC]/"+d.Title, true)
+}
+
 func renderScreens(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
@@ -85,6 +94,7 @@ func renderScreens(dir string) error {
 		hover      string
 		click      string
 		scroll     float32
+		scrollY    float32
 		textScale  float32
 	}{
 		{name: "01-browse", page: "browse"},
@@ -243,6 +253,25 @@ func renderScreens(dir string) error {
 			s.openGlobalSearch("星海", ui.Rect{}, "", false, false)
 			s.previewGlobalSearchAnime(s.Catalog[0])
 		}},
+		{name: "27-download-file-conflict", page: "downloads", configure: fileConflictRenderFixture},
+		{name: "27-download-file-conflict-narrow", page: "downloads", narrow: true, configure: fileConflictRenderFixture},
+		{name: "27-download-file-conflict-large-text", page: "downloads", narrow: true, textScale: 2, scroll: 400, scrollY: 540, configure: fileConflictRenderFixture},
+		{name: "27-download-file-conflict-large-text-detail", page: "downloads", narrow: true, textScale: 2, scroll: 1200, scrollY: 540, configure: fileConflictRenderFixture},
+		{name: "28-episode-file-conflict", page: "episodes", configure: fileConflictRenderFixture},
+		{name: "28-episode-file-conflict-narrow", page: "episodes", narrow: true, configure: fileConflictRenderFixture},
+		{name: "28-episode-file-conflict-large-text", page: "episodes", narrow: true, textScale: 2, scroll: 1200, configure: fileConflictRenderFixture},
+		{name: "29-file-conflict-removal", page: "episodes", configure: func(s *State) {
+			fileConflictRenderFixture(s)
+			s.RemovePrompt, s.RemoveID = true, s.Downloads[0].ID
+		}},
+		{name: "29-file-conflict-removal-narrow", page: "episodes", narrow: true, configure: func(s *State) {
+			fileConflictRenderFixture(s)
+			s.RemovePrompt, s.RemoveID = true, s.Downloads[0].ID
+		}},
+		{name: "29-file-conflict-removal-large-text", page: "episodes", narrow: true, textScale: 2, configure: func(s *State) {
+			fileConflictRenderFixture(s)
+			s.RemovePrompt, s.RemoveID = true, s.Downloads[0].ID
+		}},
 	} {
 		for _, appearance := range []string{appearanceLight, appearanceDark} {
 			s := uiRenderFixture()
@@ -278,7 +307,12 @@ func renderScreens(dir string) error {
 			tt := slot.tt
 			tt.Advance(500 * time.Millisecond)
 			if screen.scroll != 0 {
-				tt.Scroll(float32(width)*.6, float32(height)/2, 0, screen.scroll)
+				y := screen.scrollY
+				if y == 0 {
+					y = float32(height) / 2
+				}
+				tt.Scroll(float32(width)*.6, y, 0, screen.scroll)
+				tt.Advance(500 * time.Millisecond)
 			}
 			if screen.hover != "" {
 				target, found := tt.Find(screen.hover)

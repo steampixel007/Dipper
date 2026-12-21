@@ -1471,6 +1471,33 @@ func TestUIRenderScreensOffline(t *testing.T) {
 		}
 		previous = data
 	}
+	for _, screen := range []struct {
+		name          string
+		width, height int
+	}{
+		{"27-download-file-conflict", 1320, 860},
+		{"27-download-file-conflict-narrow", 1040, 720},
+		{"27-download-file-conflict-large-text", 1040, 720},
+		{"27-download-file-conflict-large-text-detail", 1040, 720},
+		{"28-episode-file-conflict", 1320, 860},
+		{"28-episode-file-conflict-narrow", 1040, 720},
+		{"28-episode-file-conflict-large-text", 1040, 720},
+		{"29-file-conflict-removal", 1320, 860},
+		{"29-file-conflict-removal-narrow", 1040, 720},
+		{"29-file-conflict-removal-large-text", 1040, 720},
+	} {
+		for _, theme := range []string{"", "-dark"} {
+			name := screen.name + theme + ".png"
+			data, err := os.ReadFile(filepath.Join(dir, name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := png.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Width != screen.width || cfg.Height != screen.height {
+				t.Fatalf("invalid %s image: %+v %v", name, cfg, err)
+			}
+		}
+	}
 }
 
 func countPixels(tt *ui.Tester, x0, y0, x1, y1 int, match func(r, g, b int) bool) int {
