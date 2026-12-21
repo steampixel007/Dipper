@@ -143,6 +143,10 @@ matching items skipped and read, clears their retry deadlines, and preserves the
 existing file. The task record remains for visibility and manual recovery.
 `RetryTask` holds the delivery slot while resetting the selected task and its
 matching items, then submits that hash to the original directory.
+`RetryTaskAfterDeletingConflict` also checks the confirmed path and directory
+against the blocked task under that slot, then calls the downloader's deletion
+operation before resetting and submitting the task. If deletion fails, the
+task remains blocked.
 
 ## Using it
 

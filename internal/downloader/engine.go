@@ -613,6 +613,54 @@ func (e *Engine) saveMetadataLocked(j *entry) error {
 func (e *Engine) Pause(id string) error  { return e.changeIntent(id, "pause") }
 func (e *Engine) Resume(id string) error { return e.changeIntent(id, "resume") }
 
+// DeleteUnownedConflict deletes the confirmed file of a blocked, unadmitted task.
+func (e *Engine) DeleteUnownedConflict(id, folder, path string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	if e.tasks[id] != nil || e.removals[id] != nil {
+		return errors.New("download task has changed")
+	}
+	if !filepath.IsAbs(folder) || overlappingFolders(e.dir, folder) {
+		return errors.New("invalid conflict folder")
+	}
+	task := Task{ID: id, Folder: folder, Shared: true}
+	for _, other := range e.tasks {
+		if foldersConflict(other.Task, task) {
+			return errors.New("conflict folder overlaps another download task")
+		}
+	}
+	for _, removal := range e.removals {
+		if foldersConflict(removal.Task, task) {
+			return errors.New("conflict folder has unfinished cleanup")
+		}
+	}
+	return e.ownership.deleteUnownedFile(folder, path)
+}
+
+// DeleteUnownedConflictAndResume handles a conflict discovered after magnet admission.
+func (e *Engine) DeleteUnownedConflictAndResume(id, folder, path string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed {
+		return ErrClosed
+	}
+	j := e.tasks[id]
+	if j == nil {
+		return ErrNotFound
+	}
+	var conflict *FileConflictError
+	if !errors.As(j.err, &conflict) || !conflict.Unowned() || conflict.Path != path || !j.Shared || !samePath(j.Folder, folder) {
+		return errors.New("download file conflict has changed")
+	}
+	if err := e.ownership.deleteUnownedFile(j.Folder, path); err != nil {
+		return err
+	}
+	return e.changeIntentLocked(j, "resume")
+}
+
 // Stop halts a task's payload and seeding for good. Resume is the only way it
 // moves again, and a mid-download stop keeps the pieces it verified, so a
 // later resume continues instead of starting over.
@@ -628,6 +676,10 @@ func (e *Engine) changeIntent(id, action string) error {
 	if j == nil {
 		return ErrNotFound
 	}
+	return e.changeIntentLocked(j, action)
+}
+
+func (e *Engine) changeIntentLocked(j *entry, action string) error {
 	e.sampleLocked(j, e.now(), e.awake(), e.isOnlineLocked())
 	defer e.scheduleLocked(false)
 	old, oldOrder := j.Policy, j.queueOrder

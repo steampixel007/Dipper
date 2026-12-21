@@ -2883,7 +2883,10 @@ func (s *State) removeDialog(c *ui.Context) {
 				title = "处理已有文件"
 				detail = "保存位置已有同名文件。你可以处理占用它的任务，也可以保留这个文件并移除下载任务。"
 				if d.UnownedFile {
-					detail = "保存位置已有同名文件。你可以先打开文件夹处理文件，也可以保留这个文件并移除下载任务。"
+					detail = "保存位置已有同名文件。你可以保留文件并移除任务，也可以删除冲突文件并重新下载。"
+					if d.ConflictPath == "" {
+						detail = "保存位置已有同名文件。重试可重新检查冲突，也可以保留文件并移除任务。"
+					}
 				}
 			}
 			if batch != nil {
@@ -2894,7 +2897,10 @@ func (s *State) removeDialog(c *ui.Context) {
 			heading(c, s.anime(animeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
 				ui.Text(c, detail).FontSize(textSize(c, textBody)).TextColor(pal.ink).LineHeight(1.5)
-				if !manualRetry {
+				if manualRetry && d.UnownedFile && d.ConflictPath != "" {
+					ui.Text(c, filepath.Join(d.Folder, d.ConflictPath)).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
+					ui.Text(c, "删除冲突文件后无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				} else if !manualRetry {
 					ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
 				}
 			})
@@ -2915,14 +2921,17 @@ func (s *State) removeDialog(c *ui.Context) {
 					dismiss()
 					s.removeDownload(d.ID, false)
 				}).Label("保留文件，移除任务").Disabled(s.Busy)
-				retryLabel := "重试"
-				if d.UnownedFile {
-					retryLabel = "移走后重新下载"
+				if d.UnownedFile && d.ConflictPath != "" {
+					secondary(c, "redownload-after-conflict", "删除并重新下载", func() {
+						dismiss()
+						s.deleteConflictAndRetry(d)
+					}).Label("确认删除冲突文件并重新下载").TextColor(pal.errorInk).Disabled(s.Busy)
+					return
 				}
-				secondary(c, "redownload-after-conflict", retryLabel, func() {
+				secondary(c, "redownload-after-conflict", "重试", func() {
 					dismiss()
 					s.retryDownload(index)
-				}).Label(retryLabel).Disabled(s.Busy)
+				}).Label("重试").Disabled(s.Busy)
 				return
 			}
 			secondary(c, "confirm-redownload", "删除并重新下载", func() {
@@ -3625,12 +3634,18 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 					}).Label("打开保存文件夹 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).
 						Disabled(s.Busy || s.OpenFolder == nil || download.Folder == "")
 				}
-				retryLabel := "重试"
-				if download.UnownedFile {
-					retryLabel = "移走后重新下载"
+				if download.UnownedFile && download.ConflictPath != "" {
+					key := "remove-conflict-retry-episode-" + download.ID
+					var retry ui.Element
+					retry = secondary(c, key, "删除并重新下载", func() {
+						s.beginModalDialog(&s.removeDialogNav, key, retry.Bounds(), retry.FocusVisible())
+						s.RemovePrompt, s.RemoveID = true, download.ID
+					}).Label("删除并重新下载 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+					s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, retry)
+				} else {
+					secondary(c, "retry-episode-"+download.ID, "重试", func() { s.retryDownload(index) }).
+						Label("重试 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
 				}
-				secondary(c, "retry-episode-"+download.ID, retryLabel, func() { s.retryDownload(index) }).
-					Label(retryLabel+" "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
 				if download.NeedsManualRetry || download.TransferConflict {
 					key := "remove-conflict-episode-" + download.ID
 					var remove ui.Element
@@ -4606,16 +4621,24 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							}
 							actionRow := func() {
 								if d.Failed {
-									retryLabel := "重试"
 									if d.UnownedFile {
-										retryLabel = "移走后重新下载"
 										button("open-conflict-folder-"+d.ID, "打开保存文件夹", func() {
 											if s.OpenFolder != nil {
 												s.OpenFolder(d.Folder)
 											}
 										}).Disabled(s.OpenFolder == nil || d.Folder == "")
 									}
-									button("retry-"+d.ID, retryLabel, func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+									if d.UnownedFile && d.ConflictPath != "" {
+										key := "remove-conflict-retry-" + d.ID
+										var retry ui.Element
+										retry = button(key, "删除并重新下载", func() {
+											s.beginModalDialog(&s.removeDialogNav, key, retry.Bounds(), retry.FocusVisible())
+											s.RemovePrompt, s.RemoveID = true, d.ID
+										}).TextColor(pal.accentInk).Disabled(s.Busy)
+										s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, retry)
+									} else {
+										button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+									}
 								}
 								intentGroupIn(c, row, dlViewport, false, secondaryActions).Wrap()
 							}

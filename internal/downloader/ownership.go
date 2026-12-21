@@ -315,6 +315,35 @@ func openPayload(root *os.Root, name string, flags int) (*os.File, error) {
 	return file, nil
 }
 
+// deleteUnownedFile holds the same lock as storage admission so a newly claimed
+// file cannot be deleted by a stale recovery action.
+func (o *ownership) deleteUnownedFile(folder, name string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if err := o.conflicts("", fileClaim{Folder: folder, Files: []ownedFile{{Path: name}}}); err != nil {
+		return err
+	}
+	root, err := checkedRoot(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := openPayload(root, name, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Remove(name)
+}
+
 func (o *ownership) remove(task Task) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()

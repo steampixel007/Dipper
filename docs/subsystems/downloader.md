@@ -169,6 +169,10 @@ same task requires its manifest to agree with its claim. Both kinds of collision
 return a permanent `FileConflictError` with the colliding path and, when claimed,
 the owner's hash. Snapshots expose the conflict path and whether the file is
 unowned when metadata arrives after admission.
+On explicit user confirmation, recovery deletes the conflicting unowned file
+under the ownership lock, checks that no other claim covers it, and retries the
+original download. Late metadata conflicts also require the current task's
+path and folder to match the confirmation before deletion and resumption.
 
 Path safety is enforced per component, not per path:
 

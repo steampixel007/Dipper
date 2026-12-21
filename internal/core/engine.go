@@ -30,12 +30,31 @@ func (e conflictNotice) Unwrap() error { return e.cause }
 func FileConflictMessage(path string, unowned bool) string {
 	message := "目标文件已被其他下载任务占用，已跳过重复资源"
 	if unowned {
-		message = "发现已有文件，请先移走或改名后重新下载"
+		message = "发现已有文件，请处理冲突后重新下载"
 	}
 	if path != "" {
 		message += "：" + path
 	}
 	return message
+}
+
+// UnownedConflictPath also reads conflicts saved before the path was stored separately.
+func (r TaskRecord) UnownedConflictPath() string {
+	if !r.NeedsManualRetry() {
+		return ""
+	}
+	if r.UnownedFile {
+		if r.ConflictPath != "" {
+			return r.ConflictPath
+		}
+		if path, ok := strings.CutPrefix(r.LastError, "发现已有文件，请先移走或改名后重新下载："); ok {
+			return path
+		}
+	}
+	if path, ok := strings.CutPrefix(r.LastError, "目标文件已存在且未被 Dipper 认领："); ok {
+		return path
+	}
+	return ""
 }
 
 func checkFailure(err error) error {
@@ -264,7 +283,7 @@ func (c *Core) supersedeBlockedTask(ctx context.Context, tx *sql.Tx, hash string
 	record.Accepted, record.Independent = false, false
 	record.Removing, record.RemoveRedownload = false, false
 	record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
-	record.UnownedFile = false
+	record.UnownedFile, record.ConflictPath = false, ""
 	return saveTask(ctx, tx, record)
 }
 
@@ -526,7 +545,7 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 			record.Attempts = 0
 			record.LastError = ""
 			record.NextRetry = time.Time{}
-			record.UnownedFile = false
+			record.UnownedFile, record.ConflictPath = false, ""
 			return saveTask(ctx, tx, record)
 		}
 		return nil
@@ -765,6 +784,21 @@ func (c *Core) RetryPending(ctx context.Context) error {
 // RetryTask retries a blocked delivery without deleting any payload or
 // allocating a new destination.
 func (c *Core) RetryTask(ctx context.Context, hash string) error {
+	return c.retryTask(ctx, hash, nil)
+}
+
+// RetryTaskAfterDeletingConflict validates the confirmed path under the delivery slot.
+func (c *Core) RetryTaskAfterDeletingConflict(ctx context.Context, hash, folder, path string, remove func(DownloadTask, string) error) error {
+	return c.retryTask(ctx, hash, func(record TaskRecord) error {
+		if path == "" || record.UnownedConflictPath() != path || record.Accepted ||
+			!record.Task.SharedDirectory || record.Task.Directory != folder {
+			return errors.New("文件冲突已变化，请重新确认")
+		}
+		return remove(record.Task, path)
+	})
+}
+
+func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(TaskRecord) error) error {
 	ctx, done, err := c.operation(ctx)
 	if err != nil {
 		return err
@@ -775,6 +809,25 @@ func (c *Core) RetryTask(ctx context.Context, hash string) error {
 		return err
 	}
 	defer release()
+	if beforeRetry != nil {
+		tasks, err := c.ListTasks()
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, record := range tasks {
+			if record.Task.Hash == hash {
+				found = true
+				if err := beforeRetry(record); err != nil {
+					return err
+				}
+				break
+			}
+		}
+		if !found {
+			return ErrTaskNotFound
+		}
+	}
 	err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
 		record, err := taskByHash(ctx, tx, hash)
 		if err != nil {
@@ -801,7 +854,7 @@ func (c *Core) RetryTask(ctx context.Context, hash string) error {
 		record.Accepted = false
 		record.Independent = record.Independent || !hasItem
 		record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
-		record.UnownedFile = false
+		record.UnownedFile, record.ConflictPath = false, ""
 		return saveTask(ctx, tx, record)
 	})
 	if err != nil {
@@ -987,10 +1040,11 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			}
 			latest.Attempts++
 			if submitErr != nil {
-				latest.UnownedFile = false
+				latest.UnownedFile, latest.ConflictPath = false, ""
 				if permanent {
 					var unowned unownedFileConflict
 					latest.UnownedFile = errors.As(submitErr, &unowned) && unowned.Unowned()
+					latest.ConflictPath = conflictPath
 					conflictMessage = FileConflictMessage(conflictPath, latest.UnownedFile)
 					latest.LastError = conflictMessage
 					latest.NextRetry = time.Time{}
@@ -1021,7 +1075,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				latest.Accepted = true
 				latest.LastError = ""
 				latest.NextRetry = time.Time{}
-				latest.UnownedFile = false
+				latest.UnownedFile, latest.ConflictPath = false, ""
 				for id, sub := range s.Subscriptions {
 					if sub.Paused {
 						continue

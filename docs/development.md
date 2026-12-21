@@ -92,7 +92,7 @@ public-network downloads.
 | [24-download-group-removal.png](assets/ui/24-download-group-removal.png) | Confirmation for removing an anime's current download tasks and files |
 | [27-download-file-conflict.png](assets/ui/27-download-file-conflict.png) | Download file conflict and recovery controls |
 | [28-episode-file-conflict.png](assets/ui/28-episode-file-conflict.png) | Episode library file conflict |
-| [29-file-conflict-removal.png](assets/ui/29-file-conflict-removal.png) | Removing a blocked task while preserving the existing file |
+| [29-file-conflict-removal.png](assets/ui/29-file-conflict-removal.png) | Confirming deletion of a conflicting file and retry, or removing the blocked task while preserving the file |
 | [09-anime-summary.png](assets/ui/09-anime-summary.png) | Synopsis in the browse side panel |
 | [10-group-picker.png](assets/ui/10-group-picker.png) | Subtitle-group search and release counts |
 | [11-view-resources.png](assets/ui/11-view-resources.png) | Resource entry and manual backfill |

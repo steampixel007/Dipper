@@ -77,6 +77,7 @@ type Subscription struct {
 }
 type Download struct {
 	Error                               string
+	ConflictPath                        string
 	DownSpeed, UpSpeed                  float64
 	ID, AnimeID, Title, Episode, Folder string
 	// ResourceID is the source resource the task was created from; titles
@@ -168,6 +169,13 @@ type downloadEngine interface {
 }
 
 var _ downloadEngine = (*downloader.Engine)(nil)
+
+type conflictRecoveryEngine interface {
+	DeleteUnownedConflict(id, folder, path string) error
+	DeleteUnownedConflictAndResume(id, folder, path string) error
+}
+
+var _ conflictRecoveryEngine = (*downloader.Engine)(nil)
 
 type downloadGroupRemoval struct {
 	animeID string

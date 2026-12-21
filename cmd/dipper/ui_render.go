@@ -74,7 +74,8 @@ func fileConflictRenderFixture(s *State) {
 	d := &s.Downloads[0]
 	d.Progress, d.DownSpeed, d.UpSpeed = 0, 0, 0
 	d.Failed, d.NeedsManualRetry, d.UnownedFile = true, true, true
-	d.Error = core.FileConflictMessage("[回归测试组甲] 星海旅记 - 01 [WebRip 1080p HEVC-10bit AAC]/"+d.Title, true)
+	d.ConflictPath = filepath.Join("[回归测试组甲] 星海旅记 - 01 [WebRip 1080p HEVC-10bit AAC]", d.Title)
+	d.Error = core.FileConflictMessage(d.ConflictPath, true)
 }
 
 func renderScreens(dir string) error {

@@ -327,6 +327,26 @@ func TestDurableOutboxFailureRetriesEvenWithEmptyFeed(t *testing.T) {
 	}
 }
 
+func TestUnownedConflictPathFromSavedTask(t *testing.T) {
+	for _, record := range []TaskRecord{
+		{UnownedFile: true, ConflictPath: "episode.mkv", LastError: FileConflictMessage("episode.mkv", true)},
+		{UnownedFile: true, LastError: "发现已有文件，请先移走或改名后重新下载：episode.mkv"},
+		{LastError: "目标文件已存在且未被 Dipper 认领：episode.mkv"},
+	} {
+		if got := record.UnownedConflictPath(); got != "episode.mkv" {
+			t.Fatalf("saved conflict path = %q for %+v", got, record)
+		}
+		record.Removing = true
+		if got := record.UnownedConflictPath(); got != "" {
+			t.Fatalf("removing task offered conflict deletion: %q", got)
+		}
+	}
+	claimed := TaskRecord{ConflictPath: "episode.mkv", LastError: FileConflictMessage("episode.mkv", false)}
+	if got := claimed.UnownedConflictPath(); got != "" {
+		t.Fatalf("claimed file offered conflict deletion: %q", got)
+	}
+}
+
 func TestPermanentFileConflictSkipsDuplicateWithoutRetry(t *testing.T) {
 	a := resource("a", 1, "1080p")
 	conflictPath := filepath.Join("downloads", "anime", "group", "episode.mkv")

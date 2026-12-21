@@ -247,7 +247,7 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 			t.Fatalf("conflict record lost: %+v, %v", snap.Tasks, err)
 		}
 		record := snap.Tasks[0]
-		if !record.UnownedFile || !record.NeedsManualRetry() || record.Accepted ||
+		if !record.UnownedFile || record.UnownedConflictPath() != "episode.mkv" || !record.NeedsManualRetry() || record.Accepted ||
 			record.Independent != independent || record.Task.Directory != folder || len(engine.Snapshot()) != 0 {
 			t.Fatalf("unexpected blocked task: %+v", record)
 		}
@@ -296,11 +296,29 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 		t.Fatalf("manual retry with file still present: %v", err)
 	}
 	assertBlocked(false)
-	backup := filepath.Join(root, "original.mkv")
-	if err := os.Rename(path, backup); err != nil {
+	sibling := filepath.Join(folder, "other.mkv")
+	if err := os.WriteFile(sibling, original, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := kernel.RetryTask(ctx, task.ID); err != nil {
+	deleteFile := func(task core.DownloadTask, path string) error {
+		return engine.DeleteUnownedConflict(task.Hash, task.Directory, path)
+	}
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "other.mkv", deleteFile); err == nil {
+		t.Fatal("stale confirmation deleted an unrelated file")
+	}
+	assertOriginal(sibling)
+	assertBlocked(false)
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, root, "episode.mkv", deleteFile); err == nil {
+		t.Fatal("stale folder confirmation deleted the file")
+	}
+	assertBlocked(false)
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "episode.mkv", func(core.DownloadTask, string) error {
+		return errors.New("file in use")
+	}); err == nil {
+		t.Fatal("failed deletion reported success")
+	}
+	assertBlocked(false)
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "episode.mkv", deleteFile); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "recovered episode completed", 30*time.Second, func() bool {
@@ -308,7 +326,7 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 		return len(tasks) == 1 && tasks[0].Complete
 	})
 	checkFiles(t, seed, folder)
-	assertOriginal(backup)
+	assertOriginal(sibling)
 	snap, err := kernel.Snapshot()
 	if err != nil || len(snap.Tasks) != 1 || !snap.Tasks[0].Accepted || snap.Tasks[0].Independent ||
 		snap.Tasks[0].UnownedFile || snap.Tasks[0].LastError != "" ||
@@ -454,18 +472,58 @@ func TestSharedFolderLateUnownedRecovery(t *testing.T) {
 	blocked()
 	_ = engine.Resume(task.ID)
 	blocked()
-	if err := os.Rename(path, filepath.Join(root, "backup.mkv")); err != nil {
+	sibling := filepath.Join(folder, "other.mkv")
+	if err := os.WriteFile(sibling, original, 0644); err != nil {
 		t.Fatal(err)
 	}
-	if err := engine.Resume(task.ID); err != nil {
+	if err := engine.DeleteUnownedConflictAndResume(task.ID, folder, "other.mkv"); err == nil {
+		t.Fatal("late conflict accepted a different confirmed path")
+	}
+	blocked()
+	if err := engine.DeleteUnownedConflictAndResume(task.ID, root, "episode.mkv"); err == nil {
+		t.Fatal("late conflict accepted a different confirmed folder")
+	}
+	blocked()
+	if err := engine.DeleteUnownedConflictAndResume(task.ID, folder, "episode.mkv"); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "late conflict recovered", 30*time.Second, func() bool {
 		return one(t, engine).Complete
 	})
 	checkFiles(t, seed, folder)
-	if body, err := os.ReadFile(filepath.Join(root, "backup.mkv")); err != nil || !bytes.Equal(body, original) {
-		t.Fatalf("backup file changed: %q, %v", body, err)
+	if body, err := os.ReadFile(sibling); err != nil || !bytes.Equal(body, original) {
+		t.Fatalf("unrelated file changed: %q, %v", body, err)
+	}
+}
+
+func TestDeleteUnownedConflictProtectsOtherFiles(t *testing.T) {
+	seed := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": []byte("owned episode")})
+	root := canonicalTempDir(t)
+	engine := testEngine(t, Config{DataDir: filepath.Join(root, "state")})
+	folder := filepath.Join(root, "Fansub")
+	task := layoutTask(t, seed, folder)
+	if err := engine.Ensure(task); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "owned episode completed", 30*time.Second, func() bool { return one(t, engine).Complete })
+	other := filepath.Join(root, "outside.mkv")
+	if err := os.WriteFile(other, []byte("outside"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(folder, "directory"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"episode.mkv", filepath.Join("..", "outside.mkv"), "directory"} {
+		if err := engine.DeleteUnownedConflict("blocked-other-task", folder, path); err == nil {
+			t.Fatalf("unsafe conflict deletion succeeded for %q", path)
+		}
+	}
+	checkFiles(t, seed, folder)
+	if body, err := os.ReadFile(other); err != nil || string(body) != "outside" {
+		t.Fatalf("file outside download folder changed: %q, %v", body, err)
+	}
+	if err := engine.DeleteUnownedConflict("blocked-other-task", folder, "missing.mkv"); err != nil {
+		t.Fatalf("already removed file prevented recovery: %v", err)
 	}
 }
 
