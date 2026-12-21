@@ -68,6 +68,7 @@ type Snapshot struct {
 	Status          string  `json:"status"`
 	Error           string  `json:"error,omitempty"`
 	ConflictPath    string  `json:"conflict_path,omitempty"`
+	ConflictFolder  string  `json:"conflict_folder,omitempty"`
 	UnownedFile     bool    `json:"unowned_file,omitempty"`
 	TotalBytes      int64   `json:"total_bytes"`
 	CompletedBytes  int64   `json:"completed_bytes"`
@@ -614,7 +615,7 @@ func (e *Engine) Pause(id string) error  { return e.changeIntent(id, "pause") }
 func (e *Engine) Resume(id string) error { return e.changeIntent(id, "resume") }
 
 // DeleteUnownedConflict deletes the confirmed file of a blocked, unadmitted task.
-func (e *Engine) DeleteUnownedConflict(id, folder, path string) error {
+func (e *Engine) DeleteUnownedConflict(id, folder, confirmedFolder, path string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
@@ -623,21 +624,44 @@ func (e *Engine) DeleteUnownedConflict(id, folder, path string) error {
 	if e.tasks[id] != nil || e.removals[id] != nil {
 		return errors.New("download task has changed")
 	}
-	if !filepath.IsAbs(folder) || overlappingFolders(e.dir, folder) {
+	if err := e.checkConflictFolderLocked(id, folder, confirmedFolder); err != nil {
+		return err
+	}
+	return e.ownership.deleteUnownedFile(confirmedFolder, path)
+}
+
+func (e *Engine) checkConflictFolderLocked(id, folder, confirmedFolder string) error {
+	if !filepath.IsAbs(folder) || !filepath.IsAbs(confirmedFolder) {
+		return errors.New("invalid conflict folder")
+	}
+	canonical, err := resolveConflictFolder(folder)
+	if err != nil || !samePath(canonical, confirmedFolder) {
+		return errors.New("download file conflict folder has changed")
+	}
+	folder = confirmedFolder
+	stateFolder, err := resolveConflictFolder(e.dir)
+	if err != nil || overlappingFolders(stateFolder, folder) {
 		return errors.New("invalid conflict folder")
 	}
 	task := Task{ID: id, Folder: folder, Shared: true}
 	for _, other := range e.tasks {
-		if foldersConflict(other.Task, task) {
+		if other.ID == id {
+			continue
+		}
+		otherTask := other.Task
+		otherTask.Folder, err = resolveConflictFolder(otherTask.Folder)
+		if err != nil || foldersConflict(otherTask, task) {
 			return errors.New("conflict folder overlaps another download task")
 		}
 	}
 	for _, removal := range e.removals {
-		if foldersConflict(removal.Task, task) {
+		removalTask := removal.Task
+		removalTask.Folder, err = resolveConflictFolder(removalTask.Folder)
+		if err != nil || foldersConflict(removalTask, task) {
 			return errors.New("conflict folder has unfinished cleanup")
 		}
 	}
-	return e.ownership.deleteUnownedFile(folder, path)
+	return nil
 }
 
 // DeleteUnownedConflictAndResume handles a conflict discovered after magnet admission.
@@ -652,10 +676,13 @@ func (e *Engine) DeleteUnownedConflictAndResume(id, folder, path string) error {
 		return ErrNotFound
 	}
 	var conflict *FileConflictError
-	if !errors.As(j.err, &conflict) || !conflict.Unowned() || conflict.Path != path || !j.Shared || !samePath(j.Folder, folder) {
+	if !errors.As(j.err, &conflict) || !conflict.Unowned() || conflict.Path != path || !j.Shared || !samePath(conflict.Folder, folder) {
 		return errors.New("download file conflict has changed")
 	}
-	if err := e.ownership.deleteUnownedFile(j.Folder, path); err != nil {
+	if err := e.checkConflictFolderLocked(id, j.Folder, folder); err != nil {
+		return err
+	}
+	if err := e.ownership.deleteUnownedFile(folder, path); err != nil {
 		return err
 	}
 	return e.changeIntentLocked(j, "resume")
@@ -1143,7 +1170,7 @@ func (e *Engine) Snapshot() []Snapshot {
 			s.Error = j.err.Error()
 			var conflict *FileConflictError
 			if errors.As(j.err, &conflict) {
-				s.ConflictPath, s.UnownedFile = conflict.Path, conflict.Unowned()
+				s.ConflictPath, s.ConflictFolder, s.UnownedFile = conflict.Path, conflict.Folder, conflict.Unowned()
 			}
 		}
 		if e.checkpointErr != nil {

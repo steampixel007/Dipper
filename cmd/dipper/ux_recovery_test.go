@@ -19,6 +19,7 @@ type uxRecoveryEngine struct {
 	admissionError error
 	resumeError    error
 	deleteError    error
+	legacyConflict bool
 	admitted       bool
 	admissions     int
 	started        chan struct{}
@@ -31,6 +32,10 @@ func (e *uxRecoveryEngine) Ensure(task core.DownloadTask) error {
 	defer e.mu.Unlock()
 	e.admissions++
 	if e.admissionError != nil {
+		var conflict *downloader.FileConflictError
+		if errors.As(e.admissionError, &conflict) && conflict.Unowned() && !e.legacyConflict {
+			conflict.Folder = task.Directory
+		}
 		return e.admissionError
 	}
 	e.admitted = true
@@ -77,10 +82,10 @@ func (e *uxRecoveryEngine) Remove(string) error {
 	return downloader.ErrNotFound
 }
 
-func (e *uxRecoveryEngine) DeleteUnownedConflict(id, folder, path string) error {
+func (e *uxRecoveryEngine) DeleteUnownedConflict(id, folder, confirmedFolder, path string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if id != e.snapshot.ID || path != "episode.mkv" {
+	if id != e.snapshot.ID || path != "episode.mkv" || folder != confirmedFolder {
 		return errors.New("unexpected file deletion")
 	}
 	if e.deleteError != nil {
@@ -94,7 +99,7 @@ func (e *uxRecoveryEngine) DeleteUnownedConflict(id, folder, path string) error 
 }
 
 func (e *uxRecoveryEngine) DeleteUnownedConflictAndResume(id, folder, path string) error {
-	if err := e.DeleteUnownedConflict(id, folder, path); err != nil {
+	if err := e.DeleteUnownedConflict(id, folder, folder, path); err != nil {
 		return err
 	}
 	return e.Resume(id)
@@ -345,6 +350,7 @@ func TestUIDownloadsLateConflictDeletesFileAndResumes(t *testing.T) {
 	engine.mu.Lock()
 	engine.snapshot.Error = "unowned file already exists"
 	engine.snapshot.ConflictPath = "episode.mkv"
+	engine.snapshot.ConflictFolder = folder
 	engine.snapshot.UnownedFile = true
 	engine.mu.Unlock()
 	s.projectTransfers(engine.Snapshot())
@@ -380,6 +386,26 @@ func TestUIClaimedFileConflictDoesNotSuggestMovingFile(t *testing.T) {
 	uxAwaitRecovery(t, s, updates)
 	if len(s.Downloads) != 0 {
 		t.Fatalf("removed claimed-file conflict remains visible: %+v", s.Downloads)
+	}
+}
+
+func TestUILegacyConflictRechecksBeforeDeletion(t *testing.T) {
+	engine := &uxRecoveryEngine{
+		legacyConflict: true,
+		admissionError: &downloader.FileConflictError{Path: "episode.mkv", Err: errors.New("unowned file already exists")},
+	}
+	s, tt, updates := uxRecoveryFixture(t, engine)
+	if s.Downloads[0].ConflictPath != "" || tt.HasText("删除并重新下载") {
+		t.Fatal("legacy conflict offered deletion without a confirmed physical folder")
+	}
+	engine.mu.Lock()
+	engine.legacyConflict = false
+	engine.mu.Unlock()
+	uiClick(t, tt, "重试 "+engine.snapshot.ID)
+	uxAwaitRecovery(t, s, updates)
+	tt.Frame()
+	if s.Downloads[0].ConflictPath != "episode.mkv" || !tt.HasText("删除并重新下载") {
+		t.Fatalf("recheck did not offer confirmed deletion: %+v", s.Downloads)
 	}
 }
 

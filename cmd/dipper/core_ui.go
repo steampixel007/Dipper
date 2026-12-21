@@ -451,9 +451,12 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			Error:            record.LastError,
 			Failed:           record.LastError != "",
 			NeedsManualRetry: record.NeedsManualRetry(),
-			ConflictPath:     record.UnownedConflictPath(),
 			UnownedFile: record.UnownedFile ||
 				strings.HasPrefix(record.LastError, "目标文件已存在且未被 Dipper 认领"),
+		}
+		if path := record.UnownedConflictPath(); path != "" && record.ConflictFolder != "" {
+			d.ConflictPath = path
+			d.Folder = record.ConflictFolder
 		}
 		if w, ok := watchByTask[strings.ToLower(task.Hash)]; ok {
 			d.Watched = w.Watched
@@ -510,9 +513,10 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 				if snap.ConflictPath != "" {
 					d.TransferConflict = true
 					d.UnownedFile = snap.UnownedFile
-					d.ConflictPath = snap.ConflictPath
-					if snap.Folder != "" {
-						d.Folder = snap.Folder
+					d.ConflictPath = ""
+					if snap.UnownedFile && snap.ConflictFolder != "" {
+						d.ConflictPath = snap.ConflictPath
+						d.Folder = snap.ConflictFolder
 					}
 					d.Error = core.FileConflictMessage(snap.ConflictPath, snap.UnownedFile)
 				}
@@ -967,7 +971,7 @@ func (s *State) deleteConflictAndRetry(download Download) {
 		var err error
 		if download.NeedsManualRetry {
 			err = s.Core.RetryTaskAfterDeletingConflict(s.Ctx, download.ID, download.Folder, download.ConflictPath, func(task core.DownloadTask, path string) error {
-				return engine.DeleteUnownedConflict(task.Hash, task.Directory, path)
+				return engine.DeleteUnownedConflict(task.Hash, task.Directory, download.Folder, path)
 			})
 		} else {
 			err = engine.DeleteUnownedConflictAndResume(download.ID, download.Folder, download.ConflictPath)

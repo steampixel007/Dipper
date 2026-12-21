@@ -152,6 +152,7 @@ type TaskRecord struct {
 	NextRetry        time.Time
 	UnownedFile      bool   `json:",omitempty"`
 	ConflictPath     string `json:",omitempty"`
+	ConflictFolder   string `json:",omitempty"`
 }
 
 func (r TaskRecord) NeedsManualRetry() bool {

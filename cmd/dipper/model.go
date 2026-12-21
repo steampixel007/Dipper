@@ -171,7 +171,7 @@ type downloadEngine interface {
 var _ downloadEngine = (*downloader.Engine)(nil)
 
 type conflictRecoveryEngine interface {
-	DeleteUnownedConflict(id, folder, path string) error
+	DeleteUnownedConflict(id, folder, confirmedFolder, path string) error
 	DeleteUnownedConflictAndResume(id, folder, path string) error
 }
 

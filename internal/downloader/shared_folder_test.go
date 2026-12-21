@@ -247,7 +247,7 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 			t.Fatalf("conflict record lost: %+v, %v", snap.Tasks, err)
 		}
 		record := snap.Tasks[0]
-		if !record.UnownedFile || record.UnownedConflictPath() != "episode.mkv" || !record.NeedsManualRetry() || record.Accepted ||
+		if !record.UnownedFile || record.UnownedConflictPath() != "episode.mkv" || record.ConflictFolder != folder || !record.NeedsManualRetry() || record.Accepted ||
 			record.Independent != independent || record.Task.Directory != folder || len(engine.Snapshot()) != 0 {
 			t.Fatalf("unexpected blocked task: %+v", record)
 		}
@@ -301,7 +301,7 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	deleteFile := func(task core.DownloadTask, path string) error {
-		return engine.DeleteUnownedConflict(task.Hash, task.Directory, path)
+		return engine.DeleteUnownedConflict(task.Hash, task.Directory, folder, path)
 	}
 	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "other.mkv", deleteFile); err == nil {
 		t.Fatal("stale confirmation deleted an unrelated file")
@@ -361,6 +361,77 @@ func TestSharedFolderUnownedRecovery(t *testing.T) {
 		t.Fatalf("removed conflict reappeared: %+v, %v", tasks, err)
 	}
 	assertOriginal(path)
+}
+
+func TestSharedFolderUnownedRecoveryThroughAlias(t *testing.T) {
+	seed := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": bytes.Repeat([]byte{42}, 32<<10)})
+	root := canonicalTempDir(t)
+	actual, redirected, alias := filepath.Join(root, "actual"), filepath.Join(root, "redirected"), filepath.Join(root, "alias")
+	folder, other := filepath.Join(actual, "Anime", "Fansub"), filepath.Join(redirected, "Anime", "Fansub")
+	for _, dir := range []string{folder, other} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "episode.mkv"), []byte("existing video"), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkDirectory(t, actual, alias)
+	engine := testEngine(t, Config{DataDir: filepath.Join(root, "state")})
+	kernel, err := core.Open(filepath.Join(root, "core.sqlite"), core.Options{
+		DownloadRoot: alias, Downloader: coreAdapter{engine}, DisableScheduler: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kernel.Close() })
+	ctx := t.Context()
+	task := layoutTask(t, seed, "")
+	resource := core.Resource{ID: "episode", Title: "Episode 01", Magnet: task.Magnet, TorrentURL: task.TorrentURL}
+	if _, err := kernel.CreateSubscription(ctx, core.Anime{ID: "anime", Title: "Anime"}, core.Group{ID: "group", Name: "Fansub"}, core.Rule{}, []core.Resource{resource}, []string{resource.ID}); err == nil {
+		t.Fatal("existing file did not block admission through an alias")
+	}
+	tasks, err := kernel.ListTasks()
+	if err != nil || len(tasks) != 1 || tasks[0].ConflictFolder != folder || tasks[0].Task.Directory != filepath.Join(alias, "Anime", "Fansub") {
+		t.Fatalf("canonical conflict folder was not saved alongside the configured folder: %+v, %v", tasks, err)
+	}
+	remove := func(task core.DownloadTask, path string) error {
+		return engine.DeleteUnownedConflict(task.Hash, task.Directory, folder, path)
+	}
+	redirect := func(target string) {
+		t.Helper()
+		if err := os.Remove(alias); err != nil {
+			t.Fatal(err)
+		}
+		linkDirectory(t, target, alias)
+	}
+	assertOriginal := func(dir string) {
+		t.Helper()
+		if body, err := os.ReadFile(filepath.Join(dir, "episode.mkv")); err != nil || string(body) != "existing video" {
+			t.Fatalf("existing file changed in %s: %q, %v", dir, body, err)
+		}
+	}
+	redirect(redirected)
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "episode.mkv", remove); err == nil {
+		t.Fatal("retargeted alias accepted stale conflict confirmation")
+	}
+	assertOriginal(folder)
+	assertOriginal(other)
+	redirect(actual)
+	if err := kernel.RetryTaskAfterDeletingConflict(ctx, task.ID, folder, "episode.mkv", remove); err != nil {
+		t.Fatalf("confirmed conflict recovery through unchanged alias: %v", err)
+	}
+	waitFor(t, "alias conflict recovered", 30*time.Second, func() bool { return one(t, engine).Complete })
+	checkFiles(t, seed, folder)
+	assertOriginal(other)
+	if err := engine.DeleteUnownedConflict("blocked-other-task", folder, folder, "episode.mkv"); err == nil {
+		t.Fatal("recovery through the physical folder deleted a file owned through an alias")
+	}
+	checkFiles(t, seed, folder)
+	tasks, err = kernel.ListTasks()
+	if err != nil || len(tasks) != 1 || !tasks[0].Accepted || tasks[0].Task.Directory != filepath.Join(alias, "Anime", "Fansub") || tasks[0].ConflictFolder != "" {
+		t.Fatalf("recovered task did not retain the configured folder: %+v, %v", tasks, err)
+	}
 }
 
 func TestSharedFolderCollisionsAndLateMetadata(t *testing.T) {
@@ -432,20 +503,35 @@ func TestSharedFolderCollisionsAndLateMetadata(t *testing.T) {
 }
 
 func TestSharedFolderLateUnownedRecovery(t *testing.T) {
+	t.Run("direct", func(t *testing.T) { testSharedFolderLateUnownedRecovery(t, false) })
+	t.Run("alias", func(t *testing.T) { testSharedFolderLateUnownedRecovery(t, true) })
+}
+
+func testSharedFolderLateUnownedRecovery(t *testing.T, aliased bool) {
 	seed := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": bytes.Repeat([]byte{7}, 32<<10)})
 	root := canonicalTempDir(t)
 	config := Config{DataDir: filepath.Join(root, "state")}
 	engine := testEngine(t, config)
 	folder := filepath.Join(root, "Fansub")
+	if aliased {
+		folder = filepath.Join(root, "selected", "Fansub")
+	}
 	if err := os.MkdirAll(folder, 0755); err != nil {
 		t.Fatal(err)
+	}
+	selectedFolder := folder
+	if aliased {
+		alias := filepath.Join(root, "alias")
+		linkDirectory(t, filepath.Dir(folder), alias)
+		selectedFolder = filepath.Join(alias, "Fansub")
+		t.Cleanup(func() { _ = os.Remove(alias) })
 	}
 	path := filepath.Join(folder, "episode.mkv")
 	original := []byte("pre-existing video")
 	if err := os.WriteFile(path, original, 0644); err != nil {
 		t.Fatal(err)
 	}
-	task := layoutTask(t, seed, folder)
+	task := layoutTask(t, seed, selectedFolder)
 	task.TorrentURL = ""
 	if err := engine.Ensure(task); err != nil {
 		t.Fatal(err)
@@ -457,7 +543,7 @@ func TestSharedFolderLateUnownedRecovery(t *testing.T) {
 			return len(tasks) == 1 && tasks[0].Error != ""
 		})
 		snap := engine.Snapshot()[0]
-		if !snap.UnownedFile || snap.ConflictPath != "episode.mkv" {
+		if !snap.UnownedFile || snap.ConflictPath != "episode.mkv" || snap.ConflictFolder != folder {
 			t.Fatalf("late unowned conflict was not classified: %+v", snap)
 		}
 		if body, err := os.ReadFile(path); err != nil || !bytes.Equal(body, original) {
@@ -514,7 +600,7 @@ func TestDeleteUnownedConflictProtectsOtherFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, path := range []string{"episode.mkv", filepath.Join("..", "outside.mkv"), "directory"} {
-		if err := engine.DeleteUnownedConflict("blocked-other-task", folder, path); err == nil {
+		if err := engine.DeleteUnownedConflict("blocked-other-task", folder, folder, path); err == nil {
 			t.Fatalf("unsafe conflict deletion succeeded for %q", path)
 		}
 	}
@@ -522,7 +608,7 @@ func TestDeleteUnownedConflictProtectsOtherFiles(t *testing.T) {
 	if body, err := os.ReadFile(other); err != nil || string(body) != "outside" {
 		t.Fatalf("file outside download folder changed: %q, %v", body, err)
 	}
-	if err := engine.DeleteUnownedConflict("blocked-other-task", folder, "missing.mkv"); err != nil {
+	if err := engine.DeleteUnownedConflict("blocked-other-task", folder, folder, "missing.mkv"); err != nil {
 		t.Fatalf("already removed file prevented recovery: %v", err)
 	}
 }
@@ -858,6 +944,17 @@ func TestLegacyCheckpointFolderReplay(t *testing.T) {
 	}
 }
 
+func linkDirectory(t *testing.T, target, alias string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if body, err := exec.Command("cmd", "/c", "mklink", "/J", alias, target).CombinedOutput(); err != nil {
+			t.Fatalf("create junction: %s, %v", body, err)
+		}
+	} else if err := os.Symlink(target, alias); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestSharedFolderAliasAndInnerReparse(t *testing.T) {
 	root := canonicalTempDir(t)
 	actual := filepath.Join(root, "actual")
@@ -865,13 +962,7 @@ func TestSharedFolderAliasAndInnerReparse(t *testing.T) {
 		t.Fatal(err)
 	}
 	alias := filepath.Join(root, "alias")
-	if runtime.GOOS == "windows" {
-		if body, err := exec.Command("cmd", "/c", "mklink", "/J", alias, actual).CombinedOutput(); err != nil {
-			t.Fatalf("create junction: %s, %v", body, err)
-		}
-	} else if err := os.Symlink(actual, alias); err != nil {
-		t.Fatal(err)
-	}
+	linkDirectory(t, actual, alias)
 	engine := testEngine(t, Config{DataDir: filepath.Join(root, "state")})
 	hash := strings.Repeat("ab", 20)
 	task := Task{ID: hash, Magnet: "magnet:?xt=urn:btih:" + hash, Folder: filepath.Join(alias, "Fansub"), Shared: true}
