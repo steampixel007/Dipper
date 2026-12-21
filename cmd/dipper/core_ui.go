@@ -439,7 +439,21 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			episode = core.ParseEpisode(r.Title)
 		}
 		episodes[r.Title] = episode
-		d := Download{ID: task.Hash, AnimeID: task.AnimeID, ResourceID: r.ID, Title: r.Title, Episode: episode, Folder: task.Directory, Bytes: r.Size, MB: legacySizeMB(r.Size), Error: record.LastError, Failed: record.LastError != ""}
+		d := Download{
+			ID:               task.Hash,
+			AnimeID:          task.AnimeID,
+			ResourceID:       r.ID,
+			Title:            r.Title,
+			Episode:          episode,
+			Folder:           task.Directory,
+			Bytes:            r.Size,
+			MB:               legacySizeMB(r.Size),
+			Error:            record.LastError,
+			Failed:           record.LastError != "",
+			NeedsManualRetry: record.NeedsManualRetry(),
+			UnownedFile: record.UnownedFile ||
+				strings.HasPrefix(record.LastError, "目标文件已存在且未被 Dipper 认领"),
+		}
 		if w, ok := watchByTask[strings.ToLower(task.Hash)]; ok {
 			d.Watched = w.Watched
 			d.WatchPosSec = w.PositionSec
@@ -492,6 +506,11 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 			if snap.Error != "" {
 				d.Error = snap.Error
 				d.Failed = true
+				if snap.ConflictPath != "" {
+					d.TransferConflict = true
+					d.UnownedFile = snap.UnownedFile
+					d.Error = core.FileConflictMessage(snap.ConflictPath, snap.UnownedFile)
+				}
 			}
 		}
 		s.Downloads[i] = d
@@ -913,11 +932,22 @@ func (s *State) retryDownload(index int) {
 	if s.Engine == nil || index < 0 || index >= len(s.Downloads) {
 		return
 	}
-	id := s.Downloads[index].ID
+	download := s.Downloads[index]
+	if download.NeedsManualRetry {
+		s.runAction(func() error {
+			return s.Core.RetryTask(s.Ctx, download.ID)
+		}, "已重试下载")
+		return
+	}
+	id := download.ID
 	s.runAction(func() error {
 		err := s.Engine.Resume(id)
 		if err == downloader.ErrNotFound {
 			return s.Core.RetryPending(s.Ctx)
+		}
+		var conflict *downloader.FileConflictError
+		if errors.As(err, &conflict) {
+			return errors.New(core.FileConflictMessage(conflict.Path, conflict.Unowned()))
 		}
 		return err
 	}, "已重试下载")

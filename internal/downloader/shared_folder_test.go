@@ -199,6 +199,152 @@ func TestSharedFolderCoreResetAndRestart(t *testing.T) {
 	}
 }
 
+func TestSharedFolderUnownedRecovery(t *testing.T) {
+	seed := layoutFixture(t, "episode.mkv", map[string][]byte{
+		"episode.mkv": bytes.Repeat([]byte{42}, 32<<10),
+	})
+	root := canonicalTempDir(t)
+	config := Config{DataDir: filepath.Join(root, "state")}
+	engine := testEngine(t, config)
+	openCore := func() *core.Core {
+		t.Helper()
+		kernel, err := core.Open(filepath.Join(root, "core.sqlite"), core.Options{
+			DownloadRoot: filepath.Join(root, "downloads"), Downloader: coreAdapter{engine},
+			DisableScheduler: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = kernel.Close() })
+		return kernel
+	}
+	kernel := openCore()
+	ctx := t.Context()
+	task := layoutTask(t, seed, "")
+	resource := core.Resource{ID: "episode", Title: "Episode 01", Magnet: task.Magnet, TorrentURL: task.TorrentURL}
+	folder := filepath.Join(root, "downloads", "Anime", "Fansub")
+	path := filepath.Join(folder, "episode.mkv")
+	original := []byte("existing user video")
+	writeOriginal := func() {
+		t.Helper()
+		if err := os.MkdirAll(folder, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, original, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertOriginal := func(p string) {
+		t.Helper()
+		if body, err := os.ReadFile(p); err != nil || !bytes.Equal(body, original) {
+			t.Fatalf("existing file changed: %q, %v", body, err)
+		}
+	}
+	assertBlocked := func(independent bool) core.TaskRecord {
+		t.Helper()
+		snap, err := kernel.Snapshot()
+		if err != nil || len(snap.Tasks) != 1 {
+			t.Fatalf("conflict record lost: %+v, %v", snap.Tasks, err)
+		}
+		record := snap.Tasks[0]
+		if !record.UnownedFile || !record.NeedsManualRetry() || record.Accepted ||
+			record.Independent != independent || record.Task.Directory != folder || len(engine.Snapshot()) != 0 {
+			t.Fatalf("unexpected blocked task: %+v", record)
+		}
+		if !independent && snap.Subscriptions[0].Items[resource.ID].Status != core.ItemSkipped {
+			t.Fatalf("item did not stop retrying: %+v", snap.Subscriptions[0].Items)
+		}
+		if !independent && snap.Subscriptions[0].LastError != "" {
+			t.Fatalf("file conflict incorrectly failed the subscription check: %+v", snap.Subscriptions[0])
+		}
+		assertOriginal(path)
+		return record
+	}
+	remove := func(redownload bool) error {
+		return kernel.RemoveTask(ctx, task.ID, redownload, func() (bool, error) {
+			err := engine.Remove(task.ID)
+			if errors.Is(err, ErrNotFound) {
+				return true, nil
+			}
+			return err == nil, err
+		})
+	}
+	restart := func() {
+		t.Helper()
+		if err := kernel.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if err := engine.Close(); err != nil {
+			t.Fatal(err)
+		}
+		engine = testEngine(t, config)
+		kernel = openCore()
+	}
+	writeOriginal()
+	sub, err := kernel.CreateSubscription(ctx, core.Anime{ID: "anime", Title: "Anime"},
+		core.Group{ID: "group", Name: "Fansub"}, core.Rule{}, []core.Resource{resource}, []string{resource.ID})
+	if err == nil {
+		t.Fatal("existing file did not block admission")
+	}
+	assertBlocked(false)
+	restart()
+	before := assertBlocked(false)
+	if err := kernel.RetryPending(ctx); err != nil || assertBlocked(false).Attempts != before.Attempts {
+		t.Fatalf("ordinary retry resubmitted a blocked task: %v", err)
+	}
+	if err := kernel.RetryTask(ctx, task.ID); err == nil || !strings.Contains(err.Error(), "发现已有文件") {
+		t.Fatalf("manual retry with file still present: %v", err)
+	}
+	assertBlocked(false)
+	backup := filepath.Join(root, "original.mkv")
+	if err := os.Rename(path, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := kernel.RetryTask(ctx, task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "recovered episode completed", 30*time.Second, func() bool {
+		tasks := engine.Snapshot()
+		return len(tasks) == 1 && tasks[0].Complete
+	})
+	checkFiles(t, seed, folder)
+	assertOriginal(backup)
+	snap, err := kernel.Snapshot()
+	if err != nil || len(snap.Tasks) != 1 || !snap.Tasks[0].Accepted || snap.Tasks[0].Independent ||
+		snap.Tasks[0].UnownedFile || snap.Tasks[0].LastError != "" ||
+		snap.Subscriptions[0].Items[resource.ID].Status != core.ItemDownloaded {
+		t.Fatalf("recovered subscription and task disagree: %+v, %v", snap, err)
+	}
+	if err := kernel.RemoveSubscription(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := remove(true); err != nil {
+		t.Fatal(err)
+	}
+	writeOriginal()
+	if err := kernel.RetryPending(ctx); err == nil {
+		t.Fatal("independent reset ignored existing file")
+	}
+	before = assertBlocked(true)
+	restart()
+	if err := kernel.RetryPending(ctx); err != nil || assertBlocked(true).Attempts != before.Attempts {
+		t.Fatalf("independent conflict was automatically retried: %v", err)
+	}
+	if err := remove(false); err != nil {
+		t.Fatal(err)
+	}
+	assertOriginal(path)
+	restart()
+	if err := kernel.RetryPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := kernel.ListTasks()
+	if err != nil || len(tasks) != 0 || len(engine.Snapshot()) != 0 {
+		t.Fatalf("removed conflict reappeared: %+v, %v", tasks, err)
+	}
+	assertOriginal(path)
+}
+
 func TestSharedFolderCollisionsAndLateMetadata(t *testing.T) {
 	first := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": []byte("first payload")})
 	second := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": []byte("other payload")})
@@ -248,7 +394,7 @@ func TestSharedFolderCollisionsAndLateMetadata(t *testing.T) {
 		return false
 	})
 	for _, snapshot := range engine.Snapshot() {
-		if snapshot.ID == late.ID && snapshot.Error == "" {
+		if snapshot.ID == late.ID && (snapshot.Error == "" || snapshot.ConflictPath != conflict.Path || snapshot.UnownedFile) {
 			t.Fatalf("late metadata bypassed stopped-owner claim: %+v", snapshot)
 		}
 	}
@@ -265,6 +411,62 @@ func TestSharedFolderCollisionsAndLateMetadata(t *testing.T) {
 		t.Fatalf("paused owner lost after failed late metadata restart: %v, %v", files, err)
 	}
 	checkFiles(t, first, task.Folder)
+}
+
+func TestSharedFolderLateUnownedRecovery(t *testing.T) {
+	seed := layoutFixture(t, "episode.mkv", map[string][]byte{"episode.mkv": bytes.Repeat([]byte{7}, 32<<10)})
+	root := canonicalTempDir(t)
+	config := Config{DataDir: filepath.Join(root, "state")}
+	engine := testEngine(t, config)
+	folder := filepath.Join(root, "Fansub")
+	if err := os.MkdirAll(folder, 0755); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(folder, "episode.mkv")
+	original := []byte("pre-existing video")
+	if err := os.WriteFile(path, original, 0644); err != nil {
+		t.Fatal(err)
+	}
+	task := layoutTask(t, seed, folder)
+	task.TorrentURL = ""
+	if err := engine.Ensure(task); err != nil {
+		t.Fatal(err)
+	}
+	blocked := func() {
+		t.Helper()
+		waitFor(t, "late unowned file conflict", 30*time.Second, func() bool {
+			tasks := engine.Snapshot()
+			return len(tasks) == 1 && tasks[0].Error != ""
+		})
+		snap := engine.Snapshot()[0]
+		if !snap.UnownedFile || snap.ConflictPath != "episode.mkv" {
+			t.Fatalf("late unowned conflict was not classified: %+v", snap)
+		}
+		if body, err := os.ReadFile(path); err != nil || !bytes.Equal(body, original) {
+			t.Fatalf("late conflict modified existing file: %q, %v", body, err)
+		}
+	}
+	blocked()
+	if err := engine.Close(); err != nil {
+		t.Fatal(err)
+	}
+	engine = testEngine(t, config)
+	blocked()
+	_ = engine.Resume(task.ID)
+	blocked()
+	if err := os.Rename(path, filepath.Join(root, "backup.mkv")); err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.Resume(task.ID); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "late conflict recovered", 30*time.Second, func() bool {
+		return one(t, engine).Complete
+	})
+	checkFiles(t, seed, folder)
+	if body, err := os.ReadFile(filepath.Join(root, "backup.mkv")); err != nil || !bytes.Equal(body, original) {
+		t.Fatalf("backup file changed: %q, %v", body, err)
+	}
 }
 
 func TestSharedFolderClaimsOutlivePolicyChanges(t *testing.T) {
@@ -454,6 +656,11 @@ func TestSharedFolderManifestSafety(t *testing.T) {
 		store := diskStorage{folder: folder, ownership: owners, task: Task{ID: "one", Folder: folder, Shared: true}, failure: &failure, completion: storage.NewMapPieceCompletion()}
 		if _, err := store.OpenTorrent(context.Background(), &metainfo.Info{Name: "episode.mkv", Length: 10, PieceLength: 16384}, metainfo.Hash{}); err == nil {
 			t.Fatal("unowned regular file adopted")
+		} else {
+			var conflict *FileConflictError
+			if !errors.As(err, &conflict) || !conflict.Permanent() || conflict.ConflictPath() != "episode.mkv" {
+				t.Fatalf("unowned file error = %v, want a permanent conflict for episode.mkv", err)
+			}
 		}
 		if err := owners.remove(store.task); err != nil {
 			t.Fatal(err)

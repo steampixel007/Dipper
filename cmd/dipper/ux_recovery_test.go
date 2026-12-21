@@ -72,6 +72,10 @@ func (e *uxRecoveryEngine) Resume(id string) error {
 	return nil
 }
 
+func (e *uxRecoveryEngine) Remove(string) error {
+	return downloader.ErrNotFound
+}
+
 func uxRecoveryFixture(t *testing.T, engine *uxRecoveryEngine) (*State, *ui.Tester, chan func()) {
 	t.Helper()
 	root := t.TempDir()
@@ -191,6 +195,108 @@ func TestUIEpisodeLibraryRetryAdmitsPendingTask(t *testing.T) {
 	tasks, err := s.Core.ListTasks()
 	if err != nil || len(tasks) != 1 || tasks[0].LastError != "" || s.Downloads[0].Failed || s.SaveError != "" {
 		t.Fatalf("pending retry left failed core/UI state: tasks=%+v downloads=%+v error=%v/%q", tasks, s.Downloads, err, s.SaveError)
+	}
+}
+
+func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
+	engine := &uxRecoveryEngine{
+		admissionError: &downloader.FileConflictError{
+			Path: "episode.mkv",
+			Err:  errors.New("unowned file already exists"),
+		},
+	}
+	s, tt, updates := uxRecoveryFixture(t, engine)
+	if len(s.Downloads) != 1 || !s.Downloads[0].Failed || !s.Downloads[0].NeedsManualRetry || !s.Downloads[0].UnownedFile {
+		t.Fatalf("expected a manual file-conflict task: %+v", s.Downloads)
+	}
+	folder := s.Downloads[0].Folder
+	opened := ""
+	s.OpenFolder = func(path string) { opened = path }
+	tt.Frame()
+	uiClick(t, tt, "打开保存文件夹 "+engine.snapshot.ID)
+	if opened != folder {
+		t.Fatalf("open-folder action opened %q, want %q", opened, folder)
+	}
+	uiClick(t, tt, "移走后重新下载 "+engine.snapshot.ID)
+	uxAwaitRecovery(t, s, updates)
+	tasks, err := s.Core.ListTasks()
+	if err != nil || len(tasks) != 1 || !tasks[0].UnownedFile || !s.Downloads[0].Failed ||
+		!strings.Contains(s.SaveError, "发现已有文件") {
+		t.Fatalf("retry with file still present lost conflict: tasks=%+v downloads=%+v error=%v/%q", tasks, s.Downloads, err, s.SaveError)
+	}
+	engine.mu.Lock()
+	engine.admissionError = nil
+	engine.mu.Unlock()
+	tt.Frame()
+	uiClick(t, tt, "移走后重新下载 "+engine.snapshot.ID)
+	uxAwaitRecovery(t, s, updates)
+	tasks, err = s.Core.ListTasks()
+	if err != nil || len(tasks) != 1 || !tasks[0].Accepted || tasks[0].Independent ||
+		tasks[0].LastError != "" || s.Downloads[0].Failed || s.SaveError != "" {
+		t.Fatalf("file-conflict retry did not admit the original task: tasks=%+v downloads=%+v error=%v/%q", tasks, s.Downloads, err, s.SaveError)
+	}
+}
+
+func TestUIFileConflictActionsAtLargeText(t *testing.T) {
+	for _, page := range []string{"episodes", "downloads"} {
+		t.Run(page, func(t *testing.T) {
+			engine := &uxRecoveryEngine{admissionError: &downloader.FileConflictError{
+				Path: "episode.mkv", Err: errors.New("unowned file already exists"),
+			}}
+			s, tt, updates := uxRecoveryFixture(t, engine)
+			s.Page = page
+			opened := ""
+			s.OpenFolder = func(path string) { opened = path }
+			tt.SetSize(1040, 720)
+			tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
+			t.Cleanup(func() { tt.SetPreferences(ui.Preferences{}) })
+			tt.Frame()
+			openLabel, removeLabel := "打开保存文件夹", "删除"
+			if page == "episodes" {
+				openLabel += " " + engine.snapshot.ID
+				removeLabel = "移除任务 " + engine.snapshot.ID
+			}
+			if page == "downloads" {
+				tt.Scroll(600, 550, 0, 1200)
+			}
+			uiScrollTo(t, tt, openLabel)
+			uiClick(t, tt, openLabel)
+			if opened != s.Downloads[0].Folder {
+				t.Fatalf("open-folder action selected %q", opened)
+			}
+			uiScrollTo(t, tt, removeLabel)
+			uiClick(t, tt, removeLabel)
+			if !s.RemovePrompt || s.RemoveID != engine.snapshot.ID {
+				t.Fatal("remove action did not open the selected task's confirmation")
+			}
+			uiRequireText(t, tt, "处理已有文件", "保留文件，移除任务")
+			uiClick(t, tt, "保留文件，移除任务")
+			uxAwaitRecovery(t, s, updates)
+			tasks, err := s.Core.ListTasks()
+			if err != nil || len(tasks) != 0 || len(s.Downloads) != 0 {
+				t.Fatalf("remove conflict left a visible task: %+v, %v", tasks, err)
+			}
+		})
+	}
+}
+
+func TestUIClaimedFileConflictDoesNotSuggestMovingFile(t *testing.T) {
+	engine := &uxRecoveryEngine{admissionError: &downloader.FileConflictError{
+		Owner: "another-task", Path: "episode.mkv", Err: errors.New("colliding file path"),
+	}}
+	s, tt, updates := uxRecoveryFixture(t, engine)
+	if s.Downloads[0].UnownedFile || tt.HasText("移走后重新下载") || tt.HasText("打开保存文件夹") {
+		t.Fatalf("claimed file was treated as an unowned file: %+v", s.Downloads[0])
+	}
+	uiClick(t, tt, "移除任务 "+engine.snapshot.ID)
+	uiRequireText(t, tt, "处理已有文件", "保留文件，移除任务")
+	if tt.HasText("移走后重新下载") {
+		t.Fatal("claimed-file confirmation asks the user to move the owner's file")
+	}
+	uiClick(t, tt, "保留文件，移除任务")
+	uxAwaitRecovery(t, s, updates)
+	if len(s.Downloads) != 0 {
+		t.Fatalf("removed claimed-file conflict remains visible: %+v", s.Downloads)
 	}
 }
 

@@ -68,6 +68,12 @@ queues into group header, group summary, and task rows), retaining focused rows
 as needed. Their scroll positions, keyboard selection, and row actions use the
 same state and handlers as the shorter lists.
 
+Download rows and episode library rows display file conflicts with Chinese
+recovery instructions. For unowned files they offer the saved folder and a
+retry after the file has been moved or renamed. Claimed-file conflicts identify
+the competing task's ownership. The removal dialog offers to keep the existing
+file while removing the blocked task.
+
 ## Visual system
 
 `appearance.go` owns both palettes (warm Xuan Paper Light and Pine-Soot Dark)

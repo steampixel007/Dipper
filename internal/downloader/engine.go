@@ -67,6 +67,8 @@ type Snapshot struct {
 	Folder          string  `json:"folder"`
 	Status          string  `json:"status"`
 	Error           string  `json:"error,omitempty"`
+	ConflictPath    string  `json:"conflict_path,omitempty"`
+	UnownedFile     bool    `json:"unowned_file,omitempty"`
 	TotalBytes      int64   `json:"total_bytes"`
 	CompletedBytes  int64   `json:"completed_bytes"`
 	DownloadedBytes int64   `json:"downloaded_bytes"`
@@ -1087,6 +1089,10 @@ func (e *Engine) Snapshot() []Snapshot {
 		}
 		if j.err != nil {
 			s.Error = j.err.Error()
+			var conflict *FileConflictError
+			if errors.As(j.err, &conflict) {
+				s.ConflictPath, s.UnownedFile = conflict.Path, conflict.Unowned()
+			}
 		}
 		if e.checkpointErr != nil {
 			s.Error = errors.Join(j.err, e.checkpointErr).Error()

@@ -85,7 +85,8 @@ type Download struct {
 	Bytes, CompletedBytes, DownloadedBytes, UploadedBytes int64
 	MB                                                    int
 	Progress                                              float64
-	Paused, Failed, Stopped, Queued                       bool
+	Paused, Failed, Stopped, Queued, NeedsManualRetry     bool
+	UnownedFile, TransferConflict                         bool
 	SeedSeconds                                           int
 	UploadedMB                                            float64
 	Watched                                               bool

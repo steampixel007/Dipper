@@ -165,9 +165,10 @@ for the task's metadata paths and lengths. Claims stay reserved while paused or
 stopped and across restarts. A different task cannot claim the same file or a
 file/directory prefix, even with different casing. Shared admission also refuses
 an existing unclaimed payload instead of silently adopting it. Replaying the
-same task requires its manifest to agree with its claim. A collision with
-another task returns a permanent `FileConflictError` naming that owner and the
-colliding path, so core can skip the duplicate instead of retrying it.
+same task requires its manifest to agree with its claim. Both kinds of collision
+return a permanent `FileConflictError` with the colliding path and, when claimed,
+the owner's hash. Snapshots expose the conflict path and whether the file is
+unowned when metadata arrives after admission.
 
 Path safety is enforced per component, not per path:
 

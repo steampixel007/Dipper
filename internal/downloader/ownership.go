@@ -26,7 +26,7 @@ type fileClaim struct {
 	Files  []ownedFile `json:"files"`
 }
 
-// FileConflictError reports a permanent collision with another task's claim.
+// FileConflictError reports a collision with a claimed or unowned file.
 type FileConflictError struct {
 	Owner string
 	Path  string
@@ -34,6 +34,9 @@ type FileConflictError struct {
 }
 
 func (e *FileConflictError) Error() string {
+	if e.Unowned() {
+		return e.Err.Error()
+	}
 	return fmt.Sprintf("%v; owner task %s", e.Err, e.Owner)
 }
 
@@ -42,6 +45,7 @@ func (e *FileConflictError) Permanent() bool { return true }
 func (e *FileConflictError) ConflictPath() string {
 	return e.Path
 }
+func (e *FileConflictError) Unowned() bool { return e.Owner == "" }
 
 type pathCollisionError struct {
 	path string
@@ -202,7 +206,10 @@ func (o *ownership) reserve(task Task, hash string, files []diskFile) error {
 			return err
 		}
 		if task.Shared && !exists {
-			return fmt.Errorf("unowned file already exists: %s", file.name)
+			return &FileConflictError{
+				Path: file.name,
+				Err:  fmt.Errorf("unowned file already exists: %s", file.name),
+			}
 		}
 		if !stat.Mode().IsRegular() || stat.Size() > file.length {
 			return fmt.Errorf("existing file has incompatible type or size: %s", file.name)
