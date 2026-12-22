@@ -49,9 +49,11 @@ still have to meet them, including pause, resume and the shared upload limit.
 
 `core.Match` in `internal/core/rules.go` evaluates rules against original
 release titles. `cmd/dipper/model.go` uses it for the visible preview;
-`internal/core/engine.go` uses it for subscription decisions. Reusing the same
-function prevents the preview from promising a different result from the
-scheduler.
+`internal/core/engine.go` uses the same matching logic for subscription
+decisions, so the preview and scheduler evaluate the saved rule consistently.
+
+Automatic follow checks also skip recognized collections. A user can select
+a collection when downloading existing resources.
 
 Normalization folds ASCII case and full-width ASCII, but does not equate
 simplified and traditional Chinese. Recognized episode and subtitle labels

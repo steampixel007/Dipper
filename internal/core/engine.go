@@ -705,7 +705,12 @@ func (c *Core) check(ctx context.Context, id string) error {
 				current.Items[key] = *alias
 				continue
 			}
-			m := Match(r.Title, current.Rule)
+			version := ParseReleaseVersion(r.Title)
+			if version.Collection {
+				current.Items[key] = Item{Resource: r, Hash: hash, Read: true, Status: ItemSkipped, Reason: "自动跳过合集"}
+				continue
+			}
+			m := MatchRelease(r.Title, version, current.Rule)
 			item := Item{Resource: r, Hash: hash, Read: !m.Matches, Status: ItemExcluded, Reason: m.Reason}
 			if m.Matches {
 				item.Status = ItemPending

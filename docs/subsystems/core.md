@@ -73,6 +73,11 @@ changed field can put a release outside that version. The resource preview
 reuses the cached parse of the title. Future RSS checks use the same parser
 and comparison.
 
+Follow checks skip newly discovered collections using the parsed `Collection`
+field, even if the saved rule matches them. A skipped collection is recorded
+as read without creating a download task. Explicitly selected existing
+resources can still include collections, including through `DownloadExisting`.
+
 `Match` also normalizes the title and the keyword rule, then applies three
 groups in order:
 

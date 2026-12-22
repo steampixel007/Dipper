@@ -130,8 +130,8 @@ separate downloader to run. Playback uses your system's associated media player.
    a release skips that release, without changing the future matching rule.
 4. **Download and follow:** keep the releases you want selected, then choose
    **下载并追番** (Download and follow). While Dipper is running, it checks for
-   updates every 15 minutes, with backoff retries on failure. You can also
-   check for updates manually.
+   updates every 15 minutes, with backoff retries on failure. Follow checks
+   skip recognized collections. You can also check for updates manually.
 5. **Open the episode library:** in **我的追番** (My Follows), click the series
    poster. The library lists its downloads and their states.
 6. **Play:** choose **播放** beside a completed download. Dipper opens a media
@@ -143,9 +143,9 @@ separate downloader to run. Playback uses your system's associated media player.
 
 Use the episode library's **···** menu to view resources, edit conditions,
 pause or resume following, check for updates, or open the series folder.
-Viewing resources lets you download older releases without changing the saved
-rule. Editing conditions affects future unread entries. Pausing a follow and
-pausing a download are separate operations.
+Viewing resources lets you download older releases, including collections,
+without changing the saved rule. Editing conditions affects future unread
+entries. Pausing a follow and pausing a download are separate operations.
 
 The Downloads page shows progress plus total and per-task transfer speeds,
 and supports pause, resume, retry, open folder, and stop sharing. It lists
