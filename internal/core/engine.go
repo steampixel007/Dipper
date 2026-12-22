@@ -14,6 +14,63 @@ type permanentConflict interface {
 	ConflictPath() string
 }
 
+type unownedFileConflict interface {
+	permanentConflict
+	Unowned() bool
+}
+
+type conflictNotice struct {
+	message string
+	cause   error
+}
+
+func (e conflictNotice) Error() string { return e.message }
+func (e conflictNotice) Unwrap() error { return e.cause }
+
+func FileConflictMessage(path string, unowned bool) string {
+	message := "目标文件已被其他下载任务占用，已跳过重复资源"
+	if unowned {
+		message = "发现已有文件，请处理冲突后重新下载"
+	}
+	if path != "" {
+		message += "：" + path
+	}
+	return message
+}
+
+// UnownedConflictPath also reads conflicts saved before the path was stored separately.
+func (r TaskRecord) UnownedConflictPath() string {
+	if !r.NeedsManualRetry() {
+		return ""
+	}
+	if r.UnownedFile {
+		if r.ConflictPath != "" {
+			return r.ConflictPath
+		}
+		if path, ok := strings.CutPrefix(r.LastError, "发现已有文件，请先移走或改名后重新下载："); ok {
+			return path
+		}
+	}
+	if path, ok := strings.CutPrefix(r.LastError, "目标文件已存在且未被 Dipper 认领："); ok {
+		return path
+	}
+	return ""
+}
+
+func checkFailure(err error) error {
+	if _, ok := err.(conflictNotice); ok {
+		return nil
+	}
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		var failures []error
+		for _, cause := range joined.Unwrap() {
+			failures = append(failures, checkFailure(cause))
+		}
+		return errors.Join(failures...)
+	}
+	return err
+}
+
 func (c *Core) PreviewDirectory(anime Anime) (string, error) {
 	if strings.TrimSpace(anime.ID) == "" {
 		return "", errors.New("anime ID is required")
@@ -130,8 +187,8 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 			return ErrStale
 		}
 		result = current
-		if err != nil && ctx.Err() == nil {
-			result.LastError = err.Error()
+		if failure := checkFailure(err); failure != nil && ctx.Err() == nil {
+			result.LastError = failure.Error()
 			result.Failures++
 			result.NextCheck = c.opts.Now().Add(c.backoff(result.Failures))
 			s.Subscriptions[id] = result
@@ -151,7 +208,11 @@ func (c *Core) enqueue(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subsc
 	}
 	record, err := taskByHash(ctx, tx, item.Hash)
 	if err == nil {
-		if record.Accepted {
+		if record.NeedsManualRetry() {
+			item.Status, item.Read = ItemSkipped, true
+			item.Reason, item.LastError = record.LastError, record.LastError
+			item.NextRetry = time.Time{}
+		} else if record.Accepted {
 			item.Read = true
 			item.Status = ItemDownloaded
 			item.Reason = "该 BT 资源已提交"
@@ -201,11 +262,11 @@ func (c *Core) acquireDelivery(ctx context.Context) (release func(), err error) 
 	}
 }
 
-// supersedeTombstone clears a removal a failed or interrupted delete left
+// supersedeBlockedTask clears a removal a failed or interrupted delete left
 // behind, so an explicit new intent is not swept up when recovery finishes it.
 // The caller holds the delivery slot, so the tombstone cannot belong to a
 // removal still in flight.
-func (c *Core) supersedeTombstone(ctx context.Context, tx *sql.Tx, hash string) error {
+func (c *Core) supersedeBlockedTask(ctx context.Context, tx *sql.Tx, hash string) error {
 	if hash == "" {
 		return nil
 	}
@@ -216,12 +277,13 @@ func (c *Core) supersedeTombstone(ctx context.Context, tx *sql.Tx, hash string) 
 		}
 		return err
 	}
-	if !record.Removing {
+	if !record.Removing && !record.NeedsManualRetry() {
 		return nil
 	}
 	record.Accepted, record.Independent = false, false
 	record.Removing, record.RemoveRedownload = false, false
 	record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
+	record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
 	return saveTask(ctx, tx, record)
 }
 
@@ -270,7 +332,7 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 					r.Magnet = "magnet:?xt=urn:btih:" + hash
 				}
 			}
-			if err := c.supersedeTombstone(ctx, tx, hash); err != nil {
+			if err := c.supersedeBlockedTask(ctx, tx, hash); err != nil {
 				return err
 			}
 			item := Item{Resource: r, Hash: hash, Status: ItemPending, Reason: "主动补下载，等待提交", Explicit: true}
@@ -447,7 +509,9 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 		for id, sub := range s.Subscriptions {
 			changed := false
 			for key, item := range sub.Items {
-				if item.Hash != hash || (item.Status != ItemDownloaded && item.Status != ItemPending) {
+				conflictSkipped := recordErr == nil && item.Status == ItemSkipped &&
+					item.LastError != "" && item.LastError == record.LastError
+				if item.Hash != hash || (item.Status != ItemDownloaded && item.Status != ItemPending && !conflictSkipped) {
 					continue
 				}
 				hasItem = true
@@ -460,6 +524,9 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 				item.Reason = reason
 				item.LastError = ""
 				item.NextRetry = time.Time{}
+				if conflictSkipped && status == ItemPending {
+					item.Explicit = true
+				}
 				sub.Items[key] = item
 				changed = true
 			}
@@ -478,6 +545,7 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 			record.Attempts = 0
 			record.LastError = ""
 			record.NextRetry = time.Time{}
+			record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
 			return saveTask(ctx, tx, record)
 		}
 		return nil
@@ -674,6 +742,7 @@ func (c *Core) backoff(n int) time.Duration {
 }
 
 func (c *Core) finishCheck(ctx context.Context, id string, revision uint64, checkErr error) error {
+	failure := checkFailure(checkErr)
 	err := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
 		sub, ok := s.Subscriptions[id]
 		if !ok {
@@ -683,13 +752,13 @@ func (c *Core) finishCheck(ctx context.Context, id string, revision uint64, chec
 			return ErrStale
 		}
 		sub.LastCheck = c.opts.Now()
-		if checkErr == nil {
+		if failure == nil {
 			sub.LastSuccess = sub.LastCheck
 			sub.LastError = ""
 			sub.Failures = 0
 			sub.NextCheck = sub.LastCheck.Add(c.opts.Interval)
 		} else {
-			sub.LastError = checkErr.Error()
+			sub.LastError = failure.Error()
 			sub.Failures++
 			sub.NextCheck = sub.LastCheck.Add(c.backoff(sub.Failures))
 		}
@@ -712,12 +781,99 @@ func (c *Core) RetryPending(ctx context.Context) error {
 	return c.flush(ctx, "", false, true)
 }
 
+// RetryTask retries a blocked delivery without deleting any payload or
+// allocating a new destination.
+func (c *Core) RetryTask(ctx context.Context, hash string) error {
+	return c.retryTask(ctx, hash, nil)
+}
+
+// RetryTaskAfterDeletingConflict validates the confirmed path under the delivery slot.
+func (c *Core) RetryTaskAfterDeletingConflict(ctx context.Context, hash, folder, path string, remove func(DownloadTask, string) error) error {
+	return c.retryTask(ctx, hash, func(record TaskRecord) error {
+		if path == "" || record.UnownedConflictPath() != path || record.Accepted ||
+			!record.Task.SharedDirectory || folder == "" || record.ConflictFolder != folder {
+			return errors.New("文件冲突已变化，请重新确认")
+		}
+		return remove(record.Task, path)
+	})
+}
+
+func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(TaskRecord) error) error {
+	ctx, done, err := c.operation(ctx)
+	if err != nil {
+		return err
+	}
+	defer done()
+	release, err := c.acquireDelivery(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	if beforeRetry != nil {
+		tasks, err := c.ListTasks()
+		if err != nil {
+			return err
+		}
+		found := false
+		for _, record := range tasks {
+			if record.Task.Hash == hash {
+				found = true
+				if err := beforeRetry(record); err != nil {
+					return err
+				}
+				break
+			}
+		}
+		if !found {
+			return ErrTaskNotFound
+		}
+	}
+	err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+		record, err := taskByHash(ctx, tx, hash)
+		if err != nil {
+			return err
+		}
+		if !record.NeedsManualRetry() {
+			return nil
+		}
+		hasItem := false
+		for id, sub := range s.Subscriptions {
+			for key, item := range sub.Items {
+				if item.Hash != hash || (item.Status != ItemPending && item.Status != ItemDownloaded &&
+					(item.Status != ItemSkipped || item.LastError != record.LastError)) {
+					continue
+				}
+				item.Status, item.Read, item.Explicit = ItemPending, false, true
+				item.Reason, item.LastError = "等待重新下载", ""
+				item.NextRetry = time.Time{}
+				sub.Items[key] = item
+				hasItem = true
+			}
+			s.Subscriptions[id] = sub
+		}
+		record.Accepted = false
+		record.Independent = record.Independent || !hasItem
+		record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
+		record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+		return saveTask(ctx, tx, record)
+	})
+	if err != nil {
+		return err
+	}
+	defer c.signal()
+	return c.flushLocked(ctx, "", hash, false, true)
+}
+
 func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) error {
 	release, err := c.acquireDelivery(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
+	return c.flushLocked(ctx, onlyID, "", replay, force)
+}
+
+func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay, force bool) error {
 	var errs []error
 	snap, err := c.Snapshot()
 	if err != nil {
@@ -728,7 +884,7 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 			continue
 		}
 		for key, item := range sub.Items {
-			if item.Status != ItemPending {
+			if item.Status != ItemPending || (onlyHash != "" && item.Hash != onlyHash) {
 				continue
 			}
 			if !force && item.Hash == "" && item.NextRetry.After(c.opts.Now()) {
@@ -805,7 +961,7 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 		return err
 	}
 	for _, record := range snap.Tasks {
-		if record.Removing {
+		if record.Removing || record.NeedsManualRetry() || (onlyHash != "" && record.Task.Hash != onlyHash) {
 			continue
 		}
 		if record.Accepted && !replay && record.LastError == "" {
@@ -870,6 +1026,7 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 			return err
 		}
 		var conflictPath string
+		var conflictMessage string
 		var permanent bool
 		var conflict permanentConflict
 		if submitErr != nil && errors.As(submitErr, &conflict) && conflict.Permanent() {
@@ -883,11 +1040,17 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 			}
 			latest.Attempts++
 			if submitErr != nil {
+				latest.UnownedFile, latest.ConflictPath, latest.ConflictFolder = false, "", ""
 				if permanent {
-					latest.LastError = "目标文件已被其他下载任务占用，已跳过重复资源"
-					if conflictPath != "" {
-						latest.LastError += "：" + conflictPath
+					var unowned unownedFileConflict
+					latest.UnownedFile = errors.As(submitErr, &unowned) && unowned.Unowned()
+					latest.ConflictPath = conflictPath
+					var located interface{ ConflictFolder() string }
+					if latest.UnownedFile && errors.As(submitErr, &located) {
+						latest.ConflictFolder = located.ConflictFolder()
 					}
+					conflictMessage = FileConflictMessage(conflictPath, latest.UnownedFile)
+					latest.LastError = conflictMessage
 					latest.NextRetry = time.Time{}
 				} else {
 					latest.LastError = submitErr.Error()
@@ -916,6 +1079,7 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 				latest.Accepted = true
 				latest.LastError = ""
 				latest.NextRetry = time.Time{}
+				latest.UnownedFile, latest.ConflictPath, latest.ConflictFolder = false, "", ""
 				for id, sub := range s.Subscriptions {
 					if sub.Paused {
 						continue
@@ -940,7 +1104,11 @@ func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) err
 			return err
 		}
 		if submitErr != nil {
-			errs = append(errs, fmt.Errorf("%s: %w", task.Hash, submitErr))
+			if permanent {
+				errs = append(errs, conflictNotice{message: conflictMessage, cause: submitErr})
+			} else {
+				errs = append(errs, fmt.Errorf("%s: %w", task.Hash, submitErr))
+			}
 		}
 	}
 	return errors.Join(errs...)
@@ -1019,7 +1187,7 @@ func (c *Core) schedule() {
 			}
 		}
 		for _, r := range snap.Tasks {
-			if r.Removing {
+			if r.Removing || r.NeedsManualRetry() {
 				continue
 			}
 			if r.LastError != "" {

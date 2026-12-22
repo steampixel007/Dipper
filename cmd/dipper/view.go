@@ -2854,8 +2854,9 @@ func (s *State) openDownloadGroupRemoval(animeID, key string, button ui.Element)
 func (s *State) removeDialog(c *ui.Context) {
 	batch := s.removeGroup
 	var d Download
+	index := -1
 	if s.RemovePrompt && batch == nil {
-		index := slices.IndexFunc(s.Downloads, func(d Download) bool { return d.ID == s.RemoveID })
+		index = slices.IndexFunc(s.Downloads, func(d Download) bool { return d.ID == s.RemoveID })
 		if index >= 0 {
 			d = s.Downloads[index]
 		} else {
@@ -2869,6 +2870,7 @@ func (s *State) removeDialog(c *ui.Context) {
 		strings.HasPrefix(s.removeDialogNav.triggerKey, episodeMenuPrefix) {
 		measured = measuredModalPanel{motion: &s.removePanelMotion, pointerDuration: panelMotion.Spring.Duration, keyboardDuration: libraryKeyboardMotion.Spring.Duration}
 	}
+	manualRetry := batch == nil && (d.NeedsManualRetry || d.TransferConflict)
 	pal := colors(c)
 	dismiss := func() {
 		s.RemovePrompt, s.RemoveID, s.removeGroup = false, "", nil
@@ -2877,6 +2879,16 @@ func (s *State) removeDialog(c *ui.Context) {
 	s.modalDialogHost(c, "remove", &s.removeDialogNav, open, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, panelTransition, func() {
 			title, animeID, detail := "删除任务和文件？", d.AnimeID, d.Title
+			if manualRetry {
+				title = "处理已有文件"
+				detail = "保存位置已有同名文件。你可以处理占用它的任务，也可以保留这个文件并移除下载任务。"
+				if d.UnownedFile {
+					detail = "保存位置已有同名文件。你可以保留文件并移除任务，也可以删除冲突文件并重新下载。"
+					if d.ConflictPath == "" {
+						detail = "保存位置已有同名文件。重试可重新检查冲突，也可以保留文件并移除任务。"
+					}
+				}
+			}
 			if batch != nil {
 				title, animeID = "批量删除任务和文件？", batch.animeID
 				detail = fmt.Sprintf("将删除此番剧在当前下载中的 %d 个任务，包括筛选或搜索隐藏的任务。", len(batch.ids))
@@ -2885,7 +2897,12 @@ func (s *State) removeDialog(c *ui.Context) {
 			heading(c, s.anime(animeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
 				ui.Text(c, detail).FontSize(textSize(c, textBody)).TextColor(pal.ink).LineHeight(1.5)
-				ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				if manualRetry && d.UnownedFile && d.ConflictPath != "" {
+					ui.Text(c, filepath.Join(d.Folder, d.ConflictPath)).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
+					ui.Text(c, "删除冲突文件后无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				} else if !manualRetry {
+					ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+				}
 			})
 		}, func() {
 			keepBtn := secondary(c, "keep-download", "保留任务", dismiss)
@@ -2897,6 +2914,24 @@ func (s *State) removeDialog(c *ui.Context) {
 					dismiss()
 					s.removeDownloadGroup(batch)
 				}).Label("确认" + label).TextColor(pal.errorInk).Disabled(s.Busy)
+				return
+			}
+			if manualRetry {
+				secondary(c, "keep-existing-file", "保留文件，移除任务", func() {
+					dismiss()
+					s.removeDownload(d.ID, false)
+				}).Label("保留文件，移除任务").Disabled(s.Busy)
+				if d.UnownedFile && d.ConflictPath != "" {
+					secondary(c, "redownload-after-conflict", "删除并重新下载", func() {
+						dismiss()
+						s.deleteConflictAndRetry(d)
+					}).Label("确认删除冲突文件并重新下载").TextColor(pal.errorInk).Disabled(s.Busy)
+					return
+				}
+				secondary(c, "redownload-after-conflict", "重试", func() {
+					dismiss()
+					s.retryDownload(index)
+				}).Label("重试").Disabled(s.Busy)
 				return
 			}
 			secondary(c, "confirm-redownload", "删除并重新下载", func() {
@@ -3590,8 +3625,37 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect) {
 		actionHeight := rowActionHeight(c)
 		switch {
 		case download.Failed:
-			secondary(c, "retry-episode-"+download.ID, "重试", func() { s.retryDownload(index) }).
-				Label("重试 "+download.ID).MinHeight(actionHeight).MinWidth(88).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+			ui.Column(c).AlignItems(ui.End).Gap(8).Shrink(0).Children(func() {
+				if download.UnownedFile {
+					secondary(c, "open-conflict-folder-episode-"+download.ID, "打开保存文件夹", func() {
+						if s.OpenFolder != nil {
+							s.OpenFolder(download.Folder)
+						}
+					}).Label("打开保存文件夹 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).
+						Disabled(s.Busy || s.OpenFolder == nil || download.Folder == "")
+				}
+				if download.UnownedFile && download.ConflictPath != "" {
+					key := "remove-conflict-retry-episode-" + download.ID
+					var retry ui.Element
+					retry = secondary(c, key, "删除并重新下载", func() {
+						s.beginModalDialog(&s.removeDialogNav, key, retry.Bounds(), retry.FocusVisible())
+						s.RemovePrompt, s.RemoveID = true, download.ID
+					}).Label("删除并重新下载 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+					s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, retry)
+				} else {
+					secondary(c, "retry-episode-"+download.ID, "重试", func() { s.retryDownload(index) }).
+						Label("重试 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+				}
+				if download.NeedsManualRetry || download.TransferConflict {
+					key := "remove-conflict-episode-" + download.ID
+					var remove ui.Element
+					remove = secondary(c, key, "移除任务", func() {
+						s.beginModalDialog(&s.removeDialogNav, key, remove.Bounds(), remove.FocusVisible())
+						s.RemovePrompt, s.RemoveID = true, download.ID
+					}).Label("移除任务 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Disabled(s.Busy)
+					s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, remove)
+				}
+			})
 		case download.Progress < 1 && (download.Paused || download.Stopped):
 			secondary(c, "resume-episode-"+download.ID, "继续", func() { s.pauseDownload(index) }).
 				Label("继续 "+download.ID).MinHeight(actionHeight).MinWidth(88).Padding(8, 16).Shrink(0).Disabled(s.Busy)
@@ -4557,7 +4621,24 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							}
 							actionRow := func() {
 								if d.Failed {
-									button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+									if d.UnownedFile {
+										button("open-conflict-folder-"+d.ID, "打开保存文件夹", func() {
+											if s.OpenFolder != nil {
+												s.OpenFolder(d.Folder)
+											}
+										}).Disabled(s.OpenFolder == nil || d.Folder == "")
+									}
+									if d.UnownedFile && d.ConflictPath != "" {
+										key := "remove-conflict-retry-" + d.ID
+										var retry ui.Element
+										retry = button(key, "删除并重新下载", func() {
+											s.beginModalDialog(&s.removeDialogNav, key, retry.Bounds(), retry.FocusVisible())
+											s.RemovePrompt, s.RemoveID = true, d.ID
+										}).TextColor(pal.accentInk).Disabled(s.Busy)
+										s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, retry)
+									} else {
+										button("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+									}
 								}
 								intentGroupIn(c, row, dlViewport, false, secondaryActions).Wrap()
 							}

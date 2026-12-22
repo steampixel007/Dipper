@@ -26,14 +26,18 @@ type fileClaim struct {
 	Files  []ownedFile `json:"files"`
 }
 
-// FileConflictError reports a permanent collision with another task's claim.
+// FileConflictError reports a collision with a claimed or unowned file.
 type FileConflictError struct {
-	Owner string
-	Path  string
-	Err   error
+	Owner  string
+	Path   string
+	Folder string
+	Err    error
 }
 
 func (e *FileConflictError) Error() string {
+	if e.Unowned() {
+		return e.Err.Error()
+	}
 	return fmt.Sprintf("%v; owner task %s", e.Err, e.Owner)
 }
 
@@ -42,6 +46,8 @@ func (e *FileConflictError) Permanent() bool { return true }
 func (e *FileConflictError) ConflictPath() string {
 	return e.Path
 }
+func (e *FileConflictError) Unowned() bool          { return e.Owner == "" }
+func (e *FileConflictError) ConflictFolder() string { return e.Folder }
 
 type pathCollisionError struct {
 	path string
@@ -144,18 +150,22 @@ func validateClaims(claims []fileClaim) error {
 }
 
 func (o *ownership) conflicts(id string, claim fileClaim) error {
+	return conflictingClaims(id, claim, o.claims)
+}
+
+func conflictingClaims(id string, claim fileClaim, claims map[string]fileClaim) error {
 	if err := validateClaims([]fileClaim{claim}); err != nil {
 		return err
 	}
-	owners := make([]string, 0, len(o.claims))
-	for owner := range o.claims {
+	owners := make([]string, 0, len(claims))
+	for owner := range claims {
 		if owner != id {
 			owners = append(owners, owner)
 		}
 	}
 	sort.Strings(owners)
 	for _, owner := range owners {
-		err := validateClaims([]fileClaim{claim, o.claims[owner]})
+		err := validateClaims([]fileClaim{claim, claims[owner]})
 		if err == nil {
 			continue
 		}
@@ -202,7 +212,23 @@ func (o *ownership) reserve(task Task, hash string, files []diskFile) error {
 			return err
 		}
 		if task.Shared && !exists {
-			return fmt.Errorf("unowned file already exists: %s", file.name)
+			folder, err := resolveConflictFolder(task.Folder)
+			if err != nil {
+				return err
+			}
+			opened, err := root.Stat(".")
+			if err != nil {
+				return err
+			}
+			resolved, err := os.Stat(folder)
+			if err != nil || !os.SameFile(opened, resolved) {
+				return errors.New("content folder changed during admission")
+			}
+			return &FileConflictError{
+				Path:   file.name,
+				Folder: folder,
+				Err:    fmt.Errorf("unowned file already exists: %s", file.name),
+			}
 		}
 		if !stat.Mode().IsRegular() || stat.Size() > file.length {
 			return fmt.Errorf("existing file has incompatible type or size: %s", file.name)
@@ -231,6 +257,45 @@ func checkedRoot(folder string) (*os.Root, error) {
 		return nil, err
 	}
 	return os.OpenRoot(folder)
+}
+
+// Resolve each component because EvalSymlinks can leave a Windows junction
+// unresolved. Destructive recovery must compare the physical destinations.
+func resolveConflictFolder(folder string) (string, error) {
+	return resolveFolderLinks(filepath.Clean(folder), 0)
+}
+
+func resolveFolderLinks(folder string, links int) (string, error) {
+	parent := filepath.Dir(folder)
+	if parent == folder {
+		return filepath.EvalSymlinks(folder)
+	}
+	resolved, err := resolveFolderLinks(parent, links)
+	if err != nil {
+		return "", err
+	}
+	folder = filepath.Join(resolved, filepath.Base(folder))
+	stat, err := os.Lstat(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return folder, nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if !isReparse(stat) {
+		return filepath.EvalSymlinks(folder)
+	}
+	if links >= 255 {
+		return "", errors.New("too many directory links")
+	}
+	target, err := os.Readlink(folder)
+	if err != nil {
+		return "", err
+	}
+	if !filepath.IsAbs(target) {
+		target = filepath.Join(resolved, target)
+	}
+	return resolveFolderLinks(filepath.Clean(target), links+1)
 }
 
 func checkFolder(folder string) error {
@@ -306,6 +371,47 @@ func openPayload(root *os.Root, name string, flags int) (*os.File, error) {
 		return nil, err
 	}
 	return file, nil
+}
+
+// deleteUnownedFile holds the same lock as storage admission so a newly claimed
+// file cannot be deleted by a stale recovery action.
+func (o *ownership) deleteUnownedFile(folder, name string) error {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	canonical, err := resolveConflictFolder(folder)
+	if err != nil || !samePath(canonical, folder) {
+		return errors.New("download file conflict folder has changed")
+	}
+	claims := make(map[string]fileClaim, len(o.claims))
+	for id, claim := range o.claims {
+		claim.Folder, err = resolveConflictFolder(claim.Folder)
+		if err != nil {
+			return err
+		}
+		claims[id] = claim
+	}
+	if err := conflictingClaims("", fileClaim{Folder: folder, Files: []ownedFile{{Path: name}}}, claims); err != nil {
+		return err
+	}
+	root, err := checkedRoot(folder)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	f, err := openPayload(root, name, os.O_RDONLY)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return root.Remove(name)
 }
 
 func (o *ownership) remove(task Task) error {

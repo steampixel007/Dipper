@@ -112,7 +112,8 @@ next subscription check, the next pending-item retry, the next failed-task
 retry, or `Interval`, and is woken early by `signal` after any mutation.
 
 `backoff` doubles from `RetryBase` up to `RetryMax`. Both a failed check and a
-failed submission use it. A permanent file conflict is not retried.
+failed submission use it. A permanent file conflict waits for an explicit retry
+and does not count as a failed subscription check.
 
 ## The outbox
 
@@ -137,9 +138,17 @@ Then, for each task record not yet accepted, it calls `Downloader.Ensure` and
 writes the result back to the task and to every pending item sharing its hash.
 The downloader contract in `types.go` is the reason this can be retried:
 `Ensure` must be idempotent by hash and must durably accept the task before
-returning nil. A permanent collision with another task's file claim marks the
+returning nil. A permanent collision with a claimed or unowned file marks the
 matching items skipped and read, clears their retry deadlines, and preserves the
-owner's file; the task record remains for visibility and deletion.
+existing file. The task record remains for visibility and manual recovery.
+`RetryTask` holds the delivery slot while resetting the selected task and its
+matching items, then submits that hash to the original directory.
+`RetryTaskAfterDeletingConflict` also checks the confirmed path and physical
+directory recorded with the conflict under that slot, then calls the
+downloader's deletion operation before resetting and submitting the task to
+its original configured directory. If deletion fails, the task remains
+blocked. Older conflict records without the physical directory require a
+fresh retry before offering deletion.
 
 ## Using it
 
@@ -349,8 +358,10 @@ Points a change is expected to prove:
 - A re-download that arrives while a removal is in flight, or after a failed
   removal left its tombstone, survives: it is submitted and recovery does not
   remove it.
-- A permanent file conflict leaves the owner's file intact, marks the duplicate
-  item skipped and read without a retry deadline, and does not resubmit it.
+- A permanent file conflict leaves the existing file intact and marks the
+  matching item skipped and read without a retry deadline. An explicit retry
+  after the conflict is cleared completes the original task, including after a
+  restart.
 - Two subscriptions pointing at the same hash submit one task, and both items
   end up downloaded.
 - An item selected explicitly is downloaded even when an earlier item with the

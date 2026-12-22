@@ -150,6 +150,13 @@ type TaskRecord struct {
 	Attempts         int
 	LastError        string
 	NextRetry        time.Time
+	UnownedFile      bool   `json:",omitempty"`
+	ConflictPath     string `json:",omitempty"`
+	ConflictFolder   string `json:",omitempty"`
+}
+
+func (r TaskRecord) NeedsManualRetry() bool {
+	return !r.Removing && r.LastError != "" && r.NextRetry.IsZero()
 }
 
 type WatchRecord struct {
