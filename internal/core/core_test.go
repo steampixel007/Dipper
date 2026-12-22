@@ -619,6 +619,72 @@ func TestRemoveSubscriptionKeepsAcceptedTasksAndDropsPendingOnes(t *testing.T) {
 	}
 }
 
+func TestRestoreSubscriptionRestoresPendingTasksAndRule(t *testing.T) {
+	ctx := context.Background()
+	accepted, pending := resource("a", 1, "1080p"), resource("b", 2, "1080p")
+	pendingHash, _ := ResourceHash(pending)
+	d := &fakeDownloader{}
+	d.setHook(func(task DownloadTask) error {
+		if task.Hash == pendingHash {
+			return errors.New("submission refused")
+		}
+		return nil
+	})
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Downloader: d})
+	sub, err := c.CreateSubscription(ctx, anime, group, Rule{All: []string{"1080p"}}, []Resource{accepted, pending}, []string{accepted.ID, pending.ID})
+	if sub.ID == "" {
+		t.Fatal(err)
+	}
+	if err := c.SetPaused(ctx, sub.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	before, err := c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed, err := c.RemoveSubscriptionWithUndo(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RestoreSubscription(ctx, removed); err != nil {
+		t.Fatal(err)
+	}
+	after, err := c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Subscriptions) != 1 || len(after.Tasks) != 2 {
+		t.Fatalf("undo failed to restore subscription and tasks: %+v", after)
+	}
+	before.Subscriptions[0].Revision++
+	if !reflect.DeepEqual(before.Subscriptions, after.Subscriptions) || !reflect.DeepEqual(before.Tasks, after.Tasks) {
+		t.Fatalf("restored state differs from original: before=%+v after=%+v", before, after)
+	}
+	if err := c.RestoreSubscription(ctx, removed); !errors.Is(err, ErrExists) {
+		t.Fatalf("duplicate undo result: %v", err)
+	}
+	removed, err = c.RemoveSubscriptionWithUndo(ctx, sub.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherGroup := Group{ID: "other-group", Name: "Other group"}
+	other, err := c.CreateSubscription(ctx, anime, otherGroup, Rule{}, []Resource{pending}, []string{pending.ID})
+	if other.ID == "" {
+		t.Fatal(err)
+	}
+	before, err = c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RestoreSubscription(ctx, removed); !errors.Is(err, ErrStale) {
+		t.Fatalf("undo with a reused task hash: %v", err)
+	}
+	after, err = c.Snapshot()
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("conflicting undo changed state: before=%+v after=%+v err=%v", before, after, err)
+	}
+}
+
 func TestRemoveSubscriptionCancelsInFlightSubmissionAndDropsItsTask(t *testing.T) {
 	a := resource("a", 1, "1080p")
 	d := &fakeDownloader{}

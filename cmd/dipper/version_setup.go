@@ -796,24 +796,15 @@ func (s *State) versionRecommendationNote(option versionOption) string {
 	switch s.VersionPriority {
 	case preferCompatibility:
 		if isStrictlyCompatible(option) {
-			return "优先推荐播放兼容性更好的版本。"
+			return ""
 		}
 		return "该字幕组未提供更通用的 MP4 版本，已推荐相对更易播放的版本。"
 	case preferSize:
-		if option.typicalBytes > 0 {
-			return "按主力版本里单集体积较小推荐，约 " + byteSizeText(option.typicalBytes) + "/集。"
+		if option.typicalBytes == 0 {
+			return "来源未提供文件大小，按预计体积较小的版本推荐。"
 		}
-		return "来源未提供文件大小，按预计体积较小的版本推荐。"
-	default:
-		if option.Height > 0 {
-			reason := fmt.Sprintf("按画质与覆盖集数推荐，优先 %dp", option.Height)
-			if option.Source != "" {
-				reason += " · " + option.Source
-			}
-			return reason + "。"
-		}
-		return "按当前字幕组主力发布版本推荐。"
 	}
+	return ""
 }
 
 func (s *State) switchVersionMode(manual bool) {
@@ -1128,9 +1119,11 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 	pal := colors(c)
 	recommended := s.recommendedVersion()
 	var matchingIndices []int
+	labels := make(map[string]int)
 	for index, option := range s.Versions {
 		if versionMatchesLanguage(option, s.VersionLanguage) {
 			matchingIndices = append(matchingIndices, index)
+			labels[versionCoreLabel(option.ReleaseVersion)]++
 		}
 	}
 	singleUnified := len(s.Versions) == 1 && len(matchingIndices) == 1 && s.VersionLanguage == core.SubtitleUnknown
@@ -1224,17 +1217,17 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				})
 			})
 		default:
-			if singleUnified {
-				caption(c, "该字幕组提供统一版本，直接确认即可追番。")
-			} else if recommended >= 0 {
-				caption(c, s.versionRecommendationNote(s.Versions[recommended]))
+			if recommended >= 0 {
+				if note := s.versionRecommendationNote(s.Versions[recommended]); note != "" {
+					caption(c, note)
+				}
 			}
 			ui.Column(c).FillWidth().Gap(8).Children(func() {
 				for _, index := range matchingIndices[:initialCount] {
 					option := s.Versions[index]
 					active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
 					isRec := index == recommended
-					s.versionChoiceRow(c, option, active, isRec)
+					s.versionChoiceRow(c, option, active, isRec, labels[versionCoreLabel(option.ReleaseVersion)] > 1)
 				}
 				if s.ShowAllVersions && len(matchingIndices) > initialVersionLimit {
 					ui.Column(c.Key("extra-version-choices")).FillWidth().Gap(8).Children(func() {
@@ -1242,11 +1235,28 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 							option := s.Versions[index]
 							active := s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion
 							isRec := index == recommended
-							s.versionChoiceRow(c, option, active, isRec)
+							s.versionChoiceRow(c, option, active, isRec, labels[versionCoreLabel(option.ReleaseVersion)] > 1)
 						}
 					})
 				}
 			})
+			hasHiddenDetails := false
+			for _, index := range matchingIndices {
+				version := s.Versions[index].ReleaseVersion
+				if labels[versionCoreLabel(version)] == 1 && versionTechLabel(version) != "" {
+					hasHiddenDetails = true
+					break
+				}
+			}
+			if s.VersionPriority != preferCompatibility && hasHiddenDetails {
+				label := "查看版本技术信息"
+				if s.showVersionTechnical {
+					label = "收起版本技术信息"
+				}
+				s.disclosureToggle(c, "toggle-version-technical", label, label, s.showVersionTechnical, false, pal.accentInk, func() {
+					s.showVersionTechnical = !s.showVersionTechnical
+				}).AlignSelf(ui.Start)
+			}
 			if len(matchingIndices) > initialVersionLimit {
 				toggleLabel := fmt.Sprintf("展开更多版本（另有 %d 个）", len(matchingIndices)-initialVersionLimit)
 				if s.ShowAllVersions {
@@ -1304,7 +1314,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 	})
 }
 
-func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, recommended bool) {
+func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, recommended, ambiguous bool) {
 	pal := colors(c)
 	coreText := versionCoreLabel(option.ReleaseVersion)
 	techText := versionTechLabel(option.ReleaseVersion)
@@ -1348,7 +1358,7 @@ func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, re
 					ui.Spacer(c)
 					caption(c, metrics)
 				})
-				if techText != "" {
+				if techText != "" && (s.showVersionTechnical || ambiguous || s.VersionPriority == preferCompatibility) {
 					caption(c, techText)
 				}
 			})
@@ -1403,7 +1413,7 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			downloadBtn := ui.ButtonBase(c.Key("download-existing-all")).
-				Label(fmt.Sprintf("立即下载全部 %d %s，并自动追后续更新", len(choices), unit)).
+				Label(fmt.Sprintf("下载全部 %d %s", len(choices), unit)).
 				Row().FillWidth().Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).
 				Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
 			if allSelected {
@@ -1413,11 +1423,11 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 			}
 			tactile(downloadBtn).Children(func() {
 				radioDot(c, allSelected)
-				ui.Textf(c, "立即下载全部 %d %s（%s），并自动追后续更新", len(choices), unit, totalSize).FontSize(textSize(c, textBody)).TextColor(pal.ink).Grow(1).MinWidth(0)
+				ui.Textf(c, "下载全部 %d %s（%s）", len(choices), unit, totalSize).FontSize(textSize(c, textBody)).TextColor(pal.ink).Grow(1).MinWidth(0)
 			}).OnClick(func() { s.setDownloadExisting(true) })
 
 			futureBtn := ui.ButtonBase(c.Key("download-future-only")).
-				Label("暂不下载已有集数，只自动追后续更新").
+				Label("仅追后续更新").
 				Row().FillWidth().Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).
 				Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
 			if noneSelected {
@@ -1427,7 +1437,7 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 			}
 			tactile(futureBtn).Children(func() {
 				radioDot(c, noneSelected)
-				ui.Text(c, "暂不下载已有集数，只自动追后续更新").FontSize(textSize(c, textBody)).TextColor(pal.ink).Grow(1).MinWidth(0)
+				ui.Text(c, "仅追后续更新").FontSize(textSize(c, textBody)).TextColor(pal.ink).Grow(1).MinWidth(0)
 			}).OnClick(func() { s.setDownloadExisting(false) })
 		})
 

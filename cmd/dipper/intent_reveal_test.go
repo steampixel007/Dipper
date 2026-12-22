@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 func countNonBackgroundPixels(img *image.RGBA, rect ui.Rect, bg ui.Color) int {
@@ -47,7 +48,7 @@ func TestIntentRevealHidesSecondaryAndShowsOnHoverFocusAndScroll(t *testing.T) {
 		completed := s.Downloads[2]
 		playRect := requireLayoutBound(t, tt, "播放 "+completed.ID, 1320, 860)
 		manageRect := requireLayoutBound(t, tt, "剧集操作 "+completed.ID, 1320, 860)
-		titleRect := requireLayoutBound(t, tt, completed.Title, 1320, 860)
+		titleRect := requireLayoutBound(t, tt, versionLabel(core.ParseReleaseVersion(completed.Title)), 1320, 860)
 
 		// At rest: primary play action is visible, secondary manage button is visually transparent.
 		if pixels := countNonBackgroundPixels(tt.Image(), playRect, lightPalette.canvas); pixels < 20 {

@@ -329,14 +329,16 @@ func TestUIBatchRemoveDownloadGroup(t *testing.T) {
 	s.DownloadSearch = "Remove"
 	s.CollapsedDownloads = map[string]bool{sub.Anime.ID: true}
 	tt.Frame()
+	uiClick(t, tt, "下载分组操作 删除任务")
 	uiClick(t, tt, "批量删除 删除任务")
 	uiRequireText(t, tt, "批量删除任务和文件？",
 		"将删除此番剧在当前下载中的 2 个任务，包括筛选或搜索隐藏的任务。", "已下载文件会一并删除，无法恢复。")
 	tt.Key(0, ui.KeyEscape)
 	tt.Advance(300 * time.Millisecond)
-	if s.Busy || len(engine.Snapshot()) != 4 || !tt.Focused("批量删除 删除任务") {
+	if s.Busy || len(engine.Snapshot()) != 4 || !tt.Focused("下载分组操作 删除任务") {
 		t.Fatalf("cancel should preserve tasks and return focus to the group, busy=%v tasks=%d", s.Busy, len(engine.Snapshot()))
 	}
+	uiClick(t, tt, "下载分组操作 删除任务")
 	uiClick(t, tt, "批量删除 删除任务")
 	addRemovalTasks(t, s, sub.ID, removalResource("确认过程中新增的任务", lateHash))
 	project()
@@ -409,6 +411,7 @@ func TestUIBatchRemoveDownloadGroupContinuesAfterError(t *testing.T) {
 			s.Engine = batchRemovalErrorEngine{removalTestEngine: engine, id: hash, err: tc.err}
 			s.project(state, engine.Snapshot())
 			tt.Frame()
+			uiClick(t, tt, "下载分组操作 删除任务")
 			uiClick(t, tt, "批量删除 删除任务")
 			uiClick(t, tt, "确认删除 2 个任务和文件")
 			awaitRemovalAction(t, s, updates)

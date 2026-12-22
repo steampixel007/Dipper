@@ -150,8 +150,19 @@ func (c *Core) SetWatchedBatch(ctx context.Context, taskHashes []string, watched
 // SetWatchedTargets atomically marks multiple task-level or file-level entries
 // watched or unwatched in one transaction.
 func (c *Core) SetWatchedTargets(ctx context.Context, targets []WatchTarget, watched bool) error {
+	_, err := c.SetWatchedTargetsWithUndo(ctx, targets, watched)
+	return err
+}
+
+type WatchChange struct {
+	Before  WatchRecord
+	After   WatchRecord
+	Existed bool
+}
+
+func (c *Core) SetWatchedTargetsWithUndo(ctx context.Context, targets []WatchTarget, watched bool) ([]WatchChange, error) {
 	if len(targets) == 0 {
-		return nil
+		return nil, nil
 	}
 	seen := make(map[string]bool, len(targets))
 	clean := make([]WatchTarget, 0, len(targets))
@@ -168,15 +179,17 @@ func (c *Core) SetWatchedTargets(ctx context.Context, targets []WatchTarget, wat
 		clean = append(clean, WatchTarget{TaskHash: hash, FileKey: key})
 	}
 	if len(clean) == 0 {
-		return nil
+		return nil, nil
 	}
 	now := c.opts.Now()
-	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	var changes []WatchChange
+	err := c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
 		for _, t := range clean {
-			rec, _, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
+			rec, existed, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
 			if err != nil {
 				return err
 			}
+			before := rec
 			rec.Watched = watched
 			rec.PositionSec = 0
 			if watched {
@@ -187,9 +200,59 @@ func (c *Core) SetWatchedTargets(ctx context.Context, targets []WatchTarget, wat
 			if err := saveWatchRecord(ctx, tx, rec); err != nil {
 				return err
 			}
+			changes = append(changes, WatchChange{Before: before, After: rec, Existed: existed})
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	return changes, nil
+}
+
+// Matches ignores completion metadata, which may be recorded asynchronously.
+func (change WatchChange) Matches(record WatchRecord) bool {
+	after := change.After
+	return record.TaskHash == after.TaskHash && record.FileKey == after.FileKey &&
+		record.PositionSec == after.PositionSec && record.DurationSec == after.DurationSec &&
+		record.Watched == after.Watched && record.WatchedAt.Equal(after.WatchedAt) &&
+		record.LastPlayedAt.Equal(after.LastPlayedAt)
+}
+
+// RestoreWatchedTargets preserves subsequent playback changes, including all
+// related file records of any task whose playback state has changed.
+func (c *Core) RestoreWatchedTargets(ctx context.Context, changes []WatchChange) (int, error) {
+	skipped := map[string]bool{}
+	err := c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+		current := make([]WatchRecord, len(changes))
+		for i, change := range changes {
+			rec, exists, err := watchByKey(ctx, tx, change.After.TaskHash, change.After.FileKey)
+			if err != nil {
+				return err
+			}
+			current[i] = rec
+			if !exists || !change.Matches(rec) {
+				skipped[rec.TaskHash] = true
+			}
+		}
+		for i, change := range changes {
+			rec := current[i]
+			if skipped[rec.TaskHash] {
+				continue
+			}
+			before := change.Before
+			before.CompletedAt = rec.CompletedAt
+			if change.Existed || !before.CompletedAt.IsZero() {
+				if err := saveWatchRecord(ctx, tx, before); err != nil {
+					return err
+				}
+			} else if _, err := tx.ExecContext(ctx, `DELETE FROM core_watch WHERE task_hash=? AND file_key=?`, rec.TaskHash, rec.FileKey); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return len(skipped), err
 }
 
 // RecordTaskCompleted persists the first completion timestamp for each task

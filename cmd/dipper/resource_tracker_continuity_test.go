@@ -228,6 +228,6 @@ func TestUIFullReducedTransitionOnClose(t *testing.T) {
 		tt := newTestUIWith(t, s.view, width, height, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1.25}})
 		uiScrollTo(t, tt, softwareText.notes)
 		uiClick(t, tt, softwareText.notes)
-		assertFade(t, tt, softwareText.title, softwareText.notes)
+		assertFade(t, tt, softwareText.installLater, softwareText.notes)
 	})
 }

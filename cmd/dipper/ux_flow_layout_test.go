@@ -110,7 +110,8 @@ func TestUXDownloadsLargeTextKeepsGroupTitleReadable(t *testing.T) {
 		t.Fatalf("download group title wrapped into a narrow column: %+v", title)
 	}
 	batch := "批量删除 " + s.anime(s.Subscriptions[0].AnimeID).Title
-	for _, action := range []string{"打开番剧文件夹", "查看详情", batch, "收起"} {
+	uiClick(t, tt, "下载分组操作 "+s.anime(s.Subscriptions[0].AnimeID).Title)
+	for _, action := range []string{"打开番剧文件夹", "查看详情", batch} {
 		if _, ok := tt.Find(action); !ok {
 			t.Fatalf("missing %q without opening the download group; texts=%q", action, tt.Texts())
 		}

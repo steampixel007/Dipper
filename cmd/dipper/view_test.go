@@ -32,6 +32,10 @@ func uiFixture(t *testing.T, page string) *State {
 	s.CoverDir = filepath.Join(s.Dir, "covers")
 	s.Page = page
 	s.ReduceEffects = true
+	if page == "settings" {
+		s.showAdvancedSettings = true
+		s.showPlayerPath = true
+	}
 	if s.Core != nil || s.Engine != nil || s.Source != nil {
 		t.Fatal("UI fixtures must not start core, a downloader, or a network source")
 	}
@@ -101,6 +105,22 @@ func TestUIViewPagesAndWindowSizes(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestUISettingsProgressiveDisclosure(t *testing.T) {
+	s := uiFixture(t, "settings")
+	s.showAdvancedSettings, s.showPlayerPath = false, false
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiRequireText(t, tt, "下载位置", watchText.sectionTitle, "高级设置")
+	if tt.HasText("上传与分享") || tt.HasText(watchText.pathLabel) {
+		t.Fatal("advanced settings or custom player path visible by default")
+	}
+	uiScrollTo(t, tt, "高级设置")
+	uiClick(t, tt, "高级设置")
+	uiRequireText(t, tt, "上传与分享", "蜜柑计划线路", "网络与代理")
+	uiScrollTo(t, tt, "自定义播放器路径")
+	uiClick(t, tt, "自定义播放器路径")
+	uiRequireText(t, tt, watchText.pathLabel)
 }
 
 func TestUIBrowseOlderSeasonSearchAndUnknownDay(t *testing.T) {
@@ -780,7 +800,7 @@ func TestUINavigationCallsOutFailedChecks(t *testing.T) {
 	}
 }
 
-func TestUIFollowingCancelSubscriptionDialog(t *testing.T) {
+func TestUIFollowingCancelSubscriptionUndo(t *testing.T) {
 	s := uiFixture(t, "following")
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
@@ -789,26 +809,18 @@ func TestUIFollowingCancelSubscriptionDialog(t *testing.T) {
 	uiClick(t, tt, "打开追番 "+sub.GroupName)
 	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, "取消追番")
-	if !s.CancelPrompt || s.CancelID != sub.ID {
-		t.Fatalf("cancel prompt not armed: prompt=%v id=%q", s.CancelPrompt, s.CancelID)
+	if _, exists := s.subscription(sub.ID); exists || s.Page != "following" {
+		t.Fatal("cancel did not remove the subscription and return to following")
 	}
-	uiRequireText(t, tt, "确认取消追番",
-		"取消后不再检查更新；已下载的文件保留在 "+sub.Folder,
-		"下载中和排队中的 1 个任务会继续完成。")
-	uiClick(t, tt, "保留追番")
-	if s.CancelPrompt {
-		t.Fatal("保留追番 did not close the dialog")
-	}
-	uiClick(t, tt, "更多操作")
-	uiClick(t, tt, "取消追番")
-	uiClick(t, tt, "确认取消追番 "+sub.GroupName)
-	if s.CancelPrompt || s.CancelID != "" {
-		t.Fatalf("confirm left the dialog open: prompt=%v id=%q", s.CancelPrompt, s.CancelID)
+	uiClick(t, tt, "撤销")
+	if restored, exists := s.subscription(sub.ID); !exists || restored.GroupName != sub.GroupName || restored.Folder != sub.Folder {
+		t.Fatalf("subscription after undo: %+v, exists=%v", restored, exists)
 	}
 }
 
 func TestUIRemoveSubscriptionForwardsToCore(t *testing.T) {
 	kernel, err := core.Open(filepath.Join(t.TempDir(), "dipper.db"), core.Options{
+		DownloadRoot:     t.TempDir(),
 		DisableScheduler: true,
 		Feed:             func(context.Context, string, string) ([]core.Resource, error) { return nil, nil },
 	})
@@ -837,15 +849,14 @@ func TestUIRemoveSubscriptionForwardsToCore(t *testing.T) {
 	uiClick(t, tt, "打开追番 桥接字幕组")
 	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, "取消追番")
-	uiClick(t, tt, "确认取消追番 桥接字幕组")
 	deadline := time.NewTimer(2 * time.Second)
 	defer deadline.Stop()
-	for s.Notice != "已取消追番《桥接番剧》" {
+	for s.Busy {
 		select {
 		case fn := <-updates:
 			fn()
 		case <-deadline.C:
-			t.Fatalf("notice = %q", s.Notice)
+			t.Fatalf("notice = %q", s.undoNotice)
 		}
 	}
 	snapshot, err = kernel.Snapshot()
@@ -857,6 +868,20 @@ func TestUIRemoveSubscriptionForwardsToCore(t *testing.T) {
 	}
 	if len(s.Subscriptions) != 0 {
 		t.Fatalf("ui subscriptions after removal: %d", len(s.Subscriptions))
+	}
+	tt.Frame()
+	uiClick(t, tt, "撤销")
+	for s.Busy {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline.C:
+			t.Fatal("undo timed out")
+		}
+	}
+	snapshot, err = kernel.Snapshot()
+	if err != nil || len(snapshot.Subscriptions) != 1 || len(snapshot.Tasks) != 1 || snapshot.Subscriptions[0].ID != sub.ID {
+		t.Fatalf("restored snapshot = %+v, error=%v", snapshot, err)
 	}
 }
 

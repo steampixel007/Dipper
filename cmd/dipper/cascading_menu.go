@@ -872,7 +872,7 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 	})
 	if !*open {
 		removeHandoff := itemActed && s.RemovePrompt && s.removeDialogNav.triggerKey == key &&
-			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix))
+			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix) || strings.HasPrefix(key, "remove-group-menu-"))
 		filesHandoff := itemActed && s.FilesOpen && s.filesDialogNav.triggerKey == key &&
 			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix))
 		if removeHandoff || filesHandoff {

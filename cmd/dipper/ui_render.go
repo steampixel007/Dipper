@@ -94,6 +94,7 @@ func renderScreens(dir string) error {
 		narrow     bool
 		hover      string
 		click      string
+		menu       string
 		scroll     float32
 		scrollY    float32
 		textScale  float32
@@ -162,7 +163,7 @@ func renderScreens(dir string) error {
 			s.Subscriptions[1].LastError = "RSS 请求超时"
 		}},
 		{name: "04-downloads", page: "downloads", hover: "收起 星海旅记"},
-		{name: "24-download-group-removal", page: "downloads", hover: "收起 星海旅记", click: "批量删除 星海旅记"},
+		{name: "24-download-group-removal", page: "downloads", menu: "下载分组操作 星海旅记", click: "批量删除 星海旅记"},
 		{name: "05-settings", page: "settings"},
 		{name: "06-source-error", page: "browse", configure: func(s *State) { s.SourceError = "无法连接番剧来源，请检查网络后重试。" }},
 		{name: "07-backfill", page: "detail", configure: func(s *State) {
@@ -181,10 +182,28 @@ func renderScreens(dir string) error {
 		}},
 		{name: "13-episode-library", page: "episodes", configure: func(s *State) {
 			s.LibraryID = s.Subscriptions[0].ID
+			s.Downloads[0].Progress, s.Downloads[0].DownSpeed, s.Downloads[0].UpSpeed = 1, 0, 0
 			s.Downloads = append(s.Downloads, Download{
 				ID: "render-download-4", AnimeID: s.AnimeID, Title: "[回归测试组甲] 星海旅记 [1080p][特典].mkv",
 				Folder: s.Downloads[0].Folder, MB: 120, Progress: 1,
 			})
+		}},
+		{name: "30-watch-undo", page: "episodes", narrow: true, textScale: 2, configure: func(s *State) {
+			s.LibraryID = s.Subscriptions[0].ID
+			s.Downloads[0].Progress = 1
+			s.markAllWatched(s.AnimeID)
+		}},
+		{name: "31-settings-large-text", page: "settings", narrow: true, textScale: 2},
+		{name: "32-version-setup-narrow", page: "detail", narrow: true, configure: func(s *State) {
+			s.Subscriptions, s.Downloads = nil, nil
+			s.setupVersions()
+		}},
+		{name: "33-version-setup-large-text", page: "detail", narrow: true, textScale: 2, configure: func(s *State) {
+			s.Subscriptions, s.Downloads = nil, nil
+			s.setupVersions()
+		}},
+		{name: "34-sharing-settings-large-text", page: "settings", narrow: true, textScale: 2, configure: func(s *State) {
+			s.showAdvancedSettings, s.focusTransferSettings = true, true
 		}},
 		{name: "08-close-window", page: "browse", configure: func(s *State) {
 			s.Platform, s.CustomWindowControls = "windows", true
@@ -200,8 +219,12 @@ func renderScreens(dir string) error {
 			s.ResourceList = nil
 			s.Checked = nil
 		}},
-		{name: "12-seed-settings", page: "settings", scroll: 480, configure: func(s *State) { s.Seed, s.TransferLimits.duration.value = "30 分钟", "30" }},
-		{name: "19-custom-proxy", page: "settings", scroll: 600, configure: func(s *State) {
+		{name: "12-seed-settings", page: "settings", configure: func(s *State) {
+			s.showAdvancedSettings, s.focusTransferSettings = true, true
+			s.Seed, s.TransferLimits.duration.value = "30 分钟", "30"
+		}},
+		{name: "19-custom-proxy", page: "settings", scroll: 2400, configure: func(s *State) {
+			s.showAdvancedSettings = true
 			s.ProxyMode = proxyModeIndex(proxy.ModeCustom)
 		}},
 		{name: "18-tracker-manager", page: "settings", configure: func(s *State) {
@@ -257,7 +280,7 @@ func renderScreens(dir string) error {
 		{name: "27-download-file-conflict", page: "downloads", configure: fileConflictRenderFixture},
 		{name: "27-download-file-conflict-narrow", page: "downloads", narrow: true, configure: fileConflictRenderFixture},
 		{name: "27-download-file-conflict-large-text", page: "downloads", narrow: true, textScale: 2, scroll: 400, scrollY: 540, configure: fileConflictRenderFixture},
-		{name: "27-download-file-conflict-large-text-detail", page: "downloads", narrow: true, textScale: 2, scroll: 1200, scrollY: 540, configure: fileConflictRenderFixture},
+		{name: "27-download-file-conflict-large-text-detail", page: "downloads", narrow: true, textScale: 2, scroll: 1200, scrollY: 540, click: "处理文件冲突 render-download-1", configure: fileConflictRenderFixture},
 		{name: "28-episode-file-conflict", page: "episodes", configure: fileConflictRenderFixture},
 		{name: "28-episode-file-conflict-narrow", page: "episodes", narrow: true, configure: fileConflictRenderFixture},
 		{name: "28-episode-file-conflict-large-text", page: "episodes", narrow: true, textScale: 2, scroll: 1200, configure: fileConflictRenderFixture},
@@ -324,6 +347,12 @@ func renderScreens(dir string) error {
 				tt.Advance(200 * time.Millisecond)
 			}
 			if screen.click != "" {
+				if screen.menu != "" {
+					if err := tt.Click(screen.menu); err != nil {
+						return fmt.Errorf("render %s: %w", screen.name, err)
+					}
+					tt.Advance(300 * time.Millisecond)
+				}
 				if err := tt.Click(screen.click); err != nil {
 					return fmt.Errorf("render %s: %w", screen.name, err)
 				}

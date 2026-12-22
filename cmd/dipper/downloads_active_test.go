@@ -330,7 +330,7 @@ func TestUIDownloadsSharingCompletionRefreshKeepsStoredTask(t *testing.T) {
 			}
 			s.Page, s.LibraryID = "episodes", sub.ID
 			tt.Frame()
-			uiRequireText(t, tt, resource.Title, "已完成", "播放 "+hash)
+			uiRequireText(t, tt, "第 1 集", watchText.unwatchedTag, "播放 "+hash)
 		})
 	}
 }

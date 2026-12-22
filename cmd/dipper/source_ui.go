@@ -486,6 +486,7 @@ func (s *State) prepareAnimeDetail(id, from string) {
 	s.UnclassifiedCount = 0
 	s.CollectionCount = 0
 	s.ShowAllVersions = false
+	s.showVersionTechnical = false
 	s.ShowEpisodeDetails = false
 	s.ShowOriginalTitles = false
 	s.DownloadExistingChoice = true
@@ -842,6 +843,7 @@ func (s *State) setGroup(index int) {
 	s.TitleShowAllSamples = false
 	s.ManualVersion = false
 	s.ShowAllVersions = false
+	s.showVersionTechnical = false
 	s.ShowEpisodeDetails = false
 	s.DownloadExistingChoice = true
 	s.HistoryPreviewOnly = false

@@ -921,7 +921,7 @@ func (s *State) markWatchedUpTo(animeID, targetID string) {
 	var matchedIndices []int
 	for _, idx := range indices {
 		d := s.Downloads[idx]
-		if d.isCompleted() {
+		if d.isCompleted() && !d.Watched {
 			hashes = append(hashes, d.ID)
 			matchedIndices = append(matchedIndices, idx)
 		}
@@ -977,18 +977,33 @@ func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string)
 		}
 	}
 	if s.Core == nil {
+		var changes []core.WatchChange
 		for _, item := range items {
 			primaryKey := s.primaryFileKey(item.hash, item.folder)
-			s.applyInMemoryWatchedTarget(item.index, item.hash, "", true)
+			keys := []string{""}
 			if primaryKey != "" {
-				s.applyInMemoryWatchedTarget(item.index, item.hash, primaryKey, true)
+				keys = append(keys, primaryKey)
+			}
+			for _, key := range keys {
+				lookup := watchFileLookupKey(item.hash, key)
+				before, existed := s.WatchByFile[lookup]
+				if !existed && key == "" {
+					d := s.Downloads[item.index]
+					before = core.WatchRecord{Watched: d.Watched, PositionSec: d.WatchPosSec, DurationSec: d.WatchDurSec, LastPlayedAt: d.LastPlayedAt, CompletedAt: d.CompletedAt}
+				}
+				s.applyInMemoryWatchedTarget(item.index, item.hash, key, true)
+				after := s.WatchByFile[lookup]
+				before.TaskHash, before.FileKey = after.TaskHash, after.FileKey
+				changes = append(changes, core.WatchChange{Before: before, After: after, Existed: existed})
 			}
 		}
 		s.recomputeWatchSummaries()
-		s.Notice = notice
+		s.Notice, s.undoNotice = "", notice
+		s.undoFocusPending = true
+		s.undoAction = func() { s.restoreInMemoryWatch(changes) }
 		return
 	}
-	s.runAction(func() error {
+	s.runUndoableAction(func() (func() (string, error), error) {
 		targets := make([]core.WatchTarget, 0, len(items)*2)
 		for _, item := range items {
 			targets = append(targets, core.WatchTarget{TaskHash: item.hash})
@@ -996,12 +1011,52 @@ func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string)
 				targets = append(targets, core.WatchTarget{TaskHash: item.hash, FileKey: primaryKey})
 			}
 		}
-		if err := s.Core.SetWatchedTargets(s.Ctx, targets, true); err != nil {
-			return err
+		changes, err := s.Core.SetWatchedTargetsWithUndo(s.Ctx, targets, true)
+		return func() (string, error) {
+			skipped, err := s.Core.RestoreWatchedTargets(s.Ctx, changes)
+			return watchUndoNotice(skipped), err
+		}, err
+	}, notice, nil)
+}
+
+func watchUndoNotice(skipped int) string {
+	if skipped > 0 {
+		return fmt.Sprintf("已撤销标记，保留 %d 个后来更新的观看记录", skipped)
+	}
+	return "已恢复观看记录"
+}
+
+func (s *State) restoreInMemoryWatch(changes []core.WatchChange) {
+	skipped := map[string]bool{}
+	for _, change := range changes {
+		rec, ok := s.WatchByFile[watchFileLookupKey(change.After.TaskHash, change.After.FileKey)]
+		if !ok || !change.Matches(rec) {
+			skipped[change.After.TaskHash] = true
 		}
-		s.refreshState()
-		return nil
-	}, notice)
+	}
+	for _, change := range changes {
+		before := change.Before
+		if skipped[before.TaskHash] {
+			continue
+		}
+		lookup := watchFileLookupKey(before.TaskHash, before.FileKey)
+		if change.Existed {
+			s.WatchByFile[lookup] = before
+		} else {
+			delete(s.WatchByFile, lookup)
+		}
+		if before.FileKey == "" {
+			for i := range s.Downloads {
+				d := &s.Downloads[i]
+				if strings.EqualFold(d.ID, before.TaskHash) {
+					d.Watched, d.WatchPosSec, d.WatchDurSec, d.LastPlayedAt = before.Watched, before.PositionSec, before.DurationSec, before.LastPlayedAt
+				}
+			}
+		}
+	}
+	s.recomputeWatchSummaries()
+	s.undoAction, s.undoNotice = nil, watchUndoNotice(len(skipped))
+	s.undoFocusPending = true
 }
 
 func (s *State) nextEpisodeToWatch(animeID string) (int, Download, bool) {
@@ -1309,7 +1364,16 @@ func (s *State) playerSettings(c *ui.Context) {
 				}
 			})
 		})
-		if mode != player.ModeSystem {
+		if mode == player.ModeAuto {
+			label := "自定义播放器路径"
+			if s.showPlayerPath {
+				label = "收起播放器路径"
+			}
+			s.disclosureToggle(c, "toggle-player-path", label, label, s.showPlayerPath, false, pal.accentInk, func() {
+				s.showPlayerPath = !s.showPlayerPath
+			}).AlignSelf(ui.Start)
+		}
+		if mode == player.ModeMPV || (mode == player.ModeAuto && s.showPlayerPath) {
 			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {

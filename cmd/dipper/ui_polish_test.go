@@ -124,6 +124,8 @@ func TestUIDownloadsDeduplicatesSharedFolderAndPolicyLinksToSettings(t *testing.
 	if s.Page != "settings" {
 		t.Fatalf("clicking policy footer opened %q, want settings", s.Page)
 	}
+	requireLayoutBound(t, tt, "上传与分享", 1320, 860)
+	requireLayoutBound(t, tt, "全局上传上限", 1320, 860)
 }
 
 func TestUIFilesDialogCopyShowsFeedbackAndShortcutsNavigate(t *testing.T) {
