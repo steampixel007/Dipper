@@ -28,7 +28,8 @@ the renders linked at the end are the baseline, not the target.
 ## Product contract
 
 - Browse posters, choose a release group, preview the matching resources, then
-  confirm the follow. New matching releases download automatically.
+  confirm the follow. New matching releases download automatically, and
+  recognized collections are skipped during follow checks.
 - My Follows is a poster library. The whole tile opens that follow's episode
   library. A completed episode offers playback; an unfinished one shows
   progress.

@@ -258,6 +258,72 @@ func TestHTTPFeedGlobalHashDedupAndDifferentReleases(t *testing.T) {
 	}
 }
 
+func TestCheckSkipsCollectionsButAllowsExplicitDownloads(t *testing.T) {
+	collections := []Resource{
+		resource("finished", 1, "[桜都字幕组] 飙马野郎 JOJO的奇妙冒险 [01-12 Fin][1080P][简体内嵌]"),
+		resource("revised", 2, "[北宇治字幕组] GIRLS BAND CRY [01-13 修正合集][1080P][简体内嵌]"),
+		resource("range", 3, "[字幕组] 番剧 EP01~EP10 [1080P]"),
+		resource("whole", 4, "[字幕组] 番剧 全集 [1080P]"),
+	}
+	finalEpisode := resource("final-episode", 5, "[桜都字幕组] 番剧 [12 Fin][1080P][简体内嵌]")
+	feed := append(collections, finalEpisode)
+	d := &fakeDownloader{}
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+		Downloader: d,
+		Feed:       func(context.Context, string, string) ([]Resource, error) { return feed, nil },
+	})
+	ctx := context.Background()
+	sub := create(t, c, anime, group, Rule{All: []string{"1080p"}}, nil, nil)
+	for range 2 {
+		if err := c.Check(ctx, sub.ID); err != nil {
+			t.Fatal(err)
+		}
+		items := current(t, c, sub.ID).Items
+		for _, collection := range collections {
+			if item := items[collection.ID]; item.Status != ItemSkipped || !item.Read {
+				t.Errorf("automatic check did not skip collection %q: %+v", collection.Title, item)
+			}
+		}
+		if item := items[finalEpisode.ID]; item.Status != ItemDownloaded || !item.Read {
+			t.Errorf("single final episode was not downloaded: %+v", item)
+		}
+		if tasks, err := c.ListTasks(); err != nil || len(tasks) != 1 || tasks[0].Task.Resource.ID != finalEpisode.ID {
+			t.Fatalf("automatic check created unexpected tasks: %+v, err=%v", tasks, err)
+		}
+	}
+	if saved, err := c.DownloadExisting(ctx, sub.ID, feed, []string{collections[0].ID}); err != nil || !saved {
+		t.Fatalf("explicit collection download: saved=%t, err=%v", saved, err)
+	}
+	if err := c.Check(ctx, sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	if item := current(t, c, sub.ID).Items[collections[0].ID]; item.Status != ItemDownloaded || !item.Explicit || d.count() != 2 {
+		t.Fatalf("explicit collection download was not preserved: %+v, submissions=%d", item, d.count())
+	}
+}
+
+func TestCheckSkipsCollectionEvenWithSavedCollectionVersion(t *testing.T) {
+	first := resource("first", 1, "[字幕组] 番剧 [01-06 合集][1080P][简体内嵌]")
+	second := resource("second", 2, "[字幕组] 番剧 [07-12 合集][1080P][简体内嵌]")
+	version := ParseReleaseVersion(first.Title)
+	d := &fakeDownloader{}
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+		Downloader: d,
+		Feed:       func(context.Context, string, string) ([]Resource, error) { return []Resource{first, second}, nil },
+	})
+	sub := create(t, c, anime, group, Rule{Version: &version}, []Resource{first}, []string{first.ID})
+	if err := c.Check(context.Background(), sub.ID); err != nil {
+		t.Fatal(err)
+	}
+	items := current(t, c, sub.ID).Items
+	if item := items[first.ID]; item.Status != ItemDownloaded || !item.Explicit {
+		t.Fatalf("explicit initial collection download was not preserved: %+v", item)
+	}
+	if item := items[second.ID]; item.Status != ItemSkipped || !item.Read || d.count() != 1 {
+		t.Fatalf("saved collection version triggered an automatic download: %+v, submissions=%d", item, d.count())
+	}
+}
+
 func TestDeselectedAndExcludedSurviveRestartWithoutRetroactiveRule(t *testing.T) {
 	a, b, x := resource("picked", 1, "1080p"), resource("skipped", 2, "1080p"), resource("excluded", 3, "720p")
 	dir := t.TempDir()
