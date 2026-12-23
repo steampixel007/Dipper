@@ -4519,47 +4519,49 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							line := ui.Divider(c.Key("download-sep-" + d.ID)).Background(pal.line).Transition(rowMotion)
 							listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
 						}
-						row := ui.Column(c.Key("download-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
+						row := ui.Column(c.Key("download-"+d.ID)).Padding(12, 12).Gap(6).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
 						listMotion.capture("task-"+d.ID, group.animeID, row, nil)
 						if row.Hovered() {
 							row.Background(pal.chrome)
 						}
 						row.Children(func() {
 							versionSummary := downloadRowVersionSummary(d)
-							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
-								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-									if d.Episode != "" {
-										tabular(ui.Text(c, episodeLabel(d.Episode))).FontSize(textSize(c, textBody)).FontWeight(600).LineHeight(1.4).TextColor(pal.ink)
-										if versionSummary != "" {
-											tabular(ui.Text(c, versionSummary)).FontSize(textSize(c, textControl)).FontWeight(500).LineHeight(1.4).TextColor(pal.muted)
+							ui.Column(c).FillWidth().Gap(2).Children(func() {
+								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+									ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
+										if d.Episode != "" {
+											tabular(ui.Text(c, episodeLabel(d.Episode))).FontSize(textSize(c, textBody)).FontWeight(600).LineHeight(1.35).TextColor(pal.ink)
+											if versionSummary != "" {
+												tabular(ui.Text(c, versionSummary)).FontSize(textSize(c, textControl)).FontWeight(500).LineHeight(1.35).TextColor(pal.muted)
+											}
+										} else {
+											primaryTitle := ui.Text(c, d.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.35).TextColor(pal.ink).Tooltip(d.Title).MinWidth(0)
+											if textScale(c) <= 1 {
+												primaryTitle.SingleLine()
+											}
 										}
-									} else {
-										primaryTitle := ui.Text(c, d.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.4).TextColor(pal.ink).Tooltip(d.Title).MinWidth(0)
-										if textScale(c) <= 1 {
-											primaryTitle.SingleLine()
-										}
+									})
+									switch {
+									case d.Failed:
+										statusPill(c, "失败", pal.warningInk, pal.warningWash)
+									case d.Stopped && d.Progress < 1:
+										caption(c, "已停止")
+									case d.Paused:
+										caption(c, "已暂停")
+									case d.Queued:
+										caption(c, "排队中")
+									case d.Progress >= 1:
+										ui.Text(c, "已完成，分享中").FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.ink)
+									default:
+										statusPill(c, "下载中", pal.accentInk, pal.accentWash)
 									}
 								})
-								switch {
-								case d.Failed:
-									statusPill(c, "失败", pal.warningInk, pal.warningWash)
-								case d.Stopped && d.Progress < 1:
-									caption(c, "已停止")
-								case d.Paused:
-									caption(c, "已暂停")
-								case d.Queued:
-									caption(c, "排队中")
-								case d.Progress >= 1:
-									ui.Text(c, "已完成，分享中").FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.ink)
-								default:
-									statusPill(c, "下载中", pal.accentInk, pal.accentWash)
+								if d.Episode != "" {
+									mono(ui.Text(c, d.Title)).SingleLine().Tooltip(d.Title).FontSize(textSize(c, textMeta)).FontWeight(400).LineHeight(1.35).TextColor(pal.muted).FillWidth().MinWidth(0)
+								} else if versionSummary != "" {
+									tabular(caption(c, versionSummary))
 								}
 							})
-							if d.Episode != "" {
-								mono(ui.Text(c, d.Title)).SingleLine().Tooltip(d.Title).FontSize(textSize(c, textMeta)).FontWeight(400).LineHeight(1.45).TextColor(pal.muted).FillWidth().MinWidth(0)
-							} else if versionSummary != "" {
-								tabular(caption(c, versionSummary))
-							}
 							barCol := pal.accent
 							switch {
 							case d.Failed:
@@ -4595,7 +4597,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 								return control
 							}
 							primaryButton := func(key, label string, run func()) ui.Element {
-								control := compactSecondary(c, key, label, run).Padding(6, 14)
+								control := compactSecondary(c, key, label, run).Padding(4, 12)
 								listMotion.bindAction(key, control, run)
 								return control
 							}

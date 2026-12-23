@@ -4786,9 +4786,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected removed-addresses view switch to animate mid-flight at 140ms")
 		}
-		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
 		tt.Advance(650 * time.Millisecond)
-		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
 		if remMidX <= remSettledX+1.0 {
 			t.Fatalf("expected removed addresses view to enter from the right (+X): midX=%.2f settledX=%.2f", remMidX, remSettledX)
 		}
@@ -4802,9 +4802,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected return to active addresses to animate mid-flight at 60ms")
 		}
-		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
 		tt.Advance(650 * time.Millisecond)
-		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
 		if actMidX >= actSettledX-2.0 {
 			t.Fatalf("expected active addresses view to enter from the left (-X): midX=%.2f settledX=%.2f", actMidX, actSettledX)
 		}
