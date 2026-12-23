@@ -38,9 +38,12 @@ One SQLite file holds everything. Three tables:
 
 The database opens with `journal_mode=WAL`, `synchronous=FULL`, a 5000 ms
 `busy_timeout`, and `SetMaxOpenConns(1)`. **The single connection is load-bearing**:
-every mutation goes through `c.transaction`, which takes `c.mu`, reads the row,
-applies the callback, and writes it back. Two connections would let two
-read-modify-write cycles interleave and lose one.
+every mutation takes `c.mu` and runs either `c.transaction` (which loads
+`core_state`, applies the callback, and rewrites the whole `diskState` row) or
+`c.writeTx` (for mutations confined to `core_tasks` or `core_watch`, avoiding a
+`core_state` rewrite). Read-only paths use `c.readTx` or `c.readTablesTx`,
+which roll back without committing or advancing the snapshot revision. Two
+connections would let two read-modify-write cycles interleave and lose one.
 
 `diskState` keeps subscriptions in a map keyed by subscription ID and anime in a
 map keyed by anime ID. A `Subscription.Items` map is keyed by the resource's
@@ -228,8 +231,9 @@ Close() error
 
 `Snapshot` is an independent read transaction and is safe to call from a UI
 worker. `SnapshotSince` returns the same independent state together with an
-instance-local revision. The revision advances after a successful transaction
-commit, including watch records. Passing the current revision returns nil
+instance-local revision. The revision advances after a successful committing
+write transaction, including watch records; read-only queries and no-op writes
+do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
 
@@ -262,7 +266,9 @@ commit.
 
 `Start` replays every accepted task — including those of paused subscriptions —
 to restore transfers that were already running, and retries durable pending
-intents.
+intents. When an already-accepted task replays cleanly with no stored error
+fields or pending subscription items to advance, `flush` skips writing back to
+SQLite.
 
 A paused subscription neither fetches nor marks items read. Pausing or changing a
 rule cancels active checks and pending admission contexts, and the revision check
@@ -399,10 +405,11 @@ Points a change is expected to prove:
 
 ## Invariants a change must preserve
 
-- Every state mutation goes through `transaction`. No direct `db.Exec` outside
-  `store.go`'s open path.
-- A write that a reader could observe half-done is not allowed: the whole
-  `diskState` is rewritten in one statement.
+- Every state mutation goes through `transaction` (when modifying `core_state`)
+  or `writeTx` (when modifying only `core_tasks` or `core_watch`). No direct
+  `db.Exec` outside `store.go`'s open path.
+- A write that a reader could observe half-done is not allowed: whenever
+  `core_state` changes, the whole `diskState` is rewritten in one statement.
 - `SetMaxOpenConns(1)` stays 1 unless the read-modify-write cycle is redesigned.
 - A failed read, parse or hash is recorded as unknown, never as empty.
 - A directory name is decided once per anime ID and never recomputed.

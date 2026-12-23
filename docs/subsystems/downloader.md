@@ -139,13 +139,21 @@ contains active tasks and pending removals. Versions 1 and 2 still load.
 Their saved task folders remain unchanged, and saved torrent metadata supplies
 the legacy file manifest for version 1.
 
-The engine samples every 500 ms and persists when the saved task records,
-queue order or removal journal change. A failed checkpoint is retried on the
-next sample. Explicit durability operations, including pause, stop and a
-clean exit, still write the checkpoint synchronously. A crash can lose the
-payload and time counters of the most recent sampling window; recovery re-verifies the files' pieces rather than
-trusting the checkpoint. Pause, manual stop and auto-stop survive a restart. A
-clean `Close` does not change the user's intent, and resuming a running task does
+The engine samples every 500 ms and writes compact JSON checkpoints outside
+`e.mu` under a dedicated serialization lock fenced by monotonic sequence
+numbers so newer saves cannot be overwritten. Structural or state changes
+(task or removal membership, queue order, metadata arrival, completion,
+pause/stop/auto-stop, seed/ratio targets, tracker tiers, or a prior checkpoint
+error) trigger persistence on that sample, while counter-only changes
+(`CompletedBytes`, `DownloadedBytes`, `UploadedBytes`, `SeedingTime`) are
+throttled to at most once every 20 seconds. A failed checkpoint is retried on
+the next sample. Explicit durability operations — admission, pause, stop,
+resume, removal and a clean `Close` — write the checkpoint synchronously and
+flush any throttled counters. A crash can lose the payload and seeding-time
+counters accumulated since the last checkpoint (up to the 20-second counter
+throttle window); recovery re-verifies the files' pieces rather than trusting
+the checkpoint. Pause, manual stop and auto-stop survive a restart. A clean
+`Close` does not change the user's intent, and resuming a running task does
 not count the down time or double-count.
 
 The state directory and any content folder must not contain one another.
