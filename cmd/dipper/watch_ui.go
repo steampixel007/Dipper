@@ -1377,7 +1377,7 @@ func (s *State) playerSettings(c *ui.Context) {
 			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-					ui.TextInput(c.Key("player-path"), &s.playerPathDraft).
+					applyControlShadow(c, mono(ui.TextInput(c.Key("player-path"), &s.playerPathDraft))).
 						Label(watchText.pathLabel).Placeholder(watchText.pathPlaceholder).
 						Grow(1).MinWidth(260).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 						OnChange(func() { s.playerNotice = ""; s.playerError = false }).

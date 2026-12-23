@@ -157,7 +157,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 					if sub.Progress > 0 {
 						label = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
 					}
-					statusPill(c, label, pal.accentInk, pal.accentWash)
+					tabular(statusPill(c, label, pal.accentInk, pal.accentWash))
 				default:
 					caption(c, "自动追番中")
 				}
@@ -170,14 +170,14 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				}
 				completedCount := s.completedDownloads(sub.AnimeID)
 				unwatchedCount := s.unwatchedDownloads(sub.AnimeID)
-				caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount)).
+				tabular(caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount))).
 					ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 				unwatchedKey := "library-unwatched-" + sub.ID
 				caughtUpKey := "library-caught-up-" + sub.ID
 				if completedCount > 0 {
 					if unwatchedCount > 0 {
 						s.clearReducedReveal(caughtUpKey)
-						pill := statusPill(c.Key(unwatchedKey), fmt.Sprintf("未看 %d 集", unwatchedCount), pal.accentInk, pal.accentWash).
+						pill := tabular(statusPill(c.Key(unwatchedKey), fmt.Sprintf("未看 %d 集", unwatchedCount), pal.accentInk, pal.accentWash)).
 							ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 						if !s.windowResized && !s.reducedMotion(c) {
 							pill.Transition(fadeTransition)

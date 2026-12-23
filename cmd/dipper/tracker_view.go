@@ -138,7 +138,7 @@ func (s *State) trackerEmptyCaption(c *ui.Context, key, revealKey string, stagge
 }
 
 func trackerAddress(c *ui.Context, address string) {
-	ui.Text(c, address).FontSize(textSize(c, textMeta)).TextColor(colors(c).ink).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
+	mono(ui.Text(c, address)).FontSize(textSize(c, textMeta)).TextColor(colors(c).ink).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
 }
 
 func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) {
@@ -341,7 +341,7 @@ func (s *State) trackerListRow(c *ui.Context, draft *trackerManagerDraft, key, t
 			if source != "" {
 				count += " · " + source
 			}
-			caption(c, count)
+			tabular(caption(c, count))
 		})
 		label := "查看地址"
 		if removed {
@@ -383,7 +383,7 @@ func trackerPagination(c *ui.Context, browser *trackerBrowser, pages int, count,
 		return
 	}
 	ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, fmt.Sprintf("第 %d / %d 页 · %s", browser.page+1, pages, count)).
+		tabular(ui.Text(c, fmt.Sprintf("第 %d / %d 页 · %s", browser.page+1, pages, count))).
 			FontSize(textSize(c, textMeta)).TextColor(colors(c).muted).Grow(1)
 		var prevBtn, nextBtn ui.Element
 		prevBtn = compactSecondary(c, "previous", "上一页", func() {

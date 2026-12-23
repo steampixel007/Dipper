@@ -52,6 +52,28 @@ func textSize(c *ui.Context, role textRole) float32 {
 	return float32(role) * textScale(c)
 }
 
+func tabular(el ui.Element) ui.Element {
+	return el.FontFeatures("tnum")
+}
+
+func mono(el ui.Element) ui.Element {
+	return el.Font(uiMonoFontFamily).FontFeatures("tnum")
+}
+
+func applyControlShadow(c *ui.Context, el ui.Element) ui.Element {
+	if !c.Theme().Dark {
+		el.Shadow(0, 1, 2, 0, colors(c).controlShadow)
+	}
+	return el
+}
+
+func applyDarkTopHighlight(c *ui.Context, el ui.Element) ui.Element {
+	if c.Theme().Dark {
+		el.InsetShadow(0, 1, 0, 0, colors(c).topHighlight)
+	}
+	return el
+}
+
 func pageInsetX(c *ui.Context) float32 {
 	width, _ := c.Size()
 	if width <= 1080 {
@@ -323,6 +345,7 @@ func menuPanelStyle(c *ui.Context) func(ui.Element) {
 			Padding(12).
 			NoShadow().
 			Transition(popupTransition)
+		applyDarkTopHighlight(c, panel)
 	}
 }
 
