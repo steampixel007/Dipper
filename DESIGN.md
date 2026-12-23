@@ -211,9 +211,9 @@ Settings and the guide.
 | Kind | Appearance |
 | --- | --- |
 | Primary | `accent` fill, `accentText` label, weight 500 |
-| Secondary | `surface`, 1 DIP `outline`, `ink` label |
+| Secondary | `surface`, 1 DIP `controlBorder` + light `controlShadow`, `ink` label |
 | Quiet | No fill; `chrome` on hover |
-| Input | `surface`, 1 DIP `outline`, `accent` focus ring |
+| Input | `surface`, 1 DIP `controlBorder`, `accent` focus ring |
 | Segmented | `sunken` well, 4 padding, gliding `segThumb` selected segment |
 | Text tab | `muted`; `ink` with a gliding 2 DIP `accent` underline when selected |
 
@@ -530,9 +530,9 @@ Every page obeys the rules above. What is specific to each:
    carries its original title. Duplicate episodes show the distinguishing
    release information, and unidentified or unfinished episodes retain the
    original title. A failed episode offers recovery. Batch watched marking
-   and cancelling a follow offer undo in a footer that preserves the list's
-   top edge. Undo restores saved progress and leaves subsequent playback
-   changes intact.
+   and cancelling a follow offer undo in a floating top-right toast that
+   preserves the list's layout. Undo restores saved progress and leaves
+   subsequent playback changes intact.
 5. **Downloads.** Series headings toggle their groups. Batch pause remains
    directly available and group folder access, details and batch deletion are
    in an overflow menu. Known-episode rows lead with episode number and parsed
