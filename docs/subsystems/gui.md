@@ -639,13 +639,13 @@ distinct is what makes "I cancelled this one release" not change what future
 releases are matched against.
 
 Batch watch-state updates and cancellation of a follow execute immediately.
-The shared undo footer stores the latest reversible operation's callback and
-message. Core-backed undo restores the captured records transactionally and
-reports any task whose playback changed since the batch action. Cancelling a
-follow returns to My Follows and restores its complete rule and dropped
-pending tasks when undone. Permanent file deletion still uses a confirmation.
-The footer is below the page host so feedback does not shift the episode
-list's leading edge. Download group titles provide expansion; the adjacent
+The global floating toast (`toast.go`) stores and renders the latest notice and
+reversible operation's callback and message across every page. Core-backed undo
+restores the captured records transactionally and reports any task whose
+playback changed since the batch action. Cancelling a follow returns to My
+Follows and restores its complete rule and dropped pending tasks when undone.
+Permanent file deletion still uses a confirmation. The toast floats in the
+top-right topbar band so feedback does not shift layout or cover bottom controls. Download group titles provide expansion; the adjacent
 overflow menu offers folder access, resource details and batch deletion,
 restoring focus to its trigger when the group survives.
 
