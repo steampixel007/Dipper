@@ -150,7 +150,7 @@ func (s *State) refreshCatalog() {
 	client, dir, update := s.Source, s.Dir, s.Update
 	key := catalogKey{Origin: client.Origin(), Year: year, Season: s.Season}
 	if s.catalogShown != key || len(s.Catalog) == 0 {
-		s.Catalog = nil
+		s.clearCatalog()
 		s.invalidateGlobalSearch()
 		s.catalogShown = catalogKey{}
 		s.catalogFromCache = false
@@ -202,14 +202,25 @@ func (s *State) showCachedCatalog(key catalogKey) {
 	}
 }
 
+func (s *State) clearCatalog() {
+	s.Catalog = nil
+	s.catalogNormalizedTitles = nil
+	s.catalogContentRevision++
+	s.browseCatalogCache = browseCatalogCache{}
+}
+
 func (s *State) setCatalog(key catalogKey, rows []source.Anime) {
 	s.invalidateGlobalSearch()
 	s.Catalog = make([]Anime, 0, len(rows))
+	s.catalogNormalizedTitles = make([]string, 0, len(rows))
 	for _, row := range rows {
 		anime := mergeAnimeDetails(fromAnime(row), s.KnownAnime[row.ID])
 		s.Catalog = append(s.Catalog, anime)
+		s.catalogNormalizedTitles = append(s.catalogNormalizedTitles, normalize(anime.Title))
 		s.setKnownAnime(row.ID, anime)
 	}
+	s.catalogContentRevision++
+	s.browseCatalogCache = browseCatalogCache{}
 	s.catalogShown = key
 	s.rememberCatalogSeason(key, rows)
 }
@@ -418,7 +429,7 @@ func (s *State) switchSourceRoute(label string) {
 				s.SourceRouteError = routeError(err)
 				if rollbackErr := s.Source.Retarget(previousOrigin); rollbackErr != nil {
 					s.SourceRoute = s.sourceLabel(s.Source.Origin())
-					s.Catalog = nil
+					s.clearCatalog()
 					s.invalidateGlobalSearch()
 					s.catalogShown = catalogKey{}
 					s.catalogFromCache = false
@@ -467,6 +478,8 @@ func (s *State) prepareAnimeDetail(id, from string) {
 	s.GroupIDs = nil
 	s.GroupCounts = nil
 	s.GroupPreviews = nil
+	s.groupPreviewCache = nil
+	s.altGroupCache = altGroupCache{}
 	s.GroupCountLoading = false
 	s.History = nil
 	s.historyHashes = nil
@@ -750,6 +763,7 @@ func (s *State) applyDetail(id string, d source.Detail, folder, previousGroupID 
 		s.GroupCounts = append(s.GroupCounts, g.Count)
 		s.GroupPreviews = append(s.GroupPreviews, g.Preview)
 	}
+	s.precomputeGroupPreviews()
 	if s.EditID != "" {
 		for _, sub := range s.Subscriptions {
 			if sub.ID == s.EditID {
@@ -894,6 +908,7 @@ func (s *State) refreshHistory() {
 			}
 			if groupIndex >= 0 && groupIndex < len(s.GroupPreviews) {
 				s.GroupPreviews[groupIndex] = rows
+				s.invalidateGroupPreview(groupIndex)
 			}
 			s.setHistory(rows)
 		})

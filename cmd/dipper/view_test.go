@@ -1294,6 +1294,15 @@ func TestUIDownloadFilesDialogShowsEntriesAndActions(t *testing.T) {
 	tt.Frame()
 	uiRequireText(t, tt, "video.mkv", "字幕.ass", "复制路径", "播放此文件")
 	uiClick(t, tt, `播放此文件 C:\Downloads\Dipper\release\video.mkv`)
+	for s.Busy {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline.C:
+			t.Fatal("file playback did not settle")
+		}
+	}
+	tt.Frame()
 	if played != `C:\Downloads\Dipper\release\video.mkv` {
 		t.Fatalf("played %q, want the mkv file", played)
 	}

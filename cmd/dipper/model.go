@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
@@ -410,10 +409,21 @@ type State struct {
 	episodeRevisionCache              map[episodeRevisionKey]int
 	downloadQueueCache                downloadQueueCache
 	downloadQueueRevision             uint64
+	downloadStatsCache                downloadStatsCache
+	libraryCache                      libraryProjection
+	subscriptionRevision              uint64
+	subscriptionStatsCache            subscriptionStatsCache
+	catalogContentRevision            uint64
+	catalogNormalizedTitles           []string
+	browseCatalogCache                browseCatalogCache
+	groupPreviewCache                 []groupPreviewEntry
+	altGroupCache                     altGroupCache
 	resourceListCache                 resourceListCache
+	resourceContentCache              resourceContentCache
 	resourceListContentSignatureFrame uint64
 	resourceListContentSignatureValue uint64
 	resourceListContentSignatureReady bool
+	playerDetectCache                 playerDetectCache
 	playerPathDraft                   string
 	playerNotice                      string
 	playerError                       bool
@@ -488,10 +498,26 @@ func (s *State) subscription(id string) (Subscription, bool) {
 }
 
 func cloneRule(r Rule) Rule {
-	b, _ := json.Marshal(r)
-	var copy Rule
-	_ = json.Unmarshal(b, &copy)
-	return copy
+	var out Rule
+	if len(r.All) > 0 {
+		out.All = slices.Clone(r.All)
+	}
+	if len(r.None) > 0 {
+		out.None = slices.Clone(r.None)
+	}
+	if len(r.Any) > 0 {
+		out.Any = make([][]string, len(r.Any))
+		for i, group := range r.Any {
+			if len(group) > 0 {
+				out.Any[i] = slices.Clone(group)
+			}
+		}
+	}
+	if r.Version != nil {
+		v := *r.Version
+		out.Version = &v
+	}
+	return out
 }
 
 func normalize(text string) string {
@@ -514,8 +540,7 @@ func matchResource(resource Resource, rule Rule) (bool, string) {
 }
 
 func (s *State) resourceFilterKey() string {
-	ruleJSON, _ := json.Marshal(s.Rule)
-	return fmt.Sprintf("%s\x00%t\x00%t\x00%t\x00%s", s.EpisodeFilter, s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, ruleJSON)
+	return fmt.Sprintf("%s\x00%t\x00%t\x00%t\x00%x", s.EpisodeFilter, s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, hashRule(resourceHashOffset, s.Rule))
 }
 
 func (s *State) initSelection() {
@@ -658,6 +683,11 @@ func (s *State) addAliases() {
 }
 
 func (s *State) quickWords() []string {
+	sig := s.currentResourceListContentSignature()
+	cache := &s.resourceContentCache
+	if cache.ready && cache.signature == sig && cache.quickWordsReady {
+		return cache.quickWords
+	}
 	counts := map[string]int{}
 	for _, r := range s.resources() {
 		for _, w := range r.Tokens {
@@ -674,6 +704,11 @@ func (s *State) quickWords() []string {
 		}
 		return strings.Compare(a, b)
 	})
+	if !cache.ready || cache.signature != sig {
+		*cache = resourceContentCache{signature: sig, ready: true}
+	}
+	cache.quickWords = words
+	cache.quickWordsReady = true
 	return words
 }
 func (s *State) selected() ([]Resource, int) {

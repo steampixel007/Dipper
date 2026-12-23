@@ -492,7 +492,150 @@ func isRawGroupName(name string) bool {
 	return strings.Contains(name, "生肉") || strings.Contains(name, "不明字幕")
 }
 
-func (s *State) evaluateGroupCandidate(index int) groupCandidate {
+type groupPreviewEntry struct {
+	ready        bool
+	signature    uint64
+	summary      string
+	versions     []versionOption
+	episodeCount int
+}
+
+type altGroupCache struct {
+	ready     bool
+	signature uint64
+	group     int
+	language  core.SubtitleLanguage
+	priority  versionPriority
+	result    int
+}
+
+func groupPreviewSignature(preview []source.Resource) uint64 {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(preview)))
+	for _, r := range preview {
+		hash = hashString(hash, r.ID)
+		hash = hashString(hash, r.Title)
+		hash = hashUint64(hash, uint64(r.Size))
+		hash = hashString(hash, r.Published)
+	}
+	return hash
+}
+
+func computeGroupPreviewEntry(preview []source.Resource, sig uint64) groupPreviewEntry {
+	entry := groupPreviewEntry{ready: true, signature: sig}
+	if len(preview) == 0 {
+		return entry
+	}
+	resources := buildResources(preview)
+	versions, _, _ := collectVersions(resources)
+	entry.versions = versions
+	eps := map[string]bool{}
+	for _, r := range resources {
+		if r.Episode != "" {
+			eps[r.Episode] = true
+		}
+	}
+	entry.episodeCount = len(eps)
+	if len(versions) == 0 {
+		return entry
+	}
+	var heights []int
+	var combinedLang core.SubtitleLanguage
+	containers := map[string]bool{}
+	for _, option := range versions {
+		if option.Height > 0 && !slices.Contains(heights, option.Height) {
+			heights = append(heights, option.Height)
+		}
+		combinedLang |= option.Language
+		if option.Container != "" {
+			containers[option.Container] = true
+		}
+	}
+	slices.SortFunc(heights, func(a, b int) int { return cmp.Compare(b, a) })
+	var parts []string
+	if len(heights) > 0 {
+		limit := min(2, len(heights))
+		resParts := make([]string, 0, limit)
+		for _, h := range heights[:limit] {
+			resParts = append(resParts, fmt.Sprintf("%dp", h))
+		}
+		parts = append(parts, strings.Join(resParts, "/"))
+	}
+	if combinedLang != core.SubtitleUnknown {
+		parts = append(parts, languageLabel(combinedLang))
+	}
+	if len(containers) == 1 {
+		for c := range containers {
+			parts = append(parts, c)
+		}
+	}
+	entry.summary = strings.Join(parts, " · ")
+	return entry
+}
+
+func (s *State) precomputeGroupPreviews() {
+	s.altGroupCache = altGroupCache{}
+	if len(s.GroupPreviews) == 0 {
+		s.groupPreviewCache = nil
+		return
+	}
+	entries := make([]groupPreviewEntry, len(s.GroupPreviews))
+	for i, preview := range s.GroupPreviews {
+		entries[i] = computeGroupPreviewEntry(preview, groupPreviewSignature(preview))
+	}
+	s.groupPreviewCache = entries
+}
+
+func (s *State) invalidateGroupPreview(index int) {
+	s.altGroupCache = altGroupCache{}
+	if index >= 0 && index < len(s.groupPreviewCache) {
+		if index < len(s.GroupPreviews) {
+			preview := s.GroupPreviews[index]
+			s.groupPreviewCache[index] = computeGroupPreviewEntry(preview, groupPreviewSignature(preview))
+		} else {
+			s.groupPreviewCache[index] = groupPreviewEntry{}
+		}
+	}
+}
+
+func (s *State) groupPreviewData(index int) groupPreviewEntry {
+	if index < 0 || index >= len(s.GroupPreviews) {
+		return groupPreviewEntry{}
+	}
+	preview := s.GroupPreviews[index]
+	sig := groupPreviewSignature(preview)
+	if index < len(s.groupPreviewCache) && s.groupPreviewCache[index].ready && s.groupPreviewCache[index].signature == sig {
+		return s.groupPreviewCache[index]
+	}
+	entry := computeGroupPreviewEntry(preview, sig)
+	if len(s.groupPreviewCache) < len(s.GroupPreviews) {
+		grown := make([]groupPreviewEntry, len(s.GroupPreviews))
+		copy(grown, s.groupPreviewCache)
+		s.groupPreviewCache = grown
+	}
+	s.groupPreviewCache[index] = entry
+	return entry
+}
+
+func (s *State) allGroupsPreviewSignature() uint64 {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(s.Groups)))
+	for i, name := range s.Groups {
+		hash = hashString(hash, name)
+		if i < len(s.GroupIDs) {
+			hash = hashString(hash, s.GroupIDs[i])
+		}
+		if i < len(s.GroupCounts) {
+			hash = hashUint64(hash, uint64(s.GroupCounts[i]))
+		}
+		if i < len(s.GroupPreviews) {
+			hash = hashUint64(hash, s.groupPreviewData(i).signature)
+		}
+	}
+	return hash
+}
+
+func (s *State) evaluateGroupCandidateFor(index int, language core.SubtitleLanguage, priority versionPriority) groupCandidate {
 	cand := groupCandidate{index: index}
 	if index < len(s.GroupCounts) {
 		cand.count = s.GroupCounts[index]
@@ -506,11 +649,11 @@ func (s *State) evaluateGroupCandidate(index int) groupCandidate {
 	if len(preview) == 0 {
 		return cand
 	}
-	resources := buildResources(preview)
-	versions, _, _ := collectVersions(resources)
+	data := s.groupPreviewData(index)
+	versions := data.versions
 	cand.hasVersions = len(versions) > 0
 	for _, option := range versions {
-		if s.VersionLanguage != core.SubtitleUnknown && option.Language&s.VersionLanguage != 0 {
+		if language != core.SubtitleUnknown && option.Language&language != 0 {
 			cand.langTier = 2
 			break
 		}
@@ -522,25 +665,23 @@ func (s *State) evaluateGroupCandidate(index int) groupCandidate {
 		cand.rawPenalty = true
 	}
 	if cand.hasVersions {
-		lang := s.VersionLanguage
-		if recommendedVersionIn(versions, lang, s.VersionPriority) < 0 {
+		lang := language
+		if recommendedVersionIn(versions, lang, priority) < 0 {
 			lang = core.SubtitleUnknown
 		}
-		if best := recommendedVersionIn(versions, lang, s.VersionPriority); best >= 0 {
+		if best := recommendedVersionIn(versions, lang, priority); best >= 0 {
 			cand.bestOption = versions[best]
 			cand.bestEpisodes = cand.bestOption.episodes
 		}
 	}
 	if cand.bestEpisodes == 0 {
-		eps := map[string]bool{}
-		for _, r := range resources {
-			if r.Episode != "" {
-				eps[r.Episode] = true
-			}
-		}
-		cand.bestEpisodes = len(eps)
+		cand.bestEpisodes = data.episodeCount
 	}
 	return cand
+}
+
+func (s *State) evaluateGroupCandidate(index int) groupCandidate {
+	return s.evaluateGroupCandidateFor(index, s.VersionLanguage, s.VersionPriority)
 }
 
 func compareGroupCandidates(left, right groupCandidate, language core.SubtitleLanguage, priority versionPriority) int {
@@ -626,13 +767,21 @@ func (s *State) alternativeGroupWithLanguage(language core.SubtitleLanguage) int
 	if language == core.SubtitleUnknown {
 		return -1
 	}
+	sig := s.allGroupsPreviewSignature()
+	if s.altGroupCache.ready &&
+		s.altGroupCache.signature == sig &&
+		s.altGroupCache.group == s.Group &&
+		s.altGroupCache.language == language &&
+		s.altGroupCache.priority == s.VersionPriority {
+		return s.altGroupCache.result
+	}
 	bestIndex := -1
 	var bestCand groupCandidate
 	for index := range s.Groups {
 		if index == s.Group || index >= len(s.GroupIDs) || s.GroupIDs[index] == "" {
 			continue
 		}
-		cand := s.evaluateGroupCandidate(index)
+		cand := s.evaluateGroupCandidateFor(index, language, s.VersionPriority)
 		if cand.langTier < 2 {
 			continue
 		}
@@ -641,48 +790,19 @@ func (s *State) alternativeGroupWithLanguage(language core.SubtitleLanguage) int
 			bestCand = cand
 		}
 	}
+	s.altGroupCache = altGroupCache{
+		ready:     true,
+		signature: sig,
+		group:     s.Group,
+		language:  language,
+		priority:  s.VersionPriority,
+		result:    bestIndex,
+	}
 	return bestIndex
 }
 
 func (s *State) groupPreviewSummary(index int) string {
-	if index < 0 || index >= len(s.GroupPreviews) || len(s.GroupPreviews[index]) == 0 {
-		return ""
-	}
-	versions, _, _ := collectVersions(buildResources(s.GroupPreviews[index]))
-	if len(versions) == 0 {
-		return ""
-	}
-	var heights []int
-	var combinedLang core.SubtitleLanguage
-	containers := map[string]bool{}
-	for _, option := range versions {
-		if option.Height > 0 && !slices.Contains(heights, option.Height) {
-			heights = append(heights, option.Height)
-		}
-		combinedLang |= option.Language
-		if option.Container != "" {
-			containers[option.Container] = true
-		}
-	}
-	slices.SortFunc(heights, func(a, b int) int { return cmp.Compare(b, a) })
-	var parts []string
-	if len(heights) > 0 {
-		limit := min(2, len(heights))
-		resParts := make([]string, 0, limit)
-		for _, h := range heights[:limit] {
-			resParts = append(resParts, fmt.Sprintf("%dp", h))
-		}
-		parts = append(parts, strings.Join(resParts, "/"))
-	}
-	if combinedLang != core.SubtitleUnknown {
-		parts = append(parts, languageLabel(combinedLang))
-	}
-	if len(containers) == 1 {
-		for c := range containers {
-			parts = append(parts, c)
-		}
-	}
-	return strings.Join(parts, " · ")
+	return s.groupPreviewData(index).summary
 }
 
 func collisionEpisodes(s *State, matches []Resource) int {
@@ -1815,7 +1935,7 @@ func (s *State) originalTitle(c *ui.Context, resource Resource) {
 				label  string
 				choice wordChoice
 			}{{"包含", wordWant}, {"不包含", wordAvoid}} {
-				count := s.countRuleMatches(ruleWithWord(s.Rule, word, option.choice))
+				count := s.countRuleMatchesWithWord(word, option.choice)
 				label := fmt.Sprintf("%s「%s」 · 剩 %d 条", option.label, word, count)
 				radio := ui.RadioBase(c.Key(fmt.Sprintf("title-rule-%d", option.choice)), &selected, option.choice)
 				s.setupRadio(c, radio, label, selected == option.choice, func() {

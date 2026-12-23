@@ -416,6 +416,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		}
 		s.Subscriptions = append(s.Subscriptions, v)
 	}
+	s.invalidateSubscriptionStatsCache()
 	if !slices.EqualFunc(previousSubscriptions, s.Subscriptions, func(a, b Subscription) bool {
 		return a.AnimeID == b.AnimeID
 	}) {
@@ -755,12 +756,14 @@ func (s *State) removeSubscription(id string) {
 	message := "已取消追番《" + title + "》。已下载文件保留，停止检查更新。"
 	if s.Core == nil {
 		s.Subscriptions = slices.DeleteFunc(s.Subscriptions, func(candidate Subscription) bool { return candidate.ID == id })
+		s.invalidateSubscriptionStatsCache()
 		s.recomputeWatchSummaries()
 		s.undoNotice = message
 		s.undoFocusPending = true
 		s.undoAction = func() {
 			if _, exists := s.subscription(id); !exists {
 				s.Subscriptions = append(s.Subscriptions, sub)
+				s.invalidateSubscriptionStatsCache()
 				s.recomputeWatchSummaries()
 			}
 			s.undoAction, s.undoNotice = nil, "已恢复追番"
@@ -1201,16 +1204,8 @@ func (s *State) pauseAllDownloads(paused bool) {
 	}, "下载状态已更新")
 }
 func (s *State) downloadSpeed() float64 {
-	var n float64
-	for _, d := range s.Downloads {
-		n += d.DownSpeed
-	}
-	return n
+	return s.downloadStatsSnapshot().totalDownSpeed
 }
 func (s *State) uploadSpeed() float64 {
-	var n float64
-	for _, d := range s.Downloads {
-		n += d.UpSpeed
-	}
-	return n
+	return s.downloadStatsSnapshot().totalUpSpeed
 }

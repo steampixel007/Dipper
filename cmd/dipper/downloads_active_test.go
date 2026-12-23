@@ -238,6 +238,16 @@ func TestUIDownloadsFinishedSharingLibraryPlaysSelectedFile(t *testing.T) {
 	tester.Frame()
 	uiRequireText(t, tester, "01.mkv", "02.mkv")
 	uiClick(t, tester, "播放此文件 "+second)
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for state.Busy {
+		select {
+		case update := <-updates:
+			update()
+		case <-deadline.C:
+			t.Fatal("library playback did not settle")
+		}
+	}
 	if played != second {
 		t.Fatalf("played %q, want selected second episode %q", played, second)
 	}
