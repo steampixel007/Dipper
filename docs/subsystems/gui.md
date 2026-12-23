@@ -33,7 +33,8 @@ components, and interaction conventions are specified in
 | `covers.go`, `cover_disk.go` | Cover demand, decoding, and memory and disk caches |
 | `appearance.go` | Light/dark neutral palettes, accent tokens, control theme, and motion curves |
 | `typography.go` | Type scale (`>=14 DIP`, `22 DIP` page title), 4 DIP grid geometry, radius scale (`8–24 DIP`), button/dialog/scroll-edge helpers |
-| `fonts.go` | Embedded Geist font weights (`400`, `500`, `600`, `700`) registered with CJK fallback |
+| `fonts.go` | Embedded Geist sans (`400`, `500`, `600`, `700`) and Geist Mono (`400`, `500`) weights registered with CJK fallback |
+| `toast.go` | Global floating `ToastViewportBase` overlay in the top-right topbar band for cross-page notices and undo actions |
 | `icons.go` | Embedded Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke, `24×24` alignment box) |
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
 | `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
@@ -77,12 +78,16 @@ deletion and the ownership distinction before the action is offered.
 
 ## Visual system
 
-`appearance.go` owns both palettes (warm Xuan Paper Light and Pine-Soot Dark)
-and motion tokens; `typography.go` owns type sizes and control geometry;
-`fonts.go` registers embedded Geist static weights (`400`, `500`, `600`, `700`)
-with platform CJK fallback; `icons.go` renders Reicon outline icons (`18×18`
-glyph, `1.5 DIP` stroke, centered in a transparent `24×24` box). `view.go`
-composes them without introducing another color system. Warm neutral light
+`appearance.go` owns both palettes (warm Xuan Paper Light and Pine-Soot Dark),
+`>= 3:1` warm-neutral `controlBorder` tokens, light control shadows, dark top
+highlights, and motion tokens; `typography.go` owns type sizes, tabular-numeral
+(`tnum`) and monospace helpers, and control geometry; `fonts.go` registers
+embedded Geist sans (`400`, `500`, `600`, `700`) and Geist Mono (`400`, `500`)
+static weights with platform CJK fallback; `toast.go` renders non-shifting
+floating notices and undo actions in the top-right topbar band across every
+page; `icons.go` renders Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke,
+centered in a transparent `24×24` box). `view.go` composes them without
+introducing another color system or hardcoded `ui.Hex` values. Warm neutral light
 (`#F7F5F0` / `#EFECE5` / `#FCFBF8`) and dark (`#141311` / `#1A1816` / `#22201D`)
 surfaces carry >=90% of the screen, paired with a monochrome ink/ivory accent
 (Wu-Mo `#23201C` in light, Ya-Bai `#EFECE6` in dark) so anime posters supply
@@ -111,13 +116,16 @@ below the label when text is enlarged; bottom sidebar utilities left-align with
 icons to match the main navigation rail, and the top bar omits a duplicate help
 button. Sticky dialog, detail, and drawer footers use a bottom `glass.ScrollEdge`
 fade above their divider. Settings appearance uses visual theme
-preview cards. `visual_system_test.go`, `design_system_test.go`, and
-`ui_polish_test.go` verify registered Geist weights, Reicon icon box geometry,
-warm neutral chrome, flat unboxed layout, accent area budget, dark monochrome
-ivory primary accent, selected navigation, count alignment, visual theme preview
-cards, single-row split browse toolbar, clickable group chips and collapsible
-download group titles, shared-folder deduplication, keyboard shortcuts, and
-clickable navigation at normal and doubled text size.
+preview cards. `visual_system_test.go`, `design_system_test.go`, `toast_and_downloads_test.go`,
+and `ui_polish_test.go` verify registered Geist and Geist Mono weights, `tnum`
+digit alignment, `>= 3:1` `controlBorder` contrast, zero hardcoded `ui.Hex`
+outside `appearance.go`, cross-page floating toasts without layout shift,
+Downloads row hierarchy and always-visible primary transfer actions, Reicon icon
+box geometry, warm neutral chrome, flat unboxed layout, accent area budget, dark
+monochrome ivory primary accent, selected navigation, count alignment, visual
+theme preview cards, single-row split browse toolbar, clickable group chips and
+collapsible download group titles, shared-folder deduplication, keyboard
+shortcuts, and clickable navigation at normal and doubled text size.
 
 Browse and follow tiles use the column width and each loaded image's original
 ratio to determine poster height. This keeps the complete artwork visible

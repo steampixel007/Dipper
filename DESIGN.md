@@ -100,8 +100,13 @@ surface in both themes.
 | `errorInk` / `errorWash` | `#8E2936` / `#F5E8EA` | `#EBA3AD` / `#321F23` | Restrained crimson blocking errors and deletion |
 
 `line`, `outline` and `hoverLine` are neutral alpha hairlines: `ink` at 8%, 16%
-and 30% in light; at 8%, 18% and 32% in dark. They outline inputs and secondary
-buttons, and edge floating layers. They do not decorate.
+and 30% in light; at 7%, 13% and 26% in dark. They separate list rows and edge
+floating layers without decorating. Interactive inputs, selectors and secondary
+buttons use opaque warm-neutral `controlBorder` (`#89837B` in light, `#78736B`
+in dark, `>= 3:1` non-text contrast against `canvas`, `surface` and `chrome`)
+with `controlBorderHover` on hover and a subtle light-mode `controlShadow`
+(`0 1 2`) so enabled controls stay clearly distinct from disabled states;
+floating dark layers carry a subtle 1 DIP `topHighlight` inset shadow.
 
 Warning and error colors appear only when something needs the user, always with
 a text label. A healthy or finished state is plain `ink` or `muted` text, never
@@ -129,9 +134,14 @@ do not tighten spacing.
 ## Typography
 
 The font is **Geist**, registered with `ui.RegisterFont` in weights 400, 500, 600
-and 700 and used for every text role. The family list continues
+and 700 and used for every text role. **Geist Mono** (weights 400 and 500) is
+embedded offline for local file paths, tracker URLs, keyboard shortcut badges,
+and raw release filenames. Both family lists continue
 `Microsoft YaHei UI, PingFang SC, Noto Sans CJK SC` so Chinese text falls back to
-a native face per platform. Every role scales with the MyGo text scale.
+a native face per platform. Dynamic numbers (speeds, progress percentages, file
+sizes, ETAs, counts, and playback clocks) enable OpenType tabular numerals
+(`tnum`) so live updates align without horizontal jitter. Every role scales with
+the MyGo text scale.
 
 | Role | Size | Weight | Color | Use |
 | --- | --- | --- | --- | --- |
@@ -525,10 +535,14 @@ Every page obeys the rules above. What is specific to each:
    changes intact.
 5. **Downloads.** Series headings toggle their groups. Batch pause remains
    directly available and group folder access, details and batch deletion are
-   in an overflow menu. Rows show filename, progress and speed. A file
-   conflict opens one recovery panel from either Downloads or the episode
-   library, with the saved location and applicable actions. Stop, remove-task
-   and delete-files retain their distinct effects. Row actions appear on intent.
+   in an overflow menu. Known-episode rows lead with episode number and parsed
+   version summary above a single-line ellipsized raw release filename, followed
+   by progress and tabular metrics. A file conflict opens one recovery panel
+   from either Downloads or the episode library, with the saved location and
+   applicable actions. Stop, remove-task and delete-files retain their distinct
+   effects. Each row's single primary transfer action (`暂停`, `继续`,
+   `停止分享`, or `重试`) stays visible at rest while secondary row actions
+   appear on intent.
 6. **Settings.** Appearance, download location, playback, notifications,
    window behavior and updates lead. Advanced download parameters, trackers,
    source routes, upload/sharing and proxy settings expand together under
