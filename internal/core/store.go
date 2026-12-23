@@ -71,7 +71,7 @@ func (c *Core) cancelSubscriptionLocked(id string) {
 func (c *Core) watchSubscription(ctx context.Context, id string, revision uint64) (context.Context, func(), error) {
 	var child context.Context
 	var cleanup func()
-	err := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
+	err := c.readTx(ctx, func(_ *sql.Tx, s *diskState) error {
 		sub, ok := s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
@@ -151,12 +151,19 @@ func Open(path string, opts Options) (*Core, error) {
 		home, homeErr := os.UserHomeDir()
 		if homeErr == nil {
 			legacy := filepath.Join(home, "Downloads", "Dipper")
-			err = c.transaction(ctx, func(_ *sql.Tx, state *diskState) error {
-				if filepath.Clean(state.Settings.DownloadRoot) == legacy {
-					state.Settings.DownloadRoot = root
-				}
+			var needsMigration bool
+			err = c.readTx(ctx, func(_ *sql.Tx, state *diskState) error {
+				needsMigration = filepath.Clean(state.Settings.DownloadRoot) == legacy
 				return nil
 			})
+			if err == nil && needsMigration {
+				err = c.transaction(ctx, func(_ *sql.Tx, state *diskState) error {
+					if filepath.Clean(state.Settings.DownloadRoot) == legacy {
+						state.Settings.DownloadRoot = root
+					}
+					return nil
+				})
+			}
 			if err != nil {
 				cancel()
 				db.Close()
@@ -195,7 +202,36 @@ func loadState(ctx context.Context, tx *sql.Tx) (diskState, error) {
 	return state, err
 }
 
-func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) error) error {
+var errNoChange = errors.New("no state change")
+
+func (c *Core) readTablesTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	return fn(tx)
+}
+
+func (c *Core) readTx(ctx context.Context, fn func(*sql.Tx, *diskState) error) error {
+	return c.readTablesTx(ctx, func(tx *sql.Tx) error {
+		s, err := loadState(ctx, tx)
+		if err != nil {
+			return err
+		}
+		return fn(tx, &s)
+	})
+}
+
+func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -209,18 +245,10 @@ func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) err
 		return err
 	}
 	defer tx.Rollback()
-	s, err := loadState(ctx, tx)
-	if err != nil {
-		return err
-	}
-	if err = fn(tx, &s); err != nil {
-		return err
-	}
-	body, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body); err != nil {
+	if err := fn(tx); err != nil {
+		if errors.Is(err, errNoChange) {
+			return nil
+		}
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -228,6 +256,24 @@ func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) err
 	}
 	c.revision++
 	return nil
+}
+
+func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) error) error {
+	return c.writeTx(ctx, func(tx *sql.Tx) error {
+		s, err := loadState(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if err = fn(tx, &s); err != nil {
+			return err
+		}
+		body, err := json.Marshal(s)
+		if err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body)
+		return err
+	})
 }
 
 func taskByHash(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
@@ -329,14 +375,51 @@ func (c *Core) snapshotLocked() (State, error) {
 	return out, err
 }
 
-func (c *Core) GetSettings() (Settings, error) { s, e := c.Snapshot(); return s.Settings, e }
-func (c *Core) Subscriptions() ([]Subscription, error) {
-	s, e := c.Snapshot()
-	return s.Subscriptions, e
+func (c *Core) GetSettings() (Settings, error) {
+	var out Settings
+	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
+		out = s.Settings
+		return nil
+	})
+	return out, err
 }
-func (c *Core) ListTasks() ([]TaskRecord, error) { s, e := c.Snapshot(); return s.Tasks, e }
-func (c *Core) Anime() ([]AnimeRecord, error)    { s, e := c.Snapshot(); return s.Anime, e }
-func (c *Core) SetSettings(s Settings) error     { return c.UpdateSettings(context.Background(), s) }
+
+func (c *Core) Subscriptions() ([]Subscription, error) {
+	var out []Subscription
+	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
+		out = make([]Subscription, 0, len(s.Subscriptions))
+		for _, sub := range s.Subscriptions {
+			out = append(out, sub)
+		}
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, err
+}
+
+func (c *Core) ListTasks() ([]TaskRecord, error) {
+	var out []TaskRecord
+	err := c.readTablesTx(context.Background(), func(tx *sql.Tx) error {
+		var err error
+		out, err = readTasks(context.Background(), tx)
+		return err
+	})
+	return out, err
+}
+
+func (c *Core) Anime() ([]AnimeRecord, error) {
+	var out []AnimeRecord
+	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
+		out = make([]AnimeRecord, 0, len(s.Anime))
+		for _, a := range s.Anime {
+			out = append(out, a)
+		}
+		return nil
+	})
+	sort.Slice(out, func(i, j int) bool { return out[i].Anime.ID < out[j].Anime.ID })
+	return out, err
+}
+func (c *Core) SetSettings(s Settings) error { return c.UpdateSettings(context.Background(), s) }
 
 func (c *Core) UpdateSettings(ctx context.Context, settings Settings) error {
 	if strings.TrimSpace(settings.DownloadRoot) == "" || settings.UploadLimitBytes < 0 {

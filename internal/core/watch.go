@@ -83,7 +83,7 @@ func (c *Core) RecordWatchProgress(ctx context.Context, taskHash, fileKey string
 		durationSec = 0
 	}
 	now := c.opts.Now()
-	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	return c.writeTx(ctx, func(tx *sql.Tx) error {
 		rec, _, err := watchByKey(ctx, tx, hash, key)
 		if err != nil {
 			return err
@@ -111,7 +111,7 @@ func (c *Core) SetWatched(ctx context.Context, taskHash, fileKey string, watched
 		return err
 	}
 	now := c.opts.Now()
-	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	return c.writeTx(ctx, func(tx *sql.Tx) error {
 		rec, _, err := watchByKey(ctx, tx, hash, key)
 		if err != nil {
 			return err
@@ -183,7 +183,7 @@ func (c *Core) SetWatchedTargetsWithUndo(ctx context.Context, targets []WatchTar
 	}
 	now := c.opts.Now()
 	var changes []WatchChange
-	err := c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	err := c.writeTx(ctx, func(tx *sql.Tx) error {
 		for _, t := range clean {
 			rec, existed, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
 			if err != nil {
@@ -223,7 +223,7 @@ func (change WatchChange) Matches(record WatchRecord) bool {
 // related file records of any task whose playback state has changed.
 func (c *Core) RestoreWatchedTargets(ctx context.Context, changes []WatchChange) (int, error) {
 	skipped := map[string]bool{}
-	err := c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	err := c.writeTx(ctx, func(tx *sql.Tx) error {
 		current := make([]WatchRecord, len(changes))
 		for i, change := range changes {
 			rec, exists, err := watchByKey(ctx, tx, change.After.TaskHash, change.After.FileKey)
@@ -235,6 +235,7 @@ func (c *Core) RestoreWatchedTargets(ctx context.Context, changes []WatchChange)
 				skipped[rec.TaskHash] = true
 			}
 		}
+		wrote := false
 		for i, change := range changes {
 			rec := current[i]
 			if skipped[rec.TaskHash] {
@@ -249,6 +250,10 @@ func (c *Core) RestoreWatchedTargets(ctx context.Context, changes []WatchChange)
 			} else if _, err := tx.ExecContext(ctx, `DELETE FROM core_watch WHERE task_hash=? AND file_key=?`, rec.TaskHash, rec.FileKey); err != nil {
 				return err
 			}
+			wrote = true
+		}
+		if !wrote {
+			return errNoChange
 		}
 		return nil
 	})
@@ -262,8 +267,9 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 		return nil
 	}
 	now := c.opts.Now()
-	return c.transaction(ctx, func(tx *sql.Tx, _ *diskState) error {
+	return c.writeTx(ctx, func(tx *sql.Tx) error {
 		seen := make(map[string]bool, len(taskHashes))
+		changed := false
 		for _, raw := range taskHashes {
 			hash := strings.ToLower(strings.TrimSpace(raw))
 			if hash == "" || seen[hash] {
@@ -281,6 +287,10 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 			if err := saveWatchRecord(ctx, tx, rec); err != nil {
 				return err
 			}
+			changed = true
+		}
+		if !changed {
+			return errNoChange
 		}
 		return nil
 	})
