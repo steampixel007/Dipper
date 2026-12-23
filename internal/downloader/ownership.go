@@ -75,15 +75,59 @@ func openOwnership(dir string) (*ownership, error) {
 	if err := json.Unmarshal(body, &o.claims); err != nil || o.claims == nil {
 		return nil, fmt.Errorf("invalid file ownership checkpoint: %v", err)
 	}
-	for id, claim := range o.claims {
-		if id == "" || claim.Hash == "" || !filepath.IsAbs(claim.Folder) || overlappingFolders(dir, claim.Folder) {
-			return nil, errors.New("invalid file ownership record")
-		}
-		if err := o.conflicts(id, claim); err != nil {
-			return nil, err
-		}
+	if err := validateOwnershipClaims(dir, o.claims); err != nil {
+		return nil, err
 	}
 	return o, nil
+}
+
+func validateOwnershipClaims(dir string, claims map[string]fileClaim) error {
+	type ownedUse struct {
+		owner string
+		name  string
+		file  bool
+	}
+	ids := make([]string, 0, len(claims))
+	for id := range claims {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	used := make(map[string]ownedUse, len(claims))
+	for _, id := range ids {
+		claim := claims[id]
+		if id == "" || claim.Hash == "" || !filepath.IsAbs(claim.Folder) || overlappingFolders(dir, claim.Folder) {
+			return errors.New("invalid file ownership record")
+		}
+		for _, file := range claim.Files {
+			if file.Length < 0 || !filepath.IsLocal(file.Path) {
+				return errors.New("invalid owned file")
+			}
+			parts := strings.Split(file.Path, string(filepath.Separator))
+			for _, part := range parts {
+				if err := safeComponent(part); err != nil {
+					return err
+				}
+			}
+			name := claim.Folder
+			for index, part := range parts {
+				name = filepath.Join(name, part)
+				key := strings.ToLower(name)
+				isFile := index == len(parts)-1
+				if prior, ok := used[key]; ok {
+					if prior.name != name || prior.file || isFile {
+						collision := &pathCollisionError{path: prior.name}
+						if prior.owner != id {
+							return &FileConflictError{Owner: prior.owner, Path: collision.path, Err: collision}
+						}
+						return collision
+					}
+					continue
+				}
+				used[key] = ownedUse{owner: id, name: name, file: isFile}
+			}
+		}
+	}
+	return nil
 }
 
 func torrentFiles(info *metainfo.Info) ([]diskFile, error) {
