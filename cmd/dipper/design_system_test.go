@@ -3,6 +3,9 @@ package main
 import (
 	"image"
 	"image/color"
+	"math"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -159,6 +162,101 @@ func TestDesignSystemNeutralAccentBudget(t *testing.T) {
 				}
 				_ = image.Point{}
 			})
+		}
+	}
+}
+
+func relativeLuminance(c ui.Color) float64 {
+	channel := func(v uint8) float64 {
+		s := float64(v) / 255.0
+		if s <= 0.03928 {
+			return s / 12.92
+		}
+		return math.Pow((s+0.055)/1.055, 2.4)
+	}
+	return 0.2126*channel(c.R) + 0.7152*channel(c.G) + 0.0722*channel(c.B)
+}
+
+func wcagContrastRatio(a, b ui.Color) float64 {
+	la, lb := relativeLuminance(a), relativeLuminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+func TestDesignSystemControlBorderContrastMeetsThreeToOne(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		pal  colorPalette
+	}{
+		{"light", lightPalette},
+		{"dark", darkPalette},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := tc.pal.controlBorder
+			if b.A != 255 {
+				t.Fatalf("%s controlBorder must be opaque for deterministic contrast, got alpha=%d", tc.name, b.A)
+			}
+			if b.R < b.G || b.G < b.B {
+				t.Fatalf("%s controlBorder %+v has cold tint, want warm neutral R>=G>=B", tc.name, b)
+			}
+			if spread := max(int(b.R), max(int(b.G), int(b.B))) - min(int(b.R), min(int(b.G), int(b.B))); spread > 14 {
+				t.Fatalf("%s controlBorder %+v spread=%d exceeds neutral budget <=14", tc.name, b, spread)
+			}
+			for _, surface := range []struct {
+				label string
+				col   ui.Color
+			}{
+				{"canvas", tc.pal.canvas},
+				{"surface", tc.pal.surface},
+				{"chrome", tc.pal.chrome},
+			} {
+				ratio := wcagContrastRatio(b, surface.col)
+				if ratio < 3.0 {
+					t.Errorf("%s controlBorder vs %s contrast = %.2f:1, want >= 3.0:1", tc.name, surface.label, ratio)
+				}
+			}
+		})
+	}
+}
+
+func TestDesignSystemRegistersGeistMonoAndTabularNumerals(t *testing.T) {
+	uiTestImages.Do(loadImages)
+	families := ui.FontFamilies()
+	found := false
+	for _, f := range families {
+		if f.Name == "Geist Mono" && f.Registered {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Geist Mono font is not registered in MyGo: %+v", families)
+	}
+	narrowW, _ := ui.ShapeText("11111", ui.Font{Family: "Geist", Size: 18, Weight: 500, Features: "tnum"}, 0).Size()
+	wideW, _ := ui.ShapeText("88888", ui.Font{Family: "Geist", Size: 18, Weight: 500, Features: "tnum"}, 0).Size()
+	if narrowW <= 0 || math.Abs(float64(narrowW-wideW)) > 0.25 {
+		t.Fatalf("Geist tnum digits did not align: width(11111)=%.2f width(88888)=%.2f", narrowW, wideW)
+	}
+}
+
+func TestDesignSystemNoHardcodedHexColorsOutsideAppearance(t *testing.T) {
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") || name == "appearance.go" {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(".", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "ui.Hex(") {
+			t.Errorf("%s contains hardcoded ui.Hex(...) outside appearance.go; use colorPalette tokens", name)
 		}
 	}
 }

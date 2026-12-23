@@ -982,10 +982,15 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 		Gap(8).
 		AlignItems(ui.Center).Justify(ui.SpaceBetween).
 		FontSize(textSize(c, textControl)).FontWeight(500).
-		Background(pal.surface).Border(1, pal.outline).TextColor(pal.ink).
+		Background(pal.surface).Border(1, pal.controlBorder).TextColor(pal.ink).
 		Cursor(ui.CursorPointer).Disabled(disabled)
-	if !disabled && (open || trigger.Hovered()) {
-		trigger.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+	if !disabled {
+		applyControlShadow(c, trigger)
+		if open || trigger.Hovered() {
+			trigger.Background(pal.surfaceHover).BorderColor(pal.controlBorderHover)
+		}
+	} else {
+		trigger.BorderColor(pal.line)
 	}
 	tactile(trigger).Children(func() {
 		ui.Text(c, *selected).SingleLine().Grow(1).MinWidth(0)

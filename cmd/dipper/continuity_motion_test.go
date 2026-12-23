@@ -3494,7 +3494,7 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		}
 	})
 
-	t.Run("following_notice_pushes_following_body_smoothly", func(t *testing.T) {
+	t.Run("following_notice_overlays_without_shifting_following_body", func(t *testing.T) {
 		s := uiFixture(t, "following")
 		clearCatalogCovers(s)
 		s.ReduceEffects = false
@@ -3506,38 +3506,23 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 
 		s.Notice = "已保存追番，之后会自动检查更新。"
 		tt.Frame()
-		tt.Advance(80 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected following notice and following-body to animate mid-flight at 80ms")
-		}
-		midY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
-		tt.Advance(750 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected following notice transition to settle within 830ms")
-		}
+		tt.Advance(350 * time.Millisecond)
+		uiRequireText(t, tt, s.Notice)
 		settledY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
-		if settledY <= beforeY+30 {
-			t.Fatalf("expected following notice to push following-body down >30 DIP: beforeY=%.2f settledY=%.2f", beforeY, settledY)
-		}
-		if !(midY > beforeY+3 && midY < settledY-3) {
-			t.Fatalf("expected following-body to glide smoothly mid-flight: beforeY=%.2f midY=%.2f settledY=%.2f", beforeY, midY, settledY)
+		if math.Abs(settledY-beforeY) > 1.0 {
+			t.Fatalf("expected floating notice toast not to shift following-body: beforeY=%.2f settledY=%.2f", beforeY, settledY)
 		}
 
-		// Dismiss notice: following-body glides smoothly back up.
+		// Dismiss notice: following-body stays at baseline Y and toast clears.
 		s.Notice = ""
 		tt.Frame()
-		tt.Advance(80 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected dismissing following notice to animate mid-flight")
+		tt.Advance(350 * time.Millisecond)
+		if tt.HasText("已保存追番，之后会自动检查更新。") {
+			t.Fatal("expected dismissed notice toast to disappear")
 		}
-		exitMidY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
-		tt.Advance(750 * time.Millisecond)
 		finalY := renderedCenterY(t, tt, countLabel, lightPalette.canvas, 20)
 		if math.Abs(finalY-beforeY) > 1.0 {
-			t.Fatalf("expected following-body to return to baseline Y: beforeY=%.2f finalY=%.2f", beforeY, finalY)
-		}
-		if !(exitMidY > beforeY+3 && exitMidY < settledY-3) {
-			t.Fatalf("expected following-body to glide smoothly upward on notice dismiss: beforeY=%.2f midY=%.2f settledY=%.2f", beforeY, exitMidY, settledY)
+			t.Fatalf("expected following-body to stay at baseline Y: beforeY=%.2f finalY=%.2f", beforeY, finalY)
 		}
 	})
 
@@ -4801,9 +4786,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected removed-addresses view switch to animate mid-flight at 140ms")
 		}
-		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
 		tt.Advance(650 * time.Millisecond)
-		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 20, 25)
+		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
 		if remMidX <= remSettledX+1.0 {
 			t.Fatalf("expected removed addresses view to enter from the right (+X): midX=%.2f settledX=%.2f", remMidX, remSettledX)
 		}
@@ -4817,9 +4802,9 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected return to active addresses to animate mid-flight at 60ms")
 		}
-		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
 		tt.Advance(650 * time.Millisecond)
-		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 20, 25)
+		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
 		if actMidX >= actSettledX-2.0 {
 			t.Fatalf("expected active addresses view to enter from the left (-X): midX=%.2f settledX=%.2f", actMidX, actSettledX)
 		}

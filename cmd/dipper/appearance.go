@@ -29,8 +29,10 @@ type colorPalette struct {
 	warningInk, warningWash                                      ui.Color
 	errorInk, errorWash                                          ui.Color
 	line, outline, hoverLine                                     ui.Color
+	controlBorder, controlBorderHover, controlShadow             ui.Color
 	segThumb, topHighlight                                       ui.Color
-	glassBg, glassBorder, glassInk                               ui.Color
+	glassBg, glassBorder, glassInk, mediaBarTrack                ui.Color
+	windowCloseHoverBg, windowCloseHoverInk                      ui.Color
 	scrim                                                        ui.Color
 	popoverShadow, surfaceShadow                                 ui.Color
 	cardShadow, cardShadowHover                                  ui.Color
@@ -38,74 +40,86 @@ type colorPalette struct {
 
 var lightPalette = colorPalette{
 	// Monochrome Chinese ink palette: warm Xuan paper neutrals with Wu-Mo (ink black) accent.
-	canvas:          ui.Hex("#f7f5f0"),
-	chrome:          ui.Hex("#efece5"),
-	dialogSurface:   ui.Hex("#f7f5f0"),
-	surface:         ui.Hex("#faf8f4"),
-	surfaceHover:    ui.Hex("#f3f0e9"),
-	sunken:          ui.Hex("#e7e3da"),
-	ink:             ui.Hex("#23201c"),
-	muted:           ui.Hex("#615b52"),
-	subtle:          ui.Hex("#7a7368"),
-	accent:          ui.Hex("#23201c"),
-	accentHover:     ui.Hex("#38332d"),
-	accentPressed:   ui.Hex("#141210"),
-	accentWash:      ui.Hex("#e5e1d8"),
-	accentInk:       ui.Hex("#23201c"),
-	accentText:      ui.Hex("#fcfbf8"),
-	warningInk:      ui.Hex("#6e5a20"),
-	warningWash:     ui.Hex("#f4efe0"),
-	errorInk:        ui.Hex("#8e2936"),
-	errorWash:       ui.Hex("#f5e8ea"),
-	line:            ui.RGBA(35, 32, 28, .08),
-	outline:         ui.RGBA(35, 32, 28, .16),
-	hoverLine:       ui.RGBA(35, 32, 28, .28),
-	segThumb:        ui.Hex("#fcfbf8"),
-	topHighlight:    ui.RGBA(255, 252, 245, .85),
-	glassBg:         ui.RGBA(24, 22, 19, .64),
-	glassBorder:     ui.RGBA(255, 250, 240, .24),
-	glassInk:        ui.Hex("#fcfbf8"),
-	scrim:           ui.RGBA(24, 22, 19, .34),
-	popoverShadow:   ui.RGBA(35, 32, 28, .14),
-	surfaceShadow:   ui.RGBA(35, 32, 28, .05),
-	cardShadow:      ui.RGBA(35, 32, 28, .10),
-	cardShadowHover: ui.RGBA(35, 32, 28, .20),
+	canvas:              ui.Hex("#f7f5f0"),
+	chrome:              ui.Hex("#efece5"),
+	dialogSurface:       ui.Hex("#f7f5f0"),
+	surface:             ui.Hex("#faf8f4"),
+	surfaceHover:        ui.Hex("#f3f0e9"),
+	sunken:              ui.Hex("#e7e3da"),
+	ink:                 ui.Hex("#23201c"),
+	muted:               ui.Hex("#615b52"),
+	subtle:              ui.Hex("#7a7368"),
+	accent:              ui.Hex("#23201c"),
+	accentHover:         ui.Hex("#38332d"),
+	accentPressed:       ui.Hex("#141210"),
+	accentWash:          ui.Hex("#e5e1d8"),
+	accentInk:           ui.Hex("#23201c"),
+	accentText:          ui.Hex("#fcfbf8"),
+	warningInk:          ui.Hex("#6e5a20"),
+	warningWash:         ui.Hex("#f4efe0"),
+	errorInk:            ui.Hex("#8e2936"),
+	errorWash:           ui.Hex("#f5e8ea"),
+	line:                ui.RGBA(35, 32, 28, .08),
+	outline:             ui.RGBA(35, 32, 28, .16),
+	hoverLine:           ui.RGBA(35, 32, 28, .28),
+	controlBorder:       ui.Hex("#89837b"),
+	controlBorderHover:  ui.Hex("#6a645d"),
+	controlShadow:       ui.RGBA(35, 32, 28, .08),
+	segThumb:            ui.Hex("#fcfbf8"),
+	topHighlight:        ui.RGBA(255, 252, 245, .85),
+	glassBg:             ui.RGBA(24, 22, 19, .64),
+	glassBorder:         ui.RGBA(255, 250, 240, .24),
+	glassInk:            ui.Hex("#fcfbf8"),
+	mediaBarTrack:       ui.RGBA(24, 22, 19, .42),
+	windowCloseHoverBg:  ui.Hex("#c42b1c"),
+	windowCloseHoverInk: ui.Hex("#ffffff"),
+	scrim:               ui.RGBA(24, 22, 19, .34),
+	popoverShadow:       ui.RGBA(35, 32, 28, .14),
+	surfaceShadow:       ui.RGBA(35, 32, 28, .05),
+	cardShadow:          ui.RGBA(35, 32, 28, .10),
+	cardShadowHover:     ui.RGBA(35, 32, 28, .20),
 }
 
 var darkPalette = colorPalette{
 	// Monochrome Chinese ink palette: warm pine-soot neutrals with Ya-Bai (warm ivory) accent.
-	canvas:          ui.Hex("#141311"),
-	chrome:          ui.Hex("#1a1816"),
-	dialogSurface:   ui.Hex("#1c1a17"),
-	surface:         ui.Hex("#22201d"),
-	surfaceHover:    ui.Hex("#2b2824"),
-	sunken:          ui.Hex("#0f0e0c"),
-	ink:             ui.Hex("#f2efe9"),
-	muted:           ui.Hex("#beb7ac"),
-	subtle:          ui.Hex("#8d867b"),
-	accent:          ui.Hex("#efece6"),
-	accentHover:     ui.Hex("#faf8f4"),
-	accentPressed:   ui.Hex("#dcd6cc"),
-	accentWash:      ui.Hex("#2c2925"),
-	accentInk:       ui.Hex("#f2efe9"),
-	accentText:      ui.Hex("#161513"),
-	warningInk:      ui.Hex("#d8c382"),
-	warningWash:     ui.Hex("#2e291c"),
-	errorInk:        ui.Hex("#eba3ad"),
-	errorWash:       ui.Hex("#321f23"),
-	line:            ui.RGBA(248, 242, 232, .07),
-	outline:         ui.RGBA(248, 242, 232, .13),
-	hoverLine:       ui.RGBA(248, 242, 232, .26),
-	segThumb:        ui.Hex("#2e2b27"),
-	topHighlight:    ui.RGBA(255, 248, 236, .07),
-	glassBg:         ui.RGBA(20, 19, 17, .62),
-	glassBorder:     ui.RGBA(255, 248, 236, .16),
-	glassInk:        ui.Hex("#f5f2ec"),
-	scrim:           ui.RGBA(10, 9, 8, .64),
-	popoverShadow:   ui.RGBA(0, 0, 0, .54),
-	surfaceShadow:   ui.RGBA(0, 0, 0, .24),
-	cardShadow:      ui.RGBA(0, 0, 0, .44),
-	cardShadowHover: ui.RGBA(0, 0, 0, .64),
+	canvas:              ui.Hex("#141311"),
+	chrome:              ui.Hex("#1a1816"),
+	dialogSurface:       ui.Hex("#1c1a17"),
+	surface:             ui.Hex("#22201d"),
+	surfaceHover:        ui.Hex("#2b2824"),
+	sunken:              ui.Hex("#0f0e0c"),
+	ink:                 ui.Hex("#f2efe9"),
+	muted:               ui.Hex("#beb7ac"),
+	subtle:              ui.Hex("#8d867b"),
+	accent:              ui.Hex("#efece6"),
+	accentHover:         ui.Hex("#faf8f4"),
+	accentPressed:       ui.Hex("#dcd6cc"),
+	accentWash:          ui.Hex("#2c2925"),
+	accentInk:           ui.Hex("#f2efe9"),
+	accentText:          ui.Hex("#161513"),
+	warningInk:          ui.Hex("#d8c382"),
+	warningWash:         ui.Hex("#2e291c"),
+	errorInk:            ui.Hex("#eba3ad"),
+	errorWash:           ui.Hex("#321f23"),
+	line:                ui.RGBA(248, 242, 232, .07),
+	outline:             ui.RGBA(248, 242, 232, .13),
+	hoverLine:           ui.RGBA(248, 242, 232, .26),
+	controlBorder:       ui.Hex("#78736b"),
+	controlBorderHover:  ui.Hex("#9a948b"),
+	controlShadow:       ui.RGBA(0, 0, 0, .26),
+	segThumb:            ui.Hex("#2e2b27"),
+	topHighlight:        ui.RGBA(255, 248, 236, .08),
+	glassBg:             ui.RGBA(20, 19, 17, .62),
+	glassBorder:         ui.RGBA(255, 248, 236, .16),
+	glassInk:            ui.Hex("#f5f2ec"),
+	mediaBarTrack:       ui.RGBA(10, 9, 8, .50),
+	windowCloseHoverBg:  ui.Hex("#c42b1c"),
+	windowCloseHoverInk: ui.Hex("#ffffff"),
+	scrim:               ui.RGBA(10, 9, 8, .64),
+	popoverShadow:       ui.RGBA(0, 0, 0, .54),
+	surfaceShadow:       ui.RGBA(0, 0, 0, .24),
+	cardShadow:          ui.RGBA(0, 0, 0, .44),
+	cardShadowHover:     ui.RGBA(0, 0, 0, .64),
 }
 
 func colors(c *ui.Context) *colorPalette {
@@ -151,7 +165,7 @@ func spectrumTheme(dark bool) *ui.Theme {
 	t.SurfacePressed = p.sunken
 	t.Text = p.ink
 	t.TextMuted = p.muted
-	t.Border = p.outline
+	t.Border = p.controlBorder
 	t.Accent = p.accent
 	t.AccentHover = p.accentHover
 	t.AccentPressed = p.accentPressed
@@ -212,7 +226,7 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				Label(ch.label).
 				Column().Gap(8).Padding(12).Radius(radiusControl).
 				MinWidth(max(132, textSize(c, textBody)*8)).
-				Background(pal.canvas).Border(1, pal.outline).
+				Background(pal.canvas).Border(1, pal.controlBorder).
 				Cursor(ui.CursorPointer).Disabled(s.Busy)
 			if card.FocusVisible() {
 				keyboard = true
@@ -222,7 +236,7 @@ func (s *State) appearanceSettings(c *ui.Context) {
 				activeKey = ch.value
 				card.Background(ui.Transparent).Border(2, ui.Transparent)
 			} else if card.Hovered() {
-				card.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+				card.Background(pal.surfaceHover).BorderColor(pal.controlBorderHover)
 			}
 			tactile(card).Children(func() {
 				appearanceSwatch(c, ch.value)

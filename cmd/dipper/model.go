@@ -338,6 +338,10 @@ type State struct {
 	EpisodeFilter                   string
 	EpisodeFilterScroll             float32
 	Notice, SaveError               string
+	toastNoticeText                 string
+	toastNoticeUndo                 bool
+	toastUndoText                   string
+	toastUndoHasAction              bool
 	SourceTesting                   bool
 	SourceRouteError                string
 	SourceRoutes                    []sourceRoute

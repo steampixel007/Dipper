@@ -317,6 +317,8 @@ func renderScreens(dir string) error {
 				slot.tt = ui.NewTesterWith(func(c *ui.Context) {
 					if slot.view != nil {
 						slot.view(c)
+					} else {
+						c.CloseToast("")
 					}
 				}, width, height, opts)
 				slots[opts] = slot

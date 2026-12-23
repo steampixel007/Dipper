@@ -163,6 +163,7 @@ func downloadHistoryButtonFont(c *ui.Context) ui.Font {
 
 func (m *downloadHistoryTitleMotion) measureCount(c *ui.Context, count ui.Element, value string, color ui.Color) {
 	font := downloadHistoryButtonFont(c)
+	font.Features = "tnum"
 	if m.duration != 0 {
 		count.TextColor(ui.Transparent)
 	}
