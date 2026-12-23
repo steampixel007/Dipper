@@ -249,12 +249,12 @@ func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
 	opened := ""
 	s.OpenFolder = func(path string) { opened = path }
 	tt.Frame()
-	uiClick(t, tt, "打开保存文件夹 "+engine.snapshot.ID)
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
+	uiClick(t, tt, "打开保存文件夹")
 	if opened != folder {
 		t.Fatalf("open-folder action opened %q, want %q", opened, folder)
 	}
-	uiClick(t, tt, "删除并重新下载 "+engine.snapshot.ID)
-	uiRequireText(t, tt, "处理已有文件", "删除冲突文件后无法恢复。")
+	uiRequireText(t, tt, "处理文件冲突", "删除冲突文件后无法恢复。")
 	uiClick(t, tt, "保留任务")
 	if body, err := os.ReadFile(file); err != nil || string(body) != "old file" {
 		t.Fatalf("opening or cancelling confirmation deleted the file: %q, %v", body, err)
@@ -262,7 +262,7 @@ func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
 	engine.mu.Lock()
 	engine.deleteError = errors.New("file in use")
 	engine.mu.Unlock()
-	uiClick(t, tt, "删除并重新下载 "+engine.snapshot.ID)
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
 	uiClick(t, tt, "确认删除冲突文件并重新下载")
 	uxAwaitRecovery(t, s, updates)
 	tasks, err := s.Core.ListTasks()
@@ -274,7 +274,7 @@ func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
 	engine.deleteError = nil
 	engine.mu.Unlock()
 	tt.Frame()
-	uiClick(t, tt, "删除并重新下载 "+engine.snapshot.ID)
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
 	uiClick(t, tt, "确认删除冲突文件并重新下载")
 	uxAwaitRecovery(t, s, updates)
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
@@ -301,30 +301,25 @@ func TestUIFileConflictActionsAtLargeText(t *testing.T) {
 			tt.SetPreferences(ui.Preferences{TextScale: 2, ReduceMotion: true})
 			t.Cleanup(func() { tt.SetPreferences(ui.Preferences{}) })
 			tt.Frame()
-			openLabel, removeLabel, retryLabel := "打开保存文件夹", "删除", "删除并重新下载"
-			if page == "episodes" {
-				openLabel += " " + engine.snapshot.ID
-				removeLabel = "移除任务 " + engine.snapshot.ID
-				retryLabel += " " + engine.snapshot.ID
-			}
+			entryLabel := "处理文件冲突 " + engine.snapshot.ID
 			if page == "downloads" {
 				tt.Scroll(600, 550, 0, 1200)
 			}
-			uiScrollTo(t, tt, openLabel)
-			uiClick(t, tt, openLabel)
+			uiScrollTo(t, tt, entryLabel)
+			uiClick(t, tt, entryLabel)
+			uiScrollTo(t, tt, "打开保存文件夹")
+			uiClick(t, tt, "打开保存文件夹")
 			if opened != s.Downloads[0].Folder {
 				t.Fatalf("open-folder action selected %q", opened)
 			}
-			uiScrollTo(t, tt, retryLabel)
-			uiClick(t, tt, retryLabel)
 			uiScrollTo(t, tt, "确认删除冲突文件并重新下载")
 			uiClick(t, tt, "保留任务")
-			uiScrollTo(t, tt, removeLabel)
-			uiClick(t, tt, removeLabel)
+			uiScrollTo(t, tt, entryLabel)
+			uiClick(t, tt, entryLabel)
 			if !s.RemovePrompt || s.RemoveID != engine.snapshot.ID {
 				t.Fatal("remove action did not open the selected task's confirmation")
 			}
-			uiRequireText(t, tt, "处理已有文件", "保留文件，移除任务")
+			uiRequireText(t, tt, "处理文件冲突", "保留文件，移除任务")
 			uiClick(t, tt, "保留文件，移除任务")
 			uxAwaitRecovery(t, s, updates)
 			tasks, err := s.Core.ListTasks()
@@ -355,7 +350,7 @@ func TestUIDownloadsLateConflictDeletesFileAndResumes(t *testing.T) {
 	engine.mu.Unlock()
 	s.projectTransfers(engine.Snapshot())
 	tt.Frame()
-	uiClick(t, tt, "删除并重新下载")
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
 	uiClick(t, tt, "确认删除冲突文件并重新下载")
 	uxAwaitRecovery(t, s, updates)
 	if _, err := os.Stat(file); !errors.Is(err, os.ErrNotExist) {
@@ -377,8 +372,8 @@ func TestUIClaimedFileConflictDoesNotSuggestMovingFile(t *testing.T) {
 	if s.Downloads[0].UnownedFile || tt.HasText("删除并重新下载") || tt.HasText("打开保存文件夹") {
 		t.Fatalf("claimed file was treated as an unowned file: %+v", s.Downloads[0])
 	}
-	uiClick(t, tt, "移除任务 "+engine.snapshot.ID)
-	uiRequireText(t, tt, "处理已有文件", "保留文件，移除任务")
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
+	uiRequireText(t, tt, "处理文件冲突", "保留文件，移除任务")
 	if tt.HasText("删除并重新下载") {
 		t.Fatal("claimed-file confirmation asks the user to move the owner's file")
 	}
@@ -401,9 +396,11 @@ func TestUILegacyConflictRechecksBeforeDeletion(t *testing.T) {
 	engine.mu.Lock()
 	engine.legacyConflict = false
 	engine.mu.Unlock()
-	uiClick(t, tt, "重试 "+engine.snapshot.ID)
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
+	uiClick(t, tt, "重试")
 	uxAwaitRecovery(t, s, updates)
 	tt.Frame()
+	uiClick(t, tt, "处理文件冲突 "+engine.snapshot.ID)
 	if s.Downloads[0].ConflictPath != "episode.mkv" || !tt.HasText("删除并重新下载") {
 		t.Fatalf("recheck did not offer confirmed deletion: %+v", s.Downloads)
 	}

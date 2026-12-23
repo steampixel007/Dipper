@@ -99,7 +99,7 @@ func TestUIVirtualDownloadQueueVirtualizesLargeSingleGroup(t *testing.T) {
 	s.downloadQueueList.ScrollTo(0, ui.Start)
 	tt.Frame()
 	tt.Frame()
-	uiClick(t, tt, "收起")
+	uiClick(t, tt, "收起 "+s.anime(queue.groups[0].animeID).Title)
 	tt.Frame()
 	if !s.CollapsedDownloads[queue.groups[0].animeID] {
 		t.Fatal("clicking collapse did not collapse the virtualized download group")
@@ -107,7 +107,7 @@ func TestUIVirtualDownloadQueueVirtualizesLargeSingleGroup(t *testing.T) {
 	if tt.HasText(s.Downloads[queue.groups[0].indices[0]].Title) {
 		t.Fatal("collapsed virtualized download group still rendered task rows")
 	}
-	uiClick(t, tt, "展开")
+	uiClick(t, tt, "展开 "+s.anime(queue.groups[0].animeID).Title)
 	tt.Frame()
 	s.downloadQueueList.ScrollTo(len(rows)-1, ui.End)
 	tt.Frame()

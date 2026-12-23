@@ -4083,6 +4083,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 			t *testing.T,
 			tt *ui.Tester,
 			row0Label, row1Label, row2Label string,
+			leftInset float32,
 			deleteMiddle func(),
 		) {
 			t.Helper()
@@ -4095,7 +4096,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 
 			// Locate the exact resting Y of sep-1 (between r0 and r1) and sep-2 (between r1 and r2)
 			// inside the 10px left padding strip where only full-width ui.Divider paints pixels.
-			stripX := r0.X - 11
+			stripX := r0.X - leftInset
 			findDividerY := func(img *image.RGBA, yMin, yMax float32) (float32, bool) {
 				for y := int(yMin); y < int(yMax); y++ {
 					if countNonBackgroundPixels(img, ui.Rect{X: stripX, Y: float32(y), W: 10, H: 1}, lightPalette.canvas) >= 8 {
@@ -4146,7 +4147,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 			}
 			tt := newTestUI(t, s.view, 1320, 860)
 			tt.Advance(450 * time.Millisecond)
-			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, 11, func() {
 				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
 			})
 		})
@@ -4163,7 +4164,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 			}
 			tt := newTestUI(t, s.view, 1320, 860)
 			tt.Advance(450 * time.Millisecond)
-			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, 11, func() {
 				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
 			})
 		})
@@ -4180,7 +4181,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 			}
 			tt := newTestUI(t, s.view, 1320, 860)
 			tt.Advance(450 * time.Millisecond)
-			assertDividerGlidesOnMiddleRowDelete(t, tt, s.Downloads[0].Title, s.Downloads[1].Title, s.Downloads[2].Title, func() {
+			assertDividerGlidesOnMiddleRowDelete(t, tt, "第 1 集", "第 2 集", "第 3 集", 25, func() {
 				s.Downloads = []Download{s.Downloads[0], s.Downloads[2]}
 			})
 		})
@@ -4260,7 +4261,7 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 		ett := newTestUI(t, es.view, 1320, 860)
 		ett.Advance(450 * time.Millisecond)
 
-		epRow := requireLayoutBound(t, ett, es.Downloads[0].Title, 1320, 860)
+		epRow := requireLayoutBound(t, ett, "第 1 集", 1320, 860)
 		epBand := ui.Rect{X: epRow.X - 8, Y: epRow.Y - 8, W: 700, H: epRow.H + 16}
 
 		es.Downloads = nil
@@ -4453,6 +4454,7 @@ func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
 
 	t.Run("overview_to_detail_directional_slide_focus_handoff_and_keyboard_speed", func(t *testing.T) {
 		s := uiFixture(t, "settings")
+		s.showAdvancedSettings = false
 		s.ReduceEffects = false
 		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
 		s.TrackerLists = []core.TrackerList{
@@ -5327,9 +5329,8 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		}
 		tt := newTestUI(t, s.view, 1320, 860)
 		uiScrollTo(t, tt, softwareText.check)
-		// Scroll slightly further so "立即检查" stays below center yet remains inside
-		// the viewport after the notice banner and status row appear above it.
-		s.SettingsScroll.Y += 160
+		checkPosition, _ := tt.Find(softwareText.check)
+		s.SettingsScroll.Y = max(0, s.SettingsScroll.Y+checkPosition.Y-600)
 		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 		closedBaseImg := cloneImage(tt.Image())
@@ -6406,6 +6407,8 @@ func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
 		tt := newTestUI(t, s.view, 1280, 820)
 		tt.Advance(350 * time.Millisecond)
 
+		menuLabel := "下载分组操作 " + s.Catalog[0].Title
+		uiClick(t, tt, menuLabel)
 		detailRect := requireLayoutBound(t, tt, "查看详情", 1280, 820)
 		tt.Move(detailRect.X+detailRect.W/2, detailRect.Y+detailRect.H/2)
 		tt.Advance(160 * time.Millisecond)
@@ -6434,8 +6437,8 @@ func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
 			t.Fatalf("return did not start from the last painted title at %+v", title)
 		}
 		tt.Advance(40 * time.Millisecond)
-		if !tt.Focused("查看详情") {
-			t.Fatal("returning from detail to downloads did not restore focus to 查看详情")
+		if !tt.Focused(menuLabel) {
+			t.Fatal("returning from detail to downloads did not restore focus to the group menu")
 		}
 	})
 }
@@ -8118,8 +8121,8 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 			t.Fatal("could not focus 全部标为已看 via Tab")
 		}
 		tt.Key(0, ui.KeyEnter)
-		if !tt.Focused("返回我的追番") {
-			t.Fatal("expected keyboard 全部标为已看 to hand focus safely back to 返回我的追番")
+		if !tt.Focused("撤销") && !tt.Focused("返回我的追番") {
+			t.Fatal("expected keyboard 全部标为已看 to hand focus to a surviving control")
 		}
 
 		// Mid-collapse (55ms): CTA and shifting episode list are still visibly transitioning to settled layout.
@@ -8952,8 +8955,7 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 			},
 		}
 		tt := newTestUIWith(t, s.view, 1280, 960, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1}})
-		s.SettingsScroll.Y = 1000
-		tt.Frame()
+		uiScrollTo(t, tt, watchText.modeLabel)
 		tt.Advance(200 * time.Millisecond)
 
 		// 1. Player path panel reveals with 150ms fade in place under reduced motion (zero shift).

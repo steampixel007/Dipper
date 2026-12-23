@@ -381,10 +381,23 @@ func (c *Core) SetPaused(ctx context.Context, id string, paused bool) error {
 // transfers keep running and their records stay, because Start replays them
 // to restore the running engine. Files on disk are never touched.
 func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
+	_, err := c.RemoveSubscriptionWithUndo(ctx, id)
+	return err
+}
+
+type RemovedSubscription struct {
+	Subscription Subscription
+	Tasks        []TaskRecord
+}
+
+func (c *Core) RemoveSubscriptionWithUndo(ctx context.Context, id string) (RemovedSubscription, error) {
+	var removed RemovedSubscription
 	err := c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
-		if _, ok := s.Subscriptions[id]; !ok {
+		sub, ok := s.Subscriptions[id]
+		if !ok {
 			return ErrNotFound
 		}
+		removed.Subscription = sub
 		c.cancelSubscriptionLocked(id)
 		delete(s.Subscriptions, id)
 		tasks, err := readTasks(ctx, tx)
@@ -398,7 +411,42 @@ func (c *Core) RemoveSubscription(ctx context.Context, id string) error {
 			if _, err := tx.ExecContext(ctx, `DELETE FROM core_tasks WHERE hash=?`, r.Task.Hash); err != nil {
 				return err
 			}
+			removed.Tasks = append(removed.Tasks, r)
 		}
+		return nil
+	})
+	if err == nil {
+		c.signal()
+	}
+	return removed, err
+}
+
+func (c *Core) RestoreSubscription(ctx context.Context, removed RemovedSubscription) error {
+	release, err := c.acquireDelivery(ctx)
+	if err != nil {
+		return err
+	}
+	defer release()
+	err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+		sub := removed.Subscription
+		if sub.ID == "" {
+			return ErrNotFound
+		}
+		if _, exists := s.Subscriptions[sub.ID]; exists {
+			return ErrExists
+		}
+		for _, record := range removed.Tasks {
+			if _, err := taskByHash(ctx, tx, record.Task.Hash); err == nil {
+				return ErrStale
+			} else if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+			if err := saveTask(ctx, tx, record); err != nil {
+				return err
+			}
+		}
+		sub.Revision++
+		s.Subscriptions[sub.ID] = sub
 		return nil
 	})
 	if err == nil {

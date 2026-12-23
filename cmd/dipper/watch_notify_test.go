@@ -110,6 +110,10 @@ func TestUIEpisodeLibraryMarkWatchedUpToAndDefaultFallback(t *testing.T) {
 	if !s.Downloads[0].Watched || !s.Downloads[1].Watched || s.Downloads[2].Watched {
 		t.Fatalf("watched states after 标记至此已看 = [%v %v %v], want [true true false]", s.Downloads[0].Watched, s.Downloads[1].Watched, s.Downloads[2].Watched)
 	}
+	uiClick(t, tt, "撤销")
+	if s.Downloads[0].Watched || s.Downloads[1].Watched || s.Downloads[2].Watched {
+		t.Fatal("undo failed to restore the unwatched episodes")
+	}
 
 	// Without mpv detected, clicking play uses PlayFile fallback and marks ep-3 watched automatically.
 	uiClick(t, tt, "播放 ep-3")
@@ -126,6 +130,19 @@ func TestUIEpisodeLibraryMarkWatchedUpToAndDefaultFallback(t *testing.T) {
 	if playedPath == "" {
 		t.Fatal("PlayFile was not called in default player fallback")
 	}
+}
+
+func TestUIBatchWatchUndoRestoresResumePosition(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	s.Downloads = []Download{{ID: "resume", AnimeID: s.AnimeID, Episode: "01", Progress: 1, WatchPosSec: 420, WatchDurSec: 1440}}
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiClick(t, tt, watchText.markAllWatched)
+	uiClick(t, tt, "撤销")
+	if d := s.Downloads[0]; d.Watched || d.WatchPosSec != 420 || d.WatchDurSec != 1440 {
+		t.Fatalf("undo did not restore playback: %+v", d)
+	}
+	uiRequireText(t, tt, "看到 7:00 / 24:00")
 }
 
 func TestUIFollowingUnwatchedSortingFilterAndMarkAllWatched(t *testing.T) {

@@ -202,6 +202,8 @@ DownloadExisting(ctx, subscriptionID, history, selectedIDs) (saved bool, err err
 UpdateRule(ctx, subscriptionID, rule) error
 SetPaused(ctx, subscriptionID, paused) error
 RemoveSubscription(ctx, subscriptionID) error
+RemoveSubscriptionWithUndo(ctx, subscriptionID) (RemovedSubscription, error)
+RestoreSubscription(ctx, removed) error
 DeleteTask(ctx, hash) error
 ResetTask(ctx, hash) error
 Check(ctx, subscriptionID) error
@@ -217,6 +219,8 @@ Anime() ([]AnimeRecord, error)
 RecordWatchProgress(ctx, taskHash, fileKey, positionSec, durationSec, watched) error
 SetWatched(ctx, taskHash, fileKey, watched) error
 SetWatchedBatch(ctx, taskHashes, watched) error
+SetWatchedTargetsWithUndo(ctx, targets, watched) ([]WatchChange, error)
+RestoreWatchedTargets(ctx, changes) (skippedTasks int, err error)
 RecordTaskCompleted(ctx, taskHashes) error
 Start() error
 Close() error
@@ -273,6 +277,20 @@ and drops the task records the downloader has not accepted yet, so nothing new
 starts. Accepted transfers keep running and their records stay: `Start` replays
 them to restore the running engine. The anime directory record survives, so a
 later re-subscription gets the same folder. Files on disk are never touched.
+
+The GUI uses `RemoveSubscriptionWithUndo` to capture the complete subscription
+and the pending task records actually dropped by the transaction. Restoring
+acquires the delivery slot, raises the saved revision and atomically restores
+the subscription and pending records. An existing subscription ID or reused
+task hash rejects the restore, preserving current intents. Accepted transfers
+continue independently throughout the operation.
+
+Batch watched marking captures the previous and written task/file records in
+the same transaction. Undo checks the current playback fields against the
+written values. If a task or any of its affected file records changed since
+marking, its related records are skipped. Newly recorded completion timestamps
+survive undo, and a previously absent watch record is removed when it has no
+completion metadata.
 
 `DeleteTask` and `ResetTask` forget a single delivery. Both route through
 `RemoveTask(ctx, hash, redownload, remove)`, which cancels the hash's pending

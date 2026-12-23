@@ -40,9 +40,9 @@ func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 	if tester.HasText(original) || tester.HasText(revision) {
 		t.Fatal("episode details should start collapsed in focused watch-version setup")
 	}
-	uiClick(t, tester, "暂不下载已有集数，只自动追后续更新")
+	uiClick(t, tester, "仅追后续更新")
 	requireSelection()
-	uiClick(t, tester, "立即下载全部 4 个资源，并自动追后续更新")
+	uiClick(t, tester, "下载全部 4 个资源")
 	requireSelection(defaults...)
 
 	uiClick(t, tester, "自选集数 / 查看明细 (4) ▾")

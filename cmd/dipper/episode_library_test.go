@@ -395,6 +395,9 @@ func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s.Update = func(fn func()) { updates <- fn }
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "第 2 集", "第 5 集", "已完成", "失败")
+	if tt.HasText(s.Downloads[2].Title) {
+		t.Fatal("a uniquely identified completed episode repeats its original title")
+	}
 	if tt.HasText("播放 " + s.Downloads[1].ID) {
 		t.Fatal("a failed download offers play")
 	}
@@ -464,13 +467,13 @@ func TestUIEpisodeLibraryKeepsPlaybackBesideEpisodeDetails(t *testing.T) {
 				for _, scale := range []float32{1, 2} {
 					tester.SetPreferences(ui.Preferences{TextScale: scale, ReduceMotion: true})
 					label, labelFound := tester.Find("第 5 集")
-					title, titleFound := tester.Find(episode.Title)
+					status, statusFound := tester.Find(watchText.unwatchedTag)
 					play, playFound := tester.Find("播放 " + episode.ID)
-					if !labelFound || !titleFound || !playFound {
+					if !labelFound || !statusFound || !playFound || tester.HasText(episode.Title) {
 						t.Fatalf("text scale %.1f: missing episode details or playback", scale)
 					}
-					if play.X <= label.X || play.Y >= title.Y+title.H || play.Y+play.H <= label.Y {
-						t.Errorf("text scale %.1f: playback is detached from the episode details: episode=%+v title=%+v play=%+v", scale, label, title, play)
+					if play.X <= label.X || play.Y >= status.Y+status.H || play.Y+play.H <= label.Y {
+						t.Errorf("text scale %.1f: playback is detached from the episode details: episode=%+v status=%+v play=%+v", scale, label, status, play)
 					}
 					if play.H < 40 || play.X+play.W > float32(viewport.width) || play.Y+play.H > float32(viewport.height) {
 						t.Errorf("text scale %.1f: playback target is too small or outside the window: %+v", scale, play)
@@ -542,7 +545,7 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 
 			// Hover row 2's title: 管理 reveals cleanly with matching height,
 			// while the play button stays consistent instead of flashing black on row pass.
-			title2 := requireLayoutBound(t, tt, s.Downloads[1].Title, 1320, 860)
+			title2 := requireLayoutBound(t, tt, "第 2 集", 1320, 860)
 			tt.Move(title2.X+24, title2.Y+title2.H/2)
 			tt.Advance(250 * time.Millisecond)
 

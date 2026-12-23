@@ -86,7 +86,7 @@ public-network downloads.
 | Fixture render | Offline reference |
 | --- | --- |
 | [01-browse.png](assets/ui/01-browse.png) | Seasonal catalog |
-| [02-filter.png](assets/ui/02-filter.png) | Title-word selection and release preview |
+| [02-filter.png](assets/ui/02-filter.png) | Compact version and aired-episode selection |
 | [03-following.png](assets/ui/03-following.png) | Saved follows and the episode-library entry |
 | [04-downloads.png](assets/ui/04-downloads.png) | Transfer progress and controls |
 | [24-download-group-removal.png](assets/ui/24-download-group-removal.png) | Confirmation for removing an anime's current download tasks and files |
@@ -97,6 +97,9 @@ public-network downloads.
 | [10-group-picker.png](assets/ui/10-group-picker.png) | Subtitle-group search and release counts |
 | [11-view-resources.png](assets/ui/11-view-resources.png) | Resource entry and manual backfill |
 | [12-seed-settings.png](assets/ui/12-seed-settings.png) | Seeding-duration choice |
+| [30-watch-undo.png](assets/ui/30-watch-undo.png) | Batch watched undo at 200% text |
+| [33-version-setup-large-text.png](assets/ui/33-version-setup-large-text.png) | Version setup at 200% text |
+| [34-sharing-settings-large-text.png](assets/ui/34-sharing-settings-large-text.png) | Sharing settings at 200% text |
 | [14-following-check-failure.png](assets/ui/14-following-check-failure.png) | Failed follow check and retry |
 
 ## Verification and boundaries

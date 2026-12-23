@@ -69,10 +69,11 @@ as needed. Their scroll positions, keyboard selection, and row actions use the
 same state and handlers as the shorter lists.
 
 Download rows and episode library rows display file conflicts with Chinese
-recovery instructions. For unowned files they offer the saved folder and a
-retry after the file has been moved or renamed. Claimed-file conflicts identify
-the competing task's ownership. The removal dialog offers to keep the existing
-file while removing the blocked task.
+recovery instructions and a single 处理文件冲突 entry. The same panel presents
+the saved location, folder access, retry and removal while preserving the
+existing conflicting file. Deletion and retry is available for unowned files
+only when their physical location is verified. The panel explains permanent
+deletion and the ownership distinction before the action is offered.
 
 ## Visual system
 
@@ -371,6 +372,9 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   sparse one-off releases, grades compatibility without rejecting untagged MP4
   or HEVC/MKV-only groups, falls back gracefully when sizes are unknown, and
   warns when non-revision same-episode releases collide under one signature.
+  Version rows prioritize resolution, language, episode coverage and typical
+  size. Technical fields are disclosed on request, on compatibility priority,
+  or automatically for rows with the same primary labels.
   The initial download selects one matching release per recognized episode,
   preferring explicit revisions then the later publish date, with repetitive
   original filenames hidden by default behind a `显示原标题` toggle while
@@ -485,6 +489,11 @@ offer `从头播放`, `标为已看 / 标为未看`, and `标记至此已看` in
 menu. Settings adds `播放与续播` (`auto`, `mpv`, `system` plus optional custom
 binary path) and `更新提醒` (desktop completion notifications with per-anime
 3-second batching and silent toggle, persisted in `preferences.json`).
+The automatic player mode reports the detection result and expands path
+editing on request; the saved path retains its meaning in automatic mode.
+Advanced download parameters, trackers, source routes, transfer and proxy
+settings live under 高级设置. The download policy link opens this section and
+scrolls to 上传与分享.
 Startup-completed downloads seed the baseline without firing notifications;
 clicking a live completion notification restores the window and opens that
 anime's episode library.
@@ -583,8 +592,11 @@ The episode library (`episodes` page) is a follow's watch view with a compact he
 action beside the ··· management menu, and the failure row when the last check
 failed) above the episode list, so the follow is recognizable before the rows.
 It lists that anime's downloads sorted by episode number. A divider separates
-each row, and the episode number, transfer state, and release title wrap beside
-the actions. Completed transfers share a uniform soft-tinted 播放 button at rest
+each row. A single recognized completed episode displays the episode number
+and watch state, with its title available in 查看文件. Multiple releases of the
+same episode display distinguishing version information, falling back to titles
+when signatures collide. Unrecognized and unfinished episodes retain their
+titles. Completed transfers share a uniform soft-tinted 播放 button at rest
 that elevates to the primary accent when the play button itself is hovered,
 pressed, or keyboard-focused, paired with an intent-revealed 管理 menu (matching
 in height and corner radius) offering 查看文件, 在文件夹中显示 (revealing that
@@ -617,6 +629,17 @@ of creating a duplicate. The saved rule is never
 modified by entry or by the manual selection. The two modes share the resource list but not the confirm action. Keeping them
 distinct is what makes "I cancelled this one release" not change what future
 releases are matched against.
+
+Batch watch-state updates and cancellation of a follow execute immediately.
+The shared undo footer stores the latest reversible operation's callback and
+message. Core-backed undo restores the captured records transactionally and
+reports any task whose playback changed since the batch action. Cancelling a
+follow returns to My Follows and restores its complete rule and dropped
+pending tasks when undone. Permanent file deletion still uses a confirmation.
+The footer is below the page host so feedback does not shift the episode
+list's leading edge. Download group titles provide expansion; the adjacent
+overflow menu offers folder access, resource details and batch deletion,
+restoring focus to its trigger when the group survives.
 
 The resource preview renders rows in episode order: numeric ascending (so 第 10 集 follows 第 2 集), releases without an episode last, and ties keep their publish order. The stored resource list keeps publish order; sorting is a render concern only.
 

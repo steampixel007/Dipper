@@ -744,14 +744,95 @@ func (s *State) pauseSubscription(id string) {
 }
 
 func (s *State) removeSubscription(id string) {
-	if s.Core == nil {
+	if s.Busy {
 		return
 	}
-	title := ""
-	if sub, ok := s.subscription(id); ok {
-		title = s.anime(sub.AnimeID).Title
+	sub, ok := s.subscription(id)
+	if !ok {
+		return
 	}
-	s.runAction(func() error { return s.Core.RemoveSubscription(s.Ctx, id) }, "已取消追番《"+title+"》")
+	title := s.anime(sub.AnimeID).Title
+	message := "已取消追番《" + title + "》。已下载文件保留，停止检查更新。"
+	if s.Core == nil {
+		s.Subscriptions = slices.DeleteFunc(s.Subscriptions, func(candidate Subscription) bool { return candidate.ID == id })
+		s.recomputeWatchSummaries()
+		s.undoNotice = message
+		s.undoFocusPending = true
+		s.undoAction = func() {
+			if _, exists := s.subscription(id); !exists {
+				s.Subscriptions = append(s.Subscriptions, sub)
+				s.recomputeWatchSummaries()
+			}
+			s.undoAction, s.undoNotice = nil, "已恢复追番"
+			s.undoFocusPending = true
+		}
+		if s.Page == "episodes" && s.LibraryID == id {
+			s.enterPage("following")
+		}
+		return
+	}
+	s.runUndoableAction(func() (func() (string, error), error) {
+		removed, err := s.Core.RemoveSubscriptionWithUndo(s.Ctx, id)
+		return func() (string, error) {
+			err := s.Core.RestoreSubscription(s.Ctx, removed)
+			if errors.Is(err, core.ErrExists) {
+				err = errors.New("该番剧已重新追番，无法恢复之前的追番设置。")
+			} else if errors.Is(err, core.ErrStale) {
+				err = errors.New("原下载任务已发生变化，无法恢复之前的追番记录。")
+			}
+			return "已恢复追番", err
+		}, err
+	}, message, func() {
+		if s.Page == "episodes" && s.LibraryID == id {
+			s.enterPage("following")
+		}
+	})
+}
+
+func (s *State) runUndoableAction(action func() (func() (string, error), error), message string, after func()) {
+	if s.Busy {
+		return
+	}
+	s.Busy = true
+	go func() {
+		undo, err := action()
+		s.refreshState()
+		s.Update(func() {
+			s.Busy = false
+			if err != nil {
+				s.SaveError = err.Error()
+				return
+			}
+			s.SaveError, s.Notice = "", ""
+			s.undoNotice = message
+			s.undoFocusPending = true
+			s.undoAction = func() { s.runUndo(undo) }
+			if after != nil {
+				after()
+			}
+		})
+	}()
+}
+
+func (s *State) runUndo(undo func() (string, error)) {
+	if s.Busy {
+		return
+	}
+	s.Busy = true
+	go func() {
+		message, err := undo()
+		s.refreshState()
+		s.Update(func() {
+			s.Busy = false
+			if err != nil {
+				s.SaveError = err.Error()
+				return
+			}
+			s.SaveError = ""
+			s.undoAction, s.undoNotice = nil, message
+			s.undoFocusPending = true
+		})
+	}()
 }
 func (s *State) check(id string) {
 	if s.Core == nil || s.Busy {

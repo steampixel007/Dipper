@@ -23,6 +23,37 @@ type versionTestRelease struct {
 	size  int
 }
 
+func TestUIVersionTechnicalDetailsDisclosure(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	s.setupVersions()
+	tt := newTestUI(t, s.view, 1320, 1000)
+	var technical []string
+	for _, version := range s.Versions {
+		if label := versionTechLabel(version.ReleaseVersion); label != "" {
+			technical = append(technical, label)
+		}
+	}
+	if len(technical) == 0 {
+		t.Fatal("fixture must include technical version details")
+	}
+	for _, label := range technical {
+		if _, found := tt.Find(label); found {
+			t.Fatalf("technical information %q visible before disclosure", label)
+		}
+	}
+	uiScrollTo(t, tt, "查看版本技术信息")
+	uiClick(t, tt, "查看版本技术信息")
+	if _, found := tt.Find(technical[0]); !found {
+		t.Fatal("technical details did not appear after disclosure")
+	}
+	uiScrollTo(t, tt, "收起版本技术信息")
+	uiClick(t, tt, "收起版本技术信息")
+	if _, found := tt.Find(technical[0]); found {
+		t.Fatal("technical details remain visible after collapse")
+	}
+}
+
 func versionTestTorrent(index int) (string, string) {
 	name := fmt.Sprintf("episode-%d.mkv", index)
 	info := fmt.Sprintf("d6:lengthi1e4:name%d:%se", len(name), name)

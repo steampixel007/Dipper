@@ -24,6 +24,13 @@ the renders linked at the end are the baseline, not the target.
    their label; nothing explains them.
 4. **On intent.** A secondary action appears when the user shows interest in
    its region.
+5. **Task first.** Surface the decisions and outcomes needed for the current
+   task. Reveal technical fields, exceptional cases and advanced settings
+   through labeled controls when they are needed to act or distinguish items.
+6. **Recoverable.** Apply reversible watch-state and follow changes immediately
+   with a visible undo action. Confirm permanent file deletion explicitly.
+   Feedback identifies the outcome and available recovery in a short Chinese
+   message close to the affected task.
 
 ## Product contract
 
@@ -497,21 +504,38 @@ Every page obeys the rules above. What is specific to each:
    group names), synopsis, available subtitle groups and external links; its
    body scrolls on its own, its primary action reuses the loaded detail, and
    followed anime also offer 进入剧集库. Back restores its reading position.
-2. **Choose and follow.** The anime title, the release-group choice, title-word
-   filters (只要 includes, 不要 excludes), the resource preview, and one confirm
-   action. Matching and selected counts stay distinct. Undo and redo keep their
-   behavior.
+2. **Choose and follow.** The anime title, release group and watch version lead.
+   Version choices show resolution, subtitle language, episode coverage and
+   typical size. Encoding, container and similar technical fields expand on
+   request and appear immediately when needed to distinguish versions or assess
+   playback compatibility. Download all aired episodes or follow future
+   updates with one confirmation. The footer shows the selection size and
+   destination. Original-title filtering and exact release selection remain
+   available when needed.
 3. **My Follows.** The title, search and add, then the poster grid. Failed checks
    sort first and keep their retry. The main click opens the episode library.
 4. **Episode library.** The anime title with its group and status, a management
    menu, and the episode list in episode order, unknown numbers last. A finished
-   episode shows 播放; an unfinished one shows its progress; a failed one shows
-   its retry.
-5. **Downloads.** Series headings, then rows of filename, progress and speed.
-   Failure shows its reason and retry. Stop, remove-task and delete-files stay
-   distinct actions. Row actions appear on intent.
-6. **Settings.** Section headings with their controls beneath on the page. Saved
-   light, dark and system preferences apply at once. No section is framed.
+   episode shows its number, watch state and playback action. The file list
+   carries its original title. Duplicate episodes show the distinguishing
+   release information, and unidentified or unfinished episodes retain the
+   original title. A failed episode offers recovery. Batch watched marking
+   and cancelling a follow offer undo in a footer that preserves the list's
+   top edge. Undo restores saved progress and leaves subsequent playback
+   changes intact.
+5. **Downloads.** Series headings toggle their groups. Batch pause remains
+   directly available and group folder access, details and batch deletion are
+   in an overflow menu. Rows show filename, progress and speed. A file
+   conflict opens one recovery panel from either Downloads or the episode
+   library, with the saved location and applicable actions. Stop, remove-task
+   and delete-files retain their distinct effects. Row actions appear on intent.
+6. **Settings.** Appearance, download location, playback, notifications,
+   window behavior and updates lead. Advanced download parameters, trackers,
+   source routes, upload/sharing and proxy settings expand together under
+   高级设置. Automatic player detection reports the result and makes custom
+   path editing optional. The download sharing-policy link reveals and
+   scrolls to the appropriate settings. Saved light, dark and system
+   preferences apply at once.
 
 Close-window behavior keeps the existing ask, background or quit preference.
 Platform-specific close and activation behavior is not a visual decision.

@@ -317,10 +317,16 @@ type State struct {
 	wordMenuFrame                   uint64
 	UndoFilters, RedoFilters        []FilterEdit
 	UndoSaved                       *Subscription
+	undoAction                      func()
+	undoNotice                      string
+	undoFocusPending                bool
+	undoDismissFocus                bool
+	showVersionTechnical            bool
+	showAdvancedSettings            bool
+	focusTransferSettings           bool
+	showPlayerPath                  bool
 	FilterFeedback                  string
 	Help, Suggestions               bool
-	CancelPrompt                    bool
-	CancelID                        string
 	RemovePrompt                    bool
 	RemoveID                        string
 	removeGroup                     *downloadGroupRemoval
@@ -438,7 +444,6 @@ type State struct {
 	SoftwareUpdate                 softwareUpdate
 	softwareDialogNav              modalDialogNavigation
 	softwareNoticeMotion           attachedPanelMotion
-	cancelDialogNav                modalDialogNavigation
 	removeDialogNav                modalDialogNavigation
 	removePanelMotion              attachedPanelMotion
 	filesDialogNav                 modalDialogNavigation

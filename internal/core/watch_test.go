@@ -137,3 +137,52 @@ func TestWatchBatchAndPerFileIsolation(t *testing.T) {
 		t.Fatal("expected error for empty task hash")
 	}
 }
+
+func TestWatchUndoRestoresProgressAndPreservesLaterPlayback(t *testing.T) {
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Now: func() time.Time { return now }})
+	ctx := context.Background()
+	for _, key := range []string{"", "episode.mkv"} {
+		if err := c.RecordWatchProgress(ctx, "first", key, 420, 1440, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	changes, err := c.SetWatchedTargetsWithUndo(ctx, []WatchTarget{
+		{TaskHash: "first"}, {TaskHash: "first", FileKey: "episode.mkv"},
+		{TaskHash: "second"}, {TaskHash: "second", FileKey: "episode.mkv"},
+		{TaskHash: "third"},
+		{TaskHash: "fourth"},
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	if err := c.RecordWatchProgress(ctx, "second", "episode.mkv", 0, 1400, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RecordTaskCompleted(ctx, []string{"third"}); err != nil {
+		t.Fatal(err)
+	}
+	skipped, err := c.RestoreWatchedTargets(ctx, changes)
+	if err != nil || skipped != 1 {
+		t.Fatalf("undo skipped=%d, err=%v", skipped, err)
+	}
+	after, err := c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Watch) != 5 || after.Watch[0] != before.Watch[0] || after.Watch[1] != before.Watch[1] {
+		t.Fatalf("first task and file progress not restored: %+v", after.Watch)
+	}
+	if !after.Watch[2].Watched || !after.Watch[3].Watched || !after.Watch[3].LastPlayedAt.Equal(now) {
+		t.Fatalf("later playback overwritten: %+v", after.Watch)
+	}
+	if after.Watch[4].Watched || !after.Watch[4].CompletedAt.Equal(now) {
+		t.Fatalf("completion metadata was lost: %+v", after.Watch[4])
+	}
+}
