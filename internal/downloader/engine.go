@@ -144,34 +144,42 @@ type entry struct {
 }
 
 type Engine struct {
-	mu               sync.Mutex
-	client           *torrent.Client
-	completion       storage.PieceCompletion
-	limiter          *rate.Limiter
-	dir              string
-	tasks            map[string]*entry
-	ctx              context.Context
-	cancel           context.CancelFunc
-	done             chan struct{}
-	closed           bool
-	closeErr         error
-	suspended        bool
-	network          *bool
-	now              func() time.Time
-	awake            func() time.Duration
-	online           func() bool
-	seedTarget       time.Duration
-	ratioTarget      float64
-	extraTrackers    []string
-	remoteTrackers   []string
-	disabledTrackers []string
-	checkpointErr    error
-	savedCheckpoint  checkpoint
-	ownership        *ownership
-	removals         map[string]*entry
-	downloadLimit    int
-	queueTail        uint64
+	mu                 sync.Mutex
+	client             *torrent.Client
+	completion         storage.PieceCompletion
+	limiter            *rate.Limiter
+	dir                string
+	tasks              map[string]*entry
+	ctx                context.Context
+	cancel             context.CancelFunc
+	done               chan struct{}
+	closed             bool
+	closeErr           error
+	suspended          bool
+	network            *bool
+	now                func() time.Time
+	awake              func() time.Duration
+	online             func() bool
+	seedTarget         time.Duration
+	ratioTarget        float64
+	extraTrackers      []string
+	remoteTrackers     []string
+	disabledTrackers   []string
+	checkpointErr      error
+	savedCheckpoint    checkpoint
+	saveMu             sync.Mutex
+	writtenSeq         uint64
+	checkpointSeq      uint64
+	savedCheckpointSeq uint64
+	lastCheckpointAt   time.Time
+	checkpointInterval time.Duration
+	ownership          *ownership
+	removals           map[string]*entry
+	downloadLimit      int
+	queueTail          uint64
 }
+
+const defaultCheckpointInterval = 20 * time.Second
 
 func New(config Config) (*Engine, error) {
 	return newEngine(config, nil)
@@ -987,17 +995,54 @@ func (e *Engine) run() {
 		case <-e.ctx.Done():
 			return
 		case <-ticker.C:
-			e.mu.Lock()
-			if !e.closed {
-				now, awake, online := e.now(), e.awake(), e.isOnlineLocked()
-				for _, j := range e.tasks {
-					e.sampleLocked(j, now, awake, online)
-				}
-				e.scheduleLocked(online)
-				e.checkpointErr = e.saveChangedLocked()
-			}
-			e.mu.Unlock()
+			e.runSampleTick()
 		}
+	}
+}
+
+func (e *Engine) runSampleTick() {
+	var (
+		snap      checkpoint
+		dir       string
+		seq       uint64
+		now       time.Time
+		needWrite bool
+	)
+	e.mu.Lock()
+	if !e.closed {
+		now = e.engineNow()
+		awake, online := e.awake(), e.isOnlineLocked()
+		for _, j := range e.tasks {
+			e.sampleLocked(j, now, awake, online)
+		}
+		e.scheduleLocked(online)
+		if e.needsPeriodicCheckpointLocked(now) {
+			snap = e.buildCheckpointLocked()
+			dir = e.dir
+			e.checkpointSeq++
+			seq = e.checkpointSeq
+			needWrite = true
+		}
+	}
+	e.mu.Unlock()
+	if !needWrite {
+		return
+	}
+	written, err := e.writeCheckpoint(dir, snap, seq)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closed || seq <= e.savedCheckpointSeq {
+		return
+	}
+	if err != nil {
+		e.checkpointErr = err
+		return
+	}
+	if written {
+		e.savedCheckpoint = snap
+		e.savedCheckpointSeq = seq
+		e.lastCheckpointAt = now
+		e.checkpointErr = nil
 	}
 }
 
@@ -1223,11 +1268,25 @@ func (e *Engine) load() error {
 	if state.Version != 1 && state.Version != 2 && state.Version != 3 {
 		return fmt.Errorf("unsupported download checkpoint version %d", state.Version)
 	}
+	type canonicalResult struct {
+		path string
+		err  error
+	}
+	canonicalCache := make(map[string]canonicalResult)
+	resolveFolder := func(folder string) (string, error) {
+		if res, ok := canonicalCache[folder]; ok {
+			return res.path, res.err
+		}
+		path, err := canonicalPath(folder)
+		canonicalCache[folder] = canonicalResult{path: path, err: err}
+		return path, err
+	}
+	loadedTasks := make([]Task, 0, len(state.Tasks))
 	for _, saved := range state.Tasks {
 		if saved.ID == "" || !filepath.IsAbs(saved.Folder) || saved.Policy.UploadedBytes < 0 || saved.Policy.DownloadedBytes < 0 || saved.Policy.SeedingTime < 0 || e.tasks[saved.ID] != nil {
 			return errors.New("invalid task in download checkpoint")
 		}
-		if canonical, err := canonicalPath(saved.Folder); err == nil {
+		if canonical, err := resolveFolder(saved.Folder); err == nil {
 			if saved.Shared && !samePath(canonical, saved.Folder) {
 				return errors.New("shared content folder changed since admission")
 			}
@@ -1238,95 +1297,188 @@ func (e *Engine) load() error {
 		if overlappingFolders(e.dir, saved.Folder) {
 			return errors.New("checkpoint content folder overlaps state directory")
 		}
-		for _, other := range e.tasks {
-			if foldersConflict(other.Task, saved.Task) {
-				return errors.New("checkpoint task folders overlap")
-			}
-		}
 		if state.Version < 3 {
 			saved.AppliedBuiltin = legacyBuiltinTrackers
 		}
 		j := &entry{savedTask: saved}
 		e.enqueueLocked(j)
 		e.tasks[saved.ID] = j
+		loadedTasks = append(loadedTasks, saved.Task)
 	}
+	if hasFolderConflict(loadedTasks) {
+		return errors.New("checkpoint task folders overlap")
+	}
+	loadedRemovals := make([]Task, 0, len(state.Removing))
 	for _, saved := range state.Removing {
 		if saved.ID == "" || !filepath.IsAbs(saved.Folder) || e.tasks[saved.ID] != nil || e.removals[saved.ID] != nil || overlappingFolders(e.dir, saved.Folder) {
 			return errors.New("invalid removal in download checkpoint")
 		}
-		for _, task := range e.tasks {
-			if foldersConflict(task.Task, saved.Task) {
-				return errors.New("removal folder overlaps a checkpoint task")
-			}
-		}
-		for _, other := range e.removals {
-			if foldersConflict(other.Task, saved.Task) {
-				return errors.New("checkpoint removal folders overlap")
-			}
-		}
 		e.removals[saved.ID] = &entry{savedTask: saved}
+		loadedRemovals = append(loadedRemovals, saved.Task)
+	}
+	if len(loadedRemovals) > 0 {
+		if hasFolderConflict(loadedRemovals) {
+			return errors.New("checkpoint removal folders overlap")
+		}
+		combined := make([]Task, 0, len(loadedTasks)+len(loadedRemovals))
+		combined = append(combined, loadedTasks...)
+		combined = append(combined, loadedRemovals...)
+		if hasFolderConflict(combined) {
+			return errors.New("removal folder overlaps a checkpoint task")
+		}
 	}
 	return nil
+}
+
+func (e *Engine) engineNow() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) counterCheckpointInterval() time.Duration {
+	if e.checkpointInterval > 0 {
+		return e.checkpointInterval
+	}
+	return defaultCheckpointInterval
+}
+
+func (e *Engine) buildCheckpointLocked() checkpoint {
+	state := checkpoint{Version: 3, Tasks: make([]savedTask, 0, len(e.tasks))}
+	for _, j := range e.orderedTasksLocked() {
+		task := j.savedTask
+		task.Task.Context = nil
+		task.AppliedExtra = slices.Clone(task.AppliedExtra)
+		task.AppliedRemote = slices.Clone(task.AppliedRemote)
+		task.AppliedBuiltin = slices.Clone(task.AppliedBuiltin)
+		state.Tasks = append(state.Tasks, task)
+	}
+	for _, j := range e.removals {
+		task := j.savedTask
+		task.Task.Context = nil
+		task.AppliedExtra = slices.Clone(task.AppliedExtra)
+		task.AppliedRemote = slices.Clone(task.AppliedRemote)
+		task.AppliedBuiltin = slices.Clone(task.AppliedBuiltin)
+		state.Removing = append(state.Removing, task)
+	}
+	sort.Slice(state.Removing, func(i, j int) bool { return state.Removing[i].ID < state.Removing[j].ID })
+	return state
+}
+
+func (e *Engine) writeCheckpoint(dir string, state checkpoint, seq uint64) (bool, error) {
+	b, err := json.Marshal(state)
+	if err != nil {
+		return false, err
+	}
+	e.saveMu.Lock()
+	defer e.saveMu.Unlock()
+	if seq <= e.writtenSeq {
+		return false, nil
+	}
+	if err = atomicWrite(filepath.Join(dir, "tasks.json"), b); err != nil {
+		return false, fmt.Errorf("save download checkpoint: %w", err)
+	}
+	e.writtenSeq = seq
+	return true, nil
 }
 
 func (e *Engine) saveLocked() error {
-	state := checkpoint{Version: 3, Tasks: make([]savedTask, 0, len(e.tasks))}
-	for _, j := range e.orderedTasksLocked() {
-		state.Tasks = append(state.Tasks, j.savedTask)
-	}
-	for _, j := range e.removals {
-		state.Removing = append(state.Removing, j.savedTask)
-	}
-	sort.Slice(state.Removing, func(i, j int) bool { return state.Removing[i].ID < state.Removing[j].ID })
-	b, err := json.MarshalIndent(state, "", "  ")
-	if err != nil {
+	state := e.buildCheckpointLocked()
+	e.checkpointSeq++
+	seq := e.checkpointSeq
+	if _, err := e.writeCheckpoint(e.dir, state, seq); err != nil {
 		return err
 	}
-	if err = atomicWrite(filepath.Join(e.dir, "tasks.json"), b); err != nil {
-		return fmt.Errorf("save download checkpoint: %w", err)
-	}
-	for _, tasks := range [][]savedTask{state.Tasks, state.Removing} {
-		for i := range tasks {
-			tasks[i].AppliedExtra = slices.Clone(tasks[i].AppliedExtra)
-			tasks[i].AppliedRemote = slices.Clone(tasks[i].AppliedRemote)
-			tasks[i].AppliedBuiltin = slices.Clone(tasks[i].AppliedBuiltin)
-		}
-	}
 	e.savedCheckpoint = state
+	e.savedCheckpointSeq = seq
+	e.lastCheckpointAt = e.engineNow()
+	e.checkpointErr = nil
 	return nil
 }
 
-func sameSavedTask(a, b savedTask) bool {
+type checkpointChange uint8
+
+const (
+	checkpointUnchanged checkpointChange = iota
+	checkpointCountersOnly
+	checkpointImmediate
+)
+
+func sameSavedTaskCore(a, b savedTask) bool {
 	a.Task.Context, b.Task.Context = nil, nil
-	return a.Task == b.Task && a.Policy == b.Policy && a.Name == b.Name &&
-		a.InfoHash == b.InfoHash && a.TotalBytes == b.TotalBytes &&
-		a.CompletedBytes == b.CompletedBytes && a.Complete == b.Complete &&
+	return a.Task == b.Task &&
+		a.Policy.Paused == b.Policy.Paused &&
+		a.Policy.ManuallyStopped == b.Policy.ManuallyStopped &&
+		a.Policy.AutoStopped == b.Policy.AutoStopped &&
+		a.Policy.SeedTarget == b.Policy.SeedTarget &&
+		a.Policy.RatioTarget == b.Policy.RatioTarget &&
+		a.Name == b.Name &&
+		a.InfoHash == b.InfoHash &&
+		a.TotalBytes == b.TotalBytes &&
+		a.Complete == b.Complete &&
 		slices.Equal(a.AppliedExtra, b.AppliedExtra) &&
 		slices.Equal(a.AppliedRemote, b.AppliedRemote) &&
 		slices.Equal(a.AppliedBuiltin, b.AppliedBuiltin)
 }
 
-func (e *Engine) saveChangedLocked() error {
+func sameSavedTaskCounters(a, b savedTask) bool {
+	return a.CompletedBytes == b.CompletedBytes &&
+		a.Policy.DownloadedBytes == b.Policy.DownloadedBytes &&
+		a.Policy.UploadedBytes == b.Policy.UploadedBytes &&
+		a.Policy.SeedingTime == b.Policy.SeedingTime
+}
+
+func (e *Engine) checkpointChangeLocked() checkpointChange {
 	saved := e.savedCheckpoint
 	if e.checkpointErr != nil || saved.Version != 3 ||
 		len(saved.Tasks) != len(e.tasks) || len(saved.Removing) != len(e.removals) {
-		return e.saveLocked()
+		return checkpointImmediate
 	}
+	change := checkpointUnchanged
 	var previousOrder uint64
 	for _, task := range saved.Tasks {
 		j := e.tasks[task.ID]
-		if j == nil || j.queueOrder < previousOrder || !sameSavedTask(task, j.savedTask) {
-			return e.saveLocked()
+		if j == nil || j.queueOrder < previousOrder || !sameSavedTaskCore(task, j.savedTask) {
+			return checkpointImmediate
+		}
+		if !sameSavedTaskCounters(task, j.savedTask) {
+			change = checkpointCountersOnly
 		}
 		previousOrder = j.queueOrder
 	}
 	for _, task := range saved.Removing {
 		j := e.removals[task.ID]
-		if j == nil || !sameSavedTask(task, j.savedTask) {
-			return e.saveLocked()
+		if j == nil || !sameSavedTaskCore(task, j.savedTask) {
+			return checkpointImmediate
+		}
+		if !sameSavedTaskCounters(task, j.savedTask) {
+			change = checkpointCountersOnly
 		}
 	}
-	return nil
+	return change
+}
+
+func (e *Engine) needsPeriodicCheckpointLocked(now time.Time) bool {
+	switch e.checkpointChangeLocked() {
+	case checkpointImmediate:
+		return true
+	case checkpointCountersOnly:
+		if e.lastCheckpointAt.IsZero() {
+			return true
+		}
+		elapsed := now.Sub(e.lastCheckpointAt)
+		return elapsed < 0 || elapsed >= e.counterCheckpointInterval()
+	default:
+		return false
+	}
+}
+
+func (e *Engine) saveChangedLocked() error {
+	if !e.needsPeriodicCheckpointLocked(e.engineNow()) {
+		return nil
+	}
+	return e.saveLocked()
 }
 
 func atomicWrite(path string, b []byte) error {
@@ -1384,6 +1536,40 @@ func overlappingFolders(a, b string) bool {
 
 func foldersConflict(a, b Task) bool {
 	return overlappingFolders(a.Folder, b.Folder) && !(a.Shared && b.Shared && a.Folder == b.Folder)
+}
+
+func folderSortKey(folder string) string {
+	cleaned := filepath.Clean(strings.ToLower(folder))
+	return strings.ReplaceAll(cleaned, string(os.PathSeparator), "\x00")
+}
+
+func hasFolderConflict(tasks []Task) bool {
+	if len(tasks) < 2 {
+		return false
+	}
+	type folderEntry struct {
+		key  string
+		task Task
+	}
+	ordered := make([]folderEntry, len(tasks))
+	for i, task := range tasks {
+		ordered[i] = folderEntry{key: folderSortKey(task.Folder), task: task}
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].key != ordered[j].key {
+			return ordered[i].key < ordered[j].key
+		}
+		if ordered[i].task.Shared != ordered[j].task.Shared {
+			return ordered[i].task.Shared
+		}
+		return ordered[i].task.Folder < ordered[j].task.Folder
+	})
+	for i := 1; i < len(ordered); i++ {
+		if foldersConflict(ordered[i-1].task, ordered[i].task) {
+			return true
+		}
+	}
+	return false
 }
 
 func checkSavedFolder(folder string) error {
