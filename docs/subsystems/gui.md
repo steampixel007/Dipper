@@ -705,9 +705,10 @@ never changes the active group, filter draft or release selection. Results keep
 their original source indices so a filtered click selects the correct group.
 When no group is explicitly active yet and candidate groups exist, the picker
 highlights the recommended group on the left (with `tnum`-aligned resource
-counts and hover/selected row anchors) and displays its resource summary,
-version preview, recent releases, and a `选择此字幕组` action immediately on the
-right without mutating `State.Group`. Known complete counts are shown as resource counts; a truncated or absent
+counts and hover/selected row anchors), displays its resource summary, version
+preview, recent releases, and a `选择此字幕组` action immediately on the right
+without mutating `State.Group`, and prompts `请先选择一个字幕组` in the
+disabled footer rather than claiming groups are unloaded. Known complete counts are shown as resource counts; a truncated or absent
 count offers the release history without claiming a total. A new anime clears
 the search. Picker cards mark a group the
 anime already follows with a 正在追 badge. `group_picker_test.go` and

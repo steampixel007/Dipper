@@ -190,7 +190,10 @@ func TestUIGroupPickerDefaultsToRecommendedPreviewWithoutBlankPlaceholder(t *tes
 			if tt.HasText("先选择一个字幕组。") {
 				t.Fatal("group picker still renders blank placeholder instead of default group preview")
 			}
-			uiRequireText(t, tt, "版本预览", "近期发布", "选择此字幕组", "1080p · 简繁中文")
+			if tt.HasText("请先加载字幕组和资源") {
+				t.Fatal("group picker footer still claims groups/resources are unloaded when candidates are ready")
+			}
+			uiRequireText(t, tt, "版本预览", "近期发布", "选择此字幕组", "1080p · 简繁中文", "请先选择一个字幕组")
 
 			// Preview must not mutate active selection state before user confirmation.
 			if s.Group != -1 {

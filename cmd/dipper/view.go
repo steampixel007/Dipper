@@ -1957,6 +1957,15 @@ func (s *State) hasGroup() bool {
 	return s.Group >= 0 && s.Group < len(s.Groups) && s.Group < len(s.GroupIDs) && s.GroupIDs[s.Group] != ""
 }
 
+func (s *State) hasSelectableGroup() bool {
+	for i := range s.Groups {
+		if i < len(s.GroupIDs) && s.GroupIDs[i] != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *State) detailReady() bool {
 	return s.hasGroup() && !s.DetailLoading && !s.HistoryLoading && !s.HistoryPreviewOnly && s.DetailError == "" && s.HistoryError == ""
 }
@@ -2710,9 +2719,12 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 								}
 							}
 							if !s.detailReady() {
-								if s.HistoryLoading && s.HistoryPreviewOnly {
+								switch {
+								case s.HistoryLoading && s.HistoryPreviewOnly:
 									title = "正在加载完整剧集…"
-								} else {
+								case !s.DetailLoading && s.DetailError == "" && !s.GroupCountLoading && s.Group < 0 && s.hasSelectableGroup():
+									title = "请先选择一个字幕组"
+								default:
 									title = "请先加载字幕组和资源"
 								}
 							} else if !s.canSaveDetailRule() {
