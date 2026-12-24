@@ -100,8 +100,14 @@ func (task *entry) setTransferLocked(mode transferMode) {
 		if mode == transferWaiting {
 			task.torrent.DisallowDataUpload()
 			task.downSpeed, task.upSpeed = 0, 0
+			if task.storage != nil {
+				_ = task.storage.releaseFiles()
+			}
 		} else if task.transfer == transferWaiting {
 			task.torrent.AllowDataUpload()
+		}
+		if mode == transferSeeding && task.storage != nil {
+			_ = task.storage.releaseWriters()
 		}
 		task.transfer = mode
 		task.idleDownload = 0
