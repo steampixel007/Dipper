@@ -3565,7 +3565,10 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 		}
 
 		// Scroll further down so 软件更新 and its action buttons sit comfortably inside the viewport.
-		s.SettingsScroll.Y = s.SettingsScroll.MaxY
+		uiScrollTo(t, tt, softwareText.title)
+		if softwareHeading, ok := tt.Find(softwareText.title); ok {
+			s.SettingsScroll.Y = min(s.SettingsScroll.MaxY, max(0, s.SettingsScroll.Y+softwareHeading.Y-180))
+		}
 		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 
@@ -6339,7 +6342,32 @@ func testSettingsTitleScroll(t *testing.T, width int, inset float32, dark bool, 
 	s.SettingsScroll.Y = 28
 	tt.Frame()
 	if diff := countDiffPixels(atSeam, tt.Image(), band, 2); diff != 0 {
-		t.Errorf("reversed scroll changed %d pixels at the same offset", diff)
+		minX, minY, maxX, maxY := int(band.X+band.W), int(band.Y+band.H), -1, -1
+		cur := tt.Image()
+		for y := int(band.Y); y < int(band.Y+band.H); y++ {
+			for x := int(band.X); x < int(band.X+band.W); x++ {
+				a, b := atSeam.RGBAAt(x, y), cur.RGBAAt(x, y)
+				dr := int(a.R) - int(b.R)
+				dg := int(a.G) - int(b.G)
+				db := int(a.B) - int(b.B)
+				if dr < -2 || dr > 2 || dg < -2 || dg > 2 || db < -2 || db > 2 {
+					if x < minX {
+						minX = x
+					}
+					if y < minY {
+						minY = y
+					}
+					if x > maxX {
+						maxX = x
+					}
+					if y > maxY {
+						maxY = y
+					}
+				}
+			}
+		}
+		t.Errorf("reversed scroll changed %d pixels at the same offset (diffBox=%d,%d..%d,%d firstSection=%+v pageOrigin=%+v barTitle=%+v)",
+			diff, minX, minY, maxX, maxY, firstSection, s.settingsTitle.pageOrigin, s.settingsTitle.barTitle)
 	}
 	tt.Advance(100 * time.Millisecond)
 	if diff := countDiffPixels(atSeam, tt.Image(), band, 2); diff != 0 {
