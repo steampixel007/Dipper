@@ -6931,7 +6931,7 @@ func TestUIBrowseWrappedTitleStaysVisible(t *testing.T) {
 	s.ReduceEffects = false
 	s.Appearance = appearanceLight
 	s.Catalog = s.Catalog[:1]
-	s.Catalog[0].Title = "Dipper 银河铁道：第七观测站与旅人"
+	s.Catalog[0].Title = "Dipper 银河铁道：第七观测站旅人"
 	s.Catalog[0].Cover = ""
 	s.Subscriptions = nil
 	s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
@@ -6985,7 +6985,7 @@ func TestUIBrowseWrappedTitleReflowsAtLargeTextScale(t *testing.T) {
 	s.ReduceEffects = false
 	s.Appearance = appearanceDark
 	s.Catalog = s.Catalog[:1]
-	s.Catalog[0].Title = "Dipper 银河铁道：第七观测站与旅人"
+	s.Catalog[0].Title = "星海 Dipper 银河铁道观测站与旅人"
 	s.KnownAnime[s.Catalog[0].ID] = s.Catalog[0]
 	label := "查看 " + s.Catalog[0].Title
 	tt := ui.NewTester(s.view, 1440, 1120)
@@ -7000,7 +7000,7 @@ func TestUIBrowseWrappedTitleReflowsAtLargeTextScale(t *testing.T) {
 	if opening == nil || panel.panel.modal {
 		t.Fatal("expected a poster flight into the wide drawer")
 	}
-	if opening.from.titleLayout.font.Size != 32 || panel.titleLayout.font.Size != 44 {
+	if opening.from.titleLayout.font.Size != float32(textBody)*2 || panel.titleLayout.font.Size != float32(textTitle)*2 {
 		t.Fatalf("title measurements missed doubled text: poster=%v detail=%v", opening.from.titleLayout.font.Size, panel.titleLayout.font.Size)
 	}
 	tt.Advance(85 * time.Millisecond)
@@ -8563,10 +8563,10 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		s.setWord("2160p", wordWant)
 		tt.Frame()
 		tt.Advance(45 * time.Millisecond)
-		epMidRect := requireLayoutBound(t, tt, "2. 已播出的 2 集", 1180, 1400)
+		epMidRect := requireLayoutBound(t, tt, "已播出的 2 集", 1180, 1400)
 		epMid := cloneImage(tt.Image())
 		tt.Advance(160 * time.Millisecond)
-		epSettledRect := requireLayoutBound(t, tt, "2. 已播出的 2 集", 1180, 1400)
+		epSettledRect := requireLayoutBound(t, tt, "已播出的 2 集", 1180, 1400)
 		epSettled := cloneImage(tt.Image())
 		if epMidRect != epSettledRect {
 			t.Fatalf("reduced-motion episodes section shifted bounds: mid=%+v settled=%+v", epMidRect, epSettledRect)

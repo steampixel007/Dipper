@@ -638,78 +638,87 @@ func (s *State) softwareUpdateProgress(c *ui.Context, scope string) {
 
 func (s *State) softwareUpdateSettings(c *ui.Context) {
 	pal := colors(c)
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		heading(c, softwareText.title)
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(24).Children(func() {
-			ui.Text(c, softwareText.current+"："+updateVersionLabel(version)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(textSize(c, textBody) * 10)
-			automatic := s.SoftwareAuto
-			ui.Checkbox(c.Key("software-auto"), &automatic, softwareText.automatic).OnChange(func() {
-				s.setSoftwareAutomatic(automatic)
-			}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
-			autoDownload := s.SoftwareAutoDownload
-			ui.Checkbox(c.Key("software-auto-download"), &autoDownload, softwareText.autoDownload).OnChange(func() {
-				s.setSoftwareAutoDownload(autoDownload)
-			}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Padding(0, 0, 16, 0).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+					tabular(ui.Text(c, softwareText.current+"："+updateVersionLabel(version))).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(180), textSize(c, textBody)*10))
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+						automatic := s.SoftwareAuto
+						ui.Checkbox(c.Key("software-auto"), &automatic, softwareText.automatic).OnChange(func() {
+							s.setSoftwareAutomatic(automatic)
+						}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
+						autoDownload := s.SoftwareAutoDownload
+						ui.Checkbox(c.Key("software-auto-download"), &autoDownload, softwareText.autoDownload).OnChange(func() {
+							s.setSoftwareAutoDownload(autoDownload)
+						}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
+					})
+				})
+				if update.Development(version) {
+					caption(c, softwareText.disabled)
+				}
+			})
+			ui.Divider(c).Background(pal.line)
+			ui.Column(c).FillWidth().Gap(12).Padding(16, 0, 0, 0).Children(func() {
+				if s.SoftwareUpdate.Status != "" {
+					status := ui.Box(c.Key("software-update-status-settings")).FillWidth().
+						Transition(s.collapseShiftTransition(c)).
+						Children(func() {
+							ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
+						})
+					s.applyReducedReveal(c, "software-update-status-settings", status)
+				} else {
+					s.clearReducedReveal("software-update-status-settings")
+				}
+				if s.SoftwareUpdate.StartupError != "" {
+					startupErr := ui.Box(c.Key("software-update-startup-error-settings")).FillWidth().
+						Transition(s.collapseShiftTransition(c)).
+						Children(func() {
+							ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+						})
+					s.applyReducedReveal(c, "software-update-startup-error-settings", startupErr)
+				} else {
+					s.clearReducedReveal("software-update-startup-error-settings")
+				}
+				s.softwareUpdateProgress(c, "settings")
+				ui.Row(c.Key("software-update-actions")).Wrap().Gap(12).Transition(s.panelPositionTransition(c)).Children(func() {
+					var checkBtn ui.Element
+					checkBtn = secondary(c, "software-check", softwareText.check, func() {
+						s.beginModalDialog(&s.softwareDialogNav, "software-check", checkBtn.Bounds(), checkBtn.FocusVisible())
+						s.checkSoftware(true)
+					}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
+					s.restoreModalDialogFocus(&s.softwareDialogNav, s.SoftwareUpdate.Dialog, "software-check", checkBtn)
+					switch {
+					case s.SoftwareUpdate.Busy:
+						quiet(c, "software-cancel", softwareText.cancel, s.cancelSoftwareDownload)
+					case s.softwareRestartReady():
+						primary(c, "software-install", softwareText.install, s.installSoftware).Disabled(s.Busy || s.SoftwareUpdate.Installing)
+					case s.SoftwareUpdate.Downloaded.Package != "":
+						primary(c, "software-open-installer", softwareText.manualInstall, s.installSoftware).Disabled(s.Busy)
+					case s.SoftwareUpdate.Available && !s.SoftwareUpdate.Installing:
+						primary(c, "software-download", softwareText.download, s.downloadSoftware).Disabled(s.Busy)
+					}
+					if s.SoftwareUpdate.Offer.Release.Tag != "" {
+						var notesBtn ui.Element
+						notesBtn = quiet(c, "software-notes", softwareText.notes, func() {
+							s.openSoftwareUpdateDialog("software-notes", notesBtn.Bounds(), notesBtn.FocusVisible())
+						})
+						s.restoreModalDialogFocus(&s.softwareDialogNav, s.SoftwareUpdate.Dialog, "software-notes", notesBtn)
+					}
+				})
+				if s.SoftwareUpdate.Error != "" {
+					errRow := ui.Box(c.Key("software-update-error-settings")).FillWidth().
+						Transition(s.collapseShiftTransition(c)).
+						Children(func() {
+							ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+						})
+					s.applyReducedReveal(c, "software-update-error-settings", errRow)
+				} else {
+					s.clearReducedReveal("software-update-error-settings")
+				}
+			})
 		})
-		if update.Development(version) {
-			caption(c, softwareText.disabled)
-		}
-		if s.SoftwareUpdate.Status != "" {
-			status := ui.Box(c.Key("software-update-status-settings")).FillWidth().
-				Transition(s.collapseShiftTransition(c)).
-				Children(func() {
-					ui.Text(c, s.SoftwareUpdate.Status).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
-				})
-			s.applyReducedReveal(c, "software-update-status-settings", status)
-		} else {
-			s.clearReducedReveal("software-update-status-settings")
-		}
-		if s.SoftwareUpdate.StartupError != "" {
-			startupErr := ui.Box(c.Key("software-update-startup-error-settings")).FillWidth().
-				Transition(s.collapseShiftTransition(c)).
-				Children(func() {
-					ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-				})
-			s.applyReducedReveal(c, "software-update-startup-error-settings", startupErr)
-		} else {
-			s.clearReducedReveal("software-update-startup-error-settings")
-		}
-		s.softwareUpdateProgress(c, "settings")
-		ui.Row(c.Key("software-update-actions")).Wrap().Gap(12).Transition(s.panelPositionTransition(c)).Children(func() {
-			var checkBtn ui.Element
-			checkBtn = secondary(c, "software-check", softwareText.check, func() {
-				s.beginModalDialog(&s.softwareDialogNav, "software-check", checkBtn.Bounds(), checkBtn.FocusVisible())
-				s.checkSoftware(true)
-			}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
-			s.restoreModalDialogFocus(&s.softwareDialogNav, s.SoftwareUpdate.Dialog, "software-check", checkBtn)
-			switch {
-			case s.SoftwareUpdate.Busy:
-				quiet(c, "software-cancel", softwareText.cancel, s.cancelSoftwareDownload)
-			case s.softwareRestartReady():
-				primary(c, "software-install", softwareText.install, s.installSoftware).Disabled(s.Busy || s.SoftwareUpdate.Installing)
-			case s.SoftwareUpdate.Downloaded.Package != "":
-				primary(c, "software-open-installer", softwareText.manualInstall, s.installSoftware).Disabled(s.Busy)
-			case s.SoftwareUpdate.Available && !s.SoftwareUpdate.Installing:
-				primary(c, "software-download", softwareText.download, s.downloadSoftware).Disabled(s.Busy)
-			}
-			if s.SoftwareUpdate.Offer.Release.Tag != "" {
-				var notesBtn ui.Element
-				notesBtn = quiet(c, "software-notes", softwareText.notes, func() {
-					s.openSoftwareUpdateDialog("software-notes", notesBtn.Bounds(), notesBtn.FocusVisible())
-				})
-				s.restoreModalDialogFocus(&s.softwareDialogNav, s.SoftwareUpdate.Dialog, "software-notes", notesBtn)
-			}
-		})
-		if s.SoftwareUpdate.Error != "" {
-			errRow := ui.Box(c.Key("software-update-error-settings")).FillWidth().
-				Transition(s.collapseShiftTransition(c)).
-				Children(func() {
-					ui.Text(c, s.SoftwareUpdate.Error).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-				})
-			s.applyReducedReveal(c, "software-update-error-settings", errRow)
-		} else {
-			s.clearReducedReveal("software-update-error-settings")
-		}
 	})
 }
 
@@ -733,7 +742,7 @@ func softwareNotesTheme(c *ui.Context) *markdown.Theme {
 		// Sunken tint keeps inline code legible on dialogSurface in both light and dark themes.
 		CodeBackground: pal.sunken,
 		CodeSize:       0.875,
-		// Scale headings below the 22 DIP dialog title while keeping H6 at the 14 DIP floor.
+		// Scale headings below the 24 DIP dialog title while keeping H6 at the 14 DIP floor.
 		Headings: [6]markdown.HeadingStyle{
 			{Size: 1.25, Weight: 700, Color: pal.ink, Top: 1.0, Bottom: 0.4},
 			{Size: 1.125, Weight: 600, Color: pal.ink, Top: 0.9, Bottom: 0.35},

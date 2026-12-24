@@ -218,6 +218,24 @@ func renderScreens(dir string) error {
 			s.Group = -1
 			s.ResourceList = nil
 			s.Checked = nil
+			s.GroupPreviews = [][]source.Resource{
+				{
+					{ID: "gp-1", Title: "[回归测试组甲] 星海旅记 - 01 [1080p][简日内嵌][HEVC].mkv", Published: "2025-04-07 21:30", Size: 486_000_000},
+					{ID: "gp-2", Title: "[回归测试组甲] 星海旅记 - 02 [1080p][简日内嵌][HEVC].mkv", Published: "2025-04-14 21:30", Size: 492_000_000},
+					{ID: "gp-3", Title: "[回归测试组甲] 星海旅记 - 02 [720p][CHS][AVC].mp4", Published: "2025-04-14 22:00", Size: 236_000_000},
+				},
+				{
+					{ID: "gp-b1", Title: "[回归测试组乙] 星海旅记 - 01 [1080p][CHT][MP4]", Published: "2025-04-08 00:15", Size: 410_000_000},
+				},
+				nil,
+				{
+					{ID: "gp-d1", Title: "[回归测试组丁] 星海旅记 - 01 [1080p][简繁内封][HEVC].mkv", Published: "2025-04-07 22:00", Size: 512_000_000},
+					{ID: "gp-d2", Title: "[回归测试组丁] 星海旅记 - 02 [1080p][简繁内封][HEVC].mkv", Published: "2025-04-14 22:00", Size: 518_000_000},
+					{ID: "gp-d3", Title: "[回归测试组丁] 星海旅记 - 03 [1080p][简繁内封][HEVC].mkv", Published: "2025-04-21 22:00", Size: 504_000_000},
+					{ID: "gp-d4", Title: "[回归测试组丁] 星海旅记 - 03 [720p][简繁内封][AVC].mp4", Published: "2025-04-21 22:10", Size: 248_000_000},
+				},
+			}
+			s.precomputeGroupPreviews()
 		}},
 		{name: "12-seed-settings", page: "settings", configure: func(s *State) {
 			s.showAdvancedSettings, s.focusTransferSettings = true, true

@@ -1071,8 +1071,12 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 			s.versionHero.viewport = scroll
 			s.resourceTitle.viewport = scroll
 			scroll.Children(func() {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
-					ui.Column(c).FillWidth().MaxWidth(760).Gap(32).Children(func() {
+				bottomPad := float32(56)
+				if embeddedFooter {
+					bottomPad = 40
+				}
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), bottomPad).Children(func() {
+					ui.Column(c).FillWidth().MaxWidth(760).Gap(24).Children(func() {
 						backBtn := s.focusedDetailHeader(c, a)
 						stepHost := ui.Box(c.Key("focused-detail-step-host")).FillWidth()
 						if !s.windowResized {
@@ -1081,7 +1085,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 						s.fadeDetailStepNavigation(c, stepHost)
 						s.fadeReselectedVersion(c, stepHost)
 						stepHost.Children(func() {
-							ui.Column(c.Key("focused-step-" + string(curr))).FillWidth().Gap(32).
+							ui.Column(c.Key("focused-step-" + string(curr))).FillWidth().Gap(24).
 								Transition(detailStepTransition(float32(nav.dir), nav.entered, nav.keyboard, s.windowResized)).
 								Children(func() {
 									switch curr {
@@ -1149,7 +1153,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 				s.setupVersionMotion.measureViewport(scroll)
 				s.setupVersionMotion.paint(c, "setup-version-motion", false)
 			}
-			if !embeddedFooter {
+			if !embeddedFooter && s.hasMoreBelow(s.ResourceScroll) {
 				bottomScrollEdge(c, pal.canvas)
 			}
 		})
@@ -1273,7 +1277,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 
 	s.focusedCard(c, func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-			heading(c, "1. 观看版本")
+			heading(c, "观看版本")
 			ui.Spacer(c)
 			s.focusedGroupStrip(c)
 		})
@@ -1476,7 +1480,7 @@ func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, re
 					}
 					ui.Text(c, coreText).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 					ui.Spacer(c)
-					caption(c, metrics)
+					tabular(caption(c, metrics))
 				})
 				if techText != "" && (s.showVersionTechnical || ambiguous || s.VersionPriority == preferCompatibility) {
 					caption(c, techText)
@@ -1503,10 +1507,10 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 		}
 	}
 	unit := "集"
-	sectionHeading := fmt.Sprintf("2. 已播出的 %d 集", len(choices))
+	sectionHeading := fmt.Sprintf("已播出的 %d 集", len(choices))
 	if recognizedCount < len(choices) {
 		unit = "个资源"
-		sectionHeading = fmt.Sprintf("2. 匹配的 %d 个资源", len(choices))
+		sectionHeading = fmt.Sprintf("匹配的 %d 个资源", len(choices))
 	}
 
 	s.focusedCard(c, func() {
@@ -1514,11 +1518,7 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 			if len(choices) > 0 {
 				heading(c, sectionHeading)
 			} else {
-				heading(c, "2. 追番方式")
-			}
-			ui.Spacer(c)
-			if len(choices) > 0 {
-				caption(c, totalSize)
+				heading(c, "追番方式")
 			}
 		})
 
@@ -1534,7 +1534,7 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 		ui.Column(c).FillWidth().Gap(8).Children(func() {
 			downloadBtn := ui.ButtonBase(c.Key("download-existing-all")).
 				Label(fmt.Sprintf("下载全部 %d %s", len(choices), unit)).
-				Row().FillWidth().Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).
+				Row().FillWidth().Wrap().Gap(12).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).
 				Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
 			if allSelected {
 				downloadBtn.BorderColor(pal.accent).Background(pal.accentWash)
@@ -1543,7 +1543,9 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 			}
 			tactile(downloadBtn).Children(func() {
 				radioDot(c, allSelected)
-				ui.Textf(c, "下载全部 %d %s（%s）", len(choices), unit, totalSize).FontSize(textSize(c, textBody)).TextColor(pal.ink).Grow(1).MinWidth(0)
+				tabular(ui.Textf(c, "下载全部 %d %s", len(choices), unit)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+				ui.Spacer(c)
+				tabular(caption(c, totalSize))
 			}).OnClick(func() { s.setDownloadExisting(true) })
 
 			futureBtn := ui.ButtonBase(c.Key("download-future-only")).

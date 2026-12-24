@@ -267,22 +267,30 @@ func (s *State) setNotifySilent(silent bool) {
 }
 
 func (s *State) notificationSettings(c *ui.Context) {
+	pal := colors(c)
 	enabled := s.NotifyDownloadComplete
 	silent := s.NotifySilent
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		heading(c, notifyText.sectionTitle)
-		ui.Checkbox(c.Key("notify-download-complete"), &enabled, notifyText.enableLabel).
-			OnChange(func() { s.setNotifyDownloadComplete(enabled) }).Disabled(s.Busy)
-		if s.NotifyDownloadComplete {
-			panel := ui.Box(c.Key("notify-silent-panel")).FillWidth().
-				Transition(s.collapseShiftTransition(c)).
-				Children(func() {
-					ui.Checkbox(c.Key("notify-silent"), &silent, notifyText.silentLabel).
-						OnChange(func() { s.setNotifySilent(silent) }).Disabled(s.Busy)
-				})
-			s.applyReducedReveal(c, "notify-silent-panel", panel)
-		} else {
-			s.clearReducedReveal("notify-silent-panel")
-		}
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Box(c).FillWidth().Padding(0, 0, 12, 0).Children(func() {
+				ui.Checkbox(c.Key("notify-download-complete"), &enabled, notifyText.enableLabel).
+					OnChange(func() { s.setNotifyDownloadComplete(enabled) }).Disabled(s.Busy)
+			})
+			if s.NotifyDownloadComplete {
+				panel := ui.Column(c.Key("notify-silent-panel")).FillWidth().Gap(0).
+					Transition(s.collapseShiftTransition(c)).
+					Children(func() {
+						ui.Divider(c).Background(pal.line)
+						ui.Box(c).FillWidth().Padding(12, 0, 0, 0).Children(func() {
+							ui.Checkbox(c.Key("notify-silent"), &silent, notifyText.silentLabel).
+								OnChange(func() { s.setNotifySilent(silent) }).Disabled(s.Busy)
+						})
+					})
+				s.applyReducedReveal(c, "notify-silent-panel", panel)
+			} else {
+				s.clearReducedReveal("notify-silent-panel")
+			}
+		})
 	})
 }

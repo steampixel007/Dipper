@@ -160,32 +160,38 @@ func (s *State) setCloseBehavior(value string) {
 }
 
 func (s *State) windowSettings(c *ui.Context) {
-	ui.Column(c).Gap(16).Children(func() {
+	pal := colors(c)
+	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		heading(c, windowText.title)
-		if s.Platform == "darwin" {
-			caption(c, windowText.macDetail)
-		} else {
-			ui.Text(c, windowText.closeLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(colors(c).ink).LineHeight(1.5)
-			selected := normalizeCloseBehavior(s.CloseBehavior)
-			ui.RadioGroup(c, func() {
-				ui.Row(c).Wrap().Gap(24).Children(func() {
-					for _, choice := range []struct{ value, label string }{{closeAsk, windowText.ask}, {closeBackground, windowText.background}, {closeQuit, windowText.exitChoice}} {
-						ui.Radio(c.Key("close-"+choice.value), &selected, choice.value, choice.label).OnChange(func() { s.setCloseBehavior(selected) }).Disabled(s.Busy)
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Padding(0, 0, 16, 0).Children(func() {
+				if s.Platform == "darwin" {
+					caption(c, windowText.macDetail)
+				} else {
+					ui.Text(c, windowText.closeLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+					selected := normalizeCloseBehavior(s.CloseBehavior)
+					ui.RadioGroup(c, func() {
+						ui.Row(c).Wrap().Gap(20).Children(func() {
+							for _, choice := range []struct{ value, label string }{{closeAsk, windowText.ask}, {closeBackground, windowText.background}, {closeQuit, windowText.exitChoice}} {
+								ui.Radio(c.Key("close-"+choice.value), &selected, choice.value, choice.label).OnChange(func() { s.setCloseBehavior(selected) }).Disabled(s.Busy)
+							}
+						})
+					})
+					if !s.TrayAvailable {
+						warn := ui.Box(c.Key("window-tray-unavailable")).FillWidth().
+							Transition(s.collapseShiftTransition(c)).Children(func() {
+							ui.Text(c, windowText.unavailable).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+						})
+						s.applyReducedReveal(c, "window-tray-unavailable", warn)
+					} else {
+						s.clearReducedReveal("window-tray-unavailable")
 					}
-				})
+				}
 			})
-			if !s.TrayAvailable {
-				warn := ui.Box(c.Key("window-tray-unavailable")).FillWidth().
-					Transition(s.collapseShiftTransition(c)).Children(func() {
-					ui.Text(c, windowText.unavailable).FontSize(textSize(c, textMeta)).TextColor(colors(c).warningInk).LineHeight(1.5)
-				})
-				s.applyReducedReveal(c, "window-tray-unavailable", warn)
-			} else {
-				s.clearReducedReveal("window-tray-unavailable")
-			}
-		}
-		ui.Box(c.Key("window-quit-row")).Transition(s.panelPositionTransition(c)).Children(func() {
-			secondary(c, "quit", windowText.quit, s.exitApp).AlignSelf(ui.Start).Disabled(s.Busy)
+			ui.Divider(c).Background(pal.line)
+			ui.Box(c.Key("window-quit-row")).FillWidth().Padding(16, 0, 0, 0).Transition(s.panelPositionTransition(c)).Children(func() {
+				secondary(c, "quit", windowText.quit, s.exitApp).AlignSelf(ui.Start).Disabled(s.Busy)
+			})
 		})
 	})
 }

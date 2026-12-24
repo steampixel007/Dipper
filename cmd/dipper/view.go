@@ -236,7 +236,7 @@ func windowControl(c *ui.Context, key, label, name string, danger bool, action f
 }
 func posterGlassPill(c *ui.Context, text string, dotColor ui.Color, showDot bool) ui.Element {
 	pal := colors(c)
-	return ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 8).Radius(radiusSmall).
+	return ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 8).Radius(posterOverlayRadius).
 		Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
 		Border(1, pal.glassBorder).Children(func() {
 		if showDot {
@@ -244,6 +244,10 @@ func posterGlassPill(c *ui.Context, text string, dotColor ui.Color, showDot bool
 		}
 		tabular(ui.Text(c, text)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.glassInk)
 	})
+}
+
+func (s *State) hasMoreBelow(scroll ui.ScrollState) bool {
+	return scroll.MaxY > 1 && scroll.Y < scroll.MaxY-1
 }
 
 func ambientCoverBackdrop(c *ui.Context, a Anime, height float32) {
@@ -1370,14 +1374,14 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 				motion.capturePosterPart(cover, a.ID, ui.Font{})
 			}
 			if s.isFollowingAnime(a.ID) {
-				posterGlassPill(c, "已追番", pal.glassInk, true).Absolute().Top(8).Left(8)
+				posterGlassPill(c, "已追番", pal.glassInk, true).Absolute().Top(posterOverlayInset).Left(posterOverlayInset)
 			}
 			if selected {
 				ui.Box(c).Absolute().Top(0).Bottom(0).Left(0).Right(0).Radius(coverRadius).Border(2, pal.accent)
 			}
 			if b.Hovered() || b.FocusVisible() {
-				ui.Row(c.Key("hover-cta-"+a.ID)).Absolute().Bottom(8).Left(8).Right(8).Center().Gap(4).
-					Padding(8, 12).Radius(radiusSmall).
+				ui.Row(c.Key("hover-cta-"+a.ID)).Absolute().Bottom(posterOverlayInset).Left(posterOverlayInset).Right(posterOverlayInset).Center().Gap(4).
+					Padding(8, 12).Radius(posterOverlayRadius).
 					Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
 					Border(1, pal.glassBorder).TextColor(pal.glassInk).
 					Transition(posterOverlayTransition).Children(func() {
@@ -1575,13 +1579,15 @@ func (s *State) detail(c *ui.Context) {
 			})
 			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
 				ui.Row(c).Fill().MinHeight(0).Gap(0).Children(func() {
-					scroll := ui.Scroll(c.Key("detail-options")).Width(304).FillHeight().Padding(24, 24, 32, insetX).BorderWidth(0, 1, 0, 0).BorderColor(pal.line).Children(func() {
+					scroll := ui.Scroll(c.Key("detail-options")).Width(336).FillHeight().Padding(24, 24, 48, insetX).BorderWidth(0, 1, 0, 0).BorderColor(pal.line).Children(func() {
 						s.detailOptions(c)
 					})
 					s.mountGroupSearchMotion(c, scroll)
 					s.detailPreview(c, false)
 				})
-				bottomScrollEdge(c, pal.canvas)
+				if s.hasMoreBelow(s.ResourceScroll) {
+					bottomScrollEdge(c, pal.canvas)
+				}
 			})
 			s.detailFooter(c, false)
 		}
@@ -1605,7 +1611,11 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 				s.libraryCover.heroScroll = sc
 			}
 			sc.Children(func() {
-				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), 40).Children(func() {
+				bottomPad := float32(56)
+				if embeddedFooter {
+					bottomPad = 40
+				}
+				ui.Column(c).FillWidth().AlignItems(ui.Center).Padding(16, pageInsetX(c), bottomPad).Children(func() {
 					ui.Column(c).FillWidth().MaxWidth(840).Gap(24).Children(func() {
 						s.viewResourcesHeader(c, a)
 						s.detailPreview(c, true)
@@ -1620,7 +1630,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 				s.resourceListMotion.paint(c, "resource-list-motion", true)
 			}
 			s.resourceSuggestionMotion.paint(c, s.reducedMotion(c), s.windowResized)
-			if !embeddedFooter {
+			if !embeddedFooter && s.hasMoreBelow(s.ResourceScroll) {
 				bottomScrollEdge(c, pal.canvas)
 			}
 		})
@@ -1932,9 +1942,7 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 		} else if !s.hasGroup() && s.GroupCountLoading {
 			pageLoading(c, "正在加载各字幕组资源数量…")
 		} else if !s.hasGroup() {
-			ui.Column(c).Grow(1).Center().Children(func() {
-				caption(c, "先选择一个字幕组。")
-			})
+			s.groupPreviewPane(c, embedded)
 		} else if s.HistoryLoading {
 			pageLoading(c, "正在加载发布记录…")
 		} else if s.HistoryError != "" {
@@ -2367,7 +2375,7 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 	if embedded {
 		ui.Column(c).Padding(0, 0, 24).Children(renderRows)
 	} else {
-		sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Padding(0, insetX, 24, 24)
+		sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Padding(0, insetX, 48, 24)
 		resourceViewport = sc.Bounds()
 		sc.Children(renderRows)
 		if s.resourceListMotion.frame == s.viewFrame {
@@ -2645,24 +2653,21 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 		}
 	}
 	render := func() {
-		outer := ui.Column(c).FillWidth().Background(pal.canvas)
+		outer := ui.Column(c).FillWidth().Background(pal.canvas).BorderWidth(1, 0, 0, 0).BorderColor(pal.line)
 		if embedded {
-			outer.Padding(8, 0, 8)
+			outer.Padding(16, 0, 8)
 		} else {
-			outer.Padding(8, pageInsetX(c), 16)
+			outer.Padding(16, pageInsetX(c), 16)
 		}
 		if centeredWidth > 0 && !embedded {
 			outer.AlignItems(ui.Center)
 		}
 		outer.Children(func() {
-			card := ui.Column(c).FillWidth().Padding(12, 16).Gap(8).
-				Radius(radiusControl).Background(pal.surface).Border(1, pal.outline).
-				Shadow(0, 4, 14, -4, pal.cardShadow)
-			applyDarkTopHighlight(c, card)
+			content := ui.Column(c).FillWidth().Gap(8)
 			if centeredWidth > 0 && !embedded {
-				card.MaxWidth(centeredWidth)
+				content.MaxWidth(centeredWidth)
 			}
-			card.Children(func() {
+			content.Children(func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
 						showFocusedSummary := focused && s.detailReady() && s.canSaveDetailRule() && allRecognizedEpisodes
@@ -3259,25 +3264,56 @@ func (s *State) followTileRef(c *ui.Context, sub *Subscription, width float32, w
 
 func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched int, showCTA, animate bool) {
 	pal := colors(c)
-	ui.Column(c).Absolute().Top(8).Left(8).Right(8).Gap(4).AlignItems(ui.Start).Children(func() {
-		if sub.CheckFailed {
-			posterGlassPill(c, "检查失败", darkPalette.warningInk, true)
-		}
-		if unwatched > 0 {
-			posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true)
-		}
-		if sub.Paused {
-			posterGlassPill(c, "已暂停", pal.muted, true)
-		} else if sub.Active {
-			label := "下载中"
+	var statusText string
+	var statusDot ui.Color
+	var secondaryStatus string
+	var secondaryDot ui.Color
+	switch {
+	case sub.CheckFailed:
+		statusText, statusDot = "检查失败", darkPalette.warningInk
+		switch {
+		case sub.Paused:
+			secondaryStatus, secondaryDot = "已暂停", pal.muted
+		case sub.Active:
+			secondaryStatus, secondaryDot = "下载中", pal.glassInk
 			if sub.Progress > 0 {
-				label = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
+				secondaryStatus = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
 			}
-			posterGlassPill(c, label, pal.glassInk, true)
-		} else if sub.Queued {
-			posterGlassPill(c, "排队中", pal.muted, true)
+		case sub.Queued:
+			secondaryStatus, secondaryDot = "排队中", pal.muted
 		}
-	})
+	case sub.Paused:
+		statusText, statusDot = "已暂停", pal.muted
+	case sub.Active:
+		statusText, statusDot = "下载中", pal.glassInk
+		if sub.Progress > 0 {
+			statusText = fmt.Sprintf("下载中 %d%%", int(sub.Progress*100))
+		}
+	case sub.Queued:
+		statusText, statusDot = "排队中", pal.muted
+	}
+	bottomOffset := posterOverlayInset
+	if sub.Active && sub.Progress > 0 {
+		bottomOffset = 12
+	}
+	if statusText != "" {
+		posterGlassPill(c, statusText, statusDot, true).Absolute().Top(posterOverlayInset).Left(posterOverlayInset)
+	}
+	if unwatched > 0 {
+		unwatchedPill := posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true).Absolute()
+		if statusText != "" && textScale(c) > 1.25 {
+			offset := bottomOffset
+			if showCTA {
+				offset += 48
+			}
+			unwatchedPill.Bottom(offset).Right(posterOverlayInset)
+		} else {
+			unwatchedPill.Top(posterOverlayInset).Right(posterOverlayInset)
+		}
+	}
+	if secondaryStatus != "" && !showCTA {
+		posterGlassPill(c, secondaryStatus, secondaryDot, true).Absolute().Bottom(bottomOffset).Left(posterOverlayInset)
+	}
 	if sub.Active && sub.Progress > 0 {
 		bar := ui.Box(c.Key("follow-progress-" + sub.ID)).Absolute().Bottom(0).Left(0).Right(0).Height(4).Background(pal.mediaBarTrack).Clip()
 		val := float32(sub.Progress)
@@ -3289,12 +3325,8 @@ func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched in
 		})
 	}
 	if showCTA {
-		bottomOffset := float32(8)
-		if sub.Active && sub.Progress > 0 {
-			bottomOffset = 12
-		}
-		cta := ui.Row(c.Key("follow-hover-cta-"+sub.ID)).Absolute().Bottom(bottomOffset).Left(8).Right(8).Center().Gap(4).
-			Padding(8, 12).Radius(radiusSmall).
+		cta := ui.Row(c.Key("follow-hover-cta-"+sub.ID)).Absolute().Bottom(bottomOffset).Left(posterOverlayInset).Right(posterOverlayInset).Center().Gap(4).
+			Padding(8, 12).Radius(posterOverlayRadius).
 			Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
 			Border(1, pal.glassBorder).TextColor(pal.glassInk)
 		if animate {
@@ -4860,25 +4892,32 @@ func (s *State) settings(c *ui.Context) {
 	scroller := ui.Scroll(c.Key("settings-scroll")).TrackScroll(&s.SettingsScroll).Grow(1).MinHeight(0).Padding(topPad, insetX, 48)
 	s.settingsTitle.measurePage(scroller, insetX, topPad)
 	scroller.Children(func() {
-		ui.Column(c).MaxWidth(800).Gap(40).Children(func() {
+		ui.Column(c).MaxWidth(settingsMaxWidth).Gap(40).Children(func() {
 			s.settingsTitle.pageTitle(pageTitle(c, settingsTitle))
 			ui.Column(c.Key("settings-section-appearance")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "外观与动效")
-				s.appearanceSettings(c)
-				ui.Checkbox(c.Key("reduce-effects"), &s.ReduceEffects, "减少动态效果").OnChange(s.save).Disabled(s.Busy)
+				ui.Column(c).FillWidth().Gap(0).Children(func() {
+					ui.Column(c).FillWidth().Gap(12).Padding(0, 0, 16, 0).Children(func() {
+						s.appearanceSettings(c)
+					})
+					ui.Divider(c).Background(pal.line)
+					ui.Box(c).FillWidth().Padding(16, 0, 0, 0).Children(func() {
+						ui.Checkbox(c.Key("reduce-effects"), &s.ReduceEffects, "减少动态效果").OnChange(s.save).Disabled(s.Busy)
+					})
+				})
 			})
 			ui.Column(c.Key("settings-section-download")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 				heading(c, "下载")
-				ui.Column(c.Key("settings-download-location")).FillWidth().Gap(8).Transition(s.panelPositionTransition(c)).Children(func() {
-					ui.Text(c, "下载位置").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-						mono(ui.Text(c, s.Root)).FontSize(textSize(c, textMeta)).TextColor(pal.muted).LineHeight(1.5).Selectable().Grow(1).MinWidth(0)
-						secondary(c, "choose-folder", "选择文件夹", func() {
-							if s.PickFolder != nil {
-								s.PickFolder()
-							}
-						}).Disabled(s.Busy || s.PickFolder == nil)
+				ui.Row(c.Key("settings-download-location")).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(min(float32(220), textSize(c, textBody)*10)).Gap(4).Children(func() {
+						ui.Text(c, "下载位置").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+						mono(ui.Text(c, s.Root)).FontSize(textSize(c, textMeta)).TextColor(pal.muted).LineHeight(1.5).Selectable()
 					})
+					secondary(c, "choose-folder", "选择文件夹", func() {
+						if s.PickFolder != nil {
+							s.PickFolder()
+						}
+					}).Disabled(s.Busy || s.PickFolder == nil)
 				})
 			})
 			ui.Column(c.Key("settings-section-player")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
@@ -4904,39 +4943,44 @@ func (s *State) settings(c *ui.Context) {
 				if s.showAdvancedSettings {
 					ui.Column(c.Key("settings-section-download-advanced")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 						heading(c, "下载参数")
-						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-							ui.Text(c, "同时下载任务数").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(textSize(c, textBody) * 10)
-							ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-								ui.TextInput(c.Key("download-limit"), &s.downloadLimitDraft).Label("填写同时下载任务数").
-									Width(textSize(c, textControl) * 5).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
-									OnChange(func() { s.downloadLimitNotice = "" }).OnSubmit(s.saveDownloadLimit).Disabled(s.Busy)
-								caption(c, "个")
-								secondary(c, "save-download-limit", "保存", s.saveDownloadLimit).Label("保存同时下载任务数").
-									Disabled(s.Busy || s.downloadLimitDraft == downloadLimitText(s.DownloadLimit))
-							})
-						})
-						if s.downloadLimitNotice != "" {
-							notice := ui.Box(c.Key("download-limit-notice")).FillWidth().
-								Transition(s.collapseShiftTransition(c)).
-								Children(func() {
-									if s.downloadLimitError {
-										ui.Text(c, s.downloadLimitNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-									} else {
-										caption(c, s.downloadLimitNotice)
-									}
+						ui.Column(c).FillWidth().Gap(0).Children(func() {
+							ui.Column(c).FillWidth().Gap(8).Padding(0, 0, 12, 0).Children(func() {
+								ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+									ui.Text(c, "同时下载任务数").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(200), textSize(c, textBody)*10))
+									ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
+										applyControlShadow(c, tabular(ui.TextInput(c.Key("download-limit"), &s.downloadLimitDraft))).Label("填写同时下载任务数").
+											Width(textSize(c, textControl) * 5).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
+											OnChange(func() { s.downloadLimitNotice = "" }).OnSubmit(s.saveDownloadLimit).Disabled(s.Busy)
+										caption(c, "个")
+										secondary(c, "save-download-limit", "保存", s.saveDownloadLimit).Label("保存同时下载任务数").
+											Disabled(s.Busy || s.downloadLimitDraft == downloadLimitText(s.DownloadLimit))
+									})
 								})
-							s.applyReducedReveal(c, "download-limit-notice", notice)
-						} else {
-							s.clearReducedReveal("download-limit-notice")
-						}
-						ui.Column(c.Key("settings-download-trackers")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
-							s.trackerSettings(c)
+								if s.downloadLimitNotice != "" {
+									notice := ui.Box(c.Key("download-limit-notice")).FillWidth().
+										Transition(s.collapseShiftTransition(c)).
+										Children(func() {
+											if s.downloadLimitError {
+												ui.Text(c, s.downloadLimitNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+											} else {
+												caption(c, s.downloadLimitNotice)
+											}
+										})
+									s.applyReducedReveal(c, "download-limit-notice", notice)
+								} else {
+									s.clearReducedReveal("download-limit-notice")
+								}
+							})
+							ui.Divider(c).Background(pal.line)
+							ui.Column(c.Key("settings-download-trackers")).FillWidth().Padding(12, 0, 0, 0).Transition(s.panelPositionTransition(c)).Children(func() {
+								s.trackerSettings(c)
+							})
 						})
 					})
 					ui.Column(c.Key("settings-section-source")).FillWidth().Gap(16).Transition(s.panelPositionTransition(c)).Children(func() {
 						heading(c, "番剧来源")
-						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-							ui.Text(c, "蜜柑计划线路").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1)
+						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+							ui.Text(c, "蜜柑计划线路").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(180), textSize(c, textBody)*8))
 							s.glidingSelect(c, "source-route", "蜜柑计划线路", &s.SourceRoute, s.routeLabels(), 260, s.Busy || s.SourceTesting, func() { s.switchSourceRoute(s.SourceRoute) })
 						})
 						if s.SourceTesting || s.SourceRouteError != "" {
