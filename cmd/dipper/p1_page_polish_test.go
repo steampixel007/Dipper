@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/color"
 	"testing"
 	"time"
@@ -255,6 +256,76 @@ func TestUIFollowingPosterBadgesSplitCornersAndConcentricRadius(t *testing.T) {
 			}
 		})
 	}
+
+	pillBounds := func(textRect ui.Rect) ui.Rect {
+		// posterGlassPill adds 1px border + 8px horizontal padding + 6px dot + 6px gap on the left,
+		// 8px padding + 1px border on the right, and 4px padding + 1px border top and bottom.
+		return ui.Rect{
+			X: textRect.X - 21,
+			Y: textRect.Y - 5,
+			W: textRect.W + 30,
+			H: textRect.H + 10,
+		}
+	}
+
+	t.Run("intermediate_scale_125_active_and_unwatched_never_overlap", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		s.Subscriptions = s.Subscriptions[:1]
+		s.Subscriptions[0].Active = true
+		s.Subscriptions[0].Progress = 0.99
+		base := s.Downloads[2]
+		base.Watched = false
+		s.Downloads[2] = base
+		for ep := 2; ep <= 12; ep++ {
+			d := base
+			d.ID = fmt.Sprintf("unwatched-ep-%d", ep)
+			d.Title = fmt.Sprintf("[回归测试组甲] 星海旅记 - %02d [1080p][简繁内封][HEVC].mkv", ep)
+			d.Episode = fmt.Sprintf("%02d", ep)
+			d.Watched = false
+			s.Downloads = append(s.Downloads, d)
+		}
+
+		tt := newTestUIWith(t, s.view, 1200, 860, ui.TesterOptions{
+			Preferences: ui.Preferences{TextScale: 1.25, ReduceMotion: true},
+		})
+		uiScrollTo(t, tt, "下载中 99%")
+		active := pillBounds(requireLayoutBound(t, tt, "下载中 99%", 1200, 860))
+		unwatched := pillBounds(requireLayoutBound(t, tt, "未看 12 集", 1200, 860))
+		if rectsOverlap(active, unwatched) {
+			t.Fatalf("active download and unwatched badges overlap at 125%% scale: active=%+v unwatched=%+v", active, unwatched)
+		}
+	})
+
+	t.Run("intermediate_scale_125_triple_badges_never_overlap", func(t *testing.T) {
+		s := uiFixture(t, "following")
+		s.Subscriptions = s.Subscriptions[:1]
+		s.Subscriptions[0].CheckFailed = true
+		s.Subscriptions[0].LastError = "RSS 请求超时"
+		s.Subscriptions[0].Active = true
+		s.Subscriptions[0].Progress = 0.99
+		base := s.Downloads[2]
+		base.Watched = false
+		s.Downloads[2] = base
+		for ep := 2; ep <= 12; ep++ {
+			d := base
+			d.ID = fmt.Sprintf("triple-unwatched-ep-%d", ep)
+			d.Title = fmt.Sprintf("[回归测试组甲] 星海旅记 - %02d [1080p][简繁内封][HEVC].mkv", ep)
+			d.Episode = fmt.Sprintf("%02d", ep)
+			d.Watched = false
+			s.Downloads = append(s.Downloads, d)
+		}
+
+		tt := newTestUIWith(t, s.view, 1200, 860, ui.TesterOptions{
+			Preferences: ui.Preferences{TextScale: 1.25, ReduceMotion: true},
+		})
+		uiScrollTo(t, tt, "检查失败")
+		failed := pillBounds(requireLayoutBound(t, tt, "检查失败", 1200, 860))
+		active := pillBounds(requireLayoutBound(t, tt, "下载中 99%", 1200, 860))
+		unwatched := pillBounds(requireLayoutBound(t, tt, "未看 12 集", 1200, 860))
+		if rectsOverlap(failed, unwatched) || rectsOverlap(active, unwatched) || rectsOverlap(failed, active) {
+			t.Fatalf("triple poster badges overlap at 125%% scale: failed=%+v active=%+v unwatched=%+v", failed, active, unwatched)
+		}
+	})
 }
 
 func TestUITypeScaleRaisesPageTitleAboveSectionHeading(t *testing.T) {

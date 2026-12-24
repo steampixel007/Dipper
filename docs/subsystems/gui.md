@@ -503,9 +503,10 @@ RSS check failed float above the saved order, followed by follows with
 unwatched completed episodes ordered by most recent completion time. At
 enlarged text scales (`> 100%`), the toolbar scrolls with the poster grid so
 every card remains reachable. Poster tiles carry a `未看 N 集` glass pill in the top-right corner when
-unwatched completed downloads exist (shifting to bottom-right at enlarged text
-scales when the top-left status corner is also occupied so badges never stack or
-overlap) and show `已追平` or `看到第 N 集` beside
+unwatched completed downloads exist (shifting to bottom-right whenever the
+measured widths of the top-left status pill and unwatched pill do not fit side
+by side within the poster width, and lifting above a hover CTA or colliding
+bottom-left secondary status so badges never overlap) and show `已追平` or `看到第 N 集` beside
 the completed count. The `我的追番` navigation entry shows failed checks first,
 then unwatched episode counts when healthy, and falls back to the follow count
 when all completed episodes are watched.

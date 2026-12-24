@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"embed"
 	"fmt"
+	"math"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -244,6 +245,21 @@ func posterGlassPill(c *ui.Context, text string, dotColor ui.Color, showDot bool
 		}
 		tabular(ui.Text(c, text)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.glassInk)
 	})
+}
+
+func posterGlassPillSize(c *ui.Context, text string, showDot bool) (float32, float32) {
+	font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textMeta), Weight: 500, Features: "tnum"}
+	w, h := ui.ShapeText(text, font, 0).Size()
+	width := float32(math.Ceil(float64(w))) + 18 // 8*2 horizontal padding + 1*2 border
+	if showDot {
+		width += 12 // 6 DIP dot + 6 DIP gap
+	}
+	height := float32(math.Ceil(float64(h))) + 10 // 4*2 vertical padding + 1*2 border
+	return width, height
+}
+
+func posterPillsFitRow(posterWidth, leftW, rightW float32) bool {
+	return posterWidth > 0 && leftW+rightW+posterOverlayInset*3 <= posterWidth
 }
 
 func (s *State) hasMoreBelow(scroll ui.ScrollState) bool {
@@ -3223,7 +3239,7 @@ func (s *State) followTileRef(c *ui.Context, sub *Subscription, width float32, w
 		s.trackLibraryCover(c, frame, frame, subID, animeID, false, tile.Hovered(), tile.Hovered() || tile.FocusVisible())
 		frame.Children(func() {
 			s.posterCover(c, tile, a, width)
-			s.followCoverDetails(c, *sub, watch.unwatched, tile.Hovered() || tile.FocusVisible(), true)
+			s.followCoverDetails(c, *sub, width, watch.unwatched, tile.Hovered() || tile.FocusVisible(), true)
 		})
 		ui.Column(c).Gap(4).Children(func() {
 			titleFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textBody), Weight: 500, LineHeight: 1.5}
@@ -3274,7 +3290,7 @@ func (s *State) followTileRef(c *ui.Context, sub *Subscription, width float32, w
 	return tile.OnClick(func() { s.openLibraryPoster(subID, tile.FocusVisible()) })
 }
 
-func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched int, showCTA, animate bool) {
+func (s *State) followCoverDetails(c *ui.Context, sub Subscription, posterWidth float32, unwatched int, showCTA, animate bool) {
 	pal := colors(c)
 	var statusText string
 	var statusDot ui.Color
@@ -3312,11 +3328,29 @@ func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched in
 		posterGlassPill(c, statusText, statusDot, true).Absolute().Top(posterOverlayInset).Left(posterOverlayInset)
 	}
 	if unwatched > 0 {
-		unwatchedPill := posterGlassPill(c, fmt.Sprintf("未看 %d 集", unwatched), pal.glassInk, true).Absolute()
-		if statusText != "" && textScale(c) > 1.25 {
+		unwatchedText := fmt.Sprintf("未看 %d 集", unwatched)
+		unwatchedPill := posterGlassPill(c, unwatchedText, pal.glassInk, true).Absolute()
+		fitsTopRow := true
+		var unwatchedW float32
+		if statusText != "" {
+			statusW, _ := posterGlassPillSize(c, statusText, true)
+			unwatchedW, _ = posterGlassPillSize(c, unwatchedText, true)
+			fitsTopRow = posterPillsFitRow(posterWidth, statusW, unwatchedW)
+		}
+		if statusText != "" && !fitsTopRow {
 			offset := bottomOffset
 			if showCTA {
-				offset += 48
+				_, ctaTextH := ui.ShapeText("进入剧集库", ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}, 0).Size()
+				ctaH := float32(math.Ceil(float64(ctaTextH))) + 18 // 8*2 padding + 1*2 border
+				if ctaH < 40 {
+					ctaH = 40
+				}
+				offset += ctaH + posterOverlayInset
+			} else if secondaryStatus != "" {
+				secondaryW, secondaryH := posterGlassPillSize(c, secondaryStatus, true)
+				if !posterPillsFitRow(posterWidth, secondaryW, unwatchedW) {
+					offset += secondaryH + posterOverlayInset
+				}
 			}
 			unwatchedPill.Bottom(offset).Right(posterOverlayInset)
 		} else {

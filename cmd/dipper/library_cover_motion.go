@@ -358,7 +358,9 @@ func (s *State) paintLibraryCoverMotion(c *ui.Context, watch watchSummaries) {
 					p.Clip(frame.clip, 0, func() { part.draw(p, frame.box, frame.details) })
 				}
 			}})
-			decorations.Children(func() { s.followCoverDetails(c, sub, watch.forSubscription(sub).unwatched, showCTA, false) })
+			decorations.Children(func() {
+				s.followCoverDetails(c, sub, m.posterSize.X, watch.forSubscription(sub).unwatched, showCTA, false)
+			})
 		}
 	})
 }

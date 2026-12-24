@@ -227,8 +227,10 @@ cannot start work twice. Focus stays visible without hover.
 whole at the column width and its original image ratio; while loading or
 missing, 1:1.36. A tile carries the title and, only when it needs the user, a
 failure or live-progress pill anchored top-left and an unwatched count pill
-anchored top-right (moving to bottom-right at enlarged text scales when both
-appear, never stacking vertically over the artwork center). Poster overlays use
+anchored top-right (moving to bottom-right whenever the measured pill widths do
+not fit side by side within the poster width, and lifting above a hover CTA or
+colliding bottom-left secondary status so badges never stack over the artwork
+center or overlap). Poster overlays use
 4 DIP concentric corners inside the 12 DIP poster with 8 DIP inset. Metadata is
 `muted` Meta text. 查看详情 appears on hover or focus. Wrapped titles may
 lengthen a row but never move neighboring posters.
