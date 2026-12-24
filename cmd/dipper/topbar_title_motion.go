@@ -155,6 +155,14 @@ func (m *scrollTitleMotion) topbarTitle(c *ui.Context, key, text string, color u
 
 func (m *scrollTitleMotion) paint(c *ui.Context, key, title string) {
 	if !m.fadePage && (m.progress <= 0 || m.progress >= 1) {
+		if m.pageFont.Size > 0 {
+			// Keep the motion overlay host mounted while staying on the page so
+			// reversing back from either anchor preserves MyGo's scaleWatch state
+			// instead of remounting fresh with a different glyph raster bucket.
+			ui.Overlay(c, func() {
+				ui.Box(c.Key(key)).Absolute().Left(0).Top(0).Size(0, 0).IgnoreInput(true).AccessHidden(true)
+			})
+		}
 		return
 	}
 	pageFont := pageTitleFont(c)
