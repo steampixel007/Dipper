@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -149,11 +150,40 @@ func (d Download) watchFraction() float64 {
 	return f
 }
 
+type playerDetectCache struct {
+	ready    bool
+	mode     string
+	path     string
+	fnPtr    uintptr
+	detected player.Detected
+}
+
+func (s *State) invalidatePlayerDetectCache() {
+	s.playerDetectCache = playerDetectCache{}
+}
+
 func (s *State) detectPlayer() player.Detected {
 	if s.DetectPlayer == nil {
 		return player.Detected{}
 	}
-	return s.DetectPlayer(s.PlayerMode, s.PlayerPath)
+	mode := player.NormalizeMode(s.PlayerMode)
+	path := strings.TrimSpace(s.PlayerPath)
+	fnPtr := reflect.ValueOf(s.DetectPlayer).Pointer()
+	if s.playerDetectCache.ready &&
+		s.playerDetectCache.mode == mode &&
+		s.playerDetectCache.path == path &&
+		s.playerDetectCache.fnPtr == fnPtr {
+		return s.playerDetectCache.detected
+	}
+	detected := s.DetectPlayer(s.PlayerMode, s.PlayerPath)
+	s.playerDetectCache = playerDetectCache{
+		ready:    true,
+		mode:     mode,
+		path:     path,
+		fnPtr:    fnPtr,
+		detected: detected,
+	}
+	return detected
 }
 
 func (s *State) launchExternalPlayer(target player.Detected, opts player.LaunchOptions) (*player.Session, error) {
@@ -795,62 +825,106 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 	}, notice)
 }
 
+func watchRecordFromSnapshot(watchByFile map[string]core.WatchRecord, taskHash, relKey string, singlePlayable bool) (core.WatchRecord, bool) {
+	if singlePlayable {
+		if rec, ok := watchByFile[watchFileLookupKey(taskHash, "")]; ok {
+			return rec, true
+		}
+		if rec, ok := watchByFile[watchFileLookupKey(taskHash, relKey)]; ok {
+			return rec, true
+		}
+		return core.WatchRecord{}, false
+	}
+	rec, ok := watchByFile[watchFileLookupKey(taskHash, relKey)]
+	return rec, ok
+}
+
 func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool) {
-	single := s.singlePlayableForTask(taskHash)
-	relKey := watchRelativeFileKey(folder, path)
-	writeKey := relKey
-	if single {
-		writeKey = ""
+	if s.Busy {
+		return
 	}
 	target := s.detectPlayer()
+	if target.Kind == player.KindNone && s.PlayFile == nil {
+		return
+	}
+	animeID := ""
+	for _, d := range s.Downloads {
+		if strings.EqualFold(d.ID, taskHash) {
+			animeID = d.AnimeID
+			break
+		}
+	}
+	groupSnap := s.snapshotPlaybackGroup(animeID, taskHash, folder)
+	relKey := watchRelativeFileKey(folder, path)
+	playFile := s.PlayFile
+	notice := watchText.openedDefault
 	if target.Kind != player.KindNone {
-		resumeSec := 0.0
-		if !fromStart {
-			if rec, ok := s.watchRecordForFile(taskHash, folder, path, single); ok && !rec.Watched && rec.PositionSec >= player.MinResumeSec {
-				resumeSec = rec.PositionSec
+		notice = watchText.openedMPV
+	}
+	s.runAction(func() error {
+		var playable []string
+		if len(groupSnap.dialogFiles) > 0 {
+			playable = groupSnap.dialogFiles
+		} else if s.Engine != nil && taskHash != "" {
+			if files, err := s.Engine.PlayableFiles(taskHash); err == nil {
+				for _, f := range files {
+					if isPlayableMedia(f) {
+						playable = append(playable, f)
+					}
+				}
 			}
 		}
-		animeID := ""
-		for _, d := range s.Downloads {
-			if strings.EqualFold(d.ID, taskHash) {
-				animeID = d.AnimeID
-				break
+		single := len(playable) <= 1
+		writeKey := relKey
+		if single {
+			writeKey = ""
+		}
+		isPrimary := single || (len(playable) > 1 && watchRelativeFileKey(folder, playable[0]) == writeKey)
+		if target.Kind != player.KindNone {
+			resumeSec := 0.0
+			if !fromStart {
+				if rec, ok := watchRecordFromSnapshot(groupSnap.watchByFile, taskHash, relKey, single); ok && !rec.Watched && rec.PositionSec >= player.MinResumeSec {
+					resumeSec = rec.PositionSec
+				}
 			}
+			primary := playbackTarget{
+				taskHash:       taskHash,
+				folder:         folder,
+				fileKey:        writeKey,
+				relKey:         relKey,
+				singlePlayable: single,
+				isPrimary:      isPrimary,
+			}
+			router, playlist := s.buildPlaybackRouter(groupSnap, path, primary, playable)
+			if _, err := s.launchExternalPlayer(target, player.LaunchOptions{
+				FilePath:      path,
+				ResumeSec:     resumeSec,
+				Playlist:      playlist,
+				ResumeForFile: router.resumeForFile,
+				OnProgress:    router.onProgress,
+			}); err != nil {
+				s.Update(func() {
+					if s.FilesOpen && s.FilesError == "" {
+						s.FilesError = err.Error()
+					}
+				})
+				return err
+			}
+			return nil
 		}
-		groupSnap := s.snapshotPlaybackGroup(animeID, taskHash, folder)
-		isPrimary := single || s.primaryFileKey(taskHash, folder) == writeKey
-		primary := playbackTarget{
-			taskHash:       taskHash,
-			folder:         folder,
-			fileKey:        writeKey,
-			relKey:         relKey,
-			singlePlayable: single,
-			isPrimary:      isPrimary,
+		if err := playFile(path); err != nil {
+			s.Update(func() {
+				if s.FilesOpen && s.FilesError == "" {
+					s.FilesError = err.Error()
+				}
+			})
+			return err
 		}
-		router, playlist := s.buildPlaybackRouter(groupSnap, path, primary, nil)
-		if _, err := s.launchExternalPlayer(target, player.LaunchOptions{
-			FilePath:      path,
-			ResumeSec:     resumeSec,
-			Playlist:      playlist,
-			ResumeForFile: router.resumeForFile,
-			OnProgress:    router.onProgress,
-		}); err != nil && s.FilesError == "" {
-			s.FilesError = err.Error()
+		if taskHash != "" {
+			s.recordWatchProgress(taskHash, folder, writeKey, 0, 0, true)
 		}
-		return
-	}
-	if s.PlayFile == nil {
-		return
-	}
-	if err := s.PlayFile(path); err != nil {
-		if s.FilesError == "" {
-			s.FilesError = err.Error()
-		}
-		return
-	}
-	if taskHash != "" {
-		go s.recordWatchProgress(taskHash, folder, writeKey, 0, 0, true)
-	}
+		return nil
+	}, notice)
 }
 
 func (s *State) setEpisodeWatched(index int, watched bool) {
@@ -1060,42 +1134,15 @@ func (s *State) restoreInMemoryWatch(changes []core.WatchChange) {
 }
 
 func (s *State) nextEpisodeToWatch(animeID string) (int, Download, bool) {
-	indices := s.libraryEpisodes(animeID)
-	// First prefer an unwatched completed episode that already has a resume position,
-	// picking the most recently played one.
-	bestResumeIdx := -1
-	var bestResumeTime time.Time
-	for _, idx := range indices {
-		d := s.Downloads[idx]
-		if !d.hasResumePoint() {
-			continue
-		}
-		if bestResumeIdx < 0 || d.LastPlayedAt.After(bestResumeTime) {
-			bestResumeIdx = idx
-			bestResumeTime = d.LastPlayedAt
-		}
+	proj := s.libraryProjectionFor(animeID)
+	if !proj.hasNext || proj.nextIndex < 0 || proj.nextIndex >= len(s.Downloads) {
+		return -1, Download{}, false
 	}
-	if bestResumeIdx >= 0 {
-		return bestResumeIdx, s.Downloads[bestResumeIdx], true
-	}
-	// Otherwise pick the earliest unwatched completed episode in episode order.
-	for _, idx := range indices {
-		d := s.Downloads[idx]
-		if d.isCompleted() && !d.Watched {
-			return idx, d, true
-		}
-	}
-	return -1, Download{}, false
+	return proj.nextIndex, s.Downloads[proj.nextIndex], true
 }
 
 func (s *State) unwatchedDownloads(animeID string) int {
-	n := 0
-	for _, d := range s.Downloads {
-		if d.AnimeID == animeID && d.isCompleted() && !d.Watched {
-			n++
-		}
-	}
-	return n
+	return s.libraryProjectionFor(animeID).unwatchedCount
 }
 
 type animeWatchSummary struct {
@@ -1288,6 +1335,7 @@ func (s *State) setPlayerMode(mode string) {
 		return
 	}
 	s.SaveError = ""
+	s.invalidatePlayerDetectCache()
 }
 
 func (s *State) savePlayerPath() {
@@ -1295,12 +1343,17 @@ func (s *State) savePlayerPath() {
 		return
 	}
 	draft := strings.TrimSpace(s.playerPathDraft)
+	var validated player.Detected
+	hasValidated := false
 	if draft != "" && s.DetectPlayer != nil {
-		if detected := s.DetectPlayer(player.ModeMPV, draft); detected.Kind == player.KindNone {
+		detected := s.DetectPlayer(player.ModeMPV, draft)
+		if detected.Kind == player.KindNone {
 			s.playerNotice = watchText.pathInvalid
 			s.playerError = true
 			return
 		}
+		validated = detected
+		hasValidated = true
 	}
 	previousPath := s.PlayerPath
 	previousMode := s.PlayerMode
@@ -1317,6 +1370,17 @@ func (s *State) savePlayerPath() {
 	s.SaveError = ""
 	s.playerNotice = watchText.pathSaved
 	s.playerError = false
+	if hasValidated && s.DetectPlayer != nil && player.NormalizeMode(s.PlayerMode) == player.ModeMPV {
+		s.playerDetectCache = playerDetectCache{
+			ready:    true,
+			mode:     player.ModeMPV,
+			path:     draft,
+			fnPtr:    reflect.ValueOf(s.DetectPlayer).Pointer(),
+			detected: validated,
+		}
+	} else {
+		s.invalidatePlayerDetectCache()
+	}
 }
 
 func (s *State) clearPlayerPath() {

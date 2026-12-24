@@ -642,24 +642,11 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 				s.restoreModalDialogFocus(&s.globalSearchDialogNav, s.GlobalSearchOpen, "sidebar-global-search", searchBtn)
 				navItem("browse", "浏览番剧")
 				following := navItem("following", "我的追番")
-				failed := 0
-				for _, sub := range s.Subscriptions {
-					if sub.CheckFailed {
-						failed++
-					}
-				}
-				sidebarFollowingCount(c, following, len(s.Subscriptions), failed, unwatchedTotal)
+				subStats := s.subscriptionStatsSnapshot()
+				sidebarFollowingCount(c, following, len(s.Subscriptions), subStats.failedChecks, unwatchedTotal)
 				downloads := navItem("downloads", "下载")
-				count, failed := 0, 0
-				for _, download := range s.Downloads {
-					if downloadInQueue(download) {
-						count++
-						if download.Failed {
-							failed++
-						}
-					}
-				}
-				sidebarCount(c, downloads, count, failed)
+				dlStats := s.downloadStatsSnapshot()
+				sidebarCount(c, downloads, dlStats.queuedCount, dlStats.failedCount)
 				ui.Spacer(c)
 				navItem("settings", "设置")
 				var helpBtn ui.Element
@@ -1074,16 +1061,7 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 		} else if loading {
 			pageLoading(c, loadingText)
 		} else {
-			var filtered []Anime
-			for _, a := range s.Catalog {
-				if (s.Day < 0 || a.Day == s.Day) && strings.Contains(normalize(a.Title), normalize(strings.TrimSpace(s.Search))) {
-					filtered = append(filtered, a)
-				}
-			}
-			filteredIDs := make([]string, len(filtered))
-			for i, a := range filtered {
-				filteredIDs[i] = a.ID
-			}
+			filtered, filteredIDs := s.filteredCatalogSnapshot()
 			gridKeyboard := s.DayKeyboard || (s.browseMotion.flight != nil && s.browseMotion.flight.keyboard)
 			direction := s.DayDirection
 			if motion.hasLast && (motion.lastCtx.major != major || motion.held != nil) {
@@ -1477,6 +1455,9 @@ func (s *State) enterPage(page string) {
 		s.DownloadHistory = false
 		s.downloadHistoryNav = downloadHistoryNavigation{}
 		s.downloadFilterNav = downloadFilterNavigation{}
+	}
+	if page == "settings" {
+		s.invalidatePlayerDetectCache()
 	}
 	if s.Page == page {
 		return
@@ -2143,7 +2124,7 @@ func (s *State) wordPopover(c *ui.Context, anchor ui.Element, key, word string) 
 			} {
 				o := option
 				order := idx
-				count := s.countRuleMatches(ruleWithWord(s.Rule, word, o.choice))
+				count := s.countRuleMatchesWithWord(word, o.choice)
 				radio := ui.RadioBase(c.Key(fmt.Sprintf("word-choice-%d", o.choice)), &selected, o.choice).
 					Label(o.action+"「"+word+"」的").Row().FillWidth().AlignItems(ui.Center).Gap(8).Padding(8, 12).Radius(radiusSmall).Cursor(ui.CursorPointer)
 				highlighted := choice == o.choice || radio.Hovered()
@@ -3327,27 +3308,7 @@ func (s *State) followCoverDetails(c *ui.Context, sub Subscription, unwatched in
 }
 
 func (s *State) libraryEpisodes(animeID string) []int {
-	indices := make([]int, 0, len(s.Downloads))
-	for i, d := range s.Downloads {
-		if d.AnimeID == animeID {
-			indices = append(indices, i)
-		}
-	}
-	slices.SortStableFunc(indices, func(a, b int) int {
-		ea, oka := episodeNumber(s.Downloads[a].Episode)
-		eb, okb := episodeNumber(s.Downloads[b].Episode)
-		switch {
-		case oka && okb:
-			return cmp.Compare(ea, eb)
-		case oka:
-			return -1
-		case okb:
-			return 1
-		default:
-			return 0
-		}
-	})
-	return indices
+	return s.libraryProjectionFor(animeID).indices
 }
 
 func (s *State) library(c *ui.Context) {
@@ -3359,22 +3320,9 @@ func (s *State) library(c *ui.Context) {
 	}
 	pal := colors(c)
 	insetX := pageInsetX(c)
-	indices := s.libraryEpisodes(sub.AnimeID)
-	episodeCounts := make(map[string]int, len(indices))
-	for _, index := range indices {
-		episodeCounts[episodeLabel(s.Downloads[index].Episode)]++
-	}
-	versionCounts := make(map[string]int)
-	versionLabels := make(map[int]string)
-	for _, index := range indices {
-		d := s.Downloads[index]
-		ep := episodeLabel(d.Episode)
-		if d.Episode != "" && episodeCounts[ep] > 1 {
-			label := versionLabel(core.ParseReleaseVersion(d.Title))
-			versionLabels[index] = label
-			versionCounts[ep+"\x00"+label]++
-		}
-	}
+	proj := s.libraryProjectionFor(sub.AnimeID)
+	indices := proj.indices
+	rowDetails := proj.rowDetails
 	var backBtn ui.Element
 	defer func() {
 		nav := &s.removeDialogNav
@@ -3430,11 +3378,7 @@ func (s *State) library(c *ui.Context) {
 			if position > 0 {
 				ui.Divider(c.Key("episode-sep-" + download.ID)).Background(pal.line).Transition(reorderRowTransition(s.windowResized))
 			}
-			detail := versionLabels[index]
-			if download.Episode == "" || !download.isCompleted() || versionCounts[episodeLabel(download.Episode)+"\x00"+detail] > 1 {
-				detail = download.Title
-			}
-			s.libraryEpisodeRow(c, index, epViewport, detail)
+			s.libraryEpisodeRow(c, index, epViewport, rowDetails[position])
 		}
 	}
 	if textScale(c) > 1 {
@@ -3749,13 +3693,7 @@ func (s *State) hasNewRelease() bool {
 }
 
 func (s *State) completedDownloads(animeID string) int {
-	count := 0
-	for _, d := range s.Downloads {
-		if d.AnimeID == animeID && d.Progress >= 1 && !d.Failed {
-			count++
-		}
-	}
-	return count
+	return s.libraryProjectionFor(animeID).completedCount
 }
 
 func (s *State) clearPreviewFilters() {
@@ -4074,12 +4012,7 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 	s.fadeDownloadHistoryNavigation(c, host)
 	host.Children(func() {
 		if s.DownloadHistory {
-			var hidden []int
-			for i, d := range s.Downloads {
-				if !downloadInQueue(d) {
-					hidden = append(hidden, i)
-				}
-			}
+			hidden := s.downloadStatsSnapshot().historyIndices
 			var backBtn ui.Element
 			defer func() {
 				rnav := &s.removeDialogNav
@@ -5162,7 +5095,7 @@ func (s *State) filesDialog(c *ui.Context) {
 								copyBtn.TextColor(pal.accentInk)
 							}
 							if isPlayableMedia(f.Path) {
-								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFileFromDialog(d.ID, d.Folder, f.Path, false) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk)
+								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFileFromDialog(d.ID, d.Folder, f.Path, false) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk).Disabled(s.Busy)
 							}
 						})
 					}

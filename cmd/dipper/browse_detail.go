@@ -256,7 +256,8 @@ func (s *State) animeSubscriptions(id string) []Subscription {
 }
 
 func (s *State) isFollowingAnime(id string) bool {
-	return slices.ContainsFunc(s.Subscriptions, func(sub Subscription) bool { return sub.AnimeID == id })
+	_, ok := s.subscriptionStatsSnapshot().followedAnime[id]
+	return ok
 }
 
 func followedGroupsText(subs []Subscription) string {

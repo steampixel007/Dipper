@@ -58,8 +58,20 @@ populating the watch summary cache and total unwatched count in the same pass.
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
 for unchanged release titles. Resource sorting, rule matching, collision counts,
-episode choices, submission plans, filtered following lists, and download queue
-snapshots are cached until their underlying inputs change.
+episode choices, submission plans, filtered following lists, download queue
+snapshots, download sidebar/speed/history aggregates, subscription follow-set
+and failure counts, episode library projections (including duplicate-episode
+version labels and next-episode selection), browse catalog normalized titles and
+filtered views, subtitle-group preview summaries and alternative-language
+candidates, title samples, quick words, and word-popover rule match counts are
+cached until their underlying inputs change.
+
+External player detection (`detectPlayer`) caches results per `(PlayerMode,
+PlayerPath)` so staying on Settings does not re-probe `PATH` or the filesystem
+every frame, invalidating when entering Settings or changing player mode or
+path. Launching a file from the download files dialog (`playFileFromDialog`)
+snapshots UI state and runs `PlayableFiles` playlist assembly and player
+startup inside `runAction` off the UI thread, matching `playDownloadWithOptions`.
 
 Global search reuses its matching results until the query, active origin,
 season, remote results, catalog or followed anime change. Download queues,

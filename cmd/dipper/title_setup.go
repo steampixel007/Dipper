@@ -32,6 +32,11 @@ func titlePatternKey(title string) string {
 }
 
 func (s *State) titleSamples() []titleSample {
+	sig := s.currentResourceListContentSignature()
+	cache := &s.resourceContentCache
+	if cache.ready && cache.signature == sig && cache.titleSamplesReady {
+		return cache.titleSamples
+	}
 	var samples []titleSample
 	indexByKey := map[string]int{}
 	var episodeSets []map[string]bool
@@ -61,6 +66,11 @@ func (s *State) titleSamples() []titleSample {
 		}
 		return cmp.Compare(b.count, a.count)
 	})
+	if !cache.ready || cache.signature != sig {
+		*cache = resourceContentCache{signature: sig, ready: true}
+	}
+	cache.titleSamples = samples
+	cache.titleSamplesReady = true
 	return samples
 }
 

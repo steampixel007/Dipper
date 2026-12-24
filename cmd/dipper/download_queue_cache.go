@@ -7,6 +7,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 const downloadFilterCount = int(downloadsQueued) + 1
@@ -222,6 +225,368 @@ func (s *State) downloadQueueRows(queue downloadQueueCache) []downloadQueueRow {
 func (s *State) invalidateDownloadQueueCache() {
 	s.downloadQueueRevision++
 	s.downloadQueueCache = downloadQueueCache{}
+	s.downloadStatsCache = downloadStatsCache{}
+	s.libraryCache = libraryProjection{}
+}
+
+type downloadStatsCache struct {
+	ready          bool
+	revision       uint64
+	signature      uint64
+	queuedCount    int
+	failedCount    int
+	totalDownSpeed float64
+	totalUpSpeed   float64
+	historyIndices []int
+}
+
+func (s *State) downloadStatsSnapshot() downloadStatsCache {
+	cache := s.downloadStatsCache
+	if s.downloadQueueRevision != 0 {
+		if cache.ready && cache.revision == s.downloadQueueRevision {
+			return cache
+		}
+	} else {
+		sig := downloadStatsSignature(s)
+		if cache.ready && cache.signature == sig {
+			return cache
+		}
+		cache.signature = sig
+	}
+	cache = downloadStatsCache{
+		ready:     true,
+		revision:  s.downloadQueueRevision,
+		signature: cache.signature,
+	}
+	for i, d := range s.Downloads {
+		cache.totalDownSpeed += d.DownSpeed
+		cache.totalUpSpeed += d.UpSpeed
+		if downloadInQueue(d) {
+			cache.queuedCount++
+			if d.Failed {
+				cache.failedCount++
+			}
+		} else {
+			cache.historyIndices = append(cache.historyIndices, i)
+		}
+	}
+	s.downloadStatsCache = cache
+	return cache
+}
+
+func downloadStatsSignature(s *State) uint64 {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(s.Downloads)))
+	for _, d := range s.Downloads {
+		hash = hashUint64(hash, math.Float64bits(d.Progress))
+		hash = hashUint64(hash, math.Float64bits(d.DownSpeed))
+		hash = hashUint64(hash, math.Float64bits(d.UpSpeed))
+		var flags uint64
+		if d.Failed {
+			flags |= 1
+		}
+		if d.Stopped {
+			flags |= 2
+		}
+		hash = hashUint64(hash, flags)
+	}
+	return hash
+}
+
+type libraryProjection struct {
+	ready          bool
+	animeID        string
+	revision       uint64
+	watchRevision  uint64
+	signature      uint64
+	indices        []int
+	rowDetails     []string
+	completedCount int
+	unwatchedCount int
+	nextIndex      int
+	hasNext        bool
+}
+
+func (s *State) libraryProjectionFor(animeID string) libraryProjection {
+	cache := s.libraryCache
+	if s.downloadQueueRevision != 0 {
+		if cache.ready && cache.animeID == animeID &&
+			cache.revision == s.downloadQueueRevision &&
+			cache.watchRevision == s.watchSummaryRevision {
+			return cache
+		}
+	} else {
+		sig := libraryDownloadsSignature(s, animeID)
+		if cache.ready && cache.animeID == animeID && cache.signature == sig {
+			return cache
+		}
+		cache.signature = sig
+	}
+
+	indices := make([]int, 0)
+	for i, d := range s.Downloads {
+		if d.AnimeID == animeID {
+			indices = append(indices, i)
+		}
+	}
+	slices.SortStableFunc(indices, func(a, b int) int {
+		ea, oka := episodeNumber(s.Downloads[a].Episode)
+		eb, okb := episodeNumber(s.Downloads[b].Episode)
+		switch {
+		case oka && okb:
+			return cmp.Compare(ea, eb)
+		case oka:
+			return -1
+		case okb:
+			return 1
+		default:
+			return 0
+		}
+	})
+
+	episodeCounts := make(map[string]int, len(indices))
+	completedCount, unwatchedCount := 0, 0
+	bestResumeIdx := -1
+	var bestResumeTime time.Time
+	firstUnwatchedIdx := -1
+	for _, index := range indices {
+		d := s.Downloads[index]
+		episodeCounts[episodeLabel(d.Episode)]++
+		if d.isCompleted() {
+			completedCount++
+			if !d.Watched {
+				unwatchedCount++
+				if firstUnwatchedIdx < 0 {
+					firstUnwatchedIdx = index
+				}
+			}
+		}
+		if d.hasResumePoint() {
+			if bestResumeIdx < 0 || d.LastPlayedAt.After(bestResumeTime) {
+				bestResumeIdx = index
+				bestResumeTime = d.LastPlayedAt
+			}
+		}
+	}
+
+	versionCounts := make(map[string]int)
+	versionLabels := make([]string, len(indices))
+	for pos, index := range indices {
+		d := s.Downloads[index]
+		ep := episodeLabel(d.Episode)
+		if d.Episode != "" && episodeCounts[ep] > 1 {
+			label := versionLabel(core.ParseReleaseVersion(d.Title))
+			versionLabels[pos] = label
+			versionCounts[ep+"\x00"+label]++
+		}
+	}
+	rowDetails := make([]string, len(indices))
+	for pos, index := range indices {
+		d := s.Downloads[index]
+		detail := versionLabels[pos]
+		if d.Episode == "" || !d.isCompleted() || versionCounts[episodeLabel(d.Episode)+"\x00"+detail] > 1 {
+			detail = d.Title
+		}
+		rowDetails[pos] = detail
+	}
+
+	nextIndex, hasNext := -1, false
+	if bestResumeIdx >= 0 {
+		nextIndex, hasNext = bestResumeIdx, true
+	} else if firstUnwatchedIdx >= 0 {
+		nextIndex, hasNext = firstUnwatchedIdx, true
+	}
+
+	proj := libraryProjection{
+		ready:          true,
+		animeID:        animeID,
+		revision:       s.downloadQueueRevision,
+		watchRevision:  s.watchSummaryRevision,
+		signature:      cache.signature,
+		indices:        indices,
+		rowDetails:     rowDetails,
+		completedCount: completedCount,
+		unwatchedCount: unwatchedCount,
+		nextIndex:      nextIndex,
+		hasNext:        hasNext,
+	}
+	s.libraryCache = proj
+	return proj
+}
+
+func libraryDownloadsSignature(s *State, animeID string) uint64 {
+	hash := hashString(resourceHashOffset, animeID)
+	hash = hashUint64(hash, uint64(len(s.Downloads)))
+	for i, d := range s.Downloads {
+		if d.AnimeID != animeID {
+			continue
+		}
+		hash = hashUint64(hash, uint64(i))
+		hash = hashString(hash, d.ID)
+		hash = hashString(hash, d.Title)
+		hash = hashString(hash, d.Episode)
+		hash = hashUint64(hash, math.Float64bits(d.Progress))
+		hash = hashUint64(hash, math.Float64bits(d.WatchPosSec))
+		hash = hashUint64(hash, uint64(d.LastPlayedAt.UnixNano()))
+		var flags uint64
+		if d.Failed {
+			flags |= 1
+		}
+		if d.Watched {
+			flags |= 2
+		}
+		hash = hashUint64(hash, flags)
+	}
+	return hash
+}
+
+type subscriptionStatsCache struct {
+	ready         bool
+	revision      uint64
+	frame         uint64
+	signature     uint64
+	failedChecks  int
+	followedAnime map[string]struct{}
+}
+
+func (s *State) invalidateSubscriptionStatsCache() {
+	s.subscriptionRevision++
+	s.subscriptionStatsCache = subscriptionStatsCache{}
+}
+
+func (s *State) subscriptionStatsSnapshot() subscriptionStatsCache {
+	cache := s.subscriptionStatsCache
+	if s.subscriptionRevision != 0 {
+		if cache.ready && cache.revision == s.subscriptionRevision {
+			return cache
+		}
+	} else {
+		if s.viewFrame != 0 && cache.ready && cache.frame == s.viewFrame {
+			return cache
+		}
+		sig := subscriptionStatsSignature(s)
+		if cache.ready && cache.signature == sig {
+			s.subscriptionStatsCache.frame = s.viewFrame
+			return s.subscriptionStatsCache
+		}
+		cache.signature = sig
+	}
+
+	followed := make(map[string]struct{}, len(s.Subscriptions))
+	failedChecks := 0
+	for _, sub := range s.Subscriptions {
+		followed[sub.AnimeID] = struct{}{}
+		if sub.CheckFailed {
+			failedChecks++
+		}
+	}
+	cache = subscriptionStatsCache{
+		ready:         true,
+		revision:      s.subscriptionRevision,
+		frame:         s.viewFrame,
+		signature:     cache.signature,
+		failedChecks:  failedChecks,
+		followedAnime: followed,
+	}
+	s.subscriptionStatsCache = cache
+	return cache
+}
+
+func subscriptionStatsSignature(s *State) uint64 {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(s.Subscriptions)))
+	for _, sub := range s.Subscriptions {
+		hash = hashString(hash, sub.ID)
+		hash = hashString(hash, sub.AnimeID)
+		if sub.CheckFailed {
+			hash = hashUint64(hash, 1)
+		} else {
+			hash = hashUint64(hash, 0)
+		}
+	}
+	return hash
+}
+
+type browseCatalogCache struct {
+	ready         bool
+	revision      uint64
+	signature     uint64
+	normSignature uint64
+	day           int
+	search        string
+	filtered      []Anime
+	filteredIDs   []string
+}
+
+func (s *State) filteredCatalogSnapshot() ([]Anime, []string) {
+	trimmed := strings.TrimSpace(s.Search)
+	cache := s.browseCatalogCache
+	var sig uint64
+	useRevision := s.catalogContentRevision != 0 && len(s.catalogNormalizedTitles) == len(s.Catalog)
+	if useRevision {
+		if cache.ready && cache.revision == s.catalogContentRevision && cache.day == s.Day && cache.search == trimmed {
+			return cache.filtered, cache.filteredIDs
+		}
+	} else {
+		sig = browseCatalogSignature(s.Catalog)
+		if cache.ready && cache.signature == sig && cache.day == s.Day && cache.search == trimmed {
+			return cache.filtered, cache.filteredIDs
+		}
+		if len(s.catalogNormalizedTitles) != len(s.Catalog) || cache.normSignature != sig {
+			norms := make([]string, len(s.Catalog))
+			for i, a := range s.Catalog {
+				norms[i] = normalize(a.Title)
+			}
+			s.catalogNormalizedTitles = norms
+		}
+	}
+
+	query := normalize(trimmed)
+	var filtered []Anime
+	if s.Day < 0 && query == "" {
+		filtered = s.Catalog
+	} else {
+		filtered = make([]Anime, 0, len(s.Catalog))
+		for i, a := range s.Catalog {
+			if s.Day >= 0 && a.Day != s.Day {
+				continue
+			}
+			if query != "" && !strings.Contains(s.catalogNormalizedTitles[i], query) {
+				continue
+			}
+			filtered = append(filtered, a)
+		}
+	}
+	filteredIDs := make([]string, len(filtered))
+	for i, a := range filtered {
+		filteredIDs[i] = a.ID
+	}
+	next := browseCatalogCache{
+		ready:         true,
+		day:           s.Day,
+		search:        trimmed,
+		filtered:      filtered,
+		filteredIDs:   filteredIDs,
+		normSignature: sig,
+	}
+	if useRevision {
+		next.revision = s.catalogContentRevision
+	} else {
+		next.signature = sig
+	}
+	s.browseCatalogCache = next
+	return filtered, filteredIDs
+}
+
+func browseCatalogSignature(catalog []Anime) uint64 {
+	hash := resourceHashOffset
+	hash = hashUint64(hash, uint64(len(catalog)))
+	for _, a := range catalog {
+		hash = hashString(hash, a.ID)
+		hash = hashString(hash, a.Title)
+		hash = hashUint64(hash, uint64(a.Day))
+	}
+	return hash
 }
 
 func downloadQueueSignature(s *State) uint64 {

@@ -418,6 +418,20 @@ func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
 		launched = append(launched, opts)
 		return nil, nil
 	}
+	updates := make(chan func(), 8)
+	s.Update = func(fn func()) { updates <- fn }
+	drain := func() {
+		deadline := time.NewTimer(3 * time.Second)
+		defer deadline.Stop()
+		for s.Busy {
+			select {
+			case fn := <-updates:
+				fn()
+			case <-deadline.C:
+				t.Fatal("timed out waiting for playback action")
+			}
+		}
+	}
 
 	const hash = "cccccccccccccccccccccccccccccccccccccccc"
 	s.Downloads = []Download{
@@ -439,6 +453,8 @@ func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
 
 	// Playing via "播放此文件" must resume at the task-level 512s position, not 0 or stale 90s.
 	uiClick(t, tt, "播放此文件 "+videoPath)
+	drain()
+	tt.Frame()
 	if len(launched) != 1 || launched[0].ResumeSec != 512 {
 		t.Fatalf("launched from files dialog = %+v, want ResumeSec=512", launched)
 	}
@@ -448,6 +464,7 @@ func TestSingleFileResumeSharedBetweenEpisodeRowAndFilesDialog(t *testing.T) {
 	tt.Frame()
 	uiRequireText(t, tt, "已看")
 	uiClick(t, tt, "播放此文件 "+videoPath)
+	drain()
 	if len(launched) != 2 || launched[1].ResumeSec != 0 {
 		t.Fatalf("launched after marking watched = %+v, want ResumeSec=0", launched)
 	}
@@ -580,6 +597,8 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 	uiRequireText(t, tt, "看到 5:20")
 
 	uiClick(t, tt, "播放此文件 "+ep1)
+	drain()
+	tt.Frame()
 	if len(launched) != 2 || launched[1].ResumeSec != 320 {
 		t.Fatalf("files dialog ep1 launch = %+v, want ResumeSec=320", launched)
 	}
@@ -595,6 +614,8 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 
 	// Playing ep02.mkv at 150s must stay isolated and NOT overwrite ep01.mkv or the episode row.
 	uiClick(t, tt, "播放此文件 "+ep2)
+	drain()
+	tt.Frame()
 	if len(launched) != 3 || launched[2].ResumeSec != 0 {
 		t.Fatalf("files dialog ep2 launch = %+v, want ResumeSec=0", launched)
 	}
@@ -621,10 +642,13 @@ func TestMultiVideoPrimaryFileResumeSharedBetweenRowAndFilesDialog(t *testing.T)
 	}
 	tt.Frame()
 	uiClick(t, tt, "播放此文件 "+ep1)
+	drain()
+	tt.Frame()
 	if len(launched) != 6 || launched[5].ResumeSec != 0 {
 		t.Fatalf("files dialog ep1 after mark watched = %+v, want ResumeSec=0", launched)
 	}
 	uiClick(t, tt, "播放此文件 "+ep2)
+	drain()
 	if len(launched) != 7 || launched[6].ResumeSec != 150 {
 		t.Fatalf("files dialog ep2 after mark watched = %+v, want isolated ResumeSec=150", launched)
 	}
@@ -925,6 +949,16 @@ func TestPlayFileFromDialogBuildsPlaylistAndRoutesSwitch(t *testing.T) {
 	}
 
 	s.playFileFromDialog(hash, folder, ep1, false)
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for s.Busy {
+		select {
+		case fn := <-updates:
+			fn()
+		case <-deadline.C:
+			t.Fatal("timed out waiting for playFileFromDialog")
+		}
+	}
 	if !reflect.DeepEqual(launched.Playlist, []string{ep1, ep2}) {
 		t.Fatalf("dialog Playlist = %v, want [%q %q]", launched.Playlist, ep1, ep2)
 	}

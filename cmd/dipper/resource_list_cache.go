@@ -11,11 +11,26 @@ type resourceMatchResult struct {
 	reason string
 }
 
+type wordCountKey struct {
+	word   string
+	choice wordChoice
+}
+
+type resourceContentCache struct {
+	signature         uint64
+	ready             bool
+	quickWords        []string
+	quickWordsReady   bool
+	titleSamples      []titleSample
+	titleSamplesReady bool
+}
+
 type resourceListCache struct {
 	signature        uint64
 	sorted           []Resource
 	matching         []Resource
 	matches          map[string]resourceMatchResult
+	wordMatchCounts  map[wordCountKey]int
 	choicesSignature uint64
 	choicesReady     bool
 	choices          []Resource
@@ -43,10 +58,11 @@ func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
 
 func (s *State) invalidateResourceListCache() {
 	s.resourceListCache = resourceListCache{}
+	s.resourceContentCache = resourceContentCache{}
 	s.resourceListContentSignatureReady = false
 }
 
-func (s *State) resourceListSnapshot() resourceListCache {
+func (s *State) currentResourceListContentSignature() uint64 {
 	contentSignature := s.resourceListContentSignatureValue
 	if s.viewFrame == 0 || !s.resourceListContentSignatureReady || s.resourceListContentSignatureFrame != s.viewFrame {
 		contentSignature = resourceListContentSignature(s)
@@ -56,6 +72,11 @@ func (s *State) resourceListSnapshot() resourceListCache {
 			s.resourceListContentSignatureReady = true
 		}
 	}
+	return contentSignature
+}
+
+func (s *State) resourceListSnapshot() resourceListCache {
+	contentSignature := s.currentResourceListContentSignature()
 	signature := hashUint64(contentSignature, hashRule(resourceHashOffset, s.Rule))
 	cache := s.resourceListCache
 	if cache.signature == signature {
@@ -111,6 +132,22 @@ func checkedResourcesSignature(base uint64, resources []Resource, checked map[st
 		}
 	}
 	return hash
+}
+
+func (s *State) countRuleMatchesWithWord(word string, choice wordChoice) int {
+	cache := s.resourceListSnapshot()
+	key := wordCountKey{word: word, choice: choice}
+	if cache.wordMatchCounts != nil {
+		if count, ok := cache.wordMatchCounts[key]; ok {
+			return count
+		}
+	}
+	count := s.countRuleMatches(ruleWithWord(s.Rule, word, choice))
+	if s.resourceListCache.wordMatchCounts == nil {
+		s.resourceListCache.wordMatchCounts = make(map[wordCountKey]int, 4)
+	}
+	s.resourceListCache.wordMatchCounts[key] = count
+	return count
 }
 
 func (s *State) collisionEpisodeCount() int {

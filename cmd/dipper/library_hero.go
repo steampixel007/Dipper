@@ -168,8 +168,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 						s.OnlyNew = true
 					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
 				}
-				completedCount := s.completedDownloads(sub.AnimeID)
-				unwatchedCount := s.unwatchedDownloads(sub.AnimeID)
+				proj := s.libraryProjectionFor(sub.AnimeID)
+				completedCount := proj.completedCount
+				unwatchedCount := proj.unwatchedCount
 				tabular(caption(c, fmt.Sprintf("已完成 %d 个下载", completedCount))).
 					ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 				unwatchedKey := "library-unwatched-" + sub.ID
