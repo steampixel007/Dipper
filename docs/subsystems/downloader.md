@@ -205,14 +205,40 @@ alternative is silently destroying a file the user put there.
 
 ## Piece writes and completion
 
-`diskPiece.transfer` maps a piece-relative offset onto the torrent's file
-extents, opening each file for the span it covers. A write that would extend past
-the piece's length is `io.ErrShortWrite`; a read that hits the end is `io.EOF`.
+`diskPiece.transfer` locates the starting file extent with binary search
+($O(\log F)$) and maps a piece-relative offset onto the torrent's file extents.
+A write that would extend past the piece's length is `io.ErrShortWrite`; a read
+that hits the end is `io.EOF`.
 
-`MarkComplete` is ordered deliberately: it `Sync`s every file the piece touches
-**before** recording the completion checkpoint. Reversing that order would let a
-crash leave a checkpoint claiming a piece is on disk when it is not, and the
-resume path would trust it.
+Each `diskTorrent` maintains a bounded, reference-counted per-torrent file
+handle pool (16 handles by default, LRU eviction, 5-second idle timeout swept
+outside `e.mu` on each sample tick). Every cache miss — first access, upgrade
+from read-only to read-write, or reopen after eviction/release — runs the full
+`openPayload` path validation (`checkPath` case-collision and reparse-point
+checks, `root.Lstat`, `os.Root.OpenFile`, and `singleLink`). Cache hits reuse
+the verified `*os.File` directly via `ReadAt` / `WriteAt` / `Sync`.
+
+Handle release is deterministic so Windows file deletion and playback never hit
+sharing violations:
+
+- Moving a task to `transferSeeding` or listing playable files releases any
+  cached writable (`O_RDWR`) handles (`releaseWriters` / `CloseWriters`),
+  leaving seeding reads on `O_RDONLY` handles that age out when idle.
+- Moving a task to `transferWaiting` releases all cached handles
+  (`releaseFiles`).
+- Detaching a task (`Pause`, `Stop`, `Remove`, auto-stop, error, conflict
+  recovery, or `Engine.Close`) calls `diskTorrent.Close()`, which waits for all
+  in-flight opens and I/O references to finish and close every `*os.File` before
+  closing `os.Root`.
+
+`MarkComplete` is ordered deliberately: for every file the piece touches (found
+with the same binary search), it ensures every completed `WriteAt` on that file
+has been flushed by `f.Sync()` through the pooled writable handle **before**
+recording the completion checkpoint. Per-file write/sync sequence numbers
+coalesce concurrent `MarkComplete` syncs and avoid redundant `Sync()` calls on
+already-synced unmodified files during re-verification, while preserving the
+strict happens-before invariant that completion is never persisted before the
+piece's bytes are synced to disk.
 
 Every storage error is stored into an `atomic.Pointer[taskFailure]` on the
 torrent, so a failure raised inside the torrent library's goroutines still

@@ -7,28 +7,62 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/anacrolix/generics"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
 )
 
+const (
+	defaultMaxOpenHandles    = 16
+	defaultHandleIdleTimeout = 5 * time.Second
+)
+
 type taskFailure struct{ err error }
 
 type diskStorage struct {
-	folder     string
-	completion storage.PieceCompletion
-	failure    *atomic.Pointer[taskFailure]
-	task       Task
-	ownership  *ownership
+	folder      string
+	completion  storage.PieceCompletion
+	failure     *atomic.Pointer[taskFailure]
+	task        Task
+	ownership   *ownership
+	now         func() time.Time
+	maxOpen     int
+	idleTimeout time.Duration
+
+	mu      sync.Mutex
+	closed  bool
+	current *diskTorrent
 }
 
 type diskFile struct {
 	name           string
 	offset, length int64
+}
+
+type pooledFile struct {
+	fileIndex int
+	file      *os.File
+	writable  bool
+	refs      int
+	retired   bool
+	lastUsed  time.Time
+	prev      *pooledFile
+	next      *pooledFile
+}
+
+type fileSyncState struct {
+	writeSeq      uint64
+	syncedSeq     uint64
+	syncInFlight  bool
+	syncTargetSeq uint64
+	lastSyncErr   error
+	syncGen       uint64
 }
 
 type diskTorrent struct {
@@ -37,15 +71,95 @@ type diskTorrent struct {
 	completion storage.PieceCompletion
 	hash       metainfo.Hash
 	failure    *atomic.Pointer[taskFailure]
+
+	poolMu      sync.Mutex
+	poolCond    *sync.Cond
+	closed      bool
+	rootClosed  bool
+	handles     map[int]*pooledFile
+	lruHead     *pooledFile
+	lruTail     *pooledFile
+	openCount   int
+	opening     int
+	retiredOpen int
+	maxOpen     int
+	idleTimeout time.Duration
+	now         func() time.Time
+	fileSync    []fileSyncState
+
+	// Optional hooks for tests and benchmarks.
+	onOpenPayload func(name string, flags int)
+	onSyncFile    func(name string)
+	syncFunc      func(*os.File, string) error
 }
 
 func (s *diskStorage) OpenTorrent(_ context.Context, info *metainfo.Info, hash metainfo.Hash) (storage.TorrentImpl, error) {
+	s.mu.Lock()
+	closed := s.closed
+	s.mu.Unlock()
+	if closed {
+		return storage.TorrentImpl{}, os.ErrClosed
+	}
 	d, err := s.open(info, hash)
 	if err != nil {
 		s.failure.Store(&taskFailure{err})
 		return storage.TorrentImpl{}, err
 	}
-	return storage.TorrentImpl{Piece: d.piece, Close: d.root.Close}, nil
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		_ = d.Close()
+		return storage.TorrentImpl{}, os.ErrClosed
+	}
+	prev := s.current
+	s.current = d
+	s.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
+	}
+	return storage.TorrentImpl{
+		Piece:        d.piece,
+		Close:        d.Close,
+		CloseWriters: d.releaseWriters,
+	}, nil
+}
+
+func (s *diskStorage) torrent() *diskTorrent {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.current
+}
+
+func (s *diskStorage) evictIdle(now time.Time) {
+	if d := s.torrent(); d != nil {
+		d.evictIdle(now)
+	}
+}
+
+func (s *diskStorage) releaseFiles() error {
+	if d := s.torrent(); d != nil {
+		return d.releaseFiles()
+	}
+	return nil
+}
+
+func (s *diskStorage) releaseWriters() error {
+	if d := s.torrent(); d != nil {
+		return d.releaseWriters()
+	}
+	return nil
+}
+
+func (s *diskStorage) close() error {
+	s.mu.Lock()
+	s.closed = true
+	d := s.current
+	s.current = nil
+	s.mu.Unlock()
+	if d != nil {
+		return d.Close()
+	}
+	return nil
 }
 
 func (s *diskStorage) open(info *metainfo.Info, hash metainfo.Hash) (_ *diskTorrent, err error) {
@@ -84,7 +198,25 @@ func (s *diskStorage) open(info *metainfo.Info, hash metainfo.Hash) (_ *diskTorr
 			root.Close()
 		}
 	}()
-	d := &diskTorrent{root: root, completion: s.completion, hash: hash, failure: s.failure}
+	maxOpen := s.maxOpen
+	if maxOpen <= 0 {
+		maxOpen = defaultMaxOpenHandles
+	}
+	idleTimeout := s.idleTimeout
+	if idleTimeout == 0 {
+		idleTimeout = defaultHandleIdleTimeout
+	}
+	d := &diskTorrent{
+		root:        root,
+		completion:  s.completion,
+		hash:        hash,
+		failure:     s.failure,
+		handles:     make(map[int]*pooledFile, min(len(files), maxOpen)),
+		maxOpen:     maxOpen,
+		idleTimeout: idleTimeout,
+		now:         s.now,
+	}
+	d.poolCond = sync.NewCond(&d.poolMu)
 	for _, file := range files {
 		name := file.name
 		if err = checkPath(root, name); err != nil {
@@ -116,7 +248,461 @@ func (s *diskStorage) open(info *metainfo.Info, hash metainfo.Hash) (_ *diskTorr
 		}
 		d.files = append(d.files, file)
 	}
+	// Start writeSeq at 1 so the first MarkComplete on any file still executes
+	// a Sync before recording completion, even when verifying pre-existing data.
+	d.fileSync = make([]fileSyncState, len(d.files))
+	for i := range d.fileSync {
+		d.fileSync[i].writeSeq = 1
+	}
 	return d, nil
+}
+
+func (d *diskTorrent) currentTime() time.Time {
+	if d.now != nil {
+		return d.now()
+	}
+	return time.Now()
+}
+
+func (d *diskTorrent) lruRemoveLocked(h *pooledFile) {
+	if h.prev != nil {
+		h.prev.next = h.next
+	} else if d.lruHead == h {
+		d.lruHead = h.next
+	}
+	if h.next != nil {
+		h.next.prev = h.prev
+	} else if d.lruTail == h {
+		d.lruTail = h.prev
+	}
+	h.prev = nil
+	h.next = nil
+}
+
+func (d *diskTorrent) lruPushFrontLocked(h *pooledFile) {
+	h.prev = nil
+	h.next = d.lruHead
+	if d.lruHead != nil {
+		d.lruHead.prev = h
+	} else {
+		d.lruTail = h
+	}
+	d.lruHead = h
+}
+
+func (d *diskTorrent) lruMoveToFrontLocked(h *pooledFile) {
+	if d.lruHead == h {
+		return
+	}
+	d.lruRemoveLocked(h)
+	d.lruPushFrontLocked(h)
+}
+
+func (d *diskTorrent) evictIdleAndExcessLocked(now time.Time) []*pooledFile {
+	var toClose []*pooledFile
+	if d.idleTimeout > 0 {
+		for cur := d.lruTail; cur != nil; {
+			prev := cur.prev
+			if cur.refs == 0 && now.Sub(cur.lastUsed) >= d.idleTimeout {
+				delete(d.handles, cur.fileIndex)
+				d.lruRemoveLocked(cur)
+				cur.retired = true
+				toClose = append(toClose, cur)
+			}
+			cur = prev
+		}
+	}
+	for cur := d.lruTail; cur != nil && len(d.handles) > d.maxOpen; {
+		prev := cur.prev
+		if cur.refs == 0 {
+			delete(d.handles, cur.fileIndex)
+			d.lruRemoveLocked(cur)
+			cur.retired = true
+			toClose = append(toClose, cur)
+		}
+		cur = prev
+	}
+	return toClose
+}
+
+func (d *diskTorrent) finishClosing(files []*pooledFile, retiredClosed int) error {
+	if len(files) == 0 {
+		return nil
+	}
+	var errs []error
+	for _, h := range files {
+		if err := h.file.Close(); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	d.poolMu.Lock()
+	d.openCount -= len(files)
+	d.retiredOpen -= retiredClosed
+	d.poolCond.Broadcast()
+	d.poolMu.Unlock()
+	return errors.Join(errs...)
+}
+
+func (d *diskTorrent) acquireFile(fileIndex int, writable bool) (*pooledFile, error) {
+	d.poolMu.Lock()
+	if d.closed {
+		d.poolMu.Unlock()
+		return nil, os.ErrClosed
+	}
+	var upgradeClose *pooledFile
+	if h, ok := d.handles[fileIndex]; ok {
+		if !writable || h.writable {
+			h.refs++
+			h.lastUsed = d.currentTime()
+			d.lruMoveToFrontLocked(h)
+			d.poolMu.Unlock()
+			return h, nil
+		}
+		// Upgrade cached read-only handle to read-write.
+		delete(d.handles, fileIndex)
+		d.lruRemoveLocked(h)
+		h.retired = true
+		if h.refs == 0 {
+			upgradeClose = h
+		} else {
+			d.retiredOpen++
+		}
+	}
+	// Pin root open while openPayload executes outside poolMu.
+	d.opening++
+	name := d.files[fileIndex].name
+	openHook := d.onOpenPayload
+	d.poolMu.Unlock()
+
+	if upgradeClose != nil {
+		_ = d.finishClosing([]*pooledFile{upgradeClose}, 0)
+	}
+
+	flags := os.O_RDONLY
+	if writable {
+		flags = os.O_RDWR
+	}
+	if openHook != nil {
+		openHook(name, flags)
+	}
+	f, err := openPayload(d.root, name, flags)
+	if err != nil {
+		d.poolMu.Lock()
+		d.opening--
+		d.poolCond.Broadcast()
+		d.poolMu.Unlock()
+		return nil, err
+	}
+
+	now := d.currentTime()
+	d.poolMu.Lock()
+	if d.closed {
+		// Keep d.opening pinned until f.Close completes so Close never returns
+		// with an OS handle still open.
+		d.poolMu.Unlock()
+		_ = f.Close()
+		d.poolMu.Lock()
+		d.opening--
+		d.poolCond.Broadcast()
+		d.poolMu.Unlock()
+		return nil, os.ErrClosed
+	}
+
+	var toClose []*pooledFile
+	if existing, ok := d.handles[fileIndex]; ok {
+		if !writable || existing.writable {
+			existing.refs++
+			existing.lastUsed = now
+			d.lruMoveToFrontLocked(existing)
+			d.poolMu.Unlock()
+			_ = f.Close()
+			d.poolMu.Lock()
+			d.opening--
+			d.poolCond.Broadcast()
+			d.poolMu.Unlock()
+			return existing, nil
+		}
+		delete(d.handles, fileIndex)
+		d.lruRemoveLocked(existing)
+		existing.retired = true
+		if existing.refs == 0 {
+			toClose = append(toClose, existing)
+		} else {
+			d.retiredOpen++
+		}
+	}
+
+	h := &pooledFile{
+		fileIndex: fileIndex,
+		file:      f,
+		writable:  writable,
+		refs:      1,
+		lastUsed:  now,
+	}
+	d.handles[fileIndex] = h
+	d.lruPushFrontLocked(h)
+	d.openCount++
+	d.opening--
+	toClose = append(toClose, d.evictIdleAndExcessLocked(now)...)
+	d.poolCond.Broadcast()
+	d.poolMu.Unlock()
+
+	if len(toClose) > 0 {
+		_ = d.finishClosing(toClose, 0)
+	}
+	return h, nil
+}
+
+func (d *diskTorrent) releaseFile(h *pooledFile, wrote bool, ioErr error) error {
+	now := d.currentTime()
+	var toClose []*pooledFile
+	retiredClosed := 0
+
+	d.poolMu.Lock()
+	if wrote {
+		d.fileSync[h.fileIndex].writeSeq++
+	}
+	if ioErr != nil && !errors.Is(ioErr, io.EOF) && !h.retired {
+		delete(d.handles, h.fileIndex)
+		d.lruRemoveLocked(h)
+		h.retired = true
+		if h.refs > 1 {
+			d.retiredOpen++
+		}
+		h.refs--
+		if h.refs == 0 {
+			toClose = append(toClose, h)
+		}
+	} else {
+		h.refs--
+		if h.retired {
+			if h.refs == 0 {
+				toClose = append(toClose, h)
+				retiredClosed = 1
+			}
+		} else if h.refs == 0 {
+			h.lastUsed = now
+			d.lruMoveToFrontLocked(h)
+			toClose = append(toClose, d.evictIdleAndExcessLocked(now)...)
+		}
+	}
+	d.poolMu.Unlock()
+
+	if len(toClose) == 0 {
+		return nil
+	}
+	return d.finishClosing(toClose, retiredClosed)
+}
+
+func (d *diskTorrent) evictIdle(now time.Time) {
+	d.poolMu.Lock()
+	if d.closed || d.idleTimeout <= 0 {
+		d.poolMu.Unlock()
+		return
+	}
+	var toClose []*pooledFile
+	for cur := d.lruTail; cur != nil; {
+		prev := cur.prev
+		if cur.refs == 0 && now.Sub(cur.lastUsed) >= d.idleTimeout {
+			delete(d.handles, cur.fileIndex)
+			d.lruRemoveLocked(cur)
+			cur.retired = true
+			toClose = append(toClose, cur)
+		}
+		cur = prev
+	}
+	d.poolMu.Unlock()
+	if len(toClose) > 0 {
+		_ = d.finishClosing(toClose, 0)
+	}
+}
+
+func (d *diskTorrent) releaseWriters() error {
+	d.poolMu.Lock()
+	var toClose []*pooledFile
+	for index, h := range d.handles {
+		if !h.writable {
+			continue
+		}
+		delete(d.handles, index)
+		d.lruRemoveLocked(h)
+		h.retired = true
+		if h.refs == 0 {
+			toClose = append(toClose, h)
+		} else {
+			d.retiredOpen++
+		}
+	}
+	d.poolMu.Unlock()
+
+	err := d.finishClosing(toClose, 0)
+
+	d.poolMu.Lock()
+	for d.retiredOpen > 0 {
+		d.poolCond.Wait()
+	}
+	d.poolMu.Unlock()
+	return err
+}
+
+func (d *diskTorrent) releaseFiles() error {
+	d.poolMu.Lock()
+	var toClose []*pooledFile
+	for index, h := range d.handles {
+		delete(d.handles, index)
+		d.lruRemoveLocked(h)
+		h.retired = true
+		if h.refs == 0 {
+			toClose = append(toClose, h)
+		} else {
+			d.retiredOpen++
+		}
+	}
+	d.poolMu.Unlock()
+
+	err := d.finishClosing(toClose, 0)
+
+	d.poolMu.Lock()
+	for d.retiredOpen > 0 {
+		d.poolCond.Wait()
+	}
+	d.poolMu.Unlock()
+	return err
+}
+
+func (d *diskTorrent) openHandleCount() int {
+	d.poolMu.Lock()
+	defer d.poolMu.Unlock()
+	return d.openCount
+}
+
+func (d *diskTorrent) Close() error {
+	d.poolMu.Lock()
+	if d.closed {
+		for !d.rootClosed {
+			d.poolCond.Wait()
+		}
+		d.poolMu.Unlock()
+		return nil
+	}
+	d.closed = true
+	var toClose []*pooledFile
+	for index, h := range d.handles {
+		delete(d.handles, index)
+		d.lruRemoveLocked(h)
+		h.retired = true
+		if h.refs == 0 {
+			toClose = append(toClose, h)
+		} else {
+			d.retiredOpen++
+		}
+	}
+	d.poolCond.Broadcast()
+	d.poolMu.Unlock()
+
+	closeErr := d.finishClosing(toClose, 0)
+
+	d.poolMu.Lock()
+	for d.openCount > 0 || d.opening > 0 {
+		d.poolCond.Wait()
+	}
+	d.poolMu.Unlock()
+
+	rootErr := d.root.Close()
+
+	d.poolMu.Lock()
+	d.rootClosed = true
+	d.poolCond.Broadcast()
+	d.poolMu.Unlock()
+
+	return errors.Join(closeErr, rootErr)
+}
+
+func (d *diskTorrent) syncFile(fileIndex int) error {
+	d.poolMu.Lock()
+	if d.closed {
+		d.poolMu.Unlock()
+		return os.ErrClosed
+	}
+	state := &d.fileSync[fileIndex]
+	target := state.writeSeq
+	for {
+		if d.closed {
+			d.poolMu.Unlock()
+			return os.ErrClosed
+		}
+		if state.syncedSeq >= target {
+			d.poolMu.Unlock()
+			return nil
+		}
+		if state.syncInFlight {
+			gen := state.syncGen
+			covers := state.syncTargetSeq >= target
+			for !d.closed && state.syncInFlight && state.syncGen == gen {
+				d.poolCond.Wait()
+			}
+			if d.closed {
+				d.poolMu.Unlock()
+				return os.ErrClosed
+			}
+			if state.syncedSeq >= target {
+				d.poolMu.Unlock()
+				return nil
+			}
+			if covers && state.lastSyncErr != nil {
+				err := state.lastSyncErr
+				d.poolMu.Unlock()
+				return err
+			}
+			continue
+		}
+
+		// Record the latest completed write sequence before Sync starts so any
+		// write that finishes concurrently during Sync requires a follow-up Sync.
+		syncSeq := state.writeSeq
+		state.syncInFlight = true
+		state.syncTargetSeq = syncSeq
+		state.syncGen++
+		state.lastSyncErr = nil
+		syncHook := d.onSyncFile
+		syncFn := d.syncFunc
+		name := d.files[fileIndex].name
+		d.poolMu.Unlock()
+
+		h, err := d.acquireFile(fileIndex, true)
+		if err == nil {
+			if syncHook != nil {
+				syncHook(name)
+			}
+			if syncFn != nil {
+				err = syncFn(h.file, name)
+			} else {
+				err = h.file.Sync()
+			}
+			closeErr := d.releaseFile(h, false, err)
+			err = errors.Join(err, closeErr)
+		}
+
+		d.poolMu.Lock()
+		state.syncInFlight = false
+		if err == nil {
+			if syncSeq > state.syncedSeq {
+				state.syncedSeq = syncSeq
+			}
+			state.lastSyncErr = nil
+		} else {
+			state.lastSyncErr = err
+		}
+		d.poolCond.Broadcast()
+		if err != nil {
+			d.poolMu.Unlock()
+			return err
+		}
+		if state.syncedSeq >= target {
+			d.poolMu.Unlock()
+			return nil
+		}
+	}
 }
 
 func safeComponent(s string) error {
@@ -151,6 +737,12 @@ func (p *diskPiece) WriteAt(b []byte, off int64) (int, error) {
 	return n, err
 }
 
+func firstFileForOffset(files []diskFile, pos int64) int {
+	return sort.Search(len(files), func(i int) bool {
+		return files[i].offset+files[i].length > pos
+	})
+}
+
 func (p *diskPiece) transfer(b []byte, off int64, write bool) (int, error) {
 	if off < 0 || off > p.pieceInfo.Length() {
 		return 0, io.ErrUnexpectedEOF
@@ -164,29 +756,28 @@ func (p *diskPiece) transfer(b []byte, off int64, write bool) (int, error) {
 	}
 	pos := p.pieceInfo.Offset() + off
 	n := 0
-	for _, file := range p.files {
-		if len(b) == 0 {
+	idx := firstFileForOffset(p.files, pos)
+	for i := idx; i < len(p.files) && len(b) > 0; i++ {
+		file := p.files[i]
+		if file.offset > pos {
 			break
 		}
-		if pos < file.offset || pos >= file.offset+file.length {
+		if file.length == 0 {
 			continue
 		}
 		chunk := b[:min(int64(len(b)), file.offset+file.length-pos)]
-		flags := os.O_RDONLY
-		if write {
-			flags = os.O_RDWR
-		}
-		f, err := openPayload(p.root, file.name, flags)
+		h, err := p.acquireFile(i, write)
 		if err != nil {
 			return n, err
 		}
 		var count int
 		if write {
-			count, err = f.WriteAt(chunk, pos-file.offset)
+			count, err = h.file.WriteAt(chunk, pos-file.offset)
 		} else {
-			count, err = f.ReadAt(chunk, pos-file.offset)
+			count, err = h.file.ReadAt(chunk, pos-file.offset)
 		}
-		err = errors.Join(err, f.Close())
+		releaseErr := p.releaseFile(h, write && count > 0, err)
+		err = errors.Join(err, releaseErr)
 		n += count
 		if err != nil {
 			return n, err
@@ -215,15 +806,9 @@ func (p *diskPiece) MarkComplete() (result error) {
 	}()
 	// Persist content before publishing its completion checkpoint.
 	start, end := p.pieceInfo.Offset(), p.pieceInfo.Offset()+p.pieceInfo.Length()
-	for _, file := range p.files {
-		if file.offset >= end || file.offset+file.length <= start {
-			continue
-		}
-		f, err := openPayload(p.root, file.name, os.O_RDWR)
-		if err != nil {
-			return err
-		}
-		if err = errors.Join(f.Sync(), f.Close()); err != nil {
+	idx := firstFileForOffset(p.files, start)
+	for i := idx; i < len(p.files) && p.files[i].offset < end; i++ {
+		if err := p.syncFile(i); err != nil {
 			return err
 		}
 	}

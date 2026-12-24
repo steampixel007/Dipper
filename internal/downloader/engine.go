@@ -129,6 +129,7 @@ type checkpoint struct {
 type entry struct {
 	savedTask
 	torrent         *torrent.Torrent
+	storage         *diskStorage
 	failure         atomic.Pointer[taskFailure]
 	generation      atomic.Uint64
 	previous        observation
@@ -395,14 +396,14 @@ func (e *Engine) Ensure(task Task) error {
 		return err
 	}
 	if err := requestCtx.Err(); err != nil {
-		j.torrent.Drop()
+		_ = e.detachLocked(j)
 		return err
 	}
 	e.tasks[j.ID] = j
 	e.enqueueLocked(j)
 	if err = e.saveLocked(); err != nil {
 		delete(e.tasks, j.ID)
-		j.torrent.Drop()
+		_ = e.detachLocked(j)
 		return err
 	}
 	e.scheduleLocked(false)
@@ -552,21 +553,25 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec) error {
 	}
 	j.failure.Store(nil)
 	epoch := j.generation.Add(1)
-	spec.Storage = &diskStorage{folder: j.Folder, completion: e.completion, failure: &j.failure, task: j.Task, ownership: e.ownership}
+	store := &diskStorage{folder: j.Folder, completion: e.completion, failure: &j.failure, task: j.Task, ownership: e.ownership, now: e.engineNow}
+	spec.Storage = store
 	spec.DisallowDataDownload, spec.DisallowDataUpload = true, true
 	spec.IgnoreUnverifiedPieceCompletion = true
 	t, added, err := e.client.AddTorrentSpec(spec)
 	if err != nil {
+		_ = store.close()
 		return fmt.Errorf("add torrent: %w", err)
 	}
 	if !added {
+		_ = store.close()
 		return errors.New("torrent is already attached to another task")
 	}
 	if failure := j.failure.Load(); failure != nil {
 		t.Drop()
+		_ = store.close()
 		return failure.err
 	}
-	j.torrent, j.err, j.requested, j.metadataSaved = t, nil, false, false
+	j.torrent, j.storage, j.err, j.requested, j.metadataSaved = t, store, nil, false, false
 	j.appliedTrackers = injected
 	j.InfoHash = t.InfoHash().HexString()
 	j.Complete = false
@@ -578,7 +583,8 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec) error {
 	})
 	if err = e.saveMetadataLocked(j); err != nil {
 		t.Drop()
-		j.torrent = nil
+		_ = store.close()
+		j.torrent, j.storage = nil, nil
 		return err
 	}
 	return nil
@@ -690,6 +696,9 @@ func (e *Engine) DeleteUnownedConflictAndResume(id, folder, path string) error {
 	if err := e.checkConflictFolderLocked(id, j.Folder, folder); err != nil {
 		return err
 	}
+	if err := e.detachLocked(j); err != nil {
+		return err
+	}
 	if err := e.ownership.deleteUnownedFile(folder, path); err != nil {
 		return err
 	}
@@ -748,10 +757,20 @@ func (e *Engine) changeIntentLocked(j *entry, action string) error {
 
 func (e *Engine) detachLocked(j *entry) error {
 	if j.torrent == nil {
+		if j.storage != nil {
+			err := j.storage.close()
+			j.storage = nil
+			return err
+		}
 		return nil
 	}
 	metaErr := e.saveMetadataLocked(j)
 	j.torrent.Drop()
+	var closeErr error
+	if j.storage != nil {
+		closeErr = j.storage.close()
+		j.storage = nil
+	}
 	stats := j.torrent.Stats()
 	j.Policy.UploadedBytes += counterDelta(j.previous.up, stats.BytesWrittenData.Int64())
 	j.Policy.DownloadedBytes += counterDelta(j.previous.down, stats.BytesReadData.Int64())
@@ -759,7 +778,7 @@ func (e *Engine) detachLocked(j *entry) error {
 	j.transfer, j.idleDownload = transferWaiting, 0
 	j.previous = observation{}
 	j.upSpeed, j.downSpeed = 0, 0
-	return metaErr
+	return errors.Join(metaErr, closeErr)
 }
 
 // Remove forgets a task: the torrent is dropped, the task leaves the durable
@@ -1007,6 +1026,7 @@ func (e *Engine) runSampleTick() {
 		seq       uint64
 		now       time.Time
 		needWrite bool
+		storages  []*diskStorage
 	)
 	e.mu.Lock()
 	if !e.closed {
@@ -1016,6 +1036,11 @@ func (e *Engine) runSampleTick() {
 			e.sampleLocked(j, now, awake, online)
 		}
 		e.scheduleLocked(online)
+		for _, j := range e.tasks {
+			if j.storage != nil {
+				storages = append(storages, j.storage)
+			}
+		}
 		if e.needsPeriodicCheckpointLocked(now) {
 			snap = e.buildCheckpointLocked()
 			dir = e.dir
@@ -1025,6 +1050,9 @@ func (e *Engine) runSampleTick() {
 		}
 	}
 	e.mu.Unlock()
+	for _, s := range storages {
+		s.evictIdle(now)
+	}
 	if !needWrite {
 		return
 	}
@@ -1123,6 +1151,9 @@ func (e *Engine) downloadFiles(id string) ([]DownloadedFile, error) {
 	}
 	if !j.Complete {
 		return nil, nil
+	}
+	if j.storage != nil {
+		_ = j.storage.releaseWriters()
 	}
 	files, err := e.ownership.files(j.Task)
 	if err != nil {
