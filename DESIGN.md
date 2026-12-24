@@ -145,13 +145,13 @@ the MyGo text scale.
 
 | Role | Size | Weight | Color | Use |
 | --- | --- | --- | --- | --- |
-| Title | 22 | 700 | `ink` | Page and anime titles |
+| Title | 24 | 700 | `ink` | Page and anime titles |
 | Section | 18 | 600 | `ink` | Section and dialog headings |
 | Body | 16 | 500 emphasis, 400 content | `ink` | Poster titles, row titles, content |
 | Control | 14 | 500 | `ink` | Buttons, navigation, status labels |
 | Meta | 14 | 400 | `muted` | Sizes, times, group names, speeds |
 
-Nothing is smaller than 14. Line height is 1.3 for 22, 1.35 for 18 and 1.5 for 14 and 16.
+Nothing is smaller than 14. Line height is 1.3 for 24, 1.35 for 18 and 1.5 for 14 and 16.
 Large text is never solved by shrinking it.
 
 ## Geometry
@@ -182,10 +182,13 @@ is 1320 × 860. The grid's outer edges align with the page title.
 
 ### Radius
 
-Radius follows component size and level, from 8 to 24.
+Radius follows component size and level, from 8 to 24, with 4 DIP concentric
+inner radius (`coverRadius - 8`) for overlays inset 8 DIP inside a 12 DIP
+poster.
 
 | Radius | Components |
 | --- | --- |
+| 4 | Concentric poster glass pills and poster hover CTA (`12 - 8`) |
 | 8 | Inputs, inline and compact buttons, segment items, menu items, pills |
 | 12 | Buttons, navigation items, posters, segmented well |
 | 16 | Menus, popovers, select panels |
@@ -223,9 +226,12 @@ cannot start work twice. Focus stays visible without hover.
 **Posters.** The whole tile, title included, is the target. The poster is shown
 whole at the column width and its original image ratio; while loading or
 missing, 1:1.36. A tile carries the title and, only when it needs the user, a
-failure or live-progress pill. Metadata is `muted` Meta text. 查看详情 appears on
-hover or focus. Wrapped titles may lengthen a row but never move neighboring
-posters.
+failure or live-progress pill anchored top-left and an unwatched count pill
+anchored top-right (moving to bottom-right at enlarged text scales when both
+appear, never stacking vertically over the artwork center). Poster overlays use
+4 DIP concentric corners inside the 12 DIP poster with 8 DIP inset. Metadata is
+`muted` Meta text. 查看详情 appears on hover or focus. Wrapped titles may
+lengthen a row but never move neighboring posters.
 
 **Lists.** Rows are separated by 16 DIP above and below their content, with a
 `chrome` fill on hover. A hairline is allowed between episode rows. A group
@@ -514,14 +520,20 @@ Every page obeys the rules above. What is specific to each:
    group names), synopsis, available subtitle groups and external links; its
    body scrolls on its own, its primary action reuses the loaded detail, and
    followed anime also offer 进入剧集库. Back restores its reading position.
-2. **Choose and follow.** The anime title, release group and watch version lead.
-   Version choices show resolution, subtitle language, episode coverage and
-   typical size. Encoding, container and similar technical fields expand on
-   request and appear immediately when needed to distinguish versions or assess
-   playback compatibility. Download all aired episodes or follow future
-   updates with one confirmation. The footer shows the selection size and
-   destination. Original-title filtering and exact release selection remain
-   available when needed.
+2. **Choose and follow.** The anime title, release group and watch version lead
+   with unnumbered section headings (`观看版本`, `已播出的 N 集`). Version
+   choices show resolution, subtitle language, episode coverage and typical size
+   with tabular numerals. Encoding, container and similar technical fields
+   expand on request and appear immediately when needed to distinguish versions
+   or assess playback compatibility. Download all aired episodes or follow
+   future updates with one confirmation. The anchored footer sits flat on
+   `canvas` under a subtle `line` divider, shows the selection size and
+   destination, and leaves safe scroll padding so the last item is never
+   occluded. When selecting a subtitle group before an explicit pick, the
+   recommended group highlights on the left (with tabular resource counts) and
+   shows its version and recent-release preview immediately on the right.
+   Original-title filtering and exact release selection remain available when
+   needed.
 3. **My Follows.** The title, search and add, then the poster grid. Failed checks
    sort first and keep their retry. The main click opens the episode library.
 4. **Episode library.** The anime title with its group and status, a management
@@ -544,12 +556,14 @@ Every page obeys the rules above. What is specific to each:
    `停止分享`, or `重试`) stays visible at rest while secondary row actions
    appear on intent.
 6. **Settings.** Appearance, download location, playback, notifications,
-   window behavior and updates lead. Advanced download parameters, trackers,
-   source routes, upload/sharing and proxy settings expand together under
-   高级设置. Automatic player detection reports the result and makes custom
-   path editing optional. The download sharing-policy link reveals and
-   scrolls to the appropriate settings. Saved light, dark and system
-   preferences apply at once.
+   window behavior and updates lead inside a `720 DIP` maximum-width column with
+   standard left-label/value and right-action row alignment separated by subtle
+   `line` hairlines between sibling rows. Advanced download parameters,
+   trackers, source routes, upload/sharing and proxy settings expand together
+   under 高级设置. Automatic player detection reports the result and makes
+   custom path editing optional. The download sharing-policy link reveals and
+   scrolls to the appropriate settings. Saved light, dark and system preferences
+   apply at once.
 
 Close-window behavior keeps the existing ask, background or quit preference.
 Platform-specific close and activation behavior is not a visual decision.

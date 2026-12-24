@@ -32,7 +32,7 @@ components, and interaction conventions are specified in
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
 | `covers.go`, `cover_disk.go` | Cover demand, decoding, and memory and disk caches |
 | `appearance.go` | Light/dark neutral palettes, accent tokens, control theme, and motion curves |
-| `typography.go` | Type scale (`>=14 DIP`, `22 DIP` page title), 4 DIP grid geometry, radius scale (`8–24 DIP`), button/dialog/scroll-edge helpers |
+| `typography.go` | Type scale (`>=14 DIP`, `24 DIP` page title), 4 DIP grid geometry, radius scale (`8–24 DIP` plus `4 DIP` concentric poster overlay), `720 DIP` settings width, button/dialog/scroll-edge helpers |
 | `fonts.go` | Embedded Geist sans (`400`, `500`, `600`, `700`) and Geist Mono (`400`, `500`) weights registered with CJK fallback |
 | `toast.go` | Global floating `ToastViewportBase` overlay in the top-right topbar band for cross-page notices and undo actions |
 | `icons.go` | Embedded Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke, `24×24` alignment box) |
@@ -121,19 +121,26 @@ opaque canvas background and no divider, showing a compact title on sub-pages
 or once a top-level page scrolls. Page content is clipped below it; `uiScrollTo`
 relies on that slot. Browse filters sit directly on the page, with weekdays
 below. Poster radii share the 12 DIP cover token and deepen their shadow on
-hover. Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
+hover; poster glass pills and hover CTAs inset 8 DIP inside the poster with a
+concentric 4 DIP corner radius. Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
 by size and hierarchy, and all spacing stays on the 4 DIP grid at 1.5×
 spaciousness. Navigation counts share the label row at normal text size and move
 below the label when text is enlarged; bottom sidebar utilities left-align with
 icons to match the main navigation rail, and the top bar omits a duplicate help
-button. Sticky dialog, detail, and drawer footers use a bottom `glass.ScrollEdge`
-fade above their divider. Settings appearance uses visual theme
-preview cards. `visual_system_test.go`, `design_system_test.go`, `toast_and_downloads_test.go`,
-and `ui_polish_test.go` verify registered Geist and Geist Mono weights, `tnum`
-digit alignment, `>= 3:1` `controlBorder` contrast, zero hardcoded `ui.Hex`
-outside `appearance.go`, cross-page floating toasts without layout shift,
-Downloads row hierarchy and always-visible primary transfer actions, Reicon icon
-box geometry, warm neutral chrome, flat unboxed layout, accent area budget, dark
+button. Sticky dialog and drawer footers use a bottom `glass.ScrollEdge` fade
+above their divider; detail and resource pages sit on a flat top-divided
+`canvas` footer with safe bottom scroll padding and show `bottomScrollEdge` only
+while more scrollable content remains below the viewport. Settings uses a `720
+DIP` max-width row grid with subtle `line` hairlines between sibling rows and
+visual theme preview cards. `visual_system_test.go`, `design_system_test.go`,
+`toast_and_downloads_test.go`, `p1_page_polish_test.go`, and `ui_polish_test.go`
+verify registered Geist and Geist Mono weights, `tnum` digit alignment, `>= 3:1`
+`controlBorder` contrast, zero hardcoded `ui.Hex` outside `appearance.go`,
+cross-page floating toasts without layout shift, Downloads row hierarchy and
+always-visible primary transfer actions, footer non-occlusion, settings row
+width and 200% reflow, default subtitle-group preview, split-corner poster
+badges and concentric radii, `24 DIP` page title scale, Reicon icon box
+geometry, warm neutral chrome, flat unboxed layout, accent area budget, dark
 monochrome ivory primary accent, selected navigation, count alignment, visual
 theme preview cards, single-row split browse toolbar, clickable group chips and
 collapsible download group titles, shared-folder deduplication, keyboard
@@ -495,8 +502,10 @@ button, and an empty result offers a separate clear action. Cards whose last
 RSS check failed float above the saved order, followed by follows with
 unwatched completed episodes ordered by most recent completion time. At
 enlarged text scales (`> 100%`), the toolbar scrolls with the poster grid so
-every card remains reachable. Poster tiles carry a `未看 N 集` glass pill when
-unwatched completed downloads exist and show `已追平` or `看到第 N 集` beside
+every card remains reachable. Poster tiles carry a `未看 N 集` glass pill in the top-right corner when
+unwatched completed downloads exist (shifting to bottom-right at enlarged text
+scales when the top-left status corner is also occupied so badges never stack or
+overlap) and show `已追平` or `看到第 N 集` beside
 the completed count. The `我的追番` navigation entry shows failed checks first,
 then unwatched episode counts when healthy, and falls back to the follow count
 when all completed episodes are watched.
@@ -694,10 +703,15 @@ Subtitle-group selection supports a local name search with a result count and
 one-click reset. Search is case/width insensitive, retains source order and
 never changes the active group, filter draft or release selection. Results keep
 their original source indices so a filtered click selects the correct group.
-Known complete counts are shown as resource counts; a truncated or absent
+When no group is explicitly active yet and candidate groups exist, the picker
+highlights the recommended group on the left (with `tnum`-aligned resource
+counts and hover/selected row anchors) and displays its resource summary,
+version preview, recent releases, and a `选择此字幕组` action immediately on the
+right without mutating `State.Group`. Known complete counts are shown as resource counts; a truncated or absent
 count offers the release history without claiming a total. A new anime clears
 the search. Picker cards mark a group the
-anime already follows with a 正在追 badge. `group_picker_test.go` covers typing, selection and recovery.
+anime already follows with a 正在追 badge. `group_picker_test.go` and
+`p1_page_polish_test.go` cover typing, default preview, selection and recovery.
 Re-selecting the current group closes the picker without resetting the release
 scroll position; selecting another group resets it for the new history.
 Search remains clearable if a later source refresh leaves zero or one group.
