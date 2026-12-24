@@ -16,7 +16,7 @@ const (
 	textControl textRole = 14
 	textBody    textRole = 16
 	textSection textRole = 18
-	textTitle   textRole = 22
+	textTitle   textRole = 24
 )
 
 const (
@@ -33,11 +33,14 @@ const (
 	compactPaddingY float32 = 8
 	compactPaddingX float32 = 16
 
-	sidebarWidth float32 = 224
-	topbarHeight float32 = 64
-	coverRadius  float32 = radiusControl
-	posterGapX   float32 = 24
-	posterGapY   float32 = 36
+	sidebarWidth        float32 = 224
+	topbarHeight        float32 = 64
+	coverRadius         float32 = radiusControl
+	posterOverlayInset  float32 = 8
+	posterOverlayRadius float32 = coverRadius - posterOverlayInset
+	posterGapX          float32 = 24
+	posterGapY          float32 = 36
+	settingsMaxWidth    float32 = 720
 )
 
 func textScale(c *ui.Context) float32 {

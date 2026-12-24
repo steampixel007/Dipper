@@ -1413,67 +1413,76 @@ func (s *State) playerStatusText() (string, bool) {
 func (s *State) playerSettings(c *ui.Context) {
 	pal := colors(c)
 	mode := player.NormalizeMode(s.PlayerMode)
-	ui.Column(c).Gap(16).Children(func() {
+	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		heading(c, watchText.sectionTitle)
-		ui.Text(c, watchText.modeLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
-		ui.RadioGroup(c, func() {
-			ui.Row(c).Wrap().Gap(24).Children(func() {
-				for _, choice := range []struct{ value, label string }{
-					{player.ModeAuto, watchText.modeAuto},
-					{player.ModeMPV, watchText.modeMPV},
-					{player.ModeSystem, watchText.modeSystem},
-				} {
-					ui.Radio(c.Key("player-mode-"+choice.value), &mode, choice.value, choice.label).
-						OnChange(func() { s.setPlayerMode(mode) }).Disabled(s.Busy)
-				}
-			})
-		})
-		if mode == player.ModeAuto {
-			label := "自定义播放器路径"
-			if s.showPlayerPath {
-				label = "收起播放器路径"
-			}
-			s.disclosureToggle(c, "toggle-player-path", label, label, s.showPlayerPath, false, pal.accentInk, func() {
-				s.showPlayerPath = !s.showPlayerPath
-			}).AlignSelf(ui.Start)
-		}
-		if mode == player.ModeMPV || (mode == player.ModeAuto && s.showPlayerPath) {
-			panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
-				ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-					applyControlShadow(c, mono(ui.TextInput(c.Key("player-path"), &s.playerPathDraft))).
-						Label(watchText.pathLabel).Placeholder(watchText.pathPlaceholder).
-						Grow(1).MinWidth(260).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
-						OnChange(func() { s.playerNotice = ""; s.playerError = false }).
-						OnSubmit(s.savePlayerPath).Disabled(s.Busy)
-					if s.PickPlayerPath != nil {
-						secondary(c, "choose-player-path", watchText.choosePlayer, s.PickPlayerPath).Disabled(s.Busy)
+		ui.Column(c).FillWidth().Gap(0).Children(func() {
+			ui.Column(c).FillWidth().Gap(12).Children(func() {
+				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+					ui.Text(c, watchText.modeLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(160), textSize(c, textBody)*8))
+					if mode == player.ModeAuto {
+						label := "自定义播放器路径"
+						if s.showPlayerPath {
+							label = "收起播放器路径"
+						}
+						s.disclosureToggle(c, "toggle-player-path", label, label, s.showPlayerPath, false, pal.accentInk, func() {
+							s.showPlayerPath = !s.showPlayerPath
+						})
 					}
-					secondary(c, "save-player-path", watchText.savePath, s.savePlayerPath).
-						Disabled(s.Busy || strings.TrimSpace(s.playerPathDraft) == strings.TrimSpace(s.PlayerPath))
-					if strings.TrimSpace(s.PlayerPath) != "" || strings.TrimSpace(s.playerPathDraft) != "" {
-						quiet(c, "clear-player-path", watchText.clearPath, s.clearPlayerPath).Disabled(s.Busy)
+				})
+				ui.RadioGroup(c, func() {
+					ui.Row(c).Wrap().Gap(20).Children(func() {
+						for _, choice := range []struct{ value, label string }{
+							{player.ModeAuto, watchText.modeAuto},
+							{player.ModeMPV, watchText.modeMPV},
+							{player.ModeSystem, watchText.modeSystem},
+						} {
+							ui.Radio(c.Key("player-mode-"+choice.value), &mode, choice.value, choice.label).
+								OnChange(func() { s.setPlayerMode(mode) }).Disabled(s.Busy)
+						}
+					})
+				})
+				ui.Box(c.Key("player-status-row")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
+					if s.playerNotice != "" {
+						if s.playerError {
+							ui.Text(c, s.playerNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+						} else {
+							caption(c, s.playerNotice)
+						}
+					} else {
+						statusText, isErr := s.playerStatusText()
+						if isErr {
+							ui.Text(c, statusText).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
+						} else {
+							caption(c, statusText)
+						}
 					}
 				})
 			})
-			s.applyReducedReveal(c, "player-path-panel", panel)
-		} else {
-			s.clearReducedReveal("player-path-panel")
-		}
-		ui.Box(c.Key("player-status-row")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
-			if s.playerNotice != "" {
-				if s.playerError {
-					ui.Text(c, s.playerNotice).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-				} else {
-					caption(c, s.playerNotice)
-				}
+			if mode == player.ModeMPV || (mode == player.ModeAuto && s.showPlayerPath) {
+				panel := ui.Column(c.Key("player-path-panel")).FillWidth().Gap(12).Padding(16, 0, 0, 0).Transition(s.collapseShiftTransition(c)).Children(func() {
+					ui.Divider(c).Background(pal.line)
+					ui.Column(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).Children(func() {
+						ui.Text(c, watchText.pathLabel).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
+						ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+							applyControlShadow(c, mono(ui.TextInput(c.Key("player-path"), &s.playerPathDraft))).
+								Label(watchText.pathLabel).Placeholder(watchText.pathPlaceholder).
+								Grow(1).MinWidth(220).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
+								OnChange(func() { s.playerNotice = ""; s.playerError = false }).
+								OnSubmit(s.savePlayerPath).Disabled(s.Busy)
+							if s.PickPlayerPath != nil {
+								secondary(c, "choose-player-path", watchText.choosePlayer, s.PickPlayerPath).Disabled(s.Busy)
+							}
+							secondary(c, "save-player-path", watchText.savePath, s.savePlayerPath).
+								Disabled(s.Busy || strings.TrimSpace(s.playerPathDraft) == strings.TrimSpace(s.PlayerPath))
+							if strings.TrimSpace(s.PlayerPath) != "" || strings.TrimSpace(s.playerPathDraft) != "" {
+								quiet(c, "clear-player-path", watchText.clearPath, s.clearPlayerPath).Disabled(s.Busy)
+							}
+						})
+					})
+				})
+				s.applyReducedReveal(c, "player-path-panel", panel)
 			} else {
-				statusText, isErr := s.playerStatusText()
-				if isErr {
-					ui.Text(c, statusText).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-				} else {
-					caption(c, statusText)
-				}
+				s.clearReducedReveal("player-path-panel")
 			}
 		})
 	})

@@ -41,9 +41,9 @@ func (s *State) proxySettings(c *ui.Context) {
 			Fly:       true,
 		}
 	}
-	ui.Column(c).Gap(12).Children(func() {
-		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-			ui.Column(c).Grow(1).MinWidth(textSize(c, textBody) * 10).Gap(4).Children(func() {
+	ui.Column(c).FillWidth().Gap(12).Children(func() {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+			ui.Column(c).Grow(1).MinWidth(min(float32(200), textSize(c, textBody)*10)).Gap(4).Children(func() {
 				ui.Text(c, "代理").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
 				caption(c, s.proxyDescription())
 			})

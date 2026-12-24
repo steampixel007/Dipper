@@ -326,7 +326,7 @@ func TestUIEpisodeLibraryFlightSettlesImmediatelyOnResize(t *testing.T) {
 		t.Fatalf("resize did not put the cover directly into the header: hero=%d elsewhere=%d", atHero, awayFromHero)
 	}
 	tt.Advance(400 * time.Millisecond)
-	if diff := countDiffPixels(onResize, tt.Image(), ui.Rect{X: 275, Y: 130, W: 75, H: 90}, 2); diff > 0 {
+	if diff := countDiffPixels(onResize, tt.Image(), ui.Rect{X: 275, Y: 138, W: 75, H: 90}, 2); diff > 0 {
 		t.Fatalf("the settled cover changed %d pixels after resize", diff)
 	}
 }

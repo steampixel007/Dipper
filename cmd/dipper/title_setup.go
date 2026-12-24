@@ -419,9 +419,9 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 	s.focusedCard(c, func() {
 		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 			if hasTemplate {
-				heading(c, "1. 已按样本生成追番条件")
+				heading(c, "已按样本生成追番条件")
 			} else {
-				heading(c, "1. 按标题词追番")
+				heading(c, "按标题词追番")
 			}
 			ui.Spacer(c)
 			if len(s.UndoFilters) > 0 {

@@ -121,35 +121,49 @@ func (s *State) saveTransferLimits() {
 }
 
 func (s *State) transferSettings(c *ui.Context) {
+	pal := colors(c)
 	draft := &s.TransferLimits
-	s.limitRow(c, "upload", "全局上传上限", "MiB/s", &draft.upload)
-	s.limitRow(c, "duration", "分享时长", "分钟", &draft.duration)
-	s.limitRow(c, "ratio", "分享率上限", ":1", &draft.ratio)
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-		caption(c, "下载完成后，"+s.seedStopRule()+"。").Grow(1).MinWidth(0)
-		secondary(c, "save-transfer-limits", "保存限额", s.saveTransferLimits).Disabled(s.Busy || !draft.dirty())
-	})
-	if draft.message != "" {
-		msg := ui.Box(c.Key("transfer-limits-message")).FillWidth().
-			Transition(s.collapseShiftTransition(c)).Children(func() {
-			if draft.failed {
-				ui.Text(c, draft.message).FontSize(textSize(c, textMeta)).TextColor(colors(c).errorInk).LineHeight(1.5)
+	ui.Column(c).FillWidth().Gap(0).Children(func() {
+		ui.Box(c).FillWidth().Padding(0, 0, 12, 0).Children(func() {
+			s.limitRow(c, "upload", "全局上传上限", "MiB/s", &draft.upload)
+		})
+		ui.Divider(c).Background(pal.line)
+		ui.Box(c).FillWidth().Padding(12, 0).Children(func() {
+			s.limitRow(c, "duration", "分享时长", "分钟", &draft.duration)
+		})
+		ui.Divider(c).Background(pal.line)
+		ui.Box(c).FillWidth().Padding(12, 0).Children(func() {
+			s.limitRow(c, "ratio", "分享率上限", ":1", &draft.ratio)
+		})
+		ui.Divider(c).Background(pal.line)
+		ui.Column(c).FillWidth().Gap(12).Padding(12, 0, 0, 0).Children(func() {
+			ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+				caption(c, "下载完成后，"+s.seedStopRule()+"。").Grow(1).MinWidth(0)
+				secondary(c, "save-transfer-limits", "保存限额", s.saveTransferLimits).Disabled(s.Busy || !draft.dirty())
+			})
+			if draft.message != "" {
+				msg := ui.Box(c.Key("transfer-limits-message")).FillWidth().
+					Transition(s.collapseShiftTransition(c)).Children(func() {
+					if draft.failed {
+						ui.Text(c, draft.message).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					} else {
+						caption(c, draft.message)
+					}
+				})
+				s.applyReducedReveal(c, "transfer-limits-message", msg)
 			} else {
-				caption(c, draft.message)
+				s.clearReducedReveal("transfer-limits-message")
 			}
 		})
-		s.applyReducedReveal(c, "transfer-limits-message", msg)
-	} else {
-		s.clearReducedReveal("transfer-limits-message")
-	}
+	})
 }
 
 func (s *State) limitRow(c *ui.Context, key, label, unit string, input *limitInput) {
 	pal := colors(c)
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-		fieldLabel := ui.Text(c, label).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(textSize(c, textBody) * 10)
-		ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
-			ui.TextInput(c.Key(key+"-limit"), &input.value).LabelledBy(fieldLabel).Width(textSize(c, textControl) * 6).
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+		fieldLabel := ui.Text(c, label).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(180), textSize(c, textBody)*10))
+		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
+			applyControlShadow(c, tabular(ui.TextInput(c.Key(key+"-limit"), &input.value))).LabelledBy(fieldLabel).Width(textSize(c, textControl) * 6).
 				MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 				Disabled(input.unlimited || s.Busy).OnSubmit(s.saveTransferLimits)
 			ui.Text(c, unit).Width(textSize(c, textControl) * 4).FontSize(textSize(c, textMeta)).TextColor(pal.muted)

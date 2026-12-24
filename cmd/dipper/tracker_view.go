@@ -14,8 +14,8 @@ import (
 )
 
 func (s *State) trackerSettings(c *ui.Context) {
-	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-		ui.Text(c, "查找下载来源").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(colors(c).ink).LineHeight(1.5).Grow(1).MinWidth(200)
+	ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
+		ui.Text(c, "查找下载来源").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(colors(c).ink).LineHeight(1.5).Grow(1).MinWidth(min(float32(180), textSize(c, textBody)*10))
 		var manageBtn ui.Element
 		manageBtn = secondary(c, "manage-trackers", "管理地址", func() {
 			s.beginModalDialog(&s.trackerDialogNav, "manage-trackers", manageBtn.Bounds(), manageBtn.FocusVisible())
