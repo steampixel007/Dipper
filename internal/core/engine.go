@@ -500,19 +500,24 @@ func (c *Core) RemoveTask(ctx context.Context, hash string, redownload bool, rem
 		}
 	}
 	c.mu.Unlock()
+	var release func()
 	defer func() {
+		// Clear removing before releasing delivery so the next holder of the
+		// slot never sees a stale removing count from this completed removal.
 		c.mu.Lock()
 		c.removing[hash]--
 		if c.removing[hash] == 0 {
 			delete(c.removing, hash)
 		}
 		c.mu.Unlock()
+		if release != nil {
+			release()
+		}
 	}()
-	release, err := c.acquireDelivery(ctx)
+	release, err = c.acquireDelivery(ctx)
 	if err != nil {
 		return err
 	}
-	defer release()
 	if err := c.writeTx(ctx, func(tx *sql.Tx) error {
 		record, err := taskByHash(ctx, tx, hash)
 		if err == nil {
