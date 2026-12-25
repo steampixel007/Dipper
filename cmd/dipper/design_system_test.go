@@ -13,7 +13,7 @@ import (
 )
 
 func TestDesignSystemRegistersGeistWeights(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	families := ui.FontFamilies()
 	found := false
 	for _, f := range families {
@@ -51,7 +51,7 @@ func TestDesignSystemRegistersGeistWeights(t *testing.T) {
 }
 
 func TestDesignSystemIconsUseReiconStrokeAndBox(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	if !strings.Contains(reiconSVGPrefix, `stroke-width="1.5"`) || !strings.Contains(reiconSVGPrefix, `stroke="currentColor"`) {
 		t.Fatalf("icon SVG prefix does not enforce Reicon 1.5px outline stroke: %s", reiconSVGPrefix)
 	}
@@ -222,7 +222,7 @@ func TestDesignSystemControlBorderContrastMeetsThreeToOne(t *testing.T) {
 }
 
 func TestDesignSystemRegistersGeistMonoAndTabularNumerals(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	families := ui.FontFamilies()
 	found := false
 	for _, f := range families {

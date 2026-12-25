@@ -36,6 +36,7 @@ type downloadNotice struct {
 	SubscriptionID string
 	Title          string
 	Body           string
+	CoverURL       string
 	CoverBytes     []byte
 	Silent         bool
 }
@@ -183,7 +184,7 @@ func (s *State) flushNotifyBatch(animeID string) {
 		SubscriptionID: batch.SubscriptionID,
 		Title:          noticeTitle,
 		Body:           noticeBody,
-		CoverBytes:     s.cachedCoverBytes(batch.AnimeID),
+		CoverURL:       coverURL(s.anime(batch.AnimeID).Cover),
 		Silent:         s.NotifySilent,
 	}
 	if s.SendNotification != nil {
@@ -191,24 +192,43 @@ func (s *State) flushNotifyBatch(animeID string) {
 	}
 }
 
-func (s *State) cachedCoverBytes(animeID string) []byte {
-	if s.CoverDir == "" {
-		return nil
+func (s *State) deliverNotificationAsync(n downloadNotice, deliver func(downloadNotice)) {
+	if deliver == nil {
+		return
 	}
-	anime := s.anime(animeID)
-	url := coverURL(anime.Cover)
-	if url == "" {
+	coverDir := s.CoverDir
+	ctx := s.Ctx
+	go func() {
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		if len(n.CoverBytes) == 0 && n.CoverURL != "" {
+			n.CoverBytes = s.readCachedCoverBytes(coverDir, n.CoverURL)
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return
+		}
+		deliver(n)
+	}()
+}
+
+func (s *State) readCachedCoverBytes(coverDir, url string) []byte {
+	if coverDir == "" || url == "" {
 		return nil
 	}
 	hash := coverCacheKey(url)
-	data, ok := s.coverLoader.disk.read(s.CoverDir, hash)
+	data, ok := s.coverLoader.disk.read(coverDir, hash)
 	if !ok || len(data) == 0 {
-		data, ok = s.coverLoader.preparedDisk.read(preparedCoverDir(s.CoverDir), hash)
+		data, ok = s.coverLoader.preparedDisk.read(preparedCoverDir(coverDir), hash)
 	}
 	if !ok || len(data) == 0 {
 		return nil
 	}
 	return data
+}
+
+func (s *State) cachedCoverBytes(animeID string) []byte {
+	return s.readCachedCoverBytes(s.CoverDir, coverURL(s.anime(animeID).Cover))
 }
 
 func (s *State) handleNotificationClick(animeID, subID string) {

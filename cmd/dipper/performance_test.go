@@ -31,7 +31,7 @@ func versionComparisonFixture(episodes int) *State {
 }
 
 func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	for _, episodes := range []int{24, 120, 240} {
 		b.Run(fmt.Sprintf("%dEpisodes", episodes), func(b *testing.B) {
 			s := versionComparisonFixture(episodes)
@@ -47,7 +47,7 @@ func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
 }
 
 func TestUIVersionComparisonRebuildAllocationsScaleWithList(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	allocations := func(episodes int) float64 {
 		s := versionComparisonFixture(episodes)
 		tt := newTestUI(t, s.view, 1320, 860)
@@ -65,7 +65,7 @@ func TestUIVersionComparisonRebuildAllocationsScaleWithList(t *testing.T) {
 }
 
 func TestUIVersionComparisonCachesCollisionScan(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	s := versionComparisonFixture(120)
 	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(500 * time.Millisecond)
@@ -110,7 +110,7 @@ func followingHistoryFixture(animeCount, episodes int) *State {
 }
 
 func BenchmarkUIFollowingHistoryRebuild(b *testing.B) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	for _, count := range []int{24, 120} {
 		b.Run(fmt.Sprintf("%dAnime", count), func(b *testing.B) {
 			s := followingHistoryFixture(count, 48)
@@ -126,7 +126,7 @@ func BenchmarkUIFollowingHistoryRebuild(b *testing.B) {
 }
 
 func BenchmarkUIFollowingFilterTransition(b *testing.B) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	s := followingHistoryFixture(120, 48)
 	tt := ui.NewTester(s.view, 1320, 860)
 	tt.Advance(500 * time.Millisecond)
@@ -180,7 +180,7 @@ func downloadQueueFixture(animeCount, episodes int) *State {
 }
 
 func BenchmarkUIDownloadQueueRebuild(b *testing.B) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	s := downloadQueueFixture(120, 48)
 	tt := ui.NewTester(s.view, 1320, 860)
 	tt.Advance(500 * time.Millisecond)

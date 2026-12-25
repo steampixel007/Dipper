@@ -232,7 +232,7 @@ func TestCoverDiskCacheCleansOnlyStaleTemps(t *testing.T) {
 func TestCoverWarmHitBypassesColdRequest(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +463,7 @@ func TestCoverScrollingCancelsUnneededDiskProbe(t *testing.T) {
 func TestCoverColdFirstBatchStartsBeforeAnyResponse(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -567,7 +567,7 @@ func TestCoverPrefetchUsesIdleSlotsBeforeVisibleResponse(t *testing.T) {
 func TestCoverStartedBeforeScrollIsCachedForReturn(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -630,7 +630,7 @@ func TestCoverStartedBeforeScrollIsCachedForReturn(t *testing.T) {
 func TestCoverVisibleMissPreemptsOffscreenDownload(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,7 +680,7 @@ func TestCoverVisibleMissPreemptsOffscreenDownload(t *testing.T) {
 func TestCoverVisibleOvertakesQueuedPrefetch(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -730,7 +730,7 @@ func TestCoverPrefetchWaitsForQueuedVisible(t *testing.T) {
 func TestCoverRateLimitLeavesWarmHitsAvailable(t *testing.T) {
 	resetCoverCache(t)
 	state := uiFixture(t, "browse")
-	poster, err := assets.ReadFile("assets/" + state.Catalog[0].Cover)
+	poster, err := readFixtureAsset(state.Catalog[0].Cover)
 	if err != nil {
 		t.Fatal(err)
 	}

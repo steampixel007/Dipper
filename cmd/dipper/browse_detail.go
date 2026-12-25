@@ -126,15 +126,39 @@ func (s *State) sourceOriginKey() string {
 	return s.Source.Origin()
 }
 
+const detailCacheLimit = 64
+
+func (s *State) clearDetailCache() {
+	s.detailCache = nil
+	s.detailCacheOrder = nil
+}
+
+func (s *State) touchDetailCache(id string) {
+	if idx := slices.Index(s.detailCacheOrder, id); idx >= 0 {
+		s.detailCacheOrder = append(s.detailCacheOrder[:idx], s.detailCacheOrder[idx+1:]...)
+	}
+	s.detailCacheOrder = append(s.detailCacheOrder, id)
+}
+
 func (s *State) cacheDetail(id, origin string, detail source.Detail) {
 	if id == "" {
 		return
 	}
 	if s.detailCache == nil {
 		s.detailCache = map[string]cachedDetail{}
+		s.detailCacheOrder = nil
 	}
 	detail.Groups = slices.Clone(detail.Groups)
 	s.detailCache[id] = cachedDetail{origin: origin, detail: detail}
+	s.touchDetailCache(id)
+	for len(s.detailCache) > detailCacheLimit && len(s.detailCacheOrder) > 0 {
+		evict := s.detailCacheOrder[0]
+		s.detailCacheOrder = s.detailCacheOrder[1:]
+		if evict == id {
+			continue
+		}
+		delete(s.detailCache, evict)
+	}
 }
 
 func (s *State) cachedDetail(id string) (source.Detail, bool) {
@@ -142,6 +166,7 @@ func (s *State) cachedDetail(id string) (source.Detail, bool) {
 	if !ok || entry.origin != s.sourceOriginKey() {
 		return source.Detail{}, false
 	}
+	s.touchDetailCache(id)
 	entry.detail.Groups = slices.Clone(entry.detail.Groups)
 	return entry.detail, true
 }

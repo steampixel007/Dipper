@@ -2,7 +2,7 @@ package main
 
 import (
 	"cmp"
-	"embed"
+	_ "embed"
 	"fmt"
 	"math"
 	"path/filepath"
@@ -18,9 +18,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
 )
-
-//go:embed assets/*.jpg
-var assets embed.FS
 
 // The cover fallback mark is a copy of build/icon/dipper.svg; regenerate the
 // PNG copies with build/icon/gen.go (see docs/development.md) and keep them in step.
@@ -43,29 +40,21 @@ var (
 )
 
 var (
-	brandLogo *ui.SVG
-	brandApp  *ui.Bitmap
+	loadImagesOnce sync.Once
+	brandLogo      *ui.SVG
+	brandApp       *ui.Bitmap
 )
 
 func loadImages() {
-	loadFonts()
-	loadIcons()
-	brandLogo = ui.MustParseSVG(brandSVG)
-	var err error
-	if brandApp, err = ui.DecodeBitmap(brandIconPNG); err != nil {
-		panic("decode app icon: " + err.Error())
-	}
-	entries, _ := assets.ReadDir("assets")
-	for _, entry := range entries {
-		if strings.HasSuffix(entry.Name(), ".jpg") {
-			b, _ := assets.ReadFile("assets/" + entry.Name())
-			if bm, err := ui.DecodeBitmap(b); err == nil {
-				coversMu.Lock()
-				covers[entry.Name()] = bm
-				coversMu.Unlock()
-			}
+	loadImagesOnce.Do(func() {
+		loadFonts()
+		loadIcons()
+		brandLogo = ui.MustParseSVG(brandSVG)
+		var err error
+		if brandApp, err = ui.DecodeBitmap(brandIconPNG); err != nil {
+			panic("decode app icon: " + err.Error())
 		}
-	}
+	})
 }
 
 func quiet(c *ui.Context, key, label string, action func()) ui.Element {

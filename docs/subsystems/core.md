@@ -192,10 +192,11 @@ passes `Resource.Magnet` and `Resource.TorrentURL` through. `Hash` is a lowercas
 40-character BT v1 info hash. A source resource ID and a torrent filename are
 never treated as a BT identity.
 
-An opaque torrent is fetched with cancellation, a 30-second timeout and an 8 MiB
-limit, and the exact bencoded `info` bytes determine the hash. Core persists a
-magnet for that confirmed hash, and the downloader must verify any torrent it
-fetches against the expected hash.
+An opaque torrent is fetched through a shared pooled HTTP client (`proxy.Func`
+and idle connection timeout, closed on `Core.Close`) with cancellation, a
+30-second timeout and an 8 MiB limit, and the exact bencoded `info` bytes
+determine the hash. Core persists a magnet for that confirmed hash, and the
+downloader must verify any torrent it fetches against the expected hash.
 
 Public actions:
 

@@ -274,11 +274,13 @@ cover these states, notice clicks through the full view, cancellation, and
 quiet failures without using the network or a real replacement helper.
 
 The Mikan origin is a saved preference, not core state: the window tests a new
-origin with one catalog probe before committing it, rolls the client back on
-failure, and applies the saved origin at startup. The preference stores the
-ASCII origin URL, never the Chinese label, so rewording the label does not
-reset a user's choice. Line two (`mikanani.me`) is the default when there is no
-saved origin. An explicit `--source` takes precedence at startup.
+origin with one catalog probe before committing it, reuses that probed catalog
+response directly on success instead of issuing a duplicate catalog fetch,
+rolls the client back on failure, and applies the saved origin at startup. The
+preference stores the ASCII origin URL, never the Chinese label, so rewording
+the label does not reset a user's choice. Line two (`mikanani.me`) is the
+default when there is no saved origin. An explicit `--source` takes precedence
+at startup.
 
 Each async load has a revision and a cancel pair:
 
@@ -452,12 +454,13 @@ back button returns to downloads.
 The synopsis is shown in browse details. The group and resource pages keep the
 compact anime header and start their options with the subtitle group.
 Loading, unavailable and missing descriptions have distinct copy in browse
-details. A detail response loaded from the active browse request is cached per
-source origin and reused when switching posters, reopening the panel, or
-entering group selection and resources — avoiding a duplicate detail fetch;
-explicit reload buttons bypass the cache, and switching source routes invalidates
-it. Catalog and core state refreshes retain loaded anime metadata, while a
-successful group-page detail response is authoritative. `anime_summary_test.go`
+details. A detail response loaded from the active browse request is cached in a
+bounded LRU (`detailCache`, capped at 64 entries) per source origin and reused
+when switching posters, reopening the panel, or entering group selection and
+resources — avoiding a duplicate detail fetch; explicit reload buttons bypass
+the cache, and switching source routes invalidates it. Catalog and core state
+refreshes retain loaded anime metadata, while a successful group-page detail
+response is authoritative. `anime_summary_test.go`
 checks the rendering boundary and `browse_detail_test.go` checks the return
 path, library entry, metadata display, and detail reuse.
 
@@ -526,7 +529,10 @@ settings live under 高级设置. The download policy link opens this section an
 scrolls to 上传与分享.
 Startup-completed downloads seed the baseline without firing notifications;
 clicking a live completion notification restores the window and opens that
-anime's episode library.
+anime's episode library. Notification dispatch snapshots the cover URL on the UI
+thread and reads cached cover bytes off the UI thread before presenting the
+desktop notification, and `project` prunes removed task hashes from
+`knownCompletion`.
 Card actions resolve the subscription by its stable ID, never by its position in
 the filtered list, so a narrowed search cannot pause, edit, or open the
 resources of a follow the card does not show.
@@ -744,11 +750,15 @@ removes it after the build; direct Go builds keep the source default or a linker
 override. Startup readiness and logs report that version.
 
 `main` resolves application directories through `internal/appdata` and acquires
-the single instance lock in the data directory before opening the database or
-starting the engine. Explicit `--data` keeps settings, covers and logs in that
-same directory. If activation of an already-running window fails, the process
-exits with an error instead of continuing — two processes on one data
-directory would corrupt the SQLite file and the task folder.
+the single instance lock in the data directory before decoding UI assets
+(`loadImages`), opening the database, or starting the engine, so a secondary
+launch that activates the running window exits without decoding fonts, icons, or
+brand bitmaps. Explicit `--data` keeps settings, covers and logs in that same
+directory. If activation of an already-running window fails, the process exits
+with an error instead of continuing — two processes on one data directory would
+corrupt the SQLite file and the task folder. At window readiness, startup also
+preloads `search-cache.json` off the UI thread alongside `refreshCatalog` so
+opening `Ctrl+K` does not synchronously read disk on the UI thread.
 
 `newAppState` attaches the core, source and running downloader before saved
 settings are loaded. Loading settings applies the upload limit and projects
@@ -829,9 +839,11 @@ Browse cards show their weekday only under the all-days filter, with no
 explanatory 查看详情 subtitle.
 
 `ui_render.go` holds a fixed sample state used to render each page's layout
-without a live source or database. It is how a layout change is checked in
-isolation, and it is the reason `view_test.go` can assert on rendering without
-network access.
+without a live source or database. Its sample cover JPEGs (`assets/*.jpg`) are
+loaded from disk on demand only for `--render` and UI tests rather than embedded
+into the production binary, and are tracked in `coverOrder` so they participate
+in cover memory eviction. It is how a layout change is checked in isolation, and
+it is the reason `view_test.go` can assert on rendering without network access.
 
 Each view rebuild aggregates completed and unwatched downloads for followed
 anime once for sidebar counts, following filters, sorting, posters and cover

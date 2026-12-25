@@ -969,7 +969,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 					errs = append(errs, watchErr)
 					continue
 				}
-				hash, resolveErr = resolveHash(resolveCtx, item.Resource)
+				hash, resolveErr = resolveHashWithClient(resolveCtx, c.httpClient, item.Resource)
 				cleanup()
 			}
 			if resolveErr != nil {

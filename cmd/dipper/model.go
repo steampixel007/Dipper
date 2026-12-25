@@ -218,6 +218,7 @@ type State struct {
 	ViewResources                                      bool
 	DetailReturn                                       string
 	detailCache                                        map[string]cachedDetail
+	detailCacheOrder                                   []string
 	catalogRevision, detailRevision, historyRevision   uint64
 	catalogCancel, detailCancel, historyCancel         context.CancelFunc
 	catalogFromCache                                   bool
@@ -229,6 +230,9 @@ type State struct {
 	cachedSeasonsLoadedOrigin                          string
 	searchCache                                        searchCacheFile
 	searchCacheLoadedDir                               string
+	searchCacheLoadingDir                              string
+	searchCacheDirty                                   bool
+	searchCacheRecentCleared                           bool
 	searchCacheDisk                                    searchCacheDisk
 	searchMatches                                      searchMatchesCache
 	searchNormalizedTitles                             map[string]string
@@ -954,8 +958,11 @@ func isPlayableMedia(path string) bool {
 	}
 	return false
 }
+
+var safeNameReplacer = strings.NewReplacer("/", "／", `\`, "＼", ":", "：", "*", "＊", "?", "？", `"`, "＂", "<", "＜", ">", "＞", "|", "｜")
+
 func safeName(name string) string {
-	return strings.TrimRight(strings.NewReplacer("/", "／", `\`, "＼", ":", "：", "*", "＊", "?", "？", `"`, "＂", "<", "＜", ">", "＞", "|", "｜").Replace(name), ". ")
+	return strings.TrimRight(safeNameReplacer.Replace(name), ". ")
 }
 
 const earliestCatalogYear = 2013

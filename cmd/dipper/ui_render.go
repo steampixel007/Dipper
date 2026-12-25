@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -78,11 +79,68 @@ func fileConflictRenderFixture(s *State) {
 	d.Error = core.FileConflictMessage(d.ConflictPath, true)
 }
 
+func fixtureAssetsDir() (string, error) {
+	candidates := []string{
+		"assets",
+		filepath.Join("cmd", "dipper", "assets"),
+	}
+	if exe, err := os.Executable(); err == nil {
+		exeDir := filepath.Dir(exe)
+		candidates = append(candidates,
+			filepath.Join(exeDir, "assets"),
+			filepath.Join(exeDir, "..", "cmd", "dipper", "assets"),
+		)
+	}
+	for _, dir := range candidates {
+		if info, err := os.Stat(filepath.Join(dir, "3887.jpg")); err == nil && !info.IsDir() {
+			return dir, nil
+		}
+	}
+	return "", fmt.Errorf("fixture cover assets directory not found")
+}
+
+func readFixtureAsset(name string) ([]byte, error) {
+	dir, err := fixtureAssetsDir()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(filepath.Join(dir, name))
+}
+
+func loadFixtureCovers() error {
+	dir, err := fixtureAssetsDir()
+	if err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, entry := range entries {
+		if entry.IsDir() || !strings.HasSuffix(strings.ToLower(entry.Name()), ".jpg") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
+		if err != nil {
+			return err
+		}
+		bm, err := ui.DecodeBitmap(data)
+		if err != nil {
+			return fmt.Errorf("decode fixture cover %s: %w", entry.Name(), err)
+		}
+		storeCoverBitmap(entry.Name(), bm)
+	}
+	return nil
+}
+
 func renderScreens(dir string) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return err
 	}
 	loadImages()
+	if err := loadFixtureCovers(); err != nil {
+		return err
+	}
 	type renderSlot struct {
 		view func(*ui.Context)
 		tt   *ui.Tester
