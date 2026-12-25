@@ -1144,6 +1144,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.measureResourceRows(c, scroll)
 			s.mountGroupSearchMotion(c, scroll)
 			if s.setupEpisodeMotion.frame == s.viewFrame {
 				s.setupEpisodeMotion.measureViewport(scrollHost)
@@ -1659,12 +1660,14 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 		}
 	})
 
-	ui.Column(c).FillWidth().Gap(0).Children(func() {
+	host := ui.Column(c.Key("focused-resource-rows")).FillWidth().Gap(0)
+	host.Children(func() {
 		labels := s.resourceListCache.rowLabels
-		for i, res := range visible {
+		s.mountResourceRows(c, host, ids, true, func(i int) ui.Element {
+			res := visible[i]
 			ok, reason := cache.match(res, s.Rule)
-			s.focusedResourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
-		}
+			return s.focusedResourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
+		})
 		if s.resourceFilterFocus != "" {
 			target := selectAll
 			if s.resourceFilterFocus == "only-matches" && onlyMatches.Valid() {
@@ -1694,13 +1697,13 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 }
 
-func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int) {
+func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int) ui.Element {
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
 	motion := &s.setupEpisodeMotion
 	row := ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(10, 0).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.line)
 	if motion.duration == 0 {
-		row.Transition(reorderRowTransition(s.windowResized))
+		row.Transition(s.resourceRowTransition())
 	}
 	motion.capture(r.ID, "", row, nil)
 	row.Children(func() {
@@ -1740,10 +1743,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRow
 				}
 				filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
 				motion.bindAction(key, filter, toggle)
-				if s.resourceFilterFocus == r.ID {
-					filter.Focus(ui.FocusOptions{PreventScroll: true})
-					s.resourceFilterFocus = ""
-				}
+				s.bindResourceFilterFocus(r.ID, filter)
 			}
 			if d, idx, found := s.downloadForResource(r); found {
 				s.resourceDownloadBadges(c, r, d, idx)
@@ -1776,6 +1776,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRow
 			caption(c, reason)
 		}
 	})
+	return row
 }
 
 func (s *State) versionOptions(c *ui.Context) {

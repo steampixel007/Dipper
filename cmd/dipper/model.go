@@ -277,6 +277,7 @@ type State struct {
 	downloadReflowKeyboard          bool
 	resourceListMotion              downloadListMotion
 	setupEpisodeMotion              downloadListMotion
+	resourceRows                    resourceRowWindow
 	setupVersionMotion              downloadListMotion
 	setupPreferenceKeyboard         bool
 	resourceSuggestionMotion        resourceSuggestionMotion

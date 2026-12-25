@@ -484,6 +484,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	if s.resourceListMotion.frame != s.viewFrame && s.setupEpisodeMotion.frame != s.viewFrame {
 		s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = "", "", ""
+		s.resourceRows = resourceRowWindow{}
 	}
 	s.paintResourceTitle(c)
 	s.paintVersionHero(c)
@@ -1569,6 +1570,7 @@ func (s *State) detail(c *ui.Context) {
 					s.detailFooter(c, true)
 				})
 			})
+			s.measureResourceRows(c, scroll)
 			s.mountGroupSearchMotion(c, scroll)
 			if s.resourceListMotion.frame == s.viewFrame {
 				s.resourceListMotion.measureViewport(scroll)
@@ -1630,6 +1632,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.measureResourceRows(c, sc)
 			if s.resourceListMotion.frame == s.viewFrame {
 				s.resourceListMotion.measureViewport(sc)
 				s.resourceListMotion.paint(c, "resource-list-motion", true)
@@ -2357,10 +2360,11 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		rowsHost := ui.Column(c.Key("resource-rows-host")).FillWidth().Gap(0)
 		motion.measureClipTop(rowsHost)
 		rowsHost.Children(func() {
-			for i, res := range visible {
+			s.mountResourceRows(c, rowsHost, ids, false, func(i int) ui.Element {
+				res := visible[i]
 				ok, reason := resourceList.match(res, s.Rule)
-				s.resourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
-			}
+				return s.resourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
+			})
 			if motion != nil {
 				s.resourceFilterFocus = ""
 			}
@@ -2393,6 +2397,7 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Padding(0, insetX, 48, 24)
 		resourceViewport = sc.Bounds()
 		sc.Children(renderRows)
+		s.measureResourceRows(c, sc)
 		if s.resourceListMotion.frame == s.viewFrame {
 			s.resourceListMotion.measureViewport(sc)
 			s.resourceListMotion.paint(c, "resource-list-motion", true)
@@ -2470,11 +2475,11 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 	return Download{}, 0, false
 }
 
-func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
+func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) ui.Element {
 	pal := colors(c)
 	on := s.Checked[r.ID] && ok
 	working := on || s.ActiveTitleRow == r.ID || (s.WordOpen && strings.HasPrefix(s.WordAnchor, "tag-"+r.ID+"-"))
-	transition := reorderRowTransition(s.windowResized)
+	transition := s.resourceRowTransition()
 	if motion != nil && motion.duration > 0 {
 		transition = ui.ElementTransition{Duration: -1}
 	}
@@ -2530,10 +2535,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 					filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
 					if motion != nil {
 						motion.bindAction(key, filter, toggle)
-						if s.resourceFilterFocus == r.ID {
-							filter.Focus(ui.FocusOptions{PreventScroll: true})
-							s.resourceFilterFocus = ""
-						}
+						s.bindResourceFilterFocus(r.ID, filter)
 					}
 				}
 			}
@@ -2613,6 +2615,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 			caption(c, reason)
 		}
 	})
+	return row
 }
 
 func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, idx int) {

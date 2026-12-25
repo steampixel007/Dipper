@@ -75,6 +75,85 @@ func openTestDiskTorrent(t *testing.T, folder string, info *metainfo.Info, compl
 	return d, &failure
 }
 
+func TestDiskTorrentRetainsLargeFileWorkingSet(t *testing.T) {
+	const fileCount = 120
+	const fileSize = 16 << 10
+	info := &metainfo.Info{Name: "season", PieceLength: fileSize}
+	for i := range fileCount {
+		info.Files = append(info.Files, metainfo.FileInfo{
+			Path: []string{fmt.Sprintf("episode-%03d.mkv", i)}, Length: fileSize,
+		})
+	}
+	d, _ := openTestDiskTorrent(t, canonicalTempDir(t), info, nil, 0, 0, nil)
+	opens := 0
+	d.onOpenPayload = func(string, int) { opens++ }
+	for range 2 {
+		for i := range fileCount {
+			if _, err := d.piece(info.Piece(i)).WriteAt([]byte{1}, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if opens != fileCount {
+		t.Fatalf("two passes over %d files opened %d handles, want one open per file", fileCount, opens)
+	}
+}
+
+func TestDiskTorrentLargePackCapacityReturnsToEngine(t *testing.T) {
+	const fileCount, fileSize = 120, 16 << 10
+	info := &metainfo.Info{Name: "season", PieceLength: fileSize}
+	for i := range fileCount {
+		info.Files = append(info.Files, metainfo.FileInfo{
+			Path: []string{fmt.Sprintf("episode-%03d.mkv", i)}, Length: fileSize,
+		})
+	}
+	var budget handleBudget
+	var packs [4]*diskTorrent
+	for i := range packs {
+		packs[i], _ = openTestDiskTorrent(t, canonicalTempDir(t), info, nil, 0, 0, nil)
+		packs[i].handleBudget = &budget
+	}
+	write := func(d *diskTorrent) {
+		t.Helper()
+		for i := range fileCount {
+			if _, err := d.piece(info.Piece(i)).WriteAt([]byte{1}, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, pack := range packs {
+		write(pack)
+	}
+	if got := packs[3].openHandleCount(); got != defaultMaxOpenHandles {
+		t.Fatalf("fourth pack cached %d handles while the engine's extra capacity was in use", got)
+	}
+	if err := packs[0].releaseWriters(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range fileCount {
+		if _, err := packs[0].piece(info.Piece(i)).ReadAt(make([]byte, 1), 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := packs[0].openHandleCount(); got != defaultMaxOpenHandles {
+		t.Fatalf("seeding opened %d cached handles, want %d", got, defaultMaxOpenHandles)
+	}
+	write(packs[3])
+	if got := packs[3].openHandleCount(); got != fileCount {
+		t.Fatalf("the waiting pack received %d of %d handles after writers closed", got, fileCount)
+	}
+	packs[1].evictIdle(time.Now().Add(2 * defaultHandleIdleTimeout))
+	if err := packs[2].releaseFiles(); err != nil {
+		t.Fatal(err)
+	}
+	if err := packs[3].Close(); err != nil {
+		t.Fatal(err)
+	}
+	if got := budget.used.Load(); got != 0 {
+		t.Fatalf("idle sweep, queue release, and close left %d extra slots reserved", got)
+	}
+}
+
 func TestDiskTorrentHandlePoolReusesHandlesAndBoundsLRU(t *testing.T) {
 	dir := canonicalTempDir(t)
 	var clockMu sync.Mutex

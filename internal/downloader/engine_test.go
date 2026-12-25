@@ -31,7 +31,7 @@ func localConfig(cfg *torrent.ClientConfig) {
 	cfg.DisableWebtorrent, cfg.DisableWebseeds, cfg.NoDefaultPortForwarding = true, true, true
 }
 
-func testEngine(t *testing.T, config Config) *Engine {
+func testEngine(t testing.TB, config Config) *Engine {
 	t.Helper()
 	e, err := newEngine(config, localConfig)
 	if err != nil {
@@ -62,7 +62,6 @@ type fixture struct {
 
 func newFixture(t *testing.T, size int) *fixture {
 	t.Helper()
-	dir := t.TempDir()
 	files := map[string][]byte{
 		"release/video.mkv":      make([]byte, size),
 		"release/subs/字幕.ass":    []byte("Dipper local transfer test\n"),
@@ -71,6 +70,12 @@ func newFixture(t *testing.T, size int) *fixture {
 	for i := range files["release/video.mkv"] {
 		files["release/video.mkv"][i] = byte((i*37 + i/17) % 251)
 	}
+	return newTransferFixture(t, files, 256<<10)
+}
+
+func newTransferFixture(t testing.TB, files map[string][]byte, uploadLimit int) *fixture {
+	t.Helper()
+	dir := t.TempDir()
 	for name, b := range files {
 		path := filepath.Join(dir, filepath.FromSlash(name))
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -92,7 +97,9 @@ func newFixture(t *testing.T, size int) *fixture {
 	cfg := torrent.NewDefaultClientConfig()
 	localConfig(cfg)
 	cfg.Seed = true
-	cfg.UploadRateLimiter = rate.NewLimiter(256<<10, 16<<10)
+	if uploadLimit > 0 {
+		cfg.UploadRateLimiter = rate.NewLimiter(rate.Limit(uploadLimit), 16<<10)
+	}
 	var content []byte
 	for _, file := range info.UpvertedFiles() {
 		content = append(content, files[filepath.ToSlash(filepath.Join(info.Name, filepath.Join(file.BestPath()...)))]...)
@@ -112,7 +119,7 @@ func newFixture(t *testing.T, size int) *fixture {
 	return f
 }
 
-func waitFor(t *testing.T, what string, budget time.Duration, condition func() bool) {
+func waitFor(t testing.TB, what string, budget time.Duration, condition func() bool) {
 	t.Helper()
 	deadline := time.NewTimer(budget)
 	defer deadline.Stop()

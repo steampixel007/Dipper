@@ -177,6 +177,7 @@ type Engine struct {
 	ownership          *ownership
 	removals           map[string]*entry
 	downloadLimit      int
+	handleBudget       handleBudget
 	queueTail          uint64
 	httpClient         *http.Client
 }
@@ -579,7 +580,10 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec) error {
 	}
 	j.failure.Store(nil)
 	epoch := j.generation.Add(1)
-	store := &diskStorage{folder: j.Folder, completion: e.completion, failure: &j.failure, task: j.Task, ownership: e.ownership, now: e.engineNow}
+	store := &diskStorage{
+		folder: j.Folder, completion: e.completion, failure: &j.failure, task: j.Task,
+		ownership: e.ownership, now: e.engineNow, handleBudget: &e.handleBudget,
+	}
 	spec.Storage = store
 	spec.DisallowDataDownload, spec.DisallowDataUpload = true, true
 	spec.IgnoreUnverifiedPieceCompletion = true

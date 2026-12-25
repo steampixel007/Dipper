@@ -69,7 +69,13 @@ candidates, title samples, quick words, and word-popover rule match counts are
 cached until their underlying inputs change.
 Publishing a new resource history invalidates its content signature. Preview
 and comparison rows reuse the formatted episode, size, and version labels
-until the matching or filter inputs change.
+until the matching or filter inputs change. Above 32 results, both views
+mount rows in the existing scroll viewport plus three rows on either side.
+Spacers preserve the content extent using measured row heights where
+available. Keyboard focus keeps its row and adjacent controls mounted.
+Episode comparisons still bring a focused action into view and use the
+visible row positions for filter transitions. Width, text scale, title
+visibility and history changes invalidate the height measurements.
 
 External player detection (`detectPlayer`) caches results per `(PlayerMode,
 PlayerPath)` so staying on Settings does not re-probe `PATH` or the filesystem

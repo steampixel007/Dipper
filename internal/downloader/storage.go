@@ -20,20 +20,41 @@ import (
 
 const (
 	defaultMaxOpenHandles    = 16
+	maxPackOpenHandles       = 128
+	maxExtraPayloadHandles   = 3 * (maxPackOpenHandles - defaultMaxOpenHandles)
 	defaultHandleIdleTimeout = 5 * time.Second
 )
+
+type handleBudget struct{ used atomic.Int32 }
+
+func (b *handleBudget) reserve(count int) bool {
+	if b == nil {
+		return true
+	}
+	for {
+		used := b.used.Load()
+		next := used + int32(count)
+		if next > maxExtraPayloadHandles {
+			return false
+		}
+		if b.used.CompareAndSwap(used, next) {
+			return true
+		}
+	}
+}
 
 type taskFailure struct{ err error }
 
 type diskStorage struct {
-	folder      string
-	completion  storage.PieceCompletion
-	failure     *atomic.Pointer[taskFailure]
-	task        Task
-	ownership   *ownership
-	now         func() time.Time
-	maxOpen     int
-	idleTimeout time.Duration
+	folder       string
+	completion   storage.PieceCompletion
+	failure      *atomic.Pointer[taskFailure]
+	task         Task
+	ownership    *ownership
+	now          func() time.Time
+	maxOpen      int
+	handleBudget *handleBudget
+	idleTimeout  time.Duration
 
 	mu      sync.Mutex
 	closed  bool
@@ -72,20 +93,23 @@ type diskTorrent struct {
 	hash       metainfo.Hash
 	failure    *atomic.Pointer[taskFailure]
 
-	poolMu      sync.Mutex
-	poolCond    *sync.Cond
-	closed      bool
-	rootClosed  bool
-	handles     map[int]*pooledFile
-	lruHead     *pooledFile
-	lruTail     *pooledFile
-	openCount   int
-	opening     int
-	retiredOpen int
-	maxOpen     int
-	idleTimeout time.Duration
-	now         func() time.Time
-	fileSync    []fileSyncState
+	poolMu       sync.Mutex
+	poolCond     *sync.Cond
+	closed       bool
+	rootClosed   bool
+	handles      map[int]*pooledFile
+	lruHead      *pooledFile
+	lruTail      *pooledFile
+	openCount    int
+	opening      int
+	retiredOpen  int
+	maxOpen      int
+	baseOpen     int
+	packOpen     int
+	handleBudget *handleBudget
+	idleTimeout  time.Duration
+	now          func() time.Time
+	fileSync     []fileSyncState
 
 	// Optional hooks for tests and benchmarks.
 	onOpenPayload func(name string, flags int)
@@ -199,22 +223,27 @@ func (s *diskStorage) open(info *metainfo.Info, hash metainfo.Hash) (_ *diskTorr
 		}
 	}()
 	maxOpen := s.maxOpen
+	packOpen := maxOpen
 	if maxOpen <= 0 {
 		maxOpen = defaultMaxOpenHandles
+		packOpen = min(len(files), maxPackOpenHandles)
 	}
 	idleTimeout := s.idleTimeout
 	if idleTimeout == 0 {
 		idleTimeout = defaultHandleIdleTimeout
 	}
 	d := &diskTorrent{
-		root:        root,
-		completion:  s.completion,
-		hash:        hash,
-		failure:     s.failure,
-		handles:     make(map[int]*pooledFile, min(len(files), maxOpen)),
-		maxOpen:     maxOpen,
-		idleTimeout: idleTimeout,
-		now:         s.now,
+		root:         root,
+		completion:   s.completion,
+		hash:         hash,
+		failure:      s.failure,
+		handles:      make(map[int]*pooledFile, min(len(files), maxOpen)),
+		maxOpen:      maxOpen,
+		baseOpen:     maxOpen,
+		packOpen:     packOpen,
+		handleBudget: s.handleBudget,
+		idleTimeout:  idleTimeout,
+		now:          s.now,
 	}
 	d.poolCond = sync.NewCond(&d.poolMu)
 	for _, file := range files {
@@ -298,20 +327,8 @@ func (d *diskTorrent) lruMoveToFrontLocked(h *pooledFile) {
 	d.lruPushFrontLocked(h)
 }
 
-func (d *diskTorrent) evictIdleAndExcessLocked(now time.Time) []*pooledFile {
+func (d *diskTorrent) evictExcessLocked() []*pooledFile {
 	var toClose []*pooledFile
-	if d.idleTimeout > 0 {
-		for cur := d.lruTail; cur != nil; {
-			prev := cur.prev
-			if cur.refs == 0 && now.Sub(cur.lastUsed) >= d.idleTimeout {
-				delete(d.handles, cur.fileIndex)
-				d.lruRemoveLocked(cur)
-				cur.retired = true
-				toClose = append(toClose, cur)
-			}
-			cur = prev
-		}
-	}
 	for cur := d.lruTail; cur != nil && len(d.handles) > d.maxOpen; {
 		prev := cur.prev
 		if cur.refs == 0 {
@@ -338,6 +355,12 @@ func (d *diskTorrent) finishClosing(files []*pooledFile, retiredClosed int) erro
 	d.poolMu.Lock()
 	d.openCount -= len(files)
 	d.retiredOpen -= retiredClosed
+	if d.openCount <= d.baseOpen && d.maxOpen > d.baseOpen {
+		if d.handleBudget != nil {
+			d.handleBudget.used.Add(-int32(d.maxOpen - d.baseOpen))
+		}
+		d.maxOpen = d.baseOpen
+	}
 	d.poolCond.Broadcast()
 	d.poolMu.Unlock()
 	return errors.Join(errs...)
@@ -443,7 +466,12 @@ func (d *diskTorrent) acquireFile(fileIndex int, writable bool) (*pooledFile, er
 	d.lruPushFrontLocked(h)
 	d.openCount++
 	d.opening--
-	toClose = append(toClose, d.evictIdleAndExcessLocked(now)...)
+	// Borrow cache capacity only once writes exceed the ordinary LRU.
+	if writable && len(d.handles) > d.maxOpen && d.packOpen > d.maxOpen &&
+		d.handleBudget.reserve(d.packOpen-d.maxOpen) {
+		d.maxOpen = d.packOpen
+	}
+	toClose = append(toClose, d.evictExcessLocked()...)
 	d.poolCond.Broadcast()
 	d.poolMu.Unlock()
 
@@ -483,7 +511,7 @@ func (d *diskTorrent) releaseFile(h *pooledFile, wrote bool, ioErr error) error 
 		} else if h.refs == 0 {
 			h.lastUsed = now
 			d.lruMoveToFrontLocked(h)
-			toClose = append(toClose, d.evictIdleAndExcessLocked(now)...)
+			toClose = d.evictExcessLocked()
 		}
 	}
 	d.poolMu.Unlock()

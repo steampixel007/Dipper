@@ -214,9 +214,15 @@ alternative is silently destroying a file the user put there.
 A write that would extend past the piece's length is `io.ErrShortWrite`; a read
 that hits the end is `io.EOF`.
 
-Each `diskTorrent` maintains a bounded, reference-counted per-torrent file
-handle pool (16 handles by default, LRU eviction, 5-second idle timeout swept
-outside `e.mu` on each sample tick). Every cache miss — first access, upgrade
+Each `diskTorrent` maintains a reference-counted LRU file handle pool with
+16 cached handles by default. A download with a larger write working set can
+reserve space for up to 128 cached handles, limited by its file count. All
+torrents in one engine share a budget of 336 extra cache slots. Reservations
+return to the engine once the pool drops back to 16 open handles or fewer.
+Read-only access does not reserve extra slots. In-flight opens and handles
+used by active I/O can temporarily exceed the cache target. The sample tick
+evicts handles after 5 seconds of idle time outside `e.mu`.
+Every cache miss — first access, upgrade
 from read-only to read-write, or reopen after eviction/release — runs the full
 `openPayload` path validation (`checkPath` case-collision and reparse-point
 checks, `root.Lstat`, `os.Root.OpenFile`, and `singleLink`). Cache hits reuse
