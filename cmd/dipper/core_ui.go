@@ -471,6 +471,11 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 	s.parsedEpisodes = episodes
 	s.Downloads = slices.Clone(s.downloadBases)
 	s.downloadLookup = indexDownloads(s.Downloads)
+	for id := range s.knownCompletion {
+		if _, live := s.downloadLookup.byHash[id]; !live {
+			delete(s.knownCompletion, id)
+		}
+	}
 	s.projectedSnapshots = nil
 	s.projectTransfers(snapshots)
 }

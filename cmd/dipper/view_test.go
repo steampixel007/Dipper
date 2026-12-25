@@ -23,9 +23,16 @@ import (
 
 var uiTestImages sync.Once
 
+func loadTestImages() {
+	loadImages()
+	if err := loadFixtureCovers(); err != nil {
+		panic(err)
+	}
+}
+
 func uiFixture(t *testing.T, page string) *State {
 	t.Helper()
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	s := uiRenderFixture()
 	s.Dir = t.TempDir()
 	s.ConfigDir = s.Dir

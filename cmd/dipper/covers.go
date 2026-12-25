@@ -475,10 +475,7 @@ func (s *State) admitCover(key string, bitmap *ui.Bitmap) {
 		s.coverLoader.ratios = make(map[string]float32)
 	}
 	evictCoversReserve(s.coverLoader.keep, coverBitmapBytes(bitmap))
-	coversMu.Lock()
-	covers[key] = bitmap
-	coversMu.Unlock()
-	touchCover(key)
+	storeCoverBitmap(key, bitmap)
 	width, height := bitmap.Size()
 	s.coverLoader.ratios[key] = float32(height) / float32(width)
 }
@@ -505,6 +502,19 @@ func decodeCover(data []byte) (*ui.Bitmap, *image.RGBA, error) {
 	scaled := image.NewRGBA(image.Rect(0, 0, width, height))
 	draw.CatmullRom.Scale(scaled, scaled.Bounds(), original, original.Bounds(), draw.Src, nil)
 	return ui.NewBitmap(scaled), scaled, nil
+}
+
+func storeCoverBitmap(key string, bitmap *ui.Bitmap) {
+	coversMu.Lock()
+	defer coversMu.Unlock()
+	covers[key] = bitmap
+	for index, used := range coverOrder {
+		if used == key {
+			coverOrder = append(coverOrder[:index], coverOrder[index+1:]...)
+			break
+		}
+	}
+	coverOrder = append(coverOrder, key)
 }
 
 func touchCover(key string) {

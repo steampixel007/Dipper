@@ -65,20 +65,38 @@ func ResourceHash(r Resource) (string, error) {
 	return "", errors.New("resource requires torrent info hash resolution")
 }
 
+var torrentHTTPClient = newTorrentHTTPClient()
+
+func newTorrentHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               proxy.Func,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        16,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     90 * time.Second,
+		},
+	}
+}
+
 func resolveHash(ctx context.Context, r Resource) (string, error) {
+	return resolveHashWithClient(ctx, torrentHTTPClient, r)
+}
+
+func resolveHashWithClient(ctx context.Context, client *http.Client, r Resource) (string, error) {
 	if hash, err := ResourceHash(r); err == nil {
 		return hash, nil
 	}
 	if r.TorrentURL == "" {
 		return "", errors.New("resource has neither a valid magnet nor a torrent URL")
 	}
+	if client == nil {
+		client = torrentHTTPClient
+	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.TorrentURL, nil)
 	if err != nil {
 		return "", err
-	}
-	client := http.Client{
-		Timeout:   30 * time.Second,
-		Transport: &http.Transport{Proxy: proxy.Func},
 	}
 	resp, err := client.Do(req)
 	if err != nil {

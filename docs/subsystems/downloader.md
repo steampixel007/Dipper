@@ -66,10 +66,11 @@ no way to delete a torrent's rows, and admission sets
 instead of trusting them.
 
 When both a magnet and a torrent URL are given, metadata is fetched over HTTP
-first, the two hashes are compared, and the trackers and explicit peers are
-merged. If the fetch fails it falls back to the magnet; an identity mismatch
-fails outright, and a cancelled context does not fall back. The metadata request
-has a 30-second timeout and a 16 MiB cap.
+first through a shared pooled HTTP client (`proxy.Func` and idle connection
+timeout, closed on `Engine.Close`), the two hashes are compared, and the
+trackers and explicit peers are merged. If the fetch fails it falls back to the
+magnet; an identity mismatch fails outright, and a cancelled context does not
+fall back. The metadata request has a 30-second timeout and a 16 MiB cap.
 
 The default supplemental source is the automatically refreshed public list
 (`internal/trackers`, currently XIU2/TrackersListCollection's `best.txt` via a

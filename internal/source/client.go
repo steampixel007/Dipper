@@ -357,7 +357,7 @@ func (c *Client) getOnce(ctx context.Context, rate *originRate, rawURL string, l
 	if int64(len(body)) > limit {
 		return nil, nil, ErrResponseTooLarge
 	}
-	if challenge(body) {
+	if !(cover && isImageBody(body)) && challenge(body) {
 		if cover {
 			c.deferRate(rate, time.Now(), 0, CoverRetryDelay(ErrChallenge))
 		}
@@ -391,6 +391,10 @@ func parseRetryAfter(value string, now time.Time) time.Duration {
 		return until.Sub(now)
 	}
 	return 0
+}
+
+func isImageBody(body []byte) bool {
+	return strings.HasPrefix(http.DetectContentType(body), "image/")
 }
 
 func challenge(body []byte) bool {

@@ -24,7 +24,7 @@ func TestStartupRestoresFollowingCover(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			s := uiFixture(t, "following")
 			resetCoverCache(t)
-			poster, err := assets.ReadFile("assets/" + s.Catalog[0].Cover)
+			poster, err := readFixtureAsset(s.Catalog[0].Cover)
 			if err != nil {
 				t.Fatal(err)
 			}

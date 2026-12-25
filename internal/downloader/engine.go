@@ -178,6 +178,22 @@ type Engine struct {
 	removals           map[string]*entry
 	downloadLimit      int
 	queueTail          uint64
+	httpClient         *http.Client
+}
+
+var torrentHTTPClient = newTorrentHTTPClient()
+
+func newTorrentHTTPClient() *http.Client {
+	return &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			Proxy:               proxy.Func,
+			ForceAttemptHTTP2:   true,
+			MaxIdleConns:        16,
+			MaxIdleConnsPerHost: 4,
+			IdleConnTimeout:     90 * time.Second,
+		},
+	}
 }
 
 const defaultCheckpointInterval = 20 * time.Second
@@ -204,7 +220,7 @@ func newEngine(config Config, configure func(*torrent.ClientConfig)) (_ *Engine,
 	if ratio != seedRatioUnlimited && ratio <= 0 {
 		ratio = 1
 	}
-	e := &Engine{dir: dir, tasks: make(map[string]*entry), removals: make(map[string]*entry), done: make(chan struct{}), now: time.Now, awake: awakeTime, online: networkAvailable, seedTarget: config.SeedTarget, ratioTarget: ratio, extraTrackers: normalizeTrackers(config.ExtraTrackers), remoteTrackers: normalizeTrackers(config.RemoteTrackers), disabledTrackers: normalizeTrackers(config.DisabledTrackers)}
+	e := &Engine{dir: dir, tasks: make(map[string]*entry), removals: make(map[string]*entry), done: make(chan struct{}), now: time.Now, awake: awakeTime, online: networkAvailable, seedTarget: config.SeedTarget, ratioTarget: ratio, extraTrackers: normalizeTrackers(config.ExtraTrackers), remoteTrackers: normalizeTrackers(config.RemoteTrackers), disabledTrackers: normalizeTrackers(config.DisabledTrackers), httpClient: newTorrentHTTPClient()}
 	e.downloadLimit = effectiveDownloadLimit(config.DownloadLimit)
 	e.ctx, e.cancel = context.WithCancel(context.Background())
 	defer func() {
@@ -215,6 +231,9 @@ func newEngine(config Config, configure func(*torrent.ClientConfig)) (_ *Engine,
 			}
 			if e.completion != nil {
 				e.completion.Close()
+			}
+			if e.httpClient != nil {
+				e.httpClient.CloseIdleConnections()
 			}
 		}
 	}()
@@ -349,7 +368,7 @@ func (e *Engine) Ensure(task Task) error {
 	requestCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(e.ctx, cancel)
 	defer func() { stop(); cancel() }()
-	spec, err := sourceSpec(requestCtx, task)
+	spec, err := sourceSpecWithClient(requestCtx, e.httpClient, task)
 	if err != nil {
 		return err
 	}
@@ -418,6 +437,10 @@ func sameTask(a, b Task) error {
 }
 
 func sourceSpec(ctx context.Context, task Task) (*torrent.TorrentSpec, error) {
+	return sourceSpecWithClient(ctx, torrentHTTPClient, task)
+}
+
+func sourceSpecWithClient(ctx context.Context, client *http.Client, task Task) (*torrent.TorrentSpec, error) {
 	var magnet *torrent.TorrentSpec
 	if task.Magnet != "" {
 		spec, err := torrent.TorrentSpecFromMagnetUri(task.Magnet)
@@ -432,7 +455,7 @@ func sourceSpec(ctx context.Context, task Task) (*torrent.TorrentSpec, error) {
 			return spec, nil
 		}
 	}
-	spec, err := fetchTorrentSpec(ctx, task.TorrentURL)
+	spec, err := fetchTorrentSpecWithClient(ctx, client, task.TorrentURL)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -453,19 +476,22 @@ func sourceSpec(ctx context.Context, task Task) (*torrent.TorrentSpec, error) {
 }
 
 func fetchTorrentSpec(ctx context.Context, source string) (*torrent.TorrentSpec, error) {
+	return fetchTorrentSpecWithClient(ctx, torrentHTTPClient, source)
+}
+
+func fetchTorrentSpecWithClient(ctx context.Context, client *http.Client, source string) (*torrent.TorrentSpec, error) {
 	u, err := url.Parse(source)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, errors.New("an HTTP(S) torrent URL or magnet is required")
+	}
+	if client == nil {
+		client = torrentHTTPClient
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, source, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "Dipper/1")
-	client := &http.Client{
-		Timeout:   30 * time.Second,
-		Transport: &http.Transport{Proxy: proxy.Func},
-	}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("fetch torrent: %w", err)
@@ -518,7 +544,7 @@ func (e *Engine) startLocked(j *entry, ctx context.Context) error {
 			spec.Trackers, _ = reconciledTiers(spec.Trackers, previous, trackerTiers{}, nil)
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
-		spec, err = sourceSpec(ctx, j.Task)
+		spec, err = sourceSpecWithClient(ctx, e.httpClient, j.Task)
 	}
 	if err != nil {
 		return err
@@ -1276,6 +1302,9 @@ func (e *Engine) Close() error {
 		errs = append(errs, e.detachLocked(j))
 	}
 	errs = append(errs, e.client.Close()...)
+	if e.httpClient != nil {
+		e.httpClient.CloseIdleConnections()
+	}
 	errs = append(errs, e.saveLocked(), e.completion.Close())
 	e.closeErr = errors.Join(errs...)
 	err := e.closeErr

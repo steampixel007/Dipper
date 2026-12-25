@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
@@ -30,17 +31,18 @@ type Core struct {
 	// A transaction that records or forgets a task holds it until the intent
 	// has been submitted, so a removal's finalize can never land between an
 	// intent's transaction and its delivery.
-	delivery  chan struct{}
-	ctx       context.Context
-	cancel    context.CancelFunc
-	wg        sync.WaitGroup
-	closed    bool
-	started   bool
-	closeDone chan struct{}
-	closeErr  error
-	wake      chan struct{}
-	active    map[*subscriptionOperation]struct{}
-	removing  map[string]int
+	delivery   chan struct{}
+	ctx        context.Context
+	cancel     context.CancelFunc
+	wg         sync.WaitGroup
+	closed     bool
+	started    bool
+	closeDone  chan struct{}
+	closeErr   error
+	wake       chan struct{}
+	active     map[*subscriptionOperation]struct{}
+	removing   map[string]int
+	httpClient *http.Client
 }
 
 type subscriptionOperation struct {
@@ -131,7 +133,7 @@ func Open(path string, opts Options) (*Core, error) {
 	}
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1}
+	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1, httpClient: newTorrentHTTPClient()}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 		CREATE TABLE IF NOT EXISTS core_state (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS core_tasks (hash TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -548,6 +550,9 @@ func (c *Core) Close() error {
 	c.cancel()
 	c.mu.Unlock()
 	c.wg.Wait()
+	if c.httpClient != nil {
+		c.httpClient.CloseIdleConnections()
+	}
 	c.closeErr = c.db.Close()
 	close(c.closeDone)
 	return c.closeErr

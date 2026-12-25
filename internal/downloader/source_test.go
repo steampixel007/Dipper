@@ -7,8 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/steampixel007/Dipper/internal/proxy"
 )
 
 func TestSourceMetadataPriorityFallbackAndIdentity(t *testing.T) {
@@ -97,5 +100,65 @@ func TestCloseCancelsInFlightEnsure(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("Close did not cancel HTTP fetch")
+	}
+}
+
+func TestFetchTorrentSpecReusesHTTPConnectionAndHonorsDynamicProxy(t *testing.T) {
+	f := newFixture(t, 64<<10)
+	var raw bytes.Buffer
+	if err := f.mi.Write(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var (
+		mu          sync.Mutex
+		remoteAddrs = map[string]struct{}{}
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		remoteAddrs[r.RemoteAddr] = struct{}{}
+		mu.Unlock()
+		_, _ = w.Write(raw.Bytes())
+	}))
+	defer server.Close()
+
+	client := newTorrentHTTPClient()
+	defer client.CloseIdleConnections()
+
+	spec1, err := fetchTorrentSpecWithClient(t.Context(), client, server.URL+"/a.torrent")
+	if err != nil {
+		t.Fatalf("first fetch failed: %v", err)
+	}
+	spec2, err := fetchTorrentSpecWithClient(t.Context(), client, server.URL+"/b.torrent")
+	if err != nil {
+		t.Fatalf("second fetch failed: %v", err)
+	}
+	if spec1.InfoHash != spec2.InfoHash {
+		t.Fatalf("info hashes differed: %v vs %v", spec1.InfoHash, spec2.InfoHash)
+	}
+	mu.Lock()
+	connCount := len(remoteAddrs)
+	mu.Unlock()
+	if connCount != 1 {
+		t.Fatalf("fetchTorrentSpec opened %d TCP connections for 2 sequential fetches, want 1 reused connection", connCount)
+	}
+
+	transport, ok := client.Transport.(*http.Transport)
+	if !ok || transport.Proxy == nil {
+		t.Fatalf("transport = %T, want *http.Transport with proxy.Func", client.Transport)
+	}
+	t.Cleanup(func() { proxy.Configure(proxy.ModeAuto, "") })
+	req, err := http.NewRequest(http.MethodGet, "https://mikanani.me/Download/test.torrent", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy.Configure(proxy.ModeCustom, "http://192.0.2.11:7897")
+	got, err := transport.Proxy(req)
+	if err != nil || got == nil || got.String() != "http://192.0.2.11:7897" {
+		t.Fatalf("custom proxy = %v, %v; want http://192.0.2.11:7897", got, err)
+	}
+	proxy.Configure(proxy.ModeDirect, "")
+	got, err = transport.Proxy(req)
+	if err != nil || got != nil {
+		t.Fatalf("direct proxy = %v, %v; want nil", got, err)
 	}
 }

@@ -37,10 +37,27 @@ func (c *Client) document(ctx context.Context, path string, query url.Values) (*
 	}
 	// HTML parsing repairs truncated tables, which could otherwise look like a
 	// legitimate short final history response.
-	if doc.Find(".episode-table").Length() > 0 && !bytes.Contains(bytes.ToLower(body), []byte("</table>")) {
+	if doc.Find(".episode-table").Length() > 0 && !hasClosingTableTag(body) {
 		return nil, nil, fmt.Errorf("%w: unterminated episode table", ErrStructure)
 	}
 	return doc, base, nil
+}
+
+func hasClosingTableTag(body []byte) bool {
+	const tagLen = len("</table>")
+	for i := len(body) - tagLen; i >= 0; i-- {
+		if body[i] == '<' &&
+			body[i+1] == '/' &&
+			(body[i+2]|0x20) == 't' &&
+			(body[i+3]|0x20) == 'a' &&
+			(body[i+4]|0x20) == 'b' &&
+			(body[i+5]|0x20) == 'l' &&
+			(body[i+6]|0x20) == 'e' &&
+			body[i+7] == '>' {
+			return true
+		}
+	}
+	return false
 }
 
 func clean(s string) string { return strings.Join(strings.Fields(s), " ") }

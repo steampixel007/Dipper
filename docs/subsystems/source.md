@@ -101,7 +101,11 @@ if the response carries no `Retry-After`. The longest pending deadline wins.
 one thing that makes this safe: Cloudflare's analytics script
 (`/cdn-cgi/challenge-platform/`) is present on ordinary pages too, so the check
 matches the markers that only appear on a challenge page, not the analytics
-prefix alone.
+prefix alone. For cover requests whose sniffed body (`http.DetectContentType`)
+is `image/*`, `getOnce` skips `challenge` to avoid lowercasing multi-megabyte
+binary image payloads; non-image responses (such as HTML challenge pages, even
+with a misleading `Content-Type` header) still run `challenge` and trigger cover
+cooldown.
 
 A detected challenge is `ErrChallenge`, never a parse failure. The distinction
 matters: a challenge is transient and should be retried later, while a parse
@@ -136,7 +140,8 @@ Cloudflare interstitial returns `ErrChallenge`.
 `document` guards one specific failure: the HTML parser repairs a truncated
 table, so a cut-off response would otherwise look like a legitimately short
 final history page. If an episode table is present but the body has no closing
-`</table>`, the response is `ErrStructure` rather than a short history.
+`</table>` (checked with a zero-allocation reverse ASCII case-insensitive scan),
+the response is `ErrStructure` rather than a short history.
 
 Season and weekday names arrive in Chinese and are mapped to internal values.
 Those literals are data from the source, not UI strings, and must not be

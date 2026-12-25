@@ -40,7 +40,6 @@ func main() {
 	readyAddress := flag.String("software-update-ready-address", "", "Private post-update readiness address")
 	readyToken := flag.String("software-update-ready-token", "", "Private post-update readiness token")
 	flag.Parse()
-	loadImages()
 	if *render != "" {
 		if err := renderScreens(*render); err != nil {
 			log.Fatal(err)
@@ -91,7 +90,13 @@ func main() {
 		return
 	}
 	launchCtx, launchCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	owner, err := instance.Acquire(launchCtx, paths.DataDir)
+	owner, err := prepareOwnedInstance(launchCtx, paths.DataDir, func() {
+		if launchGate != nil {
+			launchGate.Close()
+			launchGate = nil
+		}
+		loadImages()
+	})
 	launchCancel()
 	if err != nil {
 		failStartup(err)
@@ -99,10 +104,6 @@ func main() {
 	}
 	if owner == nil {
 		return
-	}
-	if launchGate != nil {
-		launchGate.Close()
-		launchGate = nil
 	}
 	defer owner.Close()
 	if err = os.MkdirAll(paths.LogDir, 0700); err != nil {
@@ -345,22 +346,22 @@ func main() {
 			if !mygo.NotificationsSupported() {
 				return
 			}
-			notif := mygo.NewNotification(mygo.NotificationOptions{
-				Title:  n.Title,
-				Body:   n.Body,
-				Silent: n.Silent,
-				Image:  n.CoverBytes,
-			})
-			notif.OnClick(func() {
-				s.Update(func() {
-					s.handleNotificationClick(n.AnimeID, n.SubscriptionID)
+			s.deliverNotificationAsync(n, func(notice downloadNotice) {
+				notif := mygo.NewNotification(mygo.NotificationOptions{
+					Title:  notice.Title,
+					Body:   notice.Body,
+					Silent: notice.Silent,
+					Image:  notice.CoverBytes,
 				})
-			})
-			go func() {
+				notif.OnClick(func() {
+					s.Update(func() {
+						s.handleNotificationClick(notice.AnimeID, notice.SubscriptionID)
+					})
+				})
 				if err := notif.Show(); err != nil {
 					slog.Warn("desktop notification failed", "error", err)
 				}
-			}()
+			})
 		}
 		trays := &trayController{platform: s.Platform, create: func() (desktopTray, error) {
 			tray, err := mygo.NewTray(mygo.TrayOptions{ID: "dipper.main", Icon: brandTrayPNG, IconIsTemplate: s.Platform == "darwin", ToolTip: "Dipper · 自动追番", Menu: mygo.NewMenu([]*mygo.MenuItem{
@@ -399,6 +400,7 @@ func main() {
 			slog.Error("post-update readiness handshake failed", "error", err)
 			s.SoftwareUpdate.StartupError = softwareText.startupError
 		}
+		s.preloadSearchCache()
 		s.refreshCatalog()
 		_ = os.WriteFile(filepath.Join(paths.DataDir, "ready"), []byte(version), 0644)
 		slog.Info("ready", "version", version)
@@ -430,6 +432,17 @@ func main() {
 	if err = mygo.App.Run(); err != nil {
 		failStartup(err)
 	}
+}
+
+func prepareOwnedInstance(ctx context.Context, dataDir string, onOwned func()) (*instance.Instance, error) {
+	owner, err := instance.Acquire(ctx, dataDir)
+	if err != nil || owner == nil {
+		return nil, err
+	}
+	if onOwned != nil {
+		onOwned()
+	}
+	return owner, nil
 }
 
 func shutdownApp(s *State, cancel context.CancelFunc, kernel *core.Core, engine *downloader.Engine) {

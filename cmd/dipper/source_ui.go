@@ -160,12 +160,13 @@ func (s *State) refreshCatalog() {
 	s.SourceError = ""
 	loadDisk := s.needsCatalogCache(key.Origin)
 	go func() {
+		var diskSeasons []catalogSnapshot
 		if loadDisk {
-			seasons := readCachedCatalogSeasons(dir, key.Origin)
-			if len(seasons) != 0 {
+			diskSeasons = readCachedCatalogSeasons(dir, key.Origin)
+			if len(diskSeasons) != 0 {
 				update(func() {
 					if rev == s.catalogRevision && s.SourceLoading && dir == s.Dir {
-						s.restoreCatalogCache(key.Origin, seasons)
+						s.restoreCatalogCache(key.Origin, diskSeasons)
 						if s.catalogShown != key {
 							s.showCachedCatalog(key)
 						}
@@ -178,6 +179,9 @@ func (s *State) refreshCatalog() {
 			s.catalogDisk.write(ctx, dir, catalogSnapshot{Key: key, Rows: rows})
 		}
 		update(func() {
+			if loadDisk && dir == s.Dir && s.needsCatalogCache(key.Origin) {
+				s.restoreCatalogCache(key.Origin, diskSeasons)
+			}
 			if rev != s.catalogRevision {
 				return
 			}
@@ -407,13 +411,17 @@ func (s *State) switchSourceRoute(label string) {
 	}
 	previousLabel := s.sourceLabel(previousOrigin)
 	previousCatalog := s.catalogShown
+	client, ctx, dir, update := s.Source, s.Ctx, s.Dir, s.Update
+	yearStr, season := s.Year, s.Season
+	year, _ := strconv.Atoi(yearStr)
+	key := catalogKey{Origin: targetOrigin, Year: year, Season: season}
 	s.SourceRoute = label
 	s.SourceTesting = true
 	s.SourceRouteError = ""
 	s.Notice = ""
 	go func() {
-		if err := s.Source.Retarget(targetOrigin); err != nil {
-			s.Update(func() {
+		if err := client.Retarget(targetOrigin); err != nil {
+			update(func() {
 				s.SourceRoute = previousLabel
 				s.SourceTesting = false
 				s.catalogShown = previousCatalog
@@ -421,14 +429,18 @@ func (s *State) switchSourceRoute(label string) {
 			})
 			return
 		}
-		year, _ := strconv.Atoi(s.Year)
-		_, err := s.Source.Catalog(s.Ctx, year, s.Season)
-		s.Update(func() {
+		rows, err := client.Catalog(ctx, year, season)
+		var diskSeasons []catalogSnapshot
+		if err == nil && client.Origin() == targetOrigin {
+			s.catalogDisk.write(ctx, dir, catalogSnapshot{Key: key, Rows: rows})
+			diskSeasons = readCachedCatalogSeasons(dir, targetOrigin)
+		}
+		update(func() {
 			s.SourceTesting = false
 			if err != nil {
 				s.SourceRouteError = routeError(err)
-				if rollbackErr := s.Source.Retarget(previousOrigin); rollbackErr != nil {
-					s.SourceRoute = s.sourceLabel(s.Source.Origin())
+				if rollbackErr := client.Retarget(previousOrigin); rollbackErr != nil {
+					s.SourceRoute = s.sourceLabel(client.Origin())
 					s.clearCatalog()
 					s.invalidateGlobalSearch()
 					s.catalogShown = catalogKey{}
@@ -442,7 +454,7 @@ func (s *State) switchSourceRoute(label string) {
 			}
 			s.SourceRouteError = ""
 			s.Notice = "已切换线路，现有追番不受影响。"
-			s.detailCache = nil
+			s.clearDetailCache()
 			if s.globalSearchCancel != nil {
 				s.globalSearchCancel()
 				s.globalSearchCancel = nil
@@ -454,10 +466,29 @@ func (s *State) switchSourceRoute(label string) {
 			s.GlobalSearchFromCache = false
 			s.globalSearchActiveQuery = ""
 			s.clearGlobalSearchPreview()
+			s.cachedSeasons = nil
 			s.cachedSeasonsLoaded = false
 			s.cachedSeasonsLoadedOrigin = ""
 			s.save()
-			s.refreshCatalog()
+			if s.Year == yearStr && s.Season == season && client.Origin() == targetOrigin {
+				s.closeBrowseDetail()
+				s.CatalogScroll = ui.ScrollState{}
+				s.retryVisibleCovers()
+				if s.catalogCancel != nil {
+					s.catalogCancel()
+					s.catalogCancel = nil
+				}
+				s.catalogRevision++
+				s.SourceLoading = false
+				s.SourceError = ""
+				if dir == s.Dir {
+					s.restoreCatalogCache(targetOrigin, diskSeasons)
+				}
+				s.setCatalog(key, rows)
+				s.catalogFromCache = false
+			} else {
+				s.refreshCatalog()
+			}
 		})
 	}()
 }

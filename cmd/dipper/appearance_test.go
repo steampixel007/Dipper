@@ -58,7 +58,7 @@ func TestAppearanceSettingsClickPersistsAndAppliesAfterSave(t *testing.T) {
 }
 
 func TestAppearanceMissingEmptyAndUnknownPreferencesDefaultToLight(t *testing.T) {
-	uiTestImages.Do(loadImages)
+	uiTestImages.Do(loadTestImages)
 	for _, tc := range []struct{ name, content string }{
 		{"missing-file", ""},
 		{"legacy", `{"IntroHidden":true}`},
