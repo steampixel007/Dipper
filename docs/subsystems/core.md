@@ -310,8 +310,10 @@ replay would otherwise submit a dropped record again.
 
 The two stores cannot share one transaction, so the intent is made durable
 first and recovered: `RemoveTask` commits a tombstone (`TaskRecord.Removing`,
-with the redownload choice) before invoking the callback, and holds the
-delivery slot from the tombstone through the finalize. A crash anywhere
+with the redownload choice) before invoking the callback, holds the delivery
+slot from the tombstone through the finalize, and clears its in-flight
+`removing` marker before releasing the delivery slot so a waiting re-download
+or flush never skips a fresh intent. A crash anywhere
 after that commit leaves a record that `recoverRemovals` completes at startup
 and on every scheduler cycle — it asks the downloader, through the
 `Downloader.Remove` the interface now carries, to finish its half (the method

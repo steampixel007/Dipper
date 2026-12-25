@@ -111,3 +111,109 @@ func TestRedownloadAfterFailedRemovalSupersedesTombstone(t *testing.T) {
 		t.Fatalf("the re-download was swept: status = %q reason = %q", item.Status, item.Reason)
 	}
 }
+
+// RemoveTask must clear its in-flight removing count before releasing the
+// delivery slot. Otherwise a waiting re-download or scheduler flush can acquire
+// the slot, enter flushLocked while removing[hash] is still positive, and skip
+// submitting the fresh intent.
+func TestRemoveTaskClearsRemovingBeforeReleasingDelivery(t *testing.T) {
+	a := resource("a", 1, "1080p")
+	hash, _ := ResourceHash(a)
+	d := &fakeDownloader{}
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Downloader: d})
+	sub := create(t, c, anime, group, Rule{}, []Resource{a}, []string{a.ID})
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	removal := make(chan error, 1)
+	go func() {
+		removal <- c.RemoveTask(context.Background(), hash, false, func() (bool, error) {
+			close(entered)
+			<-release
+			return false, errors.New("the downloader did not answer")
+		})
+	}()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the removal never reached the downloader")
+	}
+
+	// Holding c.mu pauses RemoveTask right before it decrements removing[hash].
+	// If RemoveTask releases the delivery slot first, c.delivery opens while
+	// removing[hash] is still non-zero.
+	c.mu.Lock()
+	close(release)
+	leaked := false
+	leakedCount := 0
+	select {
+	case c.delivery <- struct{}{}:
+		leaked = true
+		leakedCount = c.removing[hash]
+		<-c.delivery
+	case <-time.After(100 * time.Millisecond):
+	}
+	c.mu.Unlock()
+
+	if err := <-removal; err == nil {
+		t.Fatal("the failed removal must report an error")
+	}
+	if leaked {
+		t.Fatalf("RemoveTask released the delivery slot while removing[%s] = %d", hash, leakedCount)
+	}
+	c.mu.Lock()
+	remaining := c.removing[hash]
+	c.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("RemoveTask leaked removing[%s] = %d", hash, remaining)
+	}
+	if ok, err := c.DownloadExisting(context.Background(), sub.ID, []Resource{a}, []string{a.ID}); !ok || err != nil {
+		t.Fatalf("the re-download after removal failed: saved=%v err=%v", ok, err)
+	}
+	if item := current(t, c, sub.ID).Items[a.ID]; item.Status != ItemDownloaded {
+		t.Fatalf("the re-download was skipped: status = %q reason = %q", item.Status, item.Reason)
+	}
+	if d.count() != 2 {
+		t.Fatalf("the re-download was not submitted: ensures = %d", d.count())
+	}
+}
+
+// A RemoveTask canceled while waiting for the delivery slot must still clear
+// its removing count so subsequent deliveries for the same hash are not skipped.
+func TestRemoveTaskCanceledBeforeDeliveryClearsRemoving(t *testing.T) {
+	a := resource("a", 1, "1080p")
+	hash, _ := ResourceHash(a)
+	d := &fakeDownloader{}
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Downloader: d})
+	sub := create(t, c, anime, group, Rule{}, []Resource{a}, []string{a.ID})
+	if err := c.DeleteTask(context.Background(), hash); err != nil {
+		t.Fatalf("DeleteTask: %v", err)
+	}
+
+	release, err := c.acquireDelivery(context.Background())
+	if err != nil {
+		t.Fatalf("acquireDelivery: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	removeErr := c.RemoveTask(ctx, hash, false, nil)
+	release()
+	if !errors.Is(removeErr, context.Canceled) {
+		t.Fatalf("canceled RemoveTask err = %v, want %v", removeErr, context.Canceled)
+	}
+	c.mu.Lock()
+	remaining := c.removing[hash]
+	c.mu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("canceled RemoveTask leaked removing[%s] = %d", hash, remaining)
+	}
+	if ok, err := c.DownloadExisting(context.Background(), sub.ID, []Resource{a}, []string{a.ID}); !ok || err != nil {
+		t.Fatalf("re-download after canceled removal failed: saved=%v err=%v", ok, err)
+	}
+	if item := current(t, c, sub.ID).Items[a.ID]; item.Status != ItemDownloaded {
+		t.Fatalf("re-download after canceled removal was skipped: status = %q reason = %q", item.Status, item.Reason)
+	}
+	if d.count() != 2 {
+		t.Fatalf("re-download after canceled removal was not submitted: ensures = %d", d.count())
+	}
+}
