@@ -7,7 +7,7 @@ tool github.com/egoist/mygo/cmd/mygo
 require (
 	github.com/PuerkitoBio/goquery v1.14.0
 	github.com/anacrolix/generics v0.3.0
-	github.com/anacrolix/torrent v1.66.1
+	github.com/anacrolix/torrent v1.66.2
 	github.com/egoist/mygo v0.11.1
 	golang.org/x/image v0.49.0
 	golang.org/x/sys v0.51.0
