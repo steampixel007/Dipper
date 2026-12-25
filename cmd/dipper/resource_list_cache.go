@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"encoding/binary"
+	"fmt"
 	"slices"
 )
 
@@ -40,11 +41,17 @@ type resourceListCache struct {
 	visible          []Resource
 	visibleIDs       []string
 	duplicateCounts  map[string]int
+	rowLabels        []resourceRowLabels
 	collisionReady   bool
 	collisions       int
 	planSignature    uint64
 	planReady        bool
 	plan             submissionPlan
+}
+
+type resourceRowLabels struct {
+	episode, size, pickKey, pickLabel string
+	filterKey, compare, revision      string
 }
 
 func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
@@ -56,13 +63,23 @@ func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
 	return matchResource(resource, rule)
 }
 
-func (s *State) invalidateResourceListCache() {
+// setResourceList replaces the history projection. Published entries are immutable.
+func (s *State) setResourceList(resources []Resource) {
+	s.ResourceList = resources
+	s.resourceListManaged = true
 	s.resourceListCache = resourceListCache{}
 	s.resourceContentCache = resourceContentCache{}
 	s.resourceListContentSignatureReady = false
 }
 
 func (s *State) currentResourceListContentSignature() uint64 {
+	if s.resourceListManaged {
+		if !s.resourceListContentSignatureReady {
+			s.resourceListContentSignatureValue = resourceListContentSignature(s)
+			s.resourceListContentSignatureReady = true
+		}
+		return s.resourceListContentSignatureValue
+	}
 	contentSignature := s.resourceListContentSignatureValue
 	if s.viewFrame == 0 || !s.resourceListContentSignatureReady || s.resourceListContentSignatureFrame != s.viewFrame {
 		contentSignature = resourceListContentSignature(s)
@@ -202,6 +219,23 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	cache.visible = visible
 	cache.visibleIDs = ids
 	cache.duplicateCounts = duplicateCounts
+	cache.rowLabels = make([]resourceRowLabels, len(visible))
+	for i, resource := range visible {
+		labels := &cache.rowLabels[i]
+		labels.episode = episodeLabel(resource.Episode)
+		labels.size = "大小未知"
+		if bytes := sizeBytes(resource.Bytes, resource.MB); bytes > 0 {
+			labels.size = byteSizeText(bytes)
+		}
+		labels.pickKey, labels.pickLabel = "pick-"+resource.ID, "选择 "+resource.ID
+		if count := duplicateCounts[resource.Episode]; count > 1 {
+			labels.filterKey = "filter-episode-" + resource.ID
+			labels.compare = fmt.Sprintf("同集 %d 条 · 更换", count)
+			if rev := s.cachedEpisodeRevision(resource); rev > 1 {
+				labels.revision = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, count)
+			}
+		}
+	}
 	s.resourceListCache = cache
 	return visible, duplicateCounts, ids
 }

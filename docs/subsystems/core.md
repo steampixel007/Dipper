@@ -220,6 +220,7 @@ SetSettings(settings) error
 Subscriptions() ([]Subscription, error)
 ListTasks() ([]TaskRecord, error)
 Anime() ([]AnimeRecord, error)
+WatchRecordsForTask(ctx, taskHash) ([]WatchRecord, error)
 RecordWatchProgress(ctx, taskHash, fileKey, positionSec, durationSec, watched) error
 SetWatched(ctx, taskHash, fileKey, watched) error
 SetWatchedBatch(ctx, taskHashes, watched) error
@@ -237,6 +238,9 @@ write transaction, including watch records; read-only queries and no-op writes
 do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
+
+`WatchRecordsForTask` reads only the requested task's watch records in file-key
+order using the watch table's composite primary key.
 
 The default upload limit is 1 MiB/s. A saved limit of zero means unlimited, and
 the UI adapter must translate that to the downloader's unlimited value: core

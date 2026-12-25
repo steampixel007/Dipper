@@ -618,11 +618,11 @@ func (r *playbackRouter) resolveTarget(filePath string) (playbackTarget, bool) {
 	if r.state.Core == nil || r.state.Engine == nil {
 		return playbackTarget{}, false
 	}
-	snap, err := r.state.Core.Snapshot()
+	tasks, err := r.state.Core.ListTasks()
 	if err != nil {
 		return playbackTarget{}, false
 	}
-	for _, rec := range snap.Tasks {
+	for _, rec := range tasks {
 		if rec.Task.Directory == "" || !canonicalDirContains(rec.Task.Directory, filePath) {
 			continue
 		}
@@ -689,10 +689,10 @@ func (r *playbackRouter) resumeForFile(filePath string) float64 {
 		return 0
 	}
 	if r.state.Core != nil {
-		snap, err := r.state.Core.Snapshot()
+		watch, err := r.state.Core.WatchRecordsForTask(context.Background(), t.taskHash)
 		if err == nil {
-			records := make(map[string]core.WatchRecord, len(snap.Watch))
-			for _, w := range snap.Watch {
+			records := make(map[string]core.WatchRecord, len(watch))
+			for _, w := range watch {
 				records[watchFileLookupKey(w.TaskHash, w.FileKey)] = w
 			}
 			return lookupWatchResume(records, t)

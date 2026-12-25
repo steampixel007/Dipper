@@ -1242,47 +1242,83 @@ func sortDownloadedFiles(files []DownloadedFile) {
 func (e *Engine) Snapshot() []Snapshot {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	return e.snapshotLocked()
+}
+
+// SnapshotIfChanged compares against an earlier, unmodified Snapshot from this engine.
+// An unchanged result returns the earlier slice. A changed result owns a new slice.
+func (e *Engine) SnapshotIfChanged(previous []Snapshot) ([]Snapshot, bool) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(previous) != len(e.tasks) {
+		return e.snapshotLocked(), true
+	}
+	result := previous
+	changed := false
+	for i, old := range previous {
+		j, ok := e.tasks[old.ID]
+		if !ok {
+			return e.snapshotLocked(), true
+		}
+		current := e.snapshotEntryLocked(j)
+		if current == old {
+			continue
+		}
+		if !changed {
+			result = slices.Clone(previous)
+			changed = true
+		}
+		result[i] = current
+	}
+	return result, changed
+}
+
+func (e *Engine) snapshotLocked() []Snapshot {
 	result := make([]Snapshot, 0, len(e.tasks))
 	for _, j := range e.tasks {
-		s := Snapshot{ID: j.ID, Name: j.Name, InfoHash: j.InfoHash, Folder: j.Folder, TotalBytes: j.TotalBytes, CompletedBytes: j.CompletedBytes,
-			DownloadedBytes: j.Policy.DownloadedBytes, UploadedBytes: j.Policy.UploadedBytes, DownloadSpeed: j.downSpeed, UploadSpeed: j.upSpeed,
-			SeedingSeconds: int64(j.Policy.SeedingTime / time.Second), Complete: j.Complete, Paused: j.Policy.Paused,
-			ManuallyStopped: j.Policy.ManuallyStopped, AutoStopped: j.Policy.AutoStopped}
-		if s.TotalBytes > 0 {
-			s.Progress = min(1, float64(s.CompletedBytes)/float64(s.TotalBytes))
-		}
-		s.Status = StatusMetadata
-		switch {
-		case j.Policy.Paused:
-			s.Status = StatusPaused
-		case j.Policy.ManuallyStopped:
-			s.Status = StatusStopped
-		case j.Policy.AutoStopped:
-			s.Status = StatusCompleted
-		case j.err != nil:
-			s.Status = StatusError
-		case j.Complete:
-			s.Status = StatusSeeding
-		case j.torrent != nil && j.transfer == transferWaiting:
-			s.Status = StatusQueued
-		case j.TotalBytes > 0:
-			s.Status = StatusDownloading
-		}
-		if j.err != nil {
-			s.Error = j.err.Error()
-			var conflict *FileConflictError
-			if errors.As(j.err, &conflict) {
-				s.ConflictPath, s.ConflictFolder, s.UnownedFile = conflict.Path, conflict.Folder, conflict.Unowned()
-			}
-		}
-		if e.checkpointErr != nil {
-			s.Error = errors.Join(j.err, e.checkpointErr).Error()
-			s.Status = StatusError
-		}
-		result = append(result, s)
+		result = append(result, e.snapshotEntryLocked(j))
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].ID < result[j].ID })
+	slices.SortFunc(result, func(a, b Snapshot) int { return strings.Compare(a.ID, b.ID) })
 	return result
+}
+
+func (e *Engine) snapshotEntryLocked(j *entry) Snapshot {
+	s := Snapshot{ID: j.ID, Name: j.Name, InfoHash: j.InfoHash, Folder: j.Folder, TotalBytes: j.TotalBytes, CompletedBytes: j.CompletedBytes,
+		DownloadedBytes: j.Policy.DownloadedBytes, UploadedBytes: j.Policy.UploadedBytes, DownloadSpeed: j.downSpeed, UploadSpeed: j.upSpeed,
+		SeedingSeconds: int64(j.Policy.SeedingTime / time.Second), Complete: j.Complete, Paused: j.Policy.Paused,
+		ManuallyStopped: j.Policy.ManuallyStopped, AutoStopped: j.Policy.AutoStopped}
+	if s.TotalBytes > 0 {
+		s.Progress = min(1, float64(s.CompletedBytes)/float64(s.TotalBytes))
+	}
+	s.Status = StatusMetadata
+	switch {
+	case j.Policy.Paused:
+		s.Status = StatusPaused
+	case j.Policy.ManuallyStopped:
+		s.Status = StatusStopped
+	case j.Policy.AutoStopped:
+		s.Status = StatusCompleted
+	case j.err != nil:
+		s.Status = StatusError
+	case j.Complete:
+		s.Status = StatusSeeding
+	case j.torrent != nil && j.transfer == transferWaiting:
+		s.Status = StatusQueued
+	case j.TotalBytes > 0:
+		s.Status = StatusDownloading
+	}
+	if j.err != nil {
+		s.Error = j.err.Error()
+		var conflict *FileConflictError
+		if errors.As(j.err, &conflict) {
+			s.ConflictPath, s.ConflictFolder, s.UnownedFile = conflict.Path, conflict.Folder, conflict.Unowned()
+		}
+	}
+	if e.checkpointErr != nil {
+		s.Error = errors.Join(j.err, e.checkpointErr).Error()
+		s.Status = StatusError
+	}
+	return s
 }
 
 func (e *Engine) Close() error {

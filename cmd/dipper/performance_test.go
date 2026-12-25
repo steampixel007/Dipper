@@ -35,6 +35,7 @@ func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
 	for _, episodes := range []int{24, 120, 240} {
 		b.Run(fmt.Sprintf("%dEpisodes", episodes), func(b *testing.B) {
 			s := versionComparisonFixture(episodes)
+			s.setResourceList(s.ResourceList)
 			tt := ui.NewTester(s.view, 1320, 860)
 			tt.Advance(500 * time.Millisecond)
 			b.ReportAllocs()
@@ -43,6 +44,17 @@ func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
 				tt.Frame()
 			}
 		})
+	}
+}
+
+func TestUIResourceComparisonReusesRowLabels(t *testing.T) {
+	uiTestImages.Do(loadTestImages)
+	s := versionComparisonFixture(240)
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	uiRequireText(t, tt, "同集 2 条 · 更换", "486 MB")
+	if allocs := testing.AllocsPerRun(3, tt.Frame); allocs > 5500 {
+		t.Fatalf("240-episode comparison allocated %.0f times per frame, want at most 5500", allocs)
 	}
 }
 
@@ -122,6 +134,57 @@ func BenchmarkUIFollowingHistoryRebuild(b *testing.B) {
 				tt.Frame()
 			}
 		})
+	}
+}
+
+func TestUIFollowingLargeGridScrollAndFocus(t *testing.T) {
+	s := followingHistoryFixture(119, 2)
+	for i := range s.Subscriptions {
+		s.Subscriptions[i].GroupName = s.Subscriptions[i].ID
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.UseScreenReader()
+	tt.Advance(400 * time.Millisecond)
+	last := "打开追番 " + s.followingListCache.ids[len(s.followingListCache.ids)-1]
+	if tt.HasText(last) {
+		t.Fatal("offscreen poster was built before scrolling")
+	}
+	tt.Scroll(800, 500, 0, 40000)
+	tt.Advance(400 * time.Millisecond)
+	if !tt.HasText(last) || s.FollowScroll.Y <= 0 {
+		t.Fatal("scrolling did not bring the last poster into the grid")
+	}
+	uiClick(t, tt, last)
+	if s.Page != "episodes" {
+		t.Fatal("the last poster did not open its episode library")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(400 * time.Millisecond)
+	if s.Page != "following" || !tt.Focused(last) || s.FollowScroll.Y <= 0 {
+		t.Fatal("returning did not restore the scroll position and poster focus")
+	}
+	uiClick(t, tt, "搜索追番")
+	tt.Type("0")
+	if s.FollowScroll.Y != 0 {
+		t.Fatal("search did not reset the virtual grid scroll position")
+	}
+}
+
+func TestUIFollowingLargeGridReflowKeepsOriginalNewResourcesTarget(t *testing.T) {
+	s := followingHistoryFixture(120, 2)
+	s.Downloads = nil
+	s.Subscriptions[1].NewCount = 2
+	s.Subscriptions[1].GroupName = "测试字幕组"
+	tt := newTestUI(t, s.view, 1320, 940)
+	tt.Advance(350 * time.Millisecond)
+	source := requireLayoutBound(t, tt, "新资源 2 条 测试字幕组", 1320, 940)
+	s.FollowSearch = s.KnownAnime[s.Subscriptions[1].AnimeID].Title
+	s.followSearchChanged = true
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	tt.ClickAt(source.X+source.W/2, source.Y+source.H/2)
+	if !s.ViewResources || !s.OnlyNew || s.EditID != s.Subscriptions[1].ID {
+		t.Fatal("the previous hit target did not open the retained poster's new resources")
 	}
 }
 

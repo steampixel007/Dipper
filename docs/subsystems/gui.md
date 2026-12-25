@@ -51,10 +51,12 @@ components, and interaction conventions are specified in
 ## State refresh and long lists
 
 The periodic refresh and action-triggered refresh share an ordered collection
-path. The core revision skips unchanged SQLite reads. When both core state and
-downloader snapshots are unchanged, the window update is skipped. A transfer-only change updates download rows
-from the last core projection and recomputes the subscription summaries,
-populating the watch summary cache and total unwatched count in the same pass.
+path. The core revision skips unchanged SQLite reads. The downloader compares
+against the last published snapshot, so an idle poll can reuse both projections
+and skip the window update. With stable task membership, a transfer-only poll
+updates changed download rows through the existing task index. Speed changes
+keep the follow and watch summaries. Progress and status changes update the
+affected summaries and completion tracking.
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
 for unchanged release titles. Resource sorting, rule matching, collision counts,
@@ -65,6 +67,9 @@ version labels and next-episode selection), browse catalog normalized titles and
 filtered views, subtitle-group preview summaries and alternative-language
 candidates, title samples, quick words, and word-popover rule match counts are
 cached until their underlying inputs change.
+Publishing a new resource history invalidates its content signature. Preview
+and comparison rows reuse the formatted episode, size, and version labels
+until the matching or filter inputs change.
 
 External player detection (`detectPlayer`) caches results per `(PlayerMode,
 PlayerPath)` so staying on Settings does not re-probe `PATH` or the filesystem
@@ -80,6 +85,9 @@ keyed virtual rows to build the viewport and overscan (flattening large download
 queues into group header, group summary, and task rows), retaining focused rows
 as needed. Their scroll positions, keyboard selection, and row actions use the
 same state and handlers as the shorter lists.
+Following uses keyed virtual poster rows at 48 subscriptions and above at the
+default text size. It uses the same cards and spacing as the shorter grid. At
+enlarged text sizes the toolbar and cards share a page scroll.
 
 Download rows and episode library rows display file conflicts with Chinese
 recovery instructions and a single 处理文件冲突 entry. The same panel presents

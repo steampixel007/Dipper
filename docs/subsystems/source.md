@@ -129,6 +129,10 @@ why `testdata/` holds saved pages — a parser change is checked against the rea
 markup it must read, not against a fixture written from the same assumption as
 the parser.
 
+Episode table parsing reuses compiled selectors and reserves row storage
+from the table's row count. History subset validation needs an ID index only
+after a previous probe returned rows.
+
 `Search` queries `/Home/Search?searchstr=...` and reads the anime cards under
 `.central-container .an-ul > li` (extracting each bangumi ID from
 `/Home/Bangumi/<id>`, title, and cover URL without a broadcast weekday). A real

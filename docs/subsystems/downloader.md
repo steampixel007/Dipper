@@ -114,6 +114,9 @@ does not stop a transfer that already started.
 `stopped`, `completed`, `error`. `completed` means the policy stopped it;
 `Complete` is a separate field saying the files have been verified whole. A
 snapshot reports speeds in bytes per second and `Progress` in 0–1.
+`SnapshotIfChanged` compares the same fields against the caller's previous
+snapshot. It reuses that slice on an idle poll, clones it when a field
+changes, and rebuilds ID order when task membership changes.
 
 The engine permits three concurrent payload downloads by default. It fills
 slots in admission order and saves that order in the task checkpoint, using

@@ -35,6 +35,8 @@ second precision and mark finished episodes watched automatically.
   initial CLI file.
 - Resuming mid-episode rewinds 3 seconds (`ResumeBacktrackSec`) for context;
   sessions closed before 5 seconds (`MinResumeSec`) do not save a resume point.
+- When IPC switches to a known task, the UI reads that task's watch records
+  for the resume offset. Resolving an unknown file reads the task list.
 - Reaching 90% of duration, having at most 90 seconds left on episodes of at
   least 5 minutes, or observing `eof-reached` (or `end-file` with `reason ==
   "eof"`) marks the entry watched and clears the resume offset so replaying

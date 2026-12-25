@@ -1607,6 +1607,9 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 }
 
 func (s *State) hasAnyDownloadForResources() bool {
+	if len(s.Downloads) == 0 {
+		return false
+	}
 	for _, r := range s.resources() {
 		if _, _, found := s.downloadForResource(r); found {
 			return true
@@ -1657,9 +1660,10 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 
 	ui.Column(c).FillWidth().Gap(0).Children(func() {
-		for _, res := range visible {
+		labels := s.resourceListCache.rowLabels
+		for i, res := range visible {
 			ok, reason := cache.match(res, s.Rule)
-			s.focusedResourceRow(c, res, ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
+			s.focusedResourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
 		}
 		if s.resourceFilterFocus != "" {
 			target := selectAll
@@ -1690,7 +1694,7 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 }
 
-func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason string, episodeChoice bool, dupCount int) {
+func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int) {
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
 	motion := &s.setupEpisodeMotion
@@ -1702,7 +1706,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 	row.Children(func() {
 		ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 			on := s.Checked[r.ID] && ok
-			pickKey := "pick-" + r.ID
+			pickKey := labels.pickKey
 			var checkbox ui.Element
 			pick := func(checked bool) {
 				if s.EpisodeFilter != "" && s.EpisodeFilter == r.Episode {
@@ -1712,21 +1716,21 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 				selected, _ := s.selected()
 				s.DownloadExistingChoice = len(selected) > 0
 			}
-			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() { pick(on) })
+			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label(labels.pickLabel).Disabled(!ok).OnChange(func() { pick(on) })
 			motion.bindAction(pickKey, checkbox, func() { pick(!on) })
-			ui.Text(c, episodeLabel(r.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+			ui.Text(c, labels.episode).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			if dupCount > 1 && ok && episodeChoice {
 				ep := r.Episode
 				fg, bg := pal.warningInk, pal.warningWash
-				label := fmt.Sprintf("同集 %d 条 · 更换", dupCount)
-				if rev := s.cachedEpisodeRevision(r); rev > 1 {
-					label = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, dupCount)
+				label := labels.compare
+				if labels.revision != "" {
+					label = labels.revision
 				}
 				if s.EpisodeFilter == ep {
 					fg, bg = pal.accentInk, pal.accentWash
 					label = "返回全部集数"
 				}
-				key := "filter-episode-" + r.ID
+				key := labels.filterKey
 				var filter ui.Element
 				toggle := func() {
 					s.resourceEpisodeAnchor = r.ID
@@ -1748,11 +1752,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 			if r.Published != "" {
 				caption(c, r.Published)
 			}
-			if bytes := sizeBytes(r.Bytes, r.MB); bytes > 0 {
-				caption(c, byteSizeText(bytes))
-			} else {
-				caption(c, "大小未知")
-			}
+			caption(c, labels.size)
 		})
 		origTitleKey := "orig-title-" + r.ID
 		if showTitle {

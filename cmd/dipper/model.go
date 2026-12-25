@@ -200,7 +200,7 @@ type State struct {
 	historyHashes                                      map[string]string
 	downloadLookup                                     downloadLookup
 	downloadBases                                      []Download
-	projectedSnapshots                                 map[string]downloader.Snapshot
+	projectedSnapshots                                 []downloader.Snapshot
 	parsedEpisodes                                     map[string]string
 	refreshMu                                          sync.Mutex
 	refreshRevision                                    uint64
@@ -365,6 +365,7 @@ type State struct {
 	resourceTitle                   resourceTitleMotion
 	versionHero                     versionHeroMotion
 	FollowScroll                    ui.ScrollState
+	followPosterList                ui.ListState
 	followGridMotion                gridContinuity
 	EpisodesScroll                  ui.ScrollState
 	DownloadScroll                  ui.ScrollState
@@ -427,6 +428,7 @@ type State struct {
 	resourceListContentSignatureFrame uint64
 	resourceListContentSignatureValue uint64
 	resourceListContentSignatureReady bool
+	resourceListManaged               bool
 	playerDetectCache                 playerDetectCache
 	playerPathDraft                   string
 	playerNotice                      string
