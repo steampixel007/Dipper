@@ -481,56 +481,97 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 }
 
 func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
-	byID := make(map[string]downloader.Snapshot, len(snapshots))
-	for _, snap := range snapshots {
-		byID[snap.ID] = snap
-	}
-	for i, base := range s.downloadBases {
-		snap, exists := byID[base.ID]
-		previous, hadPrevious := s.projectedSnapshots[base.ID]
-		if exists == hadPrevious && snap == previous {
-			continue
+	previous := s.projectedSnapshots
+	sameOrder := previous != nil && slices.EqualFunc(previous, snapshots, func(a, b downloader.Snapshot) bool {
+		return a.ID == b.ID
+	})
+	followChanged, watchChanged, completionChanged := !sameOrder, !sameOrder, !sameOrder
+	if sameOrder {
+		for i, snap := range snapshots {
+			if snap == previous[i] {
+				continue
+			}
+			index, found := s.downloadLookup.byHash[snap.ID]
+			if !found {
+				continue
+			}
+			old := s.Downloads[index]
+			current := s.projectTransfer(index, snap, true)
+			followChanged = followChanged || old.Progress != current.Progress ||
+				old.CompletedBytes != current.CompletedBytes || old.Bytes != current.Bytes ||
+				downloadState(old) != downloadState(current)
+			watchChanged = watchChanged || old.isCompleted() != current.isCompleted()
+			completionChanged = completionChanged || watchChanged || old.Failed != current.Failed
 		}
-		d := base
-		if exists {
-			d.Progress = snap.Progress
-			d.Queued = snap.Status == downloader.StatusQueued
-			if d.Queued && d.Progress >= 1 {
-				d.Progress = math.Nextafter(1, 0)
-			}
-			d.Paused = snap.Paused
-			d.Stopped = snap.ManuallyStopped || snap.AutoStopped
-			d.SeedSeconds = int(snap.SeedingSeconds)
-			d.UploadedBytes = snap.UploadedBytes
-			d.DownloadedBytes = snap.DownloadedBytes
-			d.UploadedMB = float64(snap.UploadedBytes) / 1e6
-			d.DownSpeed = float64(snap.DownloadSpeed) / 1e6
-			d.UpSpeed = float64(snap.UploadSpeed) / 1e6
-			if snap.TotalBytes > 0 {
-				d.Bytes = snap.TotalBytes
-				d.MB = legacySizeMB(snap.TotalBytes)
-				d.CompletedBytes = snap.CompletedBytes
-			} else if snap.TotalBytes < 0 {
-				d.Bytes, d.MB = -1, 0
-			}
-			if snap.Error != "" {
-				d.Error = snap.Error
-				d.Failed = true
-				if snap.ConflictPath != "" {
-					d.TransferConflict = true
-					d.UnownedFile = snap.UnownedFile
-					d.ConflictPath = ""
-					if snap.UnownedFile && snap.ConflictFolder != "" {
-						d.ConflictPath = snap.ConflictPath
-						d.Folder = snap.ConflictFolder
-					}
-					d.Error = core.FileConflictMessage(snap.ConflictPath, snap.UnownedFile)
+	} else {
+		byID := make(map[string]downloader.Snapshot, len(snapshots))
+		for _, snap := range snapshots {
+			byID[snap.ID] = snap
+		}
+		for i, base := range s.downloadBases {
+			snap, exists := byID[base.ID]
+			s.projectTransfer(i, snap, exists)
+		}
+	}
+	s.projectedSnapshots = snapshots
+	if followChanged {
+		s.recomputeFollowProgress()
+	}
+	if watchChanged {
+		s.recomputeWatchSummaries()
+	}
+	if completionChanged {
+		s.observeDownloadCompletions(s.Downloads)
+	}
+	s.invalidateDownloadQueueCache()
+}
+
+func (s *State) projectTransfer(index int, snap downloader.Snapshot, exists bool) Download {
+	d := s.downloadBases[index]
+	old := s.Downloads[index]
+	d.Watched, d.WatchPosSec, d.WatchDurSec = old.Watched, old.WatchPosSec, old.WatchDurSec
+	d.LastPlayedAt, d.CompletedAt = old.LastPlayedAt, old.CompletedAt
+	if exists {
+		d.Progress = snap.Progress
+		d.Queued = snap.Status == downloader.StatusQueued
+		if d.Queued && d.Progress >= 1 {
+			d.Progress = math.Nextafter(1, 0)
+		}
+		d.Paused = snap.Paused
+		d.Stopped = snap.ManuallyStopped || snap.AutoStopped
+		d.SeedSeconds = int(snap.SeedingSeconds)
+		d.UploadedBytes = snap.UploadedBytes
+		d.DownloadedBytes = snap.DownloadedBytes
+		d.UploadedMB = float64(snap.UploadedBytes) / 1e6
+		d.DownSpeed = float64(snap.DownloadSpeed) / 1e6
+		d.UpSpeed = float64(snap.UploadSpeed) / 1e6
+		if snap.TotalBytes > 0 {
+			d.Bytes = snap.TotalBytes
+			d.MB = legacySizeMB(snap.TotalBytes)
+			d.CompletedBytes = snap.CompletedBytes
+		} else if snap.TotalBytes < 0 {
+			d.Bytes, d.MB = -1, 0
+		}
+		if snap.Error != "" {
+			d.Error = snap.Error
+			d.Failed = true
+			if snap.ConflictPath != "" {
+				d.TransferConflict = true
+				d.UnownedFile = snap.UnownedFile
+				d.ConflictPath = ""
+				if snap.UnownedFile && snap.ConflictFolder != "" {
+					d.ConflictPath = snap.ConflictPath
+					d.Folder = snap.ConflictFolder
 				}
+				d.Error = core.FileConflictMessage(snap.ConflictPath, snap.UnownedFile)
 			}
 		}
-		s.Downloads[i] = d
 	}
-	s.projectedSnapshots = byID
+	s.Downloads[index] = d
+	return d
+}
+
+func (s *State) recomputeFollowProgress() {
 	type followProgress struct {
 		known, done, count, sum float64
 		completed               int
@@ -568,9 +609,6 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 			v.Progress = w.sum / w.count
 		}
 	}
-	s.recomputeWatchSummaries()
-	s.observeDownloadCompletions(s.Downloads)
-	s.invalidateDownloadQueueCache()
 }
 
 func (s *State) refreshState() {
@@ -585,8 +623,17 @@ func (s *State) refreshState() {
 		s.Update(func() { s.SaveError = err.Error() })
 		return
 	}
-	snaps := s.Engine.Snapshot()
-	if state == nil && slices.Equal(s.refreshSnapshots, snaps) {
+	var snaps []downloader.Snapshot
+	var changed bool
+	if engine, ok := s.Engine.(interface {
+		SnapshotIfChanged([]downloader.Snapshot) ([]downloader.Snapshot, bool)
+	}); ok {
+		snaps, changed = engine.SnapshotIfChanged(s.refreshSnapshots)
+	} else {
+		snaps = s.Engine.Snapshot()
+		changed = !slices.Equal(s.refreshSnapshots, snaps)
+	}
+	if state == nil && !changed {
 		return
 	}
 	s.refreshRevision, s.refreshSnapshots = revision, snaps

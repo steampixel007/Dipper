@@ -484,6 +484,7 @@ func (s *State) view(c *ui.Context) {
 	}
 	if s.resourceListMotion.frame != s.viewFrame && s.setupEpisodeMotion.frame != s.viewFrame {
 		s.resourceListAnimeID, s.resourceEpisodeAnchor, s.resourceFilterFocus = "", "", ""
+		s.resourceRows = resourceRowWindow{}
 	}
 	s.paintResourceTitle(c)
 	s.paintVersionHero(c)
@@ -1569,6 +1570,7 @@ func (s *State) detail(c *ui.Context) {
 					s.detailFooter(c, true)
 				})
 			})
+			s.measureResourceRows(c, scroll)
 			s.mountGroupSearchMotion(c, scroll)
 			if s.resourceListMotion.frame == s.viewFrame {
 				s.resourceListMotion.measureViewport(scroll)
@@ -1630,6 +1632,7 @@ func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.measureResourceRows(c, sc)
 			if s.resourceListMotion.frame == s.viewFrame {
 				s.resourceListMotion.measureViewport(sc)
 				s.resourceListMotion.paint(c, "resource-list-motion", true)
@@ -2341,6 +2344,7 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 	var resourceViewport ui.Rect
 	renderRows := func() {
 		visible, dupCounts, ids := s.previewResourceRows(manual, byEpisode)
+		labels := s.resourceListCache.rowLabels
 		motion := &s.resourceListMotion
 		if (motion.frame != s.viewFrame && motion.frame+1 != s.viewFrame) || s.resourceListAnimeID != s.AnimeID {
 			*motion = downloadListMotion{}
@@ -2356,10 +2360,11 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		rowsHost := ui.Column(c.Key("resource-rows-host")).FillWidth().Gap(0)
 		motion.measureClipTop(rowsHost)
 		rowsHost.Children(func() {
-			for _, res := range visible {
+			s.mountResourceRows(c, rowsHost, ids, false, func(i int) ui.Element {
+				res := visible[i]
 				ok, reason := resourceList.match(res, s.Rule)
-				s.resourceRow(c, res, ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
-			}
+				return s.resourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode], resourceViewport, motion)
+			})
 			if motion != nil {
 				s.resourceFilterFocus = ""
 			}
@@ -2392,6 +2397,7 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		sc := ui.Scroll(c.Key("resources")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0).Padding(0, insetX, 48, 24)
 		resourceViewport = sc.Bounds()
 		sc.Children(renderRows)
+		s.measureResourceRows(c, sc)
 		if s.resourceListMotion.frame == s.viewFrame {
 			s.resourceListMotion.measureViewport(sc)
 			s.resourceListMotion.paint(c, "resource-list-motion", true)
@@ -2469,11 +2475,11 @@ func (s *State) downloadForResource(r Resource) (Download, int, bool) {
 	return Download{}, 0, false
 }
 
-func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) {
+func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int, viewport ui.Rect, motion *downloadListMotion) ui.Element {
 	pal := colors(c)
 	on := s.Checked[r.ID] && ok
 	working := on || s.ActiveTitleRow == r.ID || (s.WordOpen && strings.HasPrefix(s.WordAnchor, "tag-"+r.ID+"-"))
-	transition := reorderRowTransition(s.windowResized)
+	transition := s.resourceRowTransition()
 	if motion != nil && motion.duration > 0 {
 		transition = ui.ElementTransition{Duration: -1}
 	}
@@ -2488,13 +2494,13 @@ func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, e
 	row.Children(func() {
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(controlGap).Children(func() {
 			if !s.Editing && !(s.VersionSetup && s.TitleSetup) {
-				pickKey := "pick-" + r.ID
-				pick := ui.Checkbox(c.Key(pickKey), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() { s.setResourceChecked(r, on) })
+				pickKey := labels.pickKey
+				pick := ui.Checkbox(c.Key(pickKey), &on, "").Label(labels.pickLabel).Disabled(!ok).OnChange(func() { s.setResourceChecked(r, on) })
 				if motion != nil {
 					motion.bindAction(pickKey, pick, func() { s.setResourceChecked(r, !on) })
 				}
 			}
-			ui.Text(c, episodeLabel(r.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+			ui.Text(c, labels.episode).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			if s.isNewRelease(r.Title) {
 				statusPill(c, "新", pal.accentInk, pal.accentWash)
 			}
@@ -2517,7 +2523,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, e
 				}
 				if !s.selectsOnePerEpisode() || episodeChoice {
 					var filter ui.Element
-					key := "filter-episode-" + r.ID
+					key := labels.filterKey
 					toggle := func() {
 						if motion != nil {
 							s.resourceEpisodeAnchor = r.ID
@@ -2529,10 +2535,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, e
 					filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
 					if motion != nil {
 						motion.bindAction(key, filter, toggle)
-						if s.resourceFilterFocus == r.ID {
-							filter.Focus(ui.FocusOptions{PreventScroll: true})
-							s.resourceFilterFocus = ""
-						}
+						s.bindResourceFilterFocus(r.ID, filter)
 					}
 				}
 			}
@@ -2563,11 +2566,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, e
 				}
 			}
 			ui.Spacer(c)
-			if bytes := sizeBytes(r.Bytes, r.MB); bytes > 0 {
-				caption(c, byteSizeText(bytes))
-			} else {
-				caption(c, "大小未知")
-			}
+			caption(c, labels.size)
 		})
 		if s.VersionSetup && s.TitleSetup {
 			s.originalTitle(c, r)
@@ -2616,6 +2615,7 @@ func (s *State) resourceRow(c *ui.Context, r Resource, ok bool, reason string, e
 			caption(c, reason)
 		}
 	})
+	return row
 }
 
 func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, idx int) {
@@ -3009,7 +3009,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := applyControlShadow(c, ui.SearchField(c.Key("follow-search"), &s.FollowSearch)).Label("搜索追番").Placeholder("搜索已追番剧").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.followSearchChanged = true
-				s.FollowScroll = ui.ScrollState{}
+				s.resetFollowScroll()
 			})
 			if s.focusSearch {
 				sf.Focus()
@@ -3033,7 +3033,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 					}
 					s.followFilterKeyboard = keyboard
 					s.FollowOnlyUnwatched = target
-					s.FollowScroll = ui.ScrollState{}
+					s.resetFollowScroll()
 				}
 			})
 			ui.Spacer(c)
@@ -3071,7 +3071,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 					s.FollowFilterDirection = -1
 					s.followFilterKeyboard = clearBtn.FocusVisible()
 					s.FollowOnlyUnwatched = false
-					s.FollowScroll = ui.ScrollState{}
+					s.resetFollowScroll()
 				})
 				return
 			}
@@ -3084,22 +3084,23 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 				s.followSearchChanged = strings.TrimSpace(s.FollowSearch) != ""
 				s.FollowSearch = ""
 				s.FollowOnlyUnwatched = false
-				s.FollowScroll = ui.ScrollState{}
+				s.resetFollowScroll()
 			})
 		})
+	}
+	renderPosters := func(ctx *ui.Context, indices []int) {
+		for _, idx := range indices {
+			sub := &s.Subscriptions[idx]
+			tile := s.followTileRef(ctx, sub, cardWidth, watch.forSubscription(*sub))
+			if sub.ID == s.libraryPoster.id || sub.ID == s.followDetailNav.subID {
+				returnPoster = tile
+			}
+		}
 	}
 	renderPosterGrid := func() {
 		grid := ui.Grid(c.Key("following-grid")).Columns(cols).GapX(posterGapX).GapY(posterGapY)
 		s.followGridMotion.measureGrid(grid)
-		grid.Children(func() {
-			for _, idx := range subIndices {
-				sub := &s.Subscriptions[idx]
-				tile := s.followTileRef(c, sub, cardWidth, watch.forSubscription(*sub))
-				if sub.ID == s.libraryPoster.id || sub.ID == s.followDetailNav.subID {
-					returnPoster = tile
-				}
-			}
-		})
+		grid.Children(func() { renderPosters(c, subIndices) })
 	}
 	var enlargedScrollBounds ui.Rect
 	renderGrid := func() {
@@ -3152,6 +3153,29 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 					Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(renderEmptyFiltered)
 				return
 			}
+			if len(s.Subscriptions) >= virtualListThreshold {
+				rowCount := (len(subIndices) + cols - 1) / cols
+				s.followPosterList.KeepOffset = true
+				scroll := ui.List(c.Key("following-list"), &s.followPosterList, rowCount).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).
+					ItemKey(func(row int) any { return list.ids[row*cols] }).
+					Draw(func(_ *ui.Painter, bounds ui.Rect) {
+						s.followGridMotion.viewport = bounds
+						s.followGridMotion.grid = bounds
+					})
+				scroll.Rows(func(row ui.ListRow) {
+					start := row.Index * cols
+					bottom := posterGapY
+					if row.Index == rowCount-1 {
+						bottom = 32
+					}
+					ui.Grid(row.Context).FillWidth().Columns(cols).GapX(posterGapX).Padding(0, 0, bottom, 0).
+						Children(func() { renderPosters(row.Context, subIndices[start:min(start+cols, len(subIndices))]) })
+				})
+				if len(s.followGridMotion.clicks) > 0 {
+					ui.Overlay(c, func() { s.followGridMotion.keepCardHits(c) })
+				}
+				return
+			}
 			ui.Scroll(c.Key("following-list")).TrackScroll(&s.FollowScroll).Grow(1).MinHeight(0).Padding(0, 0, 32).
 				Draw(func(_ *ui.Painter, bounds ui.Rect) { s.followGridMotion.viewport = bounds }).Children(func() {
 				renderPosterGrid()
@@ -3159,6 +3183,11 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			})
 		})
 	})
+}
+
+func (s *State) resetFollowScroll() {
+	s.FollowScroll = ui.ScrollState{}
+	s.followPosterList = ui.ListState{}
 }
 
 func gridColumns(windowWidth float32) (int, float32) {

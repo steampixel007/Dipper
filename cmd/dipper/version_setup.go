@@ -1144,6 +1144,7 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 					})
 				})
 			})
+			s.measureResourceRows(c, scroll)
 			s.mountGroupSearchMotion(c, scroll)
 			if s.setupEpisodeMotion.frame == s.viewFrame {
 				s.setupEpisodeMotion.measureViewport(scrollHost)
@@ -1607,6 +1608,9 @@ func (s *State) focusedEpisodesCard(c *ui.Context) {
 }
 
 func (s *State) hasAnyDownloadForResources() bool {
+	if len(s.Downloads) == 0 {
+		return false
+	}
 	for _, r := range s.resources() {
 		if _, _, found := s.downloadForResource(r); found {
 			return true
@@ -1656,11 +1660,14 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 		}
 	})
 
-	ui.Column(c).FillWidth().Gap(0).Children(func() {
-		for _, res := range visible {
+	host := ui.Column(c.Key("focused-resource-rows")).FillWidth().Gap(0)
+	host.Children(func() {
+		labels := s.resourceListCache.rowLabels
+		s.mountResourceRows(c, host, ids, true, func(i int) ui.Element {
+			res := visible[i]
 			ok, reason := cache.match(res, s.Rule)
-			s.focusedResourceRow(c, res, ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
-		}
+			return s.focusedResourceRow(c, res, labels[i], ok, reason, byEpisode[res.Episode].ID == res.ID, dupCounts[res.Episode])
+		})
 		if s.resourceFilterFocus != "" {
 			target := selectAll
 			if s.resourceFilterFocus == "only-matches" && onlyMatches.Valid() {
@@ -1690,19 +1697,19 @@ func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byE
 	})
 }
 
-func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason string, episodeChoice bool, dupCount int) {
+func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRowLabels, ok bool, reason string, episodeChoice bool, dupCount int) ui.Element {
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
 	motion := &s.setupEpisodeMotion
 	row := ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(10, 0).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.line)
 	if motion.duration == 0 {
-		row.Transition(reorderRowTransition(s.windowResized))
+		row.Transition(s.resourceRowTransition())
 	}
 	motion.capture(r.ID, "", row, nil)
 	row.Children(func() {
 		ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 			on := s.Checked[r.ID] && ok
-			pickKey := "pick-" + r.ID
+			pickKey := labels.pickKey
 			var checkbox ui.Element
 			pick := func(checked bool) {
 				if s.EpisodeFilter != "" && s.EpisodeFilter == r.Episode {
@@ -1712,21 +1719,21 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 				selected, _ := s.selected()
 				s.DownloadExistingChoice = len(selected) > 0
 			}
-			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label("选择 " + r.ID).Disabled(!ok).OnChange(func() { pick(on) })
+			checkbox = ui.Checkbox(c.Key(pickKey), &on, "").Label(labels.pickLabel).Disabled(!ok).OnChange(func() { pick(on) })
 			motion.bindAction(pickKey, checkbox, func() { pick(!on) })
-			ui.Text(c, episodeLabel(r.Episode)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
+			ui.Text(c, labels.episode).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			if dupCount > 1 && ok && episodeChoice {
 				ep := r.Episode
 				fg, bg := pal.warningInk, pal.warningWash
-				label := fmt.Sprintf("同集 %d 条 · 更换", dupCount)
-				if rev := s.cachedEpisodeRevision(r); rev > 1 {
-					label = fmt.Sprintf("已选 v%d · 更换发布 (%d)", rev, dupCount)
+				label := labels.compare
+				if labels.revision != "" {
+					label = labels.revision
 				}
 				if s.EpisodeFilter == ep {
 					fg, bg = pal.accentInk, pal.accentWash
 					label = "返回全部集数"
 				}
-				key := "filter-episode-" + r.ID
+				key := labels.filterKey
 				var filter ui.Element
 				toggle := func() {
 					s.resourceEpisodeAnchor = r.ID
@@ -1736,10 +1743,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 				}
 				filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
 				motion.bindAction(key, filter, toggle)
-				if s.resourceFilterFocus == r.ID {
-					filter.Focus(ui.FocusOptions{PreventScroll: true})
-					s.resourceFilterFocus = ""
-				}
+				s.bindResourceFilterFocus(r.ID, filter)
 			}
 			if d, idx, found := s.downloadForResource(r); found {
 				s.resourceDownloadBadges(c, r, d, idx)
@@ -1748,11 +1752,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 			if r.Published != "" {
 				caption(c, r.Published)
 			}
-			if bytes := sizeBytes(r.Bytes, r.MB); bytes > 0 {
-				caption(c, byteSizeText(bytes))
-			} else {
-				caption(c, "大小未知")
-			}
+			caption(c, labels.size)
 		})
 		origTitleKey := "orig-title-" + r.ID
 		if showTitle {
@@ -1776,6 +1776,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, ok bool, reason st
 			caption(c, reason)
 		}
 	})
+	return row
 }
 
 func (s *State) versionOptions(c *ui.Context) {

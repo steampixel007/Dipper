@@ -196,10 +196,10 @@ func renderScreens(dir string) error {
 		{name: "17-browse-hover", page: "browse", hover: "查看 星海旅记", configure: func(s *State) { s.IntroHidden = true }},
 		{name: "02-filter", page: "detail", configure: func(s *State) {
 			s.Subscriptions, s.Downloads = nil, nil
-			s.ResourceList = append(s.ResourceList, Resource{
+			s.setResourceList(append(s.ResourceList, Resource{
 				ID: "render-resource-1v2", Title: "[回归测试组甲] 星海旅记 - 01v2 [1080p][简日内嵌][HEVC].mkv",
 				Episode: "01", Published: "2025-04-08 12:00", MB: 492, Tokens: []string{"1080p", "简日内嵌", "HEVC"},
-			})
+			}))
 			s.setupVersions()
 			s.Platform, s.CustomWindowControls = "windows", true
 			s.WindowIsMaximized = func() bool { return false }
@@ -274,7 +274,7 @@ func renderScreens(dir string) error {
 			s.openBrowseDetail(s.Catalog[0])
 			s.DetailReturn = browseDetailReturn
 			s.Group = -1
-			s.ResourceList = nil
+			s.setResourceList(nil)
 			s.Checked = nil
 			s.GroupPreviews = [][]source.Resource{
 				{

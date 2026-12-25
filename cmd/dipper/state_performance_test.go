@@ -14,6 +14,43 @@ import (
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
+func playbackResumeFixture(t testing.TB, history int) *playbackRouter {
+	t.Helper()
+	kernel, err := core.Open(filepath.Join(t.TempDir(), "state.db"), core.Options{DisableScheduler: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kernel.Close() })
+	for i := range history {
+		if err := kernel.RecordWatchProgress(context.Background(), fmt.Sprintf("%040x", i), "episode.mkv", 130, 1440, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &playbackRouter{state: &State{Core: kernel}, primary: playbackTarget{taskHash: fmt.Sprintf("%040x", history-1), fileKey: "episode.mkv"}}
+}
+
+func BenchmarkResumeWithWatchHistory(b *testing.B) {
+	router := playbackResumeFixture(b, 1000)
+	b.ReportAllocs()
+	for b.Loop() {
+		if got := router.resumeForFile(""); got != 130 {
+			b.Fatalf("playback resume = %g, want 130", got)
+		}
+	}
+}
+
+func TestPlaybackResumeOnlyReadsActiveTask(t *testing.T) {
+	router := playbackResumeFixture(t, 160)
+	allocs := testing.AllocsPerRun(3, func() {
+		if got := router.resumeForFile(""); got != 130 {
+			t.Fatalf("playback resume = %g, want 130", got)
+		}
+	})
+	if allocs > 120 {
+		t.Fatalf("querying one file's playback position allocated %g times", allocs)
+	}
+}
+
 func TestRefreshStateSkipsIdleAndProjectsChangedTransfer(t *testing.T) {
 	hash := strings.Repeat("ab", 20)
 	engine := &resumeTestEngine{snapshot: downloader.Snapshot{ID: hash, Progress: .25}}
@@ -55,6 +92,72 @@ func TestRefreshStateSkipsIdleAndProjectsChangedTransfer(t *testing.T) {
 	s.refreshState()
 	if updates != 3 || !s.Downloads[0].Watched {
 		t.Fatalf("watch change: %d, %+v", updates, s.Downloads)
+	}
+}
+
+func transferProjectionFixture(animeCount, episodes int) (*State, []downloader.Snapshot) {
+	s := newState("")
+	state := core.State{}
+	var snaps []downloader.Snapshot
+	for anime := range animeCount {
+		animeID := fmt.Sprint(anime)
+		state.Subscriptions = append(state.Subscriptions, core.Subscription{ID: animeID, Anime: core.Anime{ID: animeID}})
+		for episode := range episodes {
+			hash := fmt.Sprintf("%040x", len(snaps))
+			state.Tasks = append(state.Tasks, core.TaskRecord{Task: core.DownloadTask{
+				Hash: hash, AnimeID: animeID, Resource: core.Resource{Title: fmt.Sprintf("[Test] Example - %02d.mkv", episode+1)},
+			}})
+			snaps = append(snaps, downloader.Snapshot{ID: hash, Progress: 1, TotalBytes: 100, CompletedBytes: 100})
+		}
+	}
+	snaps[0].Progress, snaps[0].CompletedBytes = .25, 25
+	s.project(state, snaps)
+	return s, snaps
+}
+
+func BenchmarkProjectActiveTransfer(b *testing.B) {
+	for _, name := range []string{"Speed", "Progress"} {
+		b.Run(name, func(b *testing.B) {
+			s, first := transferProjectionFixture(120, 48)
+			second := append([]downloader.Snapshot(nil), first...)
+			second[0].DownloadSpeed = 250000
+			if name == "Progress" {
+				second[0].Progress, second[0].CompletedBytes = .5, 50
+			}
+			b.ReportAllocs()
+			polls := [2][]downloader.Snapshot{first, second}
+			for i := 0; b.Loop(); i++ {
+				s.projectTransfers(polls[i%2])
+			}
+		})
+	}
+}
+
+func TestProjectActiveTransferReusesUnchangedSummaries(t *testing.T) {
+	s, first := transferProjectionFixture(3, 4)
+	second := append([]downloader.Snapshot(nil), first...)
+	second[0].DownloadSpeed = 250000
+	revision := s.watchSummaryRevision
+	allocs := testing.AllocsPerRun(3, func() {
+		s.projectTransfers(second)
+		s.projectTransfers(first)
+	})
+	if allocs != 0 {
+		t.Fatalf("speed-only refresh allocated %g times", allocs)
+	}
+	s.projectTransfers(second)
+	if s.Downloads[0].DownSpeed != .25 || s.watchSummaryRevision != revision {
+		t.Fatal("a speed-only refresh failed to update speed or rebuilt the watch summary")
+	}
+	completed := append([]downloader.Snapshot(nil), second...)
+	completed[0].Progress, completed[0].CompletedBytes = 1, 100
+	s.projectTransfers(completed)
+	if sub := s.Subscriptions[0]; sub.Completed != 4 || sub.Unwatched != 4 || sub.Progress != 1 || !s.knownCompletion[first[0].ID] {
+		t.Fatalf("completion was not projected: %+v", sub)
+	}
+	s.projectTransfers(completed[1:])
+	if sub := s.Subscriptions[0]; sub.Completed != 3 || sub.Unwatched != 3 || s.Downloads[0].DownSpeed != 0 {
+		t.Fatalf("removed transfer was not cleared: %+v", sub)
 	}
 }
 

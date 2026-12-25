@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,6 +36,7 @@ func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
 	for _, episodes := range []int{24, 120, 240} {
 		b.Run(fmt.Sprintf("%dEpisodes", episodes), func(b *testing.B) {
 			s := versionComparisonFixture(episodes)
+			s.setResourceList(s.ResourceList)
 			tt := ui.NewTester(s.view, 1320, 860)
 			tt.Advance(500 * time.Millisecond)
 			b.ReportAllocs()
@@ -43,6 +45,17 @@ func BenchmarkUIVersionComparisonRebuild(b *testing.B) {
 				tt.Frame()
 			}
 		})
+	}
+}
+
+func TestUIResourceComparisonReusesRowLabels(t *testing.T) {
+	uiTestImages.Do(loadTestImages)
+	s := versionComparisonFixture(240)
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	uiRequireText(t, tt, "同集 2 条 · 更换", "486 MB")
+	if allocs := testing.AllocsPerRun(3, tt.Frame); allocs > 5500 {
+		t.Fatalf("240-episode comparison allocated %.0f times per frame, want at most 5500", allocs)
 	}
 }
 
@@ -59,8 +72,106 @@ func TestUIVersionComparisonRebuildAllocationsScaleWithList(t *testing.T) {
 	}
 	small, large := allocations(120), allocations(240)
 	t.Logf("frame allocations for 120 and 240 episodes: %.0f and %.0f", small, large)
-	if large > 3*small {
-		t.Fatalf("doubling the episode list more than tripled frame allocations: %.0f -> %.0f", small, large)
+	if large > small+150 {
+		t.Fatalf("doubling offscreen episodes added more than 150 frame allocations: %.0f -> %.0f", small, large)
+	}
+}
+
+func TestUIVersionComparisonVirtualRowsPreserveScrollAndKeyboard(t *testing.T) {
+	for _, scale := range []float32{1, 2} {
+		t.Run(fmt.Sprint(scale), func(t *testing.T) {
+			s := versionComparisonFixture(120)
+			s.ReduceEffects = false
+			s.ShowOriginalTitles = true
+			for i := range s.ResourceList {
+				s.ResourceList[i].Title += strings.Repeat(" 加长的发布标题用于验证换行", 8+i%3)
+			}
+			tt := newTestUIWith(t, s.view, 1040, 780, ui.TesterOptions{
+				Preferences: ui.Preferences{TextScale: scale},
+			})
+			tt.Advance(500 * time.Millisecond)
+			m := &s.setupEpisodeMotion
+			last := m.ids[len(m.ids)-1]
+			if _, built := m.elements[last]; built {
+				t.Fatal("last row was built while offscreen")
+			}
+			tt.Scroll(675, 540, 0, 100000)
+			tt.Advance(500 * time.Millisecond)
+			label := "选择 " + last
+			if err := tt.Click(label); err != nil {
+				t.Fatalf("last row was unreachable: %v", err)
+			}
+			tt.Key(0, ui.KeyTab)
+			compare := "同集 2 条 · 更换"
+			if !tt.Focused(compare) || m.current.hits["filter-episode-"+last].W == 0 {
+				t.Fatalf("Tab from the last checkbox did not reach its compare button, scroll=%+v", s.ResourceScroll)
+			}
+			before := s.ResourceScroll.Y
+			source := m.current.pieces[last].box
+			tt.Key(0, ui.KeyEnter)
+			tt.Advance(60 * time.Millisecond)
+			if s.EpisodeFilter != "120" || !tt.Focused("返回全部集数") {
+				t.Fatalf("keyboard comparison lost the episode or its focus: filter=%q, focused=%t", s.EpisodeFilter, tt.Focused("返回全部集数"))
+			}
+			if m.from.pieces[last].box != source || m.shown.pieces[last].opacity != 1 {
+				t.Fatalf("filtered row lost its animation origin or opacity: source=%+v, from=%+v, shown=%+v", source, m.from.pieces[last].box, m.shown.pieces[last])
+			}
+			tt.Key(0, ui.KeyEnter)
+			tt.Advance(500 * time.Millisecond)
+			if s.EpisodeFilter != "" || !tt.Focused(compare) || m.current.hits["filter-episode-"+last].W == 0 {
+				t.Fatal("leaving comparison did not restore the final episode and its focus")
+			}
+			if restored := s.ResourceScroll.Y; restored < before-2 || restored > before+2 {
+				t.Fatalf("leaving comparison shifted the scroll position from %.1f to %.1f", before, restored)
+			}
+			tt.SetSize(1120, 820)
+			tt.Advance(500 * time.Millisecond)
+			if !tt.Focused(compare) || m.current.hits["filter-episode-"+last].W == 0 {
+				t.Fatal("resize lost the focused compare button")
+			}
+		})
+	}
+}
+
+func TestUIResourcePreviewVirtualRowsTabAndReachTheEnd(t *testing.T) {
+	s := versionComparisonFixture(80)
+	s.VersionSetup, s.ViewResources = false, true
+	s.ReduceEffects = true
+	tt := newTestUI(t, s.view, 1320, 900)
+	tt.Advance(400 * time.Millisecond)
+	m := &s.resourceListMotion
+	last := m.ids[len(m.ids)-1]
+	if _, built := m.elements[last]; built {
+		t.Fatal("resource preview built an offscreen row")
+	}
+
+	tt.Scroll(800, 580, 0, 700)
+	tt.Advance(240 * time.Millisecond)
+	var first string
+	for _, id := range m.ids {
+		box := m.current.boxes[id]
+		if box.H > 0 && box.Y >= m.viewport.Y && box.Y+box.H <= m.viewport.Y+m.viewport.H {
+			first = id
+			break
+		}
+	}
+	if first == "" {
+		t.Fatal("scrolling did not reveal a resource")
+	}
+	uiClick(t, tt, "选择 "+first)
+	start := s.ResourceScroll.Y
+	for range 48 {
+		tt.Key(0, ui.KeyTab)
+	}
+	if s.ResourceScroll.Y <= start+500 {
+		t.Fatalf("Tab stopped advancing through virtual rows: %.1f to %.1f", start, s.ResourceScroll.Y)
+	}
+	tt.Scroll(800, 580, 0, 100000)
+	tt.Advance(400 * time.Millisecond)
+	wasChecked := s.Checked[last]
+	uiClick(t, tt, "选择 "+last)
+	if s.Checked[last] == wasChecked {
+		t.Fatal("the last virtual row could not be selected")
 	}
 }
 
@@ -122,6 +233,57 @@ func BenchmarkUIFollowingHistoryRebuild(b *testing.B) {
 				tt.Frame()
 			}
 		})
+	}
+}
+
+func TestUIFollowingLargeGridScrollAndFocus(t *testing.T) {
+	s := followingHistoryFixture(119, 2)
+	for i := range s.Subscriptions {
+		s.Subscriptions[i].GroupName = s.Subscriptions[i].ID
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.UseScreenReader()
+	tt.Advance(400 * time.Millisecond)
+	last := "打开追番 " + s.followingListCache.ids[len(s.followingListCache.ids)-1]
+	if tt.HasText(last) {
+		t.Fatal("offscreen poster was built before scrolling")
+	}
+	tt.Scroll(800, 500, 0, 40000)
+	tt.Advance(400 * time.Millisecond)
+	if !tt.HasText(last) || s.FollowScroll.Y <= 0 {
+		t.Fatal("scrolling did not bring the last poster into the grid")
+	}
+	uiClick(t, tt, last)
+	if s.Page != "episodes" {
+		t.Fatal("the last poster did not open its episode library")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(400 * time.Millisecond)
+	if s.Page != "following" || !tt.Focused(last) || s.FollowScroll.Y <= 0 {
+		t.Fatal("returning did not restore the scroll position and poster focus")
+	}
+	uiClick(t, tt, "搜索追番")
+	tt.Type("0")
+	if s.FollowScroll.Y != 0 {
+		t.Fatal("search did not reset the virtual grid scroll position")
+	}
+}
+
+func TestUIFollowingLargeGridReflowKeepsOriginalNewResourcesTarget(t *testing.T) {
+	s := followingHistoryFixture(120, 2)
+	s.Downloads = nil
+	s.Subscriptions[1].NewCount = 2
+	s.Subscriptions[1].GroupName = "测试字幕组"
+	tt := newTestUI(t, s.view, 1320, 940)
+	tt.Advance(350 * time.Millisecond)
+	source := requireLayoutBound(t, tt, "新资源 2 条 测试字幕组", 1320, 940)
+	s.FollowSearch = s.KnownAnime[s.Subscriptions[1].AnimeID].Title
+	s.followSearchChanged = true
+	tt.Frame()
+	tt.Advance(100 * time.Millisecond)
+	tt.ClickAt(source.X+source.W/2, source.Y+source.H/2)
+	if !s.ViewResources || !s.OnlyNew || s.EditID != s.Subscriptions[1].ID {
+		t.Fatal("the previous hit target did not open the retained poster's new resources")
 	}
 }
 

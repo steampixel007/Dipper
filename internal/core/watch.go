@@ -48,7 +48,25 @@ func saveWatchRecord(ctx context.Context, tx *sql.Tx, rec WatchRecord) error {
 }
 
 func readWatchRecords(ctx context.Context, tx *sql.Tx) ([]WatchRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT body FROM core_watch ORDER BY task_hash, file_key`)
+	return queryWatchRecords(ctx, tx, `SELECT body FROM core_watch ORDER BY task_hash, file_key`)
+}
+
+func (c *Core) WatchRecordsForTask(ctx context.Context, taskHash string) ([]WatchRecord, error) {
+	hash, _, err := normalizeWatchKey(taskHash, "")
+	if err != nil {
+		return nil, err
+	}
+	var records []WatchRecord
+	err = c.readTablesTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		records, err = queryWatchRecords(ctx, tx, `SELECT body FROM core_watch WHERE task_hash=? ORDER BY file_key`, hash)
+		return err
+	})
+	return records, err
+}
+
+func queryWatchRecords(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]WatchRecord, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/andybalholm/cascadia"
 )
 
 const maxDocumentBytes int64 = 64 << 20
@@ -20,6 +21,17 @@ var (
 	hashID    = regexp.MustCompile(`^[a-fA-F0-9]{40}$`)
 	cssURL    = regexp.MustCompile(`(?i)url\(\s*['"]?([^'"\)]+)['"]?\s*\)`)
 	sizeText  = regexp.MustCompile(`(?i)^((?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:\.[0-9]+)?)\s*(B|KB|MB|GB|TB|KIB|MIB|GIB|TIB)$`)
+
+	episodeTable = cascadia.MustCompile(".episode-table")
+	tableTag     = cascadia.MustCompile("table")
+	tableBody    = cascadia.MustCompile("table > tbody")
+	tableRows    = cascadia.MustCompile("table > tbody > tr")
+	episodeLink  = cascadia.MustCompile("a.magnet-link-wrap")
+	episodeCell  = cascadia.MustCompile("td")
+	firstTable   = goquery.SingleMatcher(episodeTable)
+	magnetCopy   = goquery.Single("[data-clipboard-text^='magnet:']")
+	magnetData   = goquery.Single("[data-magnet]")
+	torrentLink  = goquery.Single("a[href*='/Download/']")
 )
 
 func (c *Client) document(ctx context.Context, path string, query url.Values) (*goquery.Document, *url.URL, error) {
@@ -37,7 +49,7 @@ func (c *Client) document(ctx context.Context, path string, query url.Values) (*
 	}
 	// HTML parsing repairs truncated tables, which could otherwise look like a
 	// legitimate short final history response.
-	if doc.Find(".episode-table").Length() > 0 && !hasClosingTableTag(body) {
+	if doc.FindMatcher(firstTable).Length() > 0 && !hasClosingTableTag(body) {
 		return nil, nil, fmt.Errorf("%w: unterminated episode table", ErrStructure)
 	}
 	return doc, base, nil
@@ -312,7 +324,7 @@ func (c *Client) History(ctx context.Context, animeID, groupID string) ([]Resour
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrIncompleteHistory, err)
 		}
-		items, err := parseTable(doc.Find(".episode-table"), base)
+		items, err := parseTable(doc.FindMatcher(episodeTable), base)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", ErrIncompleteHistory, err)
 		}
@@ -345,6 +357,9 @@ func (c *Client) History(ctx context.Context, animeID, groupID string) ([]Resour
 }
 
 func containsHistory(items, previous []Resource) bool {
+	if len(previous) == 0 {
+		return true
+	}
 	ids := make(map[string]bool, len(items))
 	for _, item := range items {
 		ids[item.ID] = true
@@ -358,14 +373,15 @@ func containsHistory(items, previous []Resource) bool {
 }
 
 func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error) {
-	if container.Length() != 1 || !container.HasClass("episode-table") || container.Find("table").Length() != 1 || container.Find("table > tbody").Length() != 1 {
+	if container.Length() != 1 || !container.IsMatcher(episodeTable) || container.FindMatcher(tableTag).Length() != 1 || container.FindMatcher(tableBody).Length() != 1 {
 		return nil, fmt.Errorf("%w: missing episode table", ErrStructure)
 	}
-	items := make([]Resource, 0)
-	seen := make(map[string]bool)
+	rows := container.FindMatcher(tableRows)
+	items := make([]Resource, 0, rows.Length())
+	seen := make(map[string]bool, rows.Length())
 	var parseErr error
-	container.Find("table > tbody > tr").EachWithBreak(func(_ int, row *goquery.Selection) bool {
-		link := row.Find("a.magnet-link-wrap")
+	rows.EachWithBreak(func(_ int, row *goquery.Selection) bool {
+		link := row.FindMatcher(episodeLink)
 		id, err := idFromURL(link.AttrOr("href", ""), "/Home/Episode/")
 		id = strings.ToLower(id)
 		title := strings.TrimSpace(link.Text())
@@ -373,21 +389,22 @@ func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error)
 			parseErr = fmt.Errorf("%w: malformed or duplicate episode %q", ErrStructure, id)
 			return false
 		}
-		magnet := row.Find("[data-clipboard-text^='magnet:']").First().AttrOr("data-clipboard-text", "")
+		magnet := row.FindMatcher(magnetCopy).AttrOr("data-clipboard-text", "")
 		if magnet == "" {
-			magnet = row.Find("[data-magnet]").First().AttrOr("data-magnet", "")
+			magnet = row.FindMatcher(magnetData).AttrOr("data-magnet", "")
 		}
 		m, magnetErr := url.Parse(magnet)
 		if magnetErr != nil || m.Scheme != "magnet" || !strings.EqualFold(m.Query().Get("xt"), "urn:btih:"+id) {
 			parseErr = fmt.Errorf("%w: missing or mismatched episode magnet", ErrStructure)
 			return false
 		}
-		cell := link.Closest("td")
-		size, sizeErr := parseSize(clean(cell.Next().Text()))
-		published := clean(cell.Next().Next().Text())
-		torrent, torrentErr := absoluteURL(base, row.Find("a[href*='/Download/']").First().AttrOr("href", ""))
+		sizeCell := link.ClosestMatcher(episodeCell).Next()
+		sizeLabel := clean(sizeCell.Text())
+		size, sizeErr := parseSize(sizeLabel)
+		published := clean(sizeCell.Next().Text())
+		torrent, torrentErr := absoluteURL(base, row.FindMatcher(torrentLink).AttrOr("href", ""))
 		if sizeErr != nil || published == "" || torrentErr != nil || !torrentMatches(torrent, id) {
-			parseErr = fmt.Errorf("%w: episode %s has invalid size %q, date %q or torrent %q", ErrStructure, id, clean(cell.Next().Text()), published, torrent)
+			parseErr = fmt.Errorf("%w: episode %s has invalid size %q, date %q or torrent %q", ErrStructure, id, sizeLabel, published, torrent)
 			return false
 		}
 		seen[id] = true
