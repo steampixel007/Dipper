@@ -36,7 +36,16 @@ type searchCacheFile struct {
 }
 
 type searchCacheDisk struct {
-	mu sync.Mutex
+	mu         sync.Mutex
+	next       uint64
+	writtenSeq uint64
+}
+
+func (disk *searchCacheDisk) nextSeq() uint64 {
+	disk.mu.Lock()
+	defer disk.mu.Unlock()
+	disk.next++
+	return disk.next
 }
 
 func readSearchCache(dir string) (searchCacheFile, bool) {
@@ -140,11 +149,18 @@ func (c *searchCacheFile) clone() searchCacheFile {
 }
 
 func (disk *searchCacheDisk) write(ctx context.Context, dir string, cache searchCacheFile) {
+	disk.writeSeq(ctx, dir, disk.nextSeq(), cache)
+}
+
+func (disk *searchCacheDisk) writeSeq(ctx context.Context, dir string, seq uint64, cache searchCacheFile) {
 	if dir == "" || ctx.Err() != nil {
 		return
 	}
 	disk.mu.Lock()
 	defer disk.mu.Unlock()
+	if seq < disk.writtenSeq {
+		return
+	}
 	removeStaleTemps(dir, searchCacheTempPrefix, time.Hour)
 	payload := cache.clone()
 	data, err := json.Marshal(payload)
@@ -172,6 +188,8 @@ func (disk *searchCacheDisk) write(ctx context.Context, dir string, cache search
 		return
 	}
 	if ctx.Err() == nil {
-		_ = os.Rename(file.Name(), filepath.Join(dir, searchCacheFilename))
+		if os.Rename(file.Name(), filepath.Join(dir, searchCacheFilename)) == nil {
+			disk.writtenSeq = seq
+		}
 	}
 }

@@ -206,17 +206,36 @@ func TestPreloadSearchCacheAvoidsUIThreadDiskRead(t *testing.T) {
 		t.Fatalf("preloaded search cache lost on open: %+v", matches)
 	}
 
-	// Verify in-flight preload preserves queries recorded before disk finishes.
+	// Verify an in-flight preload defers partial writes and persists the complete
+	// merged cache to disk once loading finishes so prior entries survive restart.
+	dir2 := t.TempDir()
+	disk.write(t.Context(), dir2, cache)
+
 	s2 := uiFixture(t, "browse")
-	s2.Dir = dir
+	s2.Ctx = t.Context()
+	s2.Dir = dir2
 	s2.Source = source.New(origin)
-	s2.searchCacheLoadingDir = dir
+	s2.searchCacheLoadingDir = dir2
 	s2.ensureSearchCachesLoaded()
-	if s2.searchCacheLoadedDir == dir {
+	if s2.searchCacheLoadedDir == dir2 {
 		t.Fatal("ensureSearchCachesLoaded synchronously read disk while preload was already in flight")
 	}
 	s2.searchCache.put(origin, "新查询", []source.Anime{{ID: "9001", Title: "新番剧"}}, time.Now())
-	s2.applyLoadedSearchCache(dir, cache, true)
+	s2.persistSearchCache()
+	if !s2.searchCacheDirty {
+		t.Fatal("persistSearchCache did not defer write while preload was in flight")
+	}
+	// Disk file must still contain the previous entry until preload finishes.
+	onDiskBefore, ok := readSearchCache(dir2)
+	if !ok {
+		t.Fatal("search-cache.json unreadable while preload in flight")
+	}
+	if _, ok := onDiskBefore.lookup(origin, "芙莉莲", time.Now()); !ok {
+		t.Fatal("in-flight search clobbered existing disk cache before preload merged it")
+	}
+
+	s2.searchCacheLoadingDir = ""
+	s2.applyLoadedSearchCache(dir2, cache, true)
 	if len(s2.searchCache.Recent) != 2 || s2.searchCache.Recent[0] != "新查询" || s2.searchCache.Recent[1] != "芙莉莲" {
 		t.Fatalf("merged recent queries = %v, want [新查询 芙莉莲]", s2.searchCache.Recent)
 	}
@@ -225,6 +244,21 @@ func TestPreloadSearchCacheAvoidsUIThreadDiskRead(t *testing.T) {
 	}
 	if _, ok := s2.searchCache.lookup(origin, "新查询", time.Now()); !ok {
 		t.Fatal("in-memory search cache entry lost after merge")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		reloaded, ok := readSearchCache(dir2)
+		if ok && len(reloaded.Recent) == 2 && reloaded.Recent[0] == "新查询" && reloaded.Recent[1] == "芙莉莲" {
+			if _, hitOld := reloaded.lookup(origin, "芙莉莲", time.Now()); hitOld {
+				if _, hitNew := reloaded.lookup(origin, "新查询", time.Now()); hitNew {
+					break
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("merged search cache was not persisted to disk: %+v", reloaded)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
 

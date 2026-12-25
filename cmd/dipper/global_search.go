@@ -61,6 +61,8 @@ func (s *State) preloadSearchCache() {
 	}
 	if s.searchCacheLoadedDir != "" && s.searchCacheLoadedDir != dir {
 		s.searchCache = searchCacheFile{}
+		s.searchCacheDirty = false
+		s.searchCacheRecentCleared = false
 		s.invalidateGlobalSearch()
 	}
 	s.searchCacheLoadingDir = dir
@@ -84,40 +86,47 @@ func (s *State) preloadSearchCache() {
 
 func (s *State) applyLoadedSearchCache(dir string, disk searchCacheFile, ok bool) {
 	s.searchCacheLoadedDir = dir
-	if !ok {
-		return
-	}
-	if len(s.searchCache.Recent) == 0 && len(s.searchCache.Entries) == 0 {
-		s.searchCache = disk
-		s.invalidateGlobalSearch()
-		return
-	}
-	merged := disk
-	// Preserve any in-memory recent queries and search results captured before
-	// the background preload landed.
-	for i := len(s.searchCache.Entries) - 1; i >= 0; i-- {
-		e := s.searchCache.Entries[i]
-		copied := make([]source.Anime, len(e.Rows))
-		copy(copied, e.Rows)
-		e.Rows = copied
-		next := make([]searchCacheEntry, 0, min(len(merged.Entries)+1, searchCacheMaxEntries))
-		next = append(next, e)
-		for _, existing := range merged.Entries {
-			if existing.Origin == e.Origin && existing.NormQuery == e.NormQuery {
-				continue
+	recentCleared := s.searchCacheRecentCleared
+	s.searchCacheRecentCleared = false
+	if ok {
+		if len(s.searchCache.Recent) == 0 && len(s.searchCache.Entries) == 0 && !recentCleared {
+			s.searchCache = disk
+			s.invalidateGlobalSearch()
+		} else {
+			merged := disk
+			if recentCleared {
+				merged.Recent = nil
 			}
-			next = append(next, existing)
-			if len(next) >= searchCacheMaxEntries {
-				break
+			// Preserve any in-memory recent queries and search results captured before
+			// the background preload landed.
+			for i := len(s.searchCache.Entries) - 1; i >= 0; i-- {
+				e := s.searchCache.Entries[i]
+				copied := make([]source.Anime, len(e.Rows))
+				copy(copied, e.Rows)
+				e.Rows = copied
+				next := make([]searchCacheEntry, 0, min(len(merged.Entries)+1, searchCacheMaxEntries))
+				next = append(next, e)
+				for _, existing := range merged.Entries {
+					if existing.Origin == e.Origin && existing.NormQuery == e.NormQuery {
+						continue
+					}
+					next = append(next, existing)
+					if len(next) >= searchCacheMaxEntries {
+						break
+					}
+				}
+				merged.Entries = next
 			}
+			for i := len(s.searchCache.Recent) - 1; i >= 0; i-- {
+				merged.recordQuery(s.searchCache.Recent[i])
+			}
+			s.searchCache = merged
+			s.invalidateGlobalSearch()
 		}
-		merged.Entries = next
 	}
-	for i := len(s.searchCache.Recent) - 1; i >= 0; i-- {
-		merged.recordQuery(s.searchCache.Recent[i])
+	if s.searchCacheDirty {
+		s.persistSearchCache()
 	}
-	s.searchCache = merged
-	s.invalidateGlobalSearch()
 }
 
 func (s *State) ensureSearchCachesLoaded() {
@@ -306,11 +315,10 @@ func (s *State) runGlobalSearch(forceRefresh bool) {
 			s.GlobalSearchError = ""
 			s.GlobalSearchFromCache = false
 			s.GlobalSearchResults = s.materializeSearchAnime(rows)
-			if client.Origin() == origin {
+			if client.Origin() == origin && s.Dir == dir {
 				s.searchCache.put(origin, trimmed, rows, time.Now())
 				s.invalidateGlobalSearch()
-				snapshot := s.searchCache.clone()
-				go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
+				s.persistSearchCache()
 			}
 		})
 	}()
@@ -320,9 +328,15 @@ func (s *State) persistSearchCache() {
 	if s.Dir == "" {
 		return
 	}
+	if s.searchCacheLoadingDir == s.Dir {
+		s.searchCacheDirty = true
+		return
+	}
+	s.searchCacheDirty = false
+	seq := s.searchCacheDisk.nextSeq()
 	snapshot := s.searchCache.clone()
 	dir := s.Dir
-	go s.searchCacheDisk.write(s.Ctx, dir, snapshot)
+	go s.searchCacheDisk.writeSeq(s.Ctx, dir, seq, snapshot)
 }
 
 func mergeKnownAnime(target, existing Anime, hasExisting bool) Anime {
@@ -1039,6 +1053,9 @@ func (s *State) globalSearchIdleContent(c *ui.Context) {
 		ui.Spacer(c)
 		compactQuiet(c, "global-search-clear-recent", "清空", func() {
 			s.searchCache.clearRecent()
+			if s.searchCacheLoadingDir == s.Dir {
+				s.searchCacheRecentCleared = true
+			}
 			s.persistSearchCache()
 		}).TextColor(pal.muted)
 	})

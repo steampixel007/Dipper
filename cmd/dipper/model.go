@@ -231,6 +231,8 @@ type State struct {
 	searchCache                                        searchCacheFile
 	searchCacheLoadedDir                               string
 	searchCacheLoadingDir                              string
+	searchCacheDirty                                   bool
+	searchCacheRecentCleared                           bool
 	searchCacheDisk                                    searchCacheDisk
 	searchMatches                                      searchMatchesCache
 	searchNormalizedTitles                             map[string]string
