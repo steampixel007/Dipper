@@ -492,6 +492,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	previous := s.projectedSnapshots
 	sameOrder := sameTransferOrder(previous, snapshots)
 	watchChanged, completionChanged, historyChanged := !sameOrder, !sameOrder, !sameOrder
+	queueChanged := false
 	if sameOrder {
 		changedAnime := make(map[string]bool)
 		for i := range snapshots {
@@ -505,10 +506,18 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 			}
 			old := s.Downloads[index]
 			current := s.projectTransfer(index, snap, true)
-			if old.Progress != current.Progress ||
-				old.CompletedBytes != current.CompletedBytes || old.Bytes != current.Bytes ||
-				downloadState(old) != downloadState(current) {
+			statusChanged := downloadState(old) != downloadState(current)
+			progressChanged := old.Progress != current.Progress ||
+				old.CompletedBytes != current.CompletedBytes || old.Bytes != current.Bytes
+			if progressChanged || statusChanged {
 				changedAnime[current.AnimeID] = true
+			}
+			queueChanged = queueChanged || statusChanged || old.Folder != current.Folder
+			if !queueChanged && (progressChanged || old.DownSpeed != current.DownSpeed) {
+				s.downloadQueueCache.markGroupDirty(current.AnimeID)
+			}
+			if old.DownSpeed != current.DownSpeed || old.UpSpeed != current.UpSpeed {
+				s.downloadStatsCache.updateSpeeds(old, current)
 			}
 			historyChanged = historyChanged || old.Failed != current.Failed || downloadInQueue(old) != downloadInQueue(current)
 			watchChanged = watchChanged || old.isCompleted() != current.isCompleted()
@@ -541,8 +550,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	}
 	if historyChanged {
 		s.invalidateDownloadQueueCache()
-	} else {
-		// Group ETAs and speeds may change while history membership stays fixed.
+	} else if queueChanged {
 		s.invalidateDownloadQueueRows()
 	}
 }

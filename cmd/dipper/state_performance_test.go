@@ -161,6 +161,46 @@ func TestProjectActiveTransferReusesUnchangedSummaries(t *testing.T) {
 	}
 }
 
+func TestQueueTicksKeepRowsAndRefreshGroupTotals(t *testing.T) {
+	s, initial := transferProjectionFixture(3, 4)
+	first := append([]downloader.Snapshot(nil), initial...)
+	first[0].TotalBytes, first[0].CompletedBytes = 100_000_000, 25_000_000
+	first[1].Progress, first[1].CompletedBytes = .25, 25
+	first[4].Progress, first[4].CompletedBytes = .5, 50
+	first[4].DownloadSpeed = 100_000
+	first[5].AutoStopped = true
+	s.projectTransfers(first)
+	s.DownloadFilter = downloadsDownloading
+	before := s.downloadQueueSnapshot("")
+	rows := s.downloadQueueRows(before)
+	stats := s.downloadStatsSnapshot()
+	summary := before.groups[0].summary
+	next := append([]downloader.Snapshot(nil), first...)
+	next[0].DownloadSpeed, next[0].UploadSpeed = 200_000, 500_000
+	next[0].Progress, next[0].CompletedBytes = .5, 50_000_000
+	next[1].CompletedBytes, next[1].Progress = 40, .4
+	s.projectTransfers(next)
+	after := s.downloadQueueSnapshot("")
+	updated := s.downloadStatsSnapshot()
+	if len(after.visible) != 3 || &after.visible[0] != &before.visible[0] ||
+		&s.downloadQueueRows(after)[0] != &rows[0] || &stats.historyIndices[0] != &updated.historyIndices[0] {
+		t.Fatal("speed and progress rebuilt queue rows or history")
+	}
+	group := after.groups[0]
+	if group.done != 50_000_040 || group.bytes != 100_000_100 || group.summary == summary ||
+		updated.totalDownSpeed != .3 || updated.totalUpSpeed != .5 {
+		t.Fatalf("stale group or speeds: %+v, %g down, %g up", group, updated.totalDownSpeed, updated.totalUpSpeed)
+	}
+	paused := append([]downloader.Snapshot(nil), next...)
+	paused[0].Paused, paused[0].DownloadSpeed = true, 0
+	s.projectTransfers(paused)
+	filtered := s.downloadQueueSnapshot("")
+	if len(filtered.visible) != 2 || filtered.visible[0] != 1 || filtered.resumable != 1 ||
+		filtered.stateCounts[downloadsPaused] != 1 || s.downloadStatsSnapshot().totalDownSpeed != .1 {
+		t.Fatal("paused task left stale queue membership, controls or speed")
+	}
+}
+
 func TestProgressRefreshKeepsDownloadHistory(t *testing.T) {
 	s, initial := transferProjectionFixture(12, 48)
 	first := append([]downloader.Snapshot(nil), initial...)

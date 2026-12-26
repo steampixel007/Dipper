@@ -31,7 +31,9 @@ type downloadQueueRow struct {
 type downloadQueueGroup struct {
 	animeID      string
 	indices      []int
+	status       string
 	summary      string
+	dirty        bool
 	folder       string
 	sharedFolder string
 	bytes        int64
@@ -50,6 +52,8 @@ type downloadQueueCache struct {
 	stateCounts    map[DownloadFilter]int
 	pausableGroups map[string]bool
 	groups         []downloadQueueGroup
+	byAnime        map[string]int
+	dirtyGroups    []int
 	rowsSignature  uint64
 	rowsReady      bool
 	rows           []downloadQueueRow
@@ -63,7 +67,11 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 	cache := s.downloadQueueCache
 	if s.downloadQueueRevision != 0 {
 		if cache.revision == s.downloadQueueRevision && cache.query == query && cache.filter == s.DownloadFilter {
-			return cache
+			for _, index := range cache.dirtyGroups {
+				s.refreshQueueGroup(&cache.groups[index])
+			}
+			s.downloadQueueCache.dirtyGroups = cache.dirtyGroups[:0]
+			return s.downloadQueueCache
 		}
 	} else {
 		signature := downloadQueueSignature(s)
@@ -114,13 +122,13 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 		cache.ids = append(cache.ids, s.Downloads[index].ID)
 	}
 
-	byAnime := map[string]int{}
+	cache.byAnime = make(map[string]int)
 	for _, index := range cache.visible {
 		d := s.Downloads[index]
-		groupIndex, ok := byAnime[d.AnimeID]
+		groupIndex, ok := cache.byAnime[d.AnimeID]
 		if !ok {
 			groupIndex = len(cache.groups)
-			byAnime[d.AnimeID] = groupIndex
+			cache.byAnime[d.AnimeID] = groupIndex
 			cache.groups = append(cache.groups, downloadQueueGroup{animeID: d.AnimeID, folder: groupFolders[d.AnimeID]})
 		}
 		cache.groups[groupIndex].indices = append(cache.groups[groupIndex].indices, index)
@@ -142,7 +150,6 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 			}
 		})
 		counts := map[DownloadFilter]int{}
-		group.bytes, group.done, group.unknown, group.overflow = s.downloadGroupSizes(group.indices)
 		commonFolder := ""
 		folderShared := len(group.indices) > 0
 		for i, downloadIndex := range group.indices {
@@ -173,13 +180,27 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 				parts = append(parts, fmt.Sprintf("%s %d", segment.label, counts[segment.filter]))
 			}
 		}
-		if eta := s.downloadGroupETA(group.indices); eta != "" {
-			parts = append(parts, eta)
-		}
-		group.summary = strings.Join(parts, "，")
+		group.status = strings.Join(parts, "，")
+		s.refreshQueueGroup(group)
 	}
 	s.downloadQueueCache = cache
 	return cache
+}
+
+func (s *State) refreshQueueGroup(group *downloadQueueGroup) {
+	group.bytes, group.done, group.unknown, group.overflow = s.downloadGroupSizes(group.indices)
+	group.summary = group.status
+	if eta := s.downloadGroupETA(group.indices); eta != "" {
+		group.summary += "，" + eta
+	}
+	group.dirty = false
+}
+
+func (cache *downloadQueueCache) markGroupDirty(animeID string) {
+	if index, ok := cache.byAnime[animeID]; ok && !cache.groups[index].dirty {
+		cache.groups[index].dirty = true
+		cache.dirtyGroups = append(cache.dirtyGroups, index)
+	}
 }
 
 func (s *State) downloadQueueRows(queue downloadQueueCache) []downloadQueueRow {
@@ -234,7 +255,6 @@ func (s *State) invalidateDownloadQueueRows() {
 
 type downloadStatsCache struct {
 	ready          bool
-	revision       uint64
 	signature      uint64
 	queuedCount    int
 	failedCount    int
@@ -243,18 +263,18 @@ type downloadStatsCache struct {
 	historyIndices []int
 }
 
+func (cache *downloadStatsCache) updateSpeeds(old, current Download) {
+	if !cache.ready {
+		return
+	}
+	// Engine rates are whole bytes per second. Round away residuals from MB conversion.
+	cache.totalDownSpeed = math.Round((cache.totalDownSpeed+current.DownSpeed-old.DownSpeed)*1e6) / 1e6
+	cache.totalUpSpeed = math.Round((cache.totalUpSpeed+current.UpSpeed-old.UpSpeed)*1e6) / 1e6
+}
+
 func (s *State) downloadStatsSnapshot() downloadStatsCache {
 	cache := s.downloadStatsCache
 	if s.downloadQueueRevision != 0 && cache.ready {
-		if cache.revision != s.downloadQueueRevision {
-			cache.totalDownSpeed, cache.totalUpSpeed = 0, 0
-			for i := range s.Downloads {
-				cache.totalDownSpeed += s.Downloads[i].DownSpeed
-				cache.totalUpSpeed += s.Downloads[i].UpSpeed
-			}
-			cache.revision = s.downloadQueueRevision
-			s.downloadStatsCache = cache
-		}
 		return cache
 	}
 	if s.downloadQueueRevision == 0 {
@@ -266,7 +286,6 @@ func (s *State) downloadStatsSnapshot() downloadStatsCache {
 	}
 	cache = downloadStatsCache{
 		ready:     true,
-		revision:  s.downloadQueueRevision,
 		signature: cache.signature,
 	}
 	for i, d := range s.Downloads {

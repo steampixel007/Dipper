@@ -57,8 +57,10 @@ and skip the window update. With stable task membership, a transfer-only poll
 updates changed download rows through the existing task index. Speed changes
 keep the follow and watch summaries. Progress and status changes use the
 anime-to-download index to recalculate progress for affected follows. Changes
-to speed and progress refresh group ETAs and speed totals while reusing the
-history indices until queue membership, failure state or task order changes.
+to speed and progress update cached speed totals by the transfer delta and
+refresh sizes and ETAs for affected groups on the next queue read. Queue rows
+survive these ticks. Status and folder changes rebuild the grouping, while
+queue membership, failure state or task order changes also rebuild history.
 Submission plans survive transfer updates until the task list, completion
 or failure state changes.
 Playback, marking and undo apply committed file and task changes in order,
