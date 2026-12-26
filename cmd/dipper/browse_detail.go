@@ -454,7 +454,7 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 											btn := ui.ButtonBase(c.Key(groupKey)).
 												Label("选择字幕组 "+g.Name).
 												Tooltip("查看「"+g.Name+"」的资源").
-												Padding(4, 10).Radius(radiusSmall).Cursor(ui.CursorPointer).
+												Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
 												FontSize(textSize(c, textMeta)).FontWeight(500).
 												Disabled(s.Busy)
 											if followedGroup {

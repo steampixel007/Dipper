@@ -63,7 +63,7 @@
 
 ## 宣纸浅色 × 松烟夜间
 
-在「设置」中随时切换 **浅色**、**夜间** 或 **跟随系统**，支持减少动态效果与 `Ctrl+F`、`/`、`Alt+Left`、`Esc` 等常用快捷键。
+在「设置」中随时切换 **浅色**、**夜间** 或 **跟随系统**，支持减少动态效果与 `Ctrl+K` / `⌘K`、`Ctrl+F` / `⌘F`、`/`、`Alt+Left` / `⌘[`、`Esc` 等原生快捷键。
 
 <div align="center" style="text-align: center;">
   <img src="docs/assets/readme/04-themes.png" width="960" alt="Dipper 宣纸浅色与松烟夜间双主题对比展示" style="display: block; margin: 0 auto;">

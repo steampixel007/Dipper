@@ -336,3 +336,244 @@ func TestUISidebarSelectionPillGlidesAcrossItems(t *testing.T) {
 		t.Fatalf("settled downloads pill fill=%v, want accentWash %v", settled, wantWash)
 	}
 }
+
+func TestUIPlatformShortcutsAndKeyShortcutsMetadata(t *testing.T) {
+	t.Run("darwin", func(t *testing.T) {
+		s := uiFixture(t, "browse")
+		s.Platform = "darwin"
+		tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+		if !tt.HasText("⌘K") || tt.HasText("Ctrl+K") {
+			t.Fatalf("darwin sidebar search badge texts=%q, want ⌘K without Ctrl+K", tt.Texts())
+		}
+		searchBtn, ok := tt.AccessByRole(ui.RoleButton, "全站搜索")
+		if !ok {
+			t.Fatal("missing 全站搜索 button")
+		}
+		if !strings.Contains(searchBtn.Description, "(⌘K)") {
+			t.Fatalf("darwin 全站搜索 description = %q, want (⌘K)", searchBtn.Description)
+		}
+		if want := ui.ShortcutText(ui.Super, ui.KeyK); searchBtn.KeyShortcuts != want {
+			t.Fatalf("darwin 全站搜索 KeyShortcuts = %q, want %q", searchBtn.KeyShortcuts, want)
+		}
+
+		// Ctrl+K must not trigger global search on darwin; Cmd (Super)+K opens and closes it.
+		tt.Key(ui.Ctrl, ui.KeyK)
+		if s.GlobalSearchOpen {
+			t.Fatal("Ctrl+K opened global search when Platform=darwin")
+		}
+		tt.Key(ui.Super, ui.KeyK)
+		if !s.GlobalSearchOpen {
+			t.Fatal("⌘K (Super+K) did not open global search on darwin")
+		}
+		tt.Key(ui.Super, ui.KeyK)
+		if s.GlobalSearchOpen {
+			t.Fatal("⌘K (Super+K) did not dismiss global search on darwin")
+		}
+
+		// ⌘F focuses the page search field.
+		tt.Key(ui.Super, ui.KeyF)
+		tt.Frame()
+		if !tt.Focused("搜索番剧") {
+			t.Fatal("⌘F (Super+F) did not focus browse search field on darwin")
+		}
+
+		// Detail filter undo/redo uses ⌘Z and ⇧⌘Z (never Ctrl+Y), with KeyShortcuts metadata.
+		s.Page = "detail"
+		s.VersionSetup = false
+		s.setWord("1080p", wordWant)
+		tt.Frame()
+		undoBtn, ok := tt.AccessByRole(ui.RoleButton, "撤销上一步")
+		if !ok {
+			t.Fatal("missing 撤销上一步 button after rule edit")
+		}
+		if !strings.Contains(undoBtn.Description, "(⌘Z)") {
+			t.Fatalf("darwin undo description = %q, want (⌘Z)", undoBtn.Description)
+		}
+		if want := ui.ShortcutText(ui.Super, ui.KeyZ); undoBtn.KeyShortcuts != want {
+			t.Fatalf("darwin undo KeyShortcuts = %q, want %q", undoBtn.KeyShortcuts, want)
+		}
+		tt.Key(ui.Super, ui.KeyZ)
+		tt.Frame()
+		if len(s.Rule.All) != 0 || len(s.RedoFilters) != 1 {
+			t.Fatalf("⌘Z did not undo filter on darwin: rule=%+v redo=%d", s.Rule, len(s.RedoFilters))
+		}
+		redoBtn, ok := tt.AccessByRole(ui.RoleButton, "重做筛选")
+		if !ok {
+			t.Fatal("missing 重做筛选 button after undo")
+		}
+		if !strings.Contains(redoBtn.Description, "(⇧⌘Z)") {
+			t.Fatalf("darwin redo description = %q, want (⇧⌘Z)", redoBtn.Description)
+		}
+		if want := ui.ShortcutText(ui.Super|ui.Shift, ui.KeyZ); redoBtn.KeyShortcuts != want {
+			t.Fatalf("darwin redo KeyShortcuts = %q, want %q", redoBtn.KeyShortcuts, want)
+		}
+		tt.Key(ui.Ctrl, ui.KeyY)
+		tt.Frame()
+		if len(s.Rule.All) != 0 {
+			t.Fatal("Ctrl+Y unexpectedly redid filter on darwin")
+		}
+		tt.Key(ui.Super|ui.Shift, ui.KeyZ)
+		tt.Frame()
+		if len(s.Rule.All) != 1 {
+			t.Fatalf("⇧⌘Z did not redo filter on darwin: rule=%+v", s.Rule)
+		}
+
+		// Back navigation on darwin uses ⌘[ (and not Alt+Left), and advertises KeyShortcuts.
+		backDetail, ok := tt.AccessByRole(ui.RoleButton, "返回番剧列表")
+		if !ok {
+			t.Fatal("missing 返回番剧列表 button")
+		}
+		if want := ui.ShortcutText(ui.Super, ui.KeyBracketLeft); backDetail.KeyShortcuts != want {
+			t.Fatalf("darwin detail back KeyShortcuts = %q, want %q", backDetail.KeyShortcuts, want)
+		}
+		// Move focus away from any text input before testing back shortcuts.
+		backDetail.Bounds.X += 1
+		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Frame()
+		if s.Page != "detail" {
+			t.Fatalf("Alt+Left unexpectedly left detail on darwin: page=%q", s.Page)
+		}
+		tt.Key(ui.Super, ui.KeyBracketLeft)
+		tt.Frame()
+		if s.Page != "browse" {
+			t.Fatalf("⌘[ from detail went to %q, want browse", s.Page)
+		}
+
+		s.openLibrary(s.Subscriptions[0].ID)
+		tt.Frame()
+		backLib, ok := tt.AccessByRole(ui.RoleButton, "返回我的追番")
+		if !ok {
+			t.Fatal("missing 返回我的追番 button")
+		}
+		wantLibKeys := ui.ShortcutText(ui.Super, ui.KeyBracketLeft) + " " + ui.ShortcutText(0, ui.KeyEscape)
+		if backLib.KeyShortcuts != wantLibKeys {
+			t.Fatalf("darwin library back KeyShortcuts = %q, want %q", backLib.KeyShortcuts, wantLibKeys)
+		}
+		tt.Key(ui.Super, ui.KeyBracketLeft)
+		tt.Frame()
+		if s.Page != "following" {
+			t.Fatalf("⌘[ from library went to %q, want following", s.Page)
+		}
+
+		s.Page = "downloads"
+		s.DownloadHistory = true
+		tt.Frame()
+		backHist, ok := tt.AccessByRole(ui.RoleButton, "返回当前下载")
+		if !ok || backHist.KeyShortcuts != wantLibKeys {
+			t.Fatalf("darwin history back = %+v, want KeyShortcuts=%q", backHist, wantLibKeys)
+		}
+		tt.Key(ui.Super, ui.KeyBracketLeft)
+		tt.Frame()
+		if s.DownloadHistory {
+			t.Fatal("⌘[ did not leave download history on darwin")
+		}
+	})
+
+	t.Run("windows", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.Platform = "windows"
+		s.VersionSetup = false
+		s.setWord("1080p", wordWant)
+		tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+		searchBtn, ok := tt.AccessByRole(ui.RoleButton, "全站搜索")
+		if !ok || searchBtn.KeyShortcuts != ui.ShortcutText(ui.Ctrl, ui.KeyK) {
+			t.Fatalf("windows 全站搜索 = %+v, want KeyShortcuts=%q", searchBtn, ui.ShortcutText(ui.Ctrl, ui.KeyK))
+		}
+		undoBtn, ok := tt.AccessByRole(ui.RoleButton, "撤销上一步")
+		if !ok || undoBtn.KeyShortcuts != ui.ShortcutText(ui.Ctrl, ui.KeyZ) {
+			t.Fatalf("windows undo = %+v, want KeyShortcuts=%q", undoBtn, ui.ShortcutText(ui.Ctrl, ui.KeyZ))
+		}
+		tt.Key(ui.Ctrl, ui.KeyZ)
+		tt.Frame()
+		redoBtn, ok := tt.AccessByRole(ui.RoleButton, "重做筛选")
+		wantRedo := ui.ShortcutText(ui.Ctrl, ui.KeyY) + " " + ui.ShortcutText(ui.Ctrl|ui.Shift, ui.KeyZ)
+		if !ok || redoBtn.KeyShortcuts != wantRedo {
+			t.Fatalf("windows redo = %+v, want KeyShortcuts=%q", redoBtn, wantRedo)
+		}
+		backBtn, ok := tt.AccessByRole(ui.RoleButton, "返回番剧列表")
+		if !ok || backBtn.KeyShortcuts != ui.ShortcutText(ui.Alt, ui.KeyLeft) {
+			t.Fatalf("windows detail back = %+v, want KeyShortcuts=%q", backBtn, ui.ShortcutText(ui.Alt, ui.KeyLeft))
+		}
+	})
+}
+
+func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) {
+	requireMinSize := func(t *testing.T, tt *ui.Tester, role ui.Role, name string, minW, minH float32) {
+		t.Helper()
+		info, ok := tt.AccessByRole(role, name)
+		if !ok {
+			t.Fatalf("missing control role=%v name=%q", role, name)
+		}
+		if info.Bounds.W < minW || info.Bounds.H < minH {
+			t.Errorf("control %q bounds = %.1f×%.1f, want at least %.0f×%.0f", name, info.Bounds.W, info.Bounds.H, minW, minH)
+		}
+	}
+
+	// Browse + split detail drawer at minimum split width (1208) and standard width (1320).
+	for _, width := range []int{1208, 1320} {
+		s := uiFixture(t, "browse")
+		s.cacheDetail(s.Catalog[0].ID, "", source.Detail{
+			Anime:  source.Anime{ID: s.Catalog[0].ID, Title: s.Catalog[0].Title, Summary: s.Catalog[0].Summary},
+			Groups: []source.Group{{ID: s.GroupIDs[0], Name: s.Groups[0], Count: 3}},
+		})
+		s.openBrowseDetail(s.Catalog[0])
+		tt := newTestUIWith(t, s.view, width, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+
+		requireMinSize(t, tt, ui.RoleButton, "全站搜索", 44, 44)
+		requireMinSize(t, tt, ui.RoleButton, "追番小指南", 44, 44)
+		requireMinSize(t, tt, ui.RoleButton, "上一季", 44, 44)
+		requireMinSize(t, tt, ui.RoleButton, "下一季", 44, 44)
+		requireMinSize(t, tt, ui.RoleButton, "关闭番剧详情", 44, 44)
+
+		search := requireLayoutBound(t, tt, "搜索番剧", float32(width), 860)
+		season := requireLayoutBound(t, tt, "春季", float32(width), 860)
+		if delta := (search.Y + search.H/2) - (season.Y + season.H/2); delta > 8 || delta < -8 {
+			t.Errorf("width=%d split browse toolbar wrapped after 44×44 icon buttons: search=%+v season=%+v", width, search, season)
+		}
+	}
+
+	// Detail (both focused version setup and classic resource header).
+	for _, versionSetup := range []bool{true, false} {
+		s := uiFixture(t, "detail")
+		s.VersionSetup = versionSetup
+		tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+		requireMinSize(t, tt, ui.RoleButton, "返回番剧列表", 44, 44)
+	}
+
+	// Episode library hero + row actions (completed, paused, failed).
+	episodes := uiFixture(t, "episodes")
+	episodes.LibraryID = episodes.Subscriptions[0].ID
+	episodes.Downloads[0].Paused = true
+	episodes.Downloads[1].Failed = true
+	episodes.Downloads[1].Error = "连接中断"
+	ett := newTestUIWith(t, episodes.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	requireMinSize(t, ett, ui.RoleButton, "返回我的追番", 44, 44)
+	requireMinSize(t, ett, ui.RoleButton, "打开文件夹", 44, 44)
+	requireMinSize(t, ett, ui.RoleButton, "更多操作", 44, 44)
+	requireMinSize(t, ett, ui.RoleButton, "继续 "+episodes.Downloads[0].ID, 44, 44)
+	requireMinSize(t, ett, ui.RoleButton, "重试 "+episodes.Downloads[1].ID, 44, 44)
+	requireMinSize(t, ett, ui.RoleMenuButton, "剧集操作 "+episodes.Downloads[2].ID, 44, 44)
+	requireMinSize(t, ett, ui.RoleButton, "播放 "+episodes.Downloads[2].ID, 44, 44)
+
+	// Downloads group overflow trigger + modal close icon buttons.
+	dl := uiFixture(t, "downloads")
+	dtt := newTestUIWith(t, dl.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	requireMinSize(t, dtt, ui.RoleMenuButton, "下载分组操作 星海旅记", 44, 44)
+
+	dl.GlobalSearchOpen = true
+	dtt.Frame()
+	requireMinSize(t, dtt, ui.RoleButton, "关闭全站搜索", 44, 44)
+	dl.GlobalSearchOpen = false
+
+	dl.FilesOpen = true
+	dl.FilesID = dl.Downloads[2].ID
+	dtt.Frame()
+	requireMinSize(t, dtt, ui.RoleButton, "关闭文件列表", 44, 44)
+	dl.FilesOpen = false
+
+	dl.Help = true
+	dtt.Frame()
+	requireMinSize(t, dtt, ui.RoleButton, "关闭指南", 44, 44)
+}

@@ -1273,8 +1273,9 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 				backLabel = "返回番剧详情"
 			}
 			back = ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
-				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
+				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+			s.applyBackKeyShortcuts(back, false)
 			if back.Hovered() {
 				back.Background(pal.chrome).TextColor(pal.ink)
 			}
@@ -1556,7 +1557,7 @@ func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, re
 		pick := func() { s.pickVersion(option.ReleaseVersion, !recommended) }
 		s.setupVersionMotion.bindAction(key, btn, pick)
 		tactile(btn).Children(func() {
-			ui.Box(c).Padding(3, 0, 0, 0).Children(func() { radioDot(c, active) })
+			ui.Box(c).Padding(4, 0, 0, 0).Children(func() { radioDot(c, active) })
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 					if recommended {
@@ -1799,7 +1800,7 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRow
 	pal := colors(c)
 	showTitle := s.TitleSetup || s.ShowOriginalTitles || r.Episode == "" || s.EpisodeFilter != "" || !s.OnlyMatches
 	motion := &s.setupEpisodeMotion
-	row := ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(10, 0).Gap(6).BorderWidth(0, 0, 1, 0).BorderColor(pal.line)
+	row := ui.Column(c.Key("resource-"+r.ID)).FillWidth().Padding(8, 0).Gap(4).BorderWidth(0, 0, 1, 0).BorderColor(pal.line)
 	if motion.duration == 0 {
 		row.Transition(s.resourceRowTransition())
 	}
@@ -1971,8 +1972,8 @@ func (s *State) originalTitle(c *ui.Context, resource Resource) {
 			active := s.ActiveTitleRow == resource.ID && s.ActiveTitleWord == word
 			choice := s.wordChoice(word)
 			button := ui.ButtonBase(c.Key(fmt.Sprintf("title-word-%d", index))).
-				Label("查看标题词「"+word+"」").
-				Padding(3, 4).Radius(radiusSmall).Cursor(ui.CursorPointer).
+				Label("查看标题词「" + word + "」").
+				Padding(4).Radius(radiusSmall).Cursor(ui.CursorPointer).
 				FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			tactile(button)
 			if active || choice == wordWant {

@@ -48,7 +48,7 @@ var lightPalette = colorPalette{
 	sunken:              ui.Hex("#e7e3da"),
 	ink:                 ui.Hex("#23201c"),
 	muted:               ui.Hex("#615b52"),
-	subtle:              ui.Hex("#7a7368"),
+	subtle:              ui.Hex("#68625a"),
 	accent:              ui.Hex("#23201c"),
 	accentHover:         ui.Hex("#38332d"),
 	accentPressed:       ui.Hex("#141210"),
@@ -90,7 +90,7 @@ var darkPalette = colorPalette{
 	sunken:              ui.Hex("#0f0e0c"),
 	ink:                 ui.Hex("#f2efe9"),
 	muted:               ui.Hex("#beb7ac"),
-	subtle:              ui.Hex("#8d867b"),
+	subtle:              ui.Hex("#98928a"),
 	accent:              ui.Hex("#efece6"),
 	accentHover:         ui.Hex("#faf8f4"),
 	accentPressed:       ui.Hex("#dcd6cc"),
@@ -240,7 +240,7 @@ func (s *State) appearanceSettings(c *ui.Context) {
 			}
 			tactile(card).Children(func() {
 				appearanceSwatch(c, ch.value)
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 					label := ui.Text(c, ch.label).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
 					if active {
 						label.FontWeight(600).TextColor(pal.accentInk)
@@ -261,16 +261,16 @@ func appearanceSwatch(c *ui.Context, mode string) {
 	pal := colors(c)
 	previewHalf := func(p *colorPalette) {
 		ui.Row(c).Grow(1).FillHeight().Background(p.canvas).Children(func() {
-			ui.Column(c).Width(24).FillHeight().Background(p.chrome).Padding(6, 4).Gap(4).Children(func() {
-				ui.Box(c).Height(5).Radius(2).Background(p.accentWash).Border(1, p.outline)
+			ui.Column(c).Width(24).FillHeight().Background(p.chrome).Padding(4).Gap(4).Children(func() {
+				ui.Box(c).Height(4).Radius(2).Background(p.accentWash).Border(1, p.outline)
 				ui.Box(c).Height(4).Radius(2).Background(p.line)
 				ui.Box(c).Height(4).Radius(2).Background(p.line)
 			})
-			ui.Column(c).Grow(1).FillHeight().Padding(6).Gap(5).Children(func() {
+			ui.Column(c).Grow(1).FillHeight().Padding(8).Gap(4).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 					ui.Box(c).Width(28).Height(4).Radius(2).Background(p.ink).Opacity(0.55)
 					ui.Spacer(c)
-					ui.Box(c).Width(14).Height(5).Radius(2).Background(p.accent)
+					ui.Box(c).Width(16).Height(4).Radius(2).Background(p.accent)
 				})
 				ui.Row(c).Grow(1).Gap(4).Children(func() {
 					ui.Box(c).Grow(1).FillHeight().Radius(4).Background(p.surface).Border(1, p.outline)
@@ -280,7 +280,7 @@ func appearanceSwatch(c *ui.Context, mode string) {
 			})
 		})
 	}
-	ui.Row(c).FillWidth().Height(54).Radius(radiusSmall).Clip().Border(1, pal.outline).Children(func() {
+	ui.Row(c).FillWidth().Height(56).Radius(radiusSmall).Clip().Border(1, pal.outline).Children(func() {
 		switch mode {
 		case appearanceLight:
 			previewHalf(&lightPalette)
@@ -306,14 +306,6 @@ var (
 	spectrumEase  = ui.CubicBezier(0, 0, .4, 1)
 	tactileMotion = ui.Animation{
 		Spring: ui.SpringOptions{Duration: 220 * time.Millisecond, Bounce: 0},
-		Oklab:  true,
-	}
-	indicatorMotion = ui.Animation{
-		Spring: ui.SpringOptions{Duration: 280 * time.Millisecond, Bounce: 0.08},
-		Oklab:  true,
-	}
-	indicatorKeyboardMotion = ui.Animation{
-		Spring: ui.SpringOptions{Duration: 190 * time.Millisecond, Bounce: 0.04},
 		Oklab:  true,
 	}
 	panelMotion = ui.Animation{
@@ -1060,13 +1052,6 @@ func tactile(e ui.Element) ui.Element {
 		pose.Scale = .975
 	}
 	return e.AnimatePose(pose, tactileMotion)
-}
-
-func indicatorAnim(keyboardFocused bool) *ui.Animation {
-	if keyboardFocused {
-		return &indicatorKeyboardMotion
-	}
-	return &indicatorMotion
 }
 
 func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
