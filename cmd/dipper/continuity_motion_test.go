@@ -2071,12 +2071,12 @@ func TestUIDownloadHistoryContinuityNavigation(t *testing.T) {
 		if !s.DownloadHistory {
 			t.Fatal("could not re-enter history via Enter")
 		}
-		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Key(s.backShortcut())
 		if s.DownloadHistory {
-			t.Fatal("Alt+Left did not leave download history")
+			t.Fatal("返回快捷键未退出下载记录")
 		}
 		if !tt.Focused("下载记录 1") {
-			t.Fatal("Alt+Left did not restore focus to 下载记录 1")
+			t.Fatal("返回快捷键未将焦点恢复到下载记录 1")
 		}
 
 		// Delete the last finished item while in history -> empty state -> return falls back to sidebar focus.
@@ -3793,10 +3793,10 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		if mouseTrailing < 500 || keyboardTrailing >= mouseTrailing/2 {
 			t.Fatalf("expected keyboard Hero (200ms) to finish faster than mouse Hero (280ms) at 150ms: mouseTrailing=%d keyboardTrailing=%d", mouseTrailing, keyboardTrailing)
 		}
-		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Key(ks.backShortcut())
 		ktt.Advance(32 * time.Millisecond)
 		if ks.Page != "browse" || !ktt.Focused("选择观看版本") {
-			t.Fatalf("Alt+Left did not return to browseDetail with focus on 选择观看版本 (page=%q)", ks.Page)
+			t.Fatalf("返回快捷键未回到番剧详情并聚焦选择观看版本（页面=%q）", ks.Page)
 		}
 		ktt.Advance(750 * time.Millisecond)
 
@@ -3808,7 +3808,7 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		if ks.Page != "detail" || !ktt.Focused("返回番剧详情") {
 			t.Fatalf("group chip did not open detail with focus on 返回番剧详情 (page=%q)", ks.Page)
 		}
-		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Key(ks.backShortcut())
 		ktt.Advance(32 * time.Millisecond)
 		if ks.Page != "browse" || !ktt.Focused(groupLabel) {
 			t.Fatalf("returning from group detail did not restore focus to %q (page=%q)", groupLabel, ks.Page)
@@ -3820,7 +3820,7 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 			t.Fatalf("re-click group chip: %v", err)
 		}
 		ks.browseDetail.groups = nil
-		ktt.Key(ui.Alt, ui.KeyLeft)
+		ktt.Key(ks.backShortcut())
 		ktt.Advance(32 * time.Millisecond)
 		if ks.Page != "browse" || !ktt.Focused("关闭番剧详情") {
 			t.Fatalf("returning without original trigger did not fall back focus to 关闭番剧详情 (page=%q)", ks.Page)
@@ -3890,10 +3890,10 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		if s.Page != "detail" || !s.ViewResources || !tt.Focused("返回番剧详情") {
 			t.Fatalf("查看资源 did not open resources view with focus on 返回番剧详情 (page=%q viewRes=%t)", s.Page, s.ViewResources)
 		}
-		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Key(s.backShortcut())
 		tt.Advance(32 * time.Millisecond)
 		if s.Page != "browse" || !tt.Focused("查看资源") {
-			t.Fatalf("Alt+Left from resources view did not restore focus to 查看资源 (page=%q)", s.Page)
+			t.Fatalf("从资源页返回后未聚焦查看资源（页面=%q）", s.Page)
 		}
 	})
 
@@ -4028,12 +4028,12 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 
 		g1Header := requireLayoutBound(t, tt, "收起 "+s.Catalog[1].Title, 1320, 860)
 		g1Row := requireLayoutBound(t, tt, s.Downloads[1].Title, 1320, 860)
-		g1Band := ui.Rect{
+		g1Band := intersectBrowseRects(ui.Rect{
 			X: g1Header.X - 8,
 			Y: g1Header.Y - 4,
 			W: 760,
 			H: (g1Row.Y + g1Row.H) - g1Header.Y + 48,
-		}
+		}, s.downloadListMotion.viewport)
 		if rest := countNonBackgroundPixels(tt.Image(), g1Band, lightPalette.canvas); rest < 400 {
 			t.Fatalf("expected group 1 content in %+v at rest, got %d pixels", g1Band, rest)
 		}
@@ -6442,9 +6442,9 @@ func TestUIDirectionalSidebarAndDownloadGroupDetailNav(t *testing.T) {
 			t.Fatalf("download group title is not moving to detail: %+v (id=%q track=%q target=%+v path=%t viewport=%v)", title, s.AnimeID, s.downloadDetailTitle.id, s.downloadDetailTitle.titles[s.AnimeID].title, s.downloadDetailTitle.path != nil, s.ResourceScroll)
 		}
 
-		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Key(s.backShortcut())
 		if s.Page != "downloads" {
-			t.Fatalf("Alt+Left did not return to downloads, got %q", s.Page)
+			t.Fatalf("返回快捷键未回到下载页，当前页面为 %q", s.Page)
 		}
 		if from := s.downloadDetailTitle.path; from == nil || from.from.title != title {
 			t.Fatalf("return did not start from the last painted title at %+v", title)
@@ -6772,9 +6772,9 @@ func TestUIFollowAndLibraryToDetailHeroAndFocus(t *testing.T) {
 			t.Fatalf("the poster is not between its endpoints: %+v", cover.box)
 		}
 
-		tt.Key(ui.Alt, ui.KeyLeft)
+		tt.Key(s.backShortcut())
 		if s.Page != "following" {
-			t.Fatalf("expected Alt+Left to return to following, got %q", s.Page)
+			t.Fatalf("返回快捷键未回到追番页，当前页面为 %q", s.Page)
 		}
 		if !s.followDetailNav.keyboard {
 			t.Fatal("expected keyboard return to mark followDetailNav.keyboard=true")
@@ -7588,15 +7588,15 @@ func TestUIViewResourcesFilterCheckboxesAndUndoContinuity(t *testing.T) {
 		tt.Frame()
 		uiRequireText(t, tt, "没有符合筛选的资源")
 
-		// Ctrl+Z undo triggers faster keyboard duration (180ms) and restores rows smoothly.
-		tt.Key(ui.Ctrl, ui.KeyZ)
+		// 撤销快捷键应按键盘操作的 180 毫秒时长恢复列表。
+		tt.Key(s.primaryShortcutMod(), ui.KeyZ)
 		if m.duration != gridKeyboardReflowDuration {
-			t.Fatalf("expected Ctrl+Z undo filter duration %v, got %v", gridKeyboardReflowDuration, m.duration)
+			t.Fatalf("撤销筛选的动画时长应为 %v，实际为 %v", gridKeyboardReflowDuration, m.duration)
 		}
 		tt.Advance(220 * time.Millisecond)
 		tt.Frame()
 		if m.duration != 0 {
-			t.Fatalf("expected Ctrl+Z undo transition to settle, duration=%v", m.duration)
+			t.Fatalf("撤销筛选的动画仍未结束，时长为 %v", m.duration)
 		}
 		uiRequireText(t, tt, "第 1 集", "第 3 集")
 	})

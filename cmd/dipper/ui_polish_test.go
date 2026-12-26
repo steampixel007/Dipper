@@ -147,22 +147,21 @@ func TestUIFilesDialogCopyShowsFeedbackAndShortcutsNavigate(t *testing.T) {
 		t.Fatal("copy confirmation did not clear after timeout")
 	}
 
-	// Shortcuts: Ctrl+F focuses active search field, Alt+Left returns from library.
 	s.FilesOpen = false
 	s.Page = "browse"
 	tt.Frame()
-	tt.Key(ui.Ctrl, ui.KeyF)
+	tt.Key(s.primaryShortcutMod(), ui.KeyF)
 	tt.Frame()
 	if !tt.Focused("搜索番剧") {
-		t.Fatal("Ctrl+F did not focus browse search field")
+		t.Fatal("搜索快捷键未聚焦搜索番剧输入框")
 	}
 
 	s.openLibrary(s.Subscriptions[0].ID)
 	tt.Frame()
-	tt.Key(ui.Alt, ui.KeyLeft)
+	tt.Key(s.backShortcut())
 	tt.Frame()
 	if s.Page != "following" {
-		t.Fatalf("Alt+Left from library went to %q, want following", s.Page)
+		t.Fatalf("从剧集库返回后应回到追番页，当前页面为 %q", s.Page)
 	}
 }
 

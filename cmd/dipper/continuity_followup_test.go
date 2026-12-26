@@ -123,7 +123,7 @@ func checkVersionSetupHero(t *testing.T, width int) {
 	if pixels := countSolidGreenPixels(tt.Image(), shown.cover.box); pixels < 300 {
 		t.Fatalf("flight rectangle did not contain the moving poster: %d pixels", pixels)
 	}
-	tt.Key(ui.Alt, ui.KeyLeft)
+	tt.Key(s.backShortcut())
 	if m.flight == nil || m.coverFrom.box != shown.cover.box || m.flight.from.title != shown.title.title {
 		t.Fatalf("back navigation did not reverse the painted cover and title at %+v / %+v", shown.cover.box, shown.title.title)
 	}
@@ -327,7 +327,7 @@ func TestUIBrowseLibraryHeroReturnsBeforeSettling(t *testing.T) {
 			if !shown.cover.missing || shown.cover.box == m.painted.cover.box || len(shown.title.titleGlyphs) == 0 {
 				t.Fatalf("library did not carry its missing-cover mark and wrapped title: shown=%+v", shown.cover.box)
 			}
-			tt.Key(ui.Alt, ui.KeyLeft)
+			tt.Key(s.backShortcut())
 			if m.flight == nil || m.coverFrom.box != shown.cover.box || m.flight.from.title != shown.title.title {
 				t.Fatal("returning early did not use the cover and title from the most recent frame")
 			}
