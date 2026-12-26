@@ -255,6 +255,7 @@ type State struct {
 	globalSearchScrollSelected                         bool
 	globalSearchFocusInput                             bool
 	globalSearchPreview                                *globalSearchPreview
+	searchPosters                                      searchPosterLookup
 
 	Saved
 	Catalog                         []Anime

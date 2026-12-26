@@ -32,8 +32,8 @@ func TestLibraryHeroMapsSourceErrorsToLocalCopy(t *testing.T) {
 		want string
 	}{
 		{"timeout", "mikan: GET https://mikanime.tv/RSS/Bangumi?id=1: context deadline exceeded", "网络连接超时，请稍后再试。"},
-		{"connection", "mikan: GET https://mikanime.tv/Home/Bangumi/1: dial tcp: connectex: No connection could be made", "网络连接失败，请检查网络后重试。"},
-		{"status", "mikan: HTTP 503 from https://mikanime.tv/Home/Bangumi/1", "来源网站暂时不可用（503），请稍后再试。"},
+		{"connection", "mikan: GET https://mikanime.tv/api/v1/bangumi/1: dial tcp: connectex: No connection could be made", "网络连接失败，请检查网络后重试。"},
+		{"status", "mikan: HTTP 503 from https://mikanime.tv/api/v1/bangumi/1", "来源网站暂时不可用（503），请稍后再试。"},
 		{"challenge", "mikan: access challenge", "来源网站要求人机验证，请稍后再试。"},
 		{"structure", "mikan: unrecognized or inconsistent response structure: missing RSS 2.0 channel", "来源页面的结构发生变化，请稍后再试。"},
 		{"not-found", "mikan: anime or subtitle group not found", "没有找到这部番剧或字幕组，请返回后重试。"},
@@ -111,7 +111,7 @@ func TestLibraryHeroPreservesDownloaderCheckFailure(t *testing.T) {
 
 func TestCatalogFailureAllowsSeasonRecovery(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("seasonStr") == "春" {
+		if r.URL.Query().Get("season") == "春" {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			return
 		}

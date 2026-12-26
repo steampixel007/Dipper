@@ -2,64 +2,47 @@ package main
 
 import (
 	"context"
-	"html"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
-	"strconv"
 	"testing"
 	"time"
 
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
-// followingSourceServer serves the captured 227 detail page and the captured
-// 161 history pages and seeds their covers so tests never touch the real host.
+func sourceFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return body
+}
+
 func followingSourceServer(t *testing.T) (*httptest.Server, func()) {
 	t.Helper()
-	detailBody, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-227.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe1000, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "probe-b227-g161-take1000.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	probe1523, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "probe-b227-g161-take1523.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	detail := sourceFixture(t, "bangumi-4063.json")
+	preview := sourceFixture(t, "history-page1.json")
+	history := sourceFixture(t, "history-4063-370.json")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/Home/Bangumi/227":
-			w.Write(detailBody)
-		case "/Home/ExpandEpisodeTable":
-			take, err := strconv.Atoi(r.URL.Query().Get("take"))
-			if err != nil {
-				t.Errorf("invalid take: %s", r.URL.Query().Get("take"))
-				http.Error(w, "bad take", http.StatusBadRequest)
-				return
-			}
-			if take == 1000 {
-				w.Write(probe1000)
-			} else if take > 1000 {
-				w.Write(probe1523)
+		case "/api/v1/bangumi/4063":
+			w.Write(detail)
+		case "/api/v1/bangumi/4063/episodes":
+			if r.URL.Query().Get("subtitleGroupId") == "370" {
+				w.Write(history)
 			} else {
-				t.Errorf("unexpected take %d", take)
-				http.Error(w, "unexpected take", http.StatusInternalServerError)
+				w.Write(preview)
 			}
 		default:
 			t.Errorf("unexpected request %s", r.URL)
 			http.NotFound(w, r)
 		}
 	}))
-	coverURLs := []string{}
-	for _, match := range regexp.MustCompile(`(?:background-image:\s*url\(|(?:data-src|src)=)["']?([^"'\s>]+)`).FindAllStringSubmatch(string(detailBody), -1) {
-		coverURLs = append(coverURLs, coverURL(server.URL+html.UnescapeString(match[1])))
-	}
+	coverURLs := []string{server.URL + "/images/Bangumi/202610/eb8f3663.jpg"}
 	coversMu.Lock()
 	for _, coverURL := range coverURLs {
 		covers[coverURL] = covers["3887.jpg"]
@@ -102,9 +85,9 @@ func TestUIFollowingViewResourcesManualSelectionAndReturn(t *testing.T) {
 	defer cleanup()
 	state.Ctx, state.Source = context.Background(), source.New(server.URL)
 	sub := state.Subscriptions[0]
-	sub.AnimeID = "227"
-	sub.GroupID = "161"
-	sub.GroupName = "字幕组161"
+	sub.AnimeID = "4063"
+	sub.GroupID = "370"
+	sub.GroupName = "LoliHouse"
 	state.Subscriptions[0] = sub
 	savedRule := cloneRule(sub.Rule)
 	updates := make(chan func(), 4)
@@ -151,9 +134,9 @@ func TestUIFollowingViewResourcesAllowsExplicitBackfillSelection(t *testing.T) {
 	defer cleanup()
 	state.Ctx, state.Source = context.Background(), source.New(server.URL)
 	sub := state.Subscriptions[0]
-	sub.AnimeID = "227"
-	sub.GroupID = "161"
-	sub.GroupName = "字幕组161"
+	sub.AnimeID = "4063"
+	sub.GroupID = "370"
+	sub.GroupName = "LoliHouse"
 	state.Subscriptions[0] = sub
 	updates := make(chan func(), 4)
 	state.Update = func(update func()) { updates <- update }

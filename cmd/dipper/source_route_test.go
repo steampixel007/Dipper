@@ -13,7 +13,7 @@ import (
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
-const routeCatalogMarkup = `<div class="sk-bangumi" data-dayofweek="1"><ul class="an-ul"><li><span data-bangumiid="1" data-src="/cover.png"></span><a class="an-text" href="/Home/Bangumi/1">节目</a></li></ul></div>`
+const routeCatalogMarkup = `{"items":[{"id":1,"title":"节目","dayOfWeek":"星期一","coverUrl":"/cover.png"}],"page":1,"pageSize":1,"total":1,"hasMore":false}`
 
 // The route switch reports through Update from its goroutine. Serializing
 // Update and reading State under the same lock lets the test poll and assert

@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -140,11 +139,9 @@ func TestSearchCachePersistsTTLAndIgnoresCorruptFile(t *testing.T) {
 }
 
 func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
-	searchBody, err := os.ReadFile("../../internal/source/testdata/search-source.html")
-	if err != nil {
-		t.Fatal(err)
-	}
-	detailBody, err := os.ReadFile("../../internal/source/testdata/bangumi-4063.html")
+	searchBody := sourceFixture(t, "search-shows.json")
+	episodes := sourceFixture(t, "episodes-764.json")
+	detailBody, err := os.ReadFile("../../internal/source/testdata/bangumi-764.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,19 +150,18 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 	var detailCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/Home/Search":
+		case "/api/v1/search":
 			searchCalls.Add(1)
-			if r.URL.Query().Get("searchstr") != "齐木楠雄" {
+			if r.URL.Query().Get("q") != "齐木楠雄" {
 				http.NotFound(w, r)
 				return
 			}
 			_, _ = w.Write(searchBody)
-		case "/Home/Bangumi/764":
+		case "/api/v1/bangumi/764":
 			detailCalls.Add(1)
-			// Rewrite bangumiId 4063 -> 764 so the real detail structure validates for anime 764.
-			patched := strings.ReplaceAll(string(detailBody), "bangumiId=4063", "bangumiId=764")
-			patched = strings.ReplaceAll(patched, `data-bangumiid="4063"`, `data-bangumiid="764"`)
-			_, _ = w.Write([]byte(patched))
+			w.Write(detailBody)
+		case "/api/v1/bangumi/764/episodes":
+			w.Write(episodes)
 		default:
 			http.NotFound(w, r)
 		}
@@ -183,7 +179,7 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 		t.Fatalf("按下全站搜索快捷键后，搜索弹窗应打开并留在追番页（打开=%v，页面=%q）", state.GlobalSearchOpen, state.Page)
 	}
 
-	// Typing and pressing Enter fetches Mikan /Home/Search once.
+	// Typing and pressing Enter fetches Mikan /api/v1/search once.
 	tt.Type("齐木楠雄")
 	uiRequireText(t, tt, "在蜜柑全站搜索「齐木楠雄」")
 	tt.Key(0, ui.KeyEnter)
@@ -239,7 +235,7 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 		t.Fatalf("right-pane preview did not load selected anime: calls=%d preview=%+v", detailCalls.Load(), state.globalSearchPreview)
 	}
 	// Both left list items and right-pane detail info stay visible together.
-	uiRequireText(t, tt, "齐木楠雄的灾难 第二季", "选择观看版本", "LoliHouse")
+	uiRequireText(t, tt, "齐木楠雄的灾难 第二季", "选择观看版本", "HKACG字幕组")
 
 	// Deciding and clicking 选择观看版本 closes search, reuses cached Detail (0 extra Detail fetches),
 	// jumps to version setup, and Back returns to Following.
@@ -262,21 +258,18 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 }
 
 func TestUIGlobalSearchEmptyErrorAndStaleCancellation(t *testing.T) {
-	emptyBody, err := os.ReadFile("../../internal/source/testdata/search-empty.html")
+	emptyBody, err := os.ReadFile("../../internal/source/testdata/search-empty.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	searchBody, err := os.ReadFile("../../internal/source/testdata/search-source.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	searchBody := sourceFixture(t, "search-shows.json")
 
 	var failOnce atomic.Bool
 	failOnce.Store(true)
 	slowStarted := make(chan struct{}, 1)
 	releaseSlow := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query().Get("searchstr")
+		q := r.URL.Query().Get("q")
 		switch q {
 		case "无结果词":
 			_, _ = w.Write(emptyBody)
@@ -344,12 +337,9 @@ func TestUIGlobalSearchEmptyErrorAndStaleCancellation(t *testing.T) {
 }
 
 func TestUIBrowseEmptyStateBridgesToGlobalSearch(t *testing.T) {
-	searchBody, err := os.ReadFile("../../internal/source/testdata/search-source.html")
-	if err != nil {
-		t.Fatal(err)
-	}
+	searchBody := sourceFixture(t, "search-shows.json")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/Home/Search" && r.URL.Query().Get("searchstr") == "齐木楠雄" {
+		if r.URL.Path == "/api/v1/search" && r.URL.Query().Get("q") == "齐木楠雄" {
 			_, _ = w.Write(searchBody)
 			return
 		}
@@ -615,20 +605,70 @@ func TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen(t *testing
 
 func TestGlobalSearchMaterializePreservesKnownWeekday(t *testing.T) {
 	state := uiFixture(t, "browse")
-	state.KnownAnime["764"] = Anime{ID: "764", Title: "齐木楠雄的灾难", Day: 2, Summary: "已知简介"}
+	state.KnownAnime["764"] = Anime{ID: "764", Title: "齐木楠雄的灾难", Day: 2, Cover: "https://example.invalid/old.jpg", Summary: "已知简介"}
 	delete(state.KnownAnime, "999")
 
 	results := state.materializeSearchAnime([]source.Anime{
-		{ID: "764", Title: "齐木楠雄的灾难", Cover: "https://example.invalid/764.jpg", Day: ""},
+		{ID: "764", Title: "齐木楠雄的灾难", Day: ""},
 		{ID: "999", Title: "未知星期番剧", Cover: "https://example.invalid/999.jpg", Day: ""},
 	})
 	if len(results) != 2 {
 		t.Fatalf("results len = %d, want 2", len(results))
+	}
+	if results[0].Cover != "https://example.invalid/old.jpg" || state.KnownAnime["764"].Cover != results[0].Cover {
+		t.Fatal("search erased the known cover")
 	}
 	if state.KnownAnime["764"].Day != 2 || results[0].Day != 2 {
 		t.Fatalf("known weekday was overwritten: known=%d result=%d, want 2", state.KnownAnime["764"].Day, results[0].Day)
 	}
 	if state.KnownAnime["999"].Day != -1 || results[1].Day != -1 {
 		t.Fatalf("unknown weekday became %d / %d, want -1", state.KnownAnime["999"].Day, results[1].Day)
+	}
+}
+
+func TestUIGlobalSearchLoadsMissingPosterBeforePreview(t *testing.T) {
+	const query = "齐木楠雄"
+	const path = "/images/Bangumi/201607/d8bd9ed3.jpg"
+	detail := sourceFixture(t, "bangumi-764.json")
+	poster := sourceFixture(t, "poster-original.webp")
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/bangumi/764":
+			calls.Add(1)
+			w.Write(detail)
+		case path:
+			w.Write(poster)
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+	state := uiFixture(t, "following")
+	state.Source = source.New(server.URL)
+	updates := coverUpdates(t, state)
+	state.searchCacheLoadedDir = state.Dir
+	state.searchCache.put(server.URL, query, []source.Anime{{ID: "764", Title: "齐木楠雄的灾难"}}, time.Now())
+	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	state.openGlobalSearch(query, ui.Rect{}, "", false, true)
+	tt.Advance(300 * time.Millisecond)
+	tt.Frame()
+	key := server.URL + path
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	for cachedCover(key) == nil {
+		select {
+		case update := <-updates:
+			update()
+			tt.Frame()
+		case <-deadline.C:
+			t.Fatalf("visible search poster missing before preview, metadata requests=%d", calls.Load())
+		}
+	}
+	items, _ := state.globalSearchVisibleItems()
+	entry, ok := state.searchCache.lookup(server.URL, query, time.Now())
+	if state.globalSearchPreview != nil || len(items) != 1 || items[0].anime.Cover != key || !ok || entry.Rows[0].Cover != key || calls.Load() != 1 {
+		t.Fatalf("poster missing or fetched repeatedly: items=%+v cache=%+v requests=%d", items, entry, calls.Load())
 	}
 }

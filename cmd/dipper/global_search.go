@@ -77,6 +77,73 @@ type globalSearchPreview struct {
 	scroll  ui.ScrollState
 }
 
+// Resolve one visible result at a time so scrolling and explicit previews
+// can withdraw background work from the shared document queue.
+type searchPosterLookup struct {
+	revision     uint64
+	next, active string
+	cancel       context.CancelFunc
+	failed       map[string]bool
+}
+
+func (s *State) syncSearchPoster() {
+	lookup := &s.searchPosters
+	id := lookup.next
+	if !s.GlobalSearchOpen || s.Source == nil || s.Ctx == nil || s.Ctx.Err() != nil ||
+		s.globalSearchPreview != nil && s.globalSearchPreview.loading {
+		id = ""
+	}
+	if id == lookup.active {
+		return
+	}
+	if lookup.cancel != nil {
+		lookup.cancel()
+		lookup.cancel = nil
+	}
+	lookup.active = id
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithCancel(s.Ctx)
+	lookup.cancel = cancel
+	client, origin, rev, update := s.Source, s.sourceOriginKey(), s.globalSearchRevision, s.Update
+	go func() {
+		raw, err := client.PosterURL(ctx, id)
+		update(func() {
+			if ctx.Err() != nil {
+				return
+			}
+			cancel()
+			lookup.active, lookup.cancel = "", nil
+			if rev != s.globalSearchRevision || origin != s.sourceOriginKey() || !s.GlobalSearchOpen {
+				return
+			}
+			if err != nil {
+				if lookup.failed == nil {
+					lookup.failed = make(map[string]bool)
+				}
+				lookup.failed[id] = true
+				return
+			}
+			anime, ok := s.KnownAnime[id]
+			if !ok || anime.Cover != "" {
+				return
+			}
+			anime.Cover = coverURL(raw)
+			s.setKnownAnime(id, anime)
+			if entry, ok := s.searchCache.lookup(origin, s.GlobalSearchQuery, time.Now()); ok {
+				for i := range entry.Rows {
+					if entry.Rows[i].ID == id {
+						entry.Rows[i].Cover = anime.Cover
+						s.persistSearchCache()
+						break
+					}
+				}
+			}
+		})
+	}()
+}
+
 func (s *State) preloadSearchCache() {
 	dir := s.Dir
 	if dir == "" || s.searchCacheLoadedDir == dir || s.searchCacheLoadingDir == dir {
@@ -364,6 +431,9 @@ func (s *State) persistSearchCache() {
 
 func mergeKnownAnime(target, existing Anime, hasExisting bool) Anime {
 	target = mergeAnimeDetails(target, existing)
+	if target.Cover == "" {
+		target.Cover = existing.Cover
+	}
 	if hasExisting && target.Day < 0 && existing.Day >= 0 {
 		target.Day = existing.Day
 	}
@@ -442,6 +512,7 @@ func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
 			if !ok {
 				known = preview.anime
 			} else {
+				known.Cover = fetched.Cover
 				known.Summary = fetched.Summary
 				known.BroadcastStart = fetched.BroadcastStart
 				known.OfficialURL = fetched.OfficialURL
@@ -596,9 +667,6 @@ func (s *State) ensureLocalSearchIndex(origin string) []localSearchIndexEntry {
 				existing.season = season
 			}
 			existing.anime = mergeKnownAnime(existing.anime, a, true)
-			if existing.anime.Cover == "" && a.Cover != "" {
-				existing.anime.Cover = a.Cover
-			}
 			if sourceRank < existing.source {
 				existing.source = sourceRank
 			}
@@ -736,6 +804,8 @@ func (s *State) globalSearchVisibleItems() (items []localSearchItem, remoteActiv
 		seasonByID := s.cachedSeasonTagsByAnimeID()
 		out := make([]localSearchItem, 0, len(s.GlobalSearchResults))
 		for _, a := range s.GlobalSearchResults {
+			known, ok := s.KnownAnime[a.ID]
+			a = mergeKnownAnime(a, known, ok)
 			out = append(out, localSearchItem{
 				anime:    a,
 				season:   seasonByID[a.ID],
@@ -784,6 +854,14 @@ func globalSearchSplitPreview(c *ui.Context) bool {
 }
 
 func (s *State) globalSearchDialog(c *ui.Context) {
+	if s.searchPosters.revision != s.globalSearchRevision {
+		if s.searchPosters.cancel != nil {
+			s.searchPosters.cancel()
+		}
+		s.searchPosters = searchPosterLookup{revision: s.globalSearchRevision}
+	}
+	s.searchPosters.next = ""
+	defer s.syncSearchPoster()
 	dismiss := func() { s.closeGlobalSearch(true) }
 	onEscape := func() {
 		if s.globalSearchPreview != nil && !globalSearchSplitPreview(c) {
@@ -1318,6 +1396,10 @@ func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, it
 		Label("预览 "+anime.Title).
 		FillWidth().Padding(8, 12).Radius(radiusControl).
 		Gap(16).AlignItems(ui.Center).Cursor(ui.CursorPointer)
+	if scope == "remote" && anime.Cover == "" && !previewed && s.searchPosters.next == "" &&
+		!s.searchPosters.failed[anime.ID] && row.InView() {
+		s.searchPosters.next = anime.ID
+	}
 	active := previewed || selected || row.Hovered() || row.FocusVisible()
 	if previewed || selected {
 		row.Background(pal.accentWash)

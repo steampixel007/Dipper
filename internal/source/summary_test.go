@@ -1,21 +1,15 @@
 package source
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 )
 
-func TestDetailSummaryFromCapturedPages(t *testing.T) {
+func TestDetailSummaryFromCapturedResponses(t *testing.T) {
 	for _, animeID := range []string{"227", "4063"} {
 		t.Run(animeID, func(t *testing.T) {
-			body := fixture(t, "bangumi-"+animeID+".html")
-			client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
-				if request.URL.Path != "/Home/Bangumi/"+animeID {
-					t.Errorf("unexpected detail request: %s", request.URL)
-				}
-				writer.Write(body)
-			})
+			body := fixture(t, "bangumi-"+animeID+".json")
+			client := detailClient(t, animeID, body)
 			detail, err := client.Detail(t.Context(), animeID)
 			if err != nil {
 				t.Fatal(err)
@@ -33,7 +27,7 @@ func TestDetailSummaryFromCapturedPages(t *testing.T) {
 	}
 }
 
-func TestDetailMetadataFromCapturedPages(t *testing.T) {
+func TestDetailMetadataFromCapturedResponses(t *testing.T) {
 	for _, want := range []struct {
 		animeID, broadcastStart, officialURL, bangumiURL string
 	}{
@@ -57,13 +51,8 @@ func TestDetailMetadataFromCapturedPages(t *testing.T) {
 		},
 	} {
 		t.Run(want.animeID, func(t *testing.T) {
-			body := fixture(t, "bangumi-"+want.animeID+".html")
-			client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
-				if request.URL.Path != "/Home/Bangumi/"+want.animeID {
-					t.Errorf("unexpected detail request: %s", request.URL)
-				}
-				writer.Write(body)
-			})
+			body := fixture(t, "bangumi-"+want.animeID+".json")
+			client := detailClient(t, want.animeID, body)
 			detail, err := client.Detail(t.Context(), want.animeID)
 			if err != nil {
 				t.Fatal(err)
@@ -82,12 +71,10 @@ func TestDetailMetadataFromCapturedPages(t *testing.T) {
 }
 
 func TestDetailIgnoresUnsafeExternalLinks(t *testing.T) {
-	body := string(fixture(t, "bangumi-4071.html"))
+	body := string(fixture(t, "bangumi-4071.json"))
 	body = strings.Replace(body, `https://vertexforce.jp/`, `javascript:alert(1)`, 1)
 	body = strings.Replace(body, `https://bgm.tv/subject/636512`, `https://user:pass@bgm.tv/subject/636512`, 1)
-	client := testClient(t, func(writer http.ResponseWriter, request *http.Request) {
-		writer.Write([]byte(body))
-	})
+	client := detailClient(t, "4071", []byte(body))
 	detail, err := client.Detail(t.Context(), "4071")
 	if err != nil {
 		t.Fatal(err)

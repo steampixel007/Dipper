@@ -44,17 +44,22 @@ func TestDefaultGroupUsesLargestKnownCountFallbackWithoutPreviews(t *testing.T) 
 	}
 }
 
-func TestDefaultGroupPrefersChineseSubtitlesOverTruncatedRawGroup(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4071.html"))
+func TestDefaultGroupPrefersChineseSubtitlesOverRawGroup(t *testing.T) {
+	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4071.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	episodes := sourceFixture(t, "episodes-4071.json")
 	historyCalls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
-		case "/Home/Bangumi/4071":
+		case "/api/v1/bangumi/4071":
 			w.Write(body)
-		case "/Home/ExpandEpisodeTable":
+		case "/api/v1/bangumi/4071/episodes":
+			if !req.URL.Query().Has("subtitleGroupId") {
+				w.Write(episodes)
+				return
+			}
 			historyCalls++
 			http.NotFound(w, req)
 		default:

@@ -20,7 +20,6 @@ CGO_ENABLED=0 go list -deps -f '{{if .Module}}{{.Module.Path}} {{.Module.Version
 | `github.com/anacrolix/torrent` | `v1.61.1-0.20260823090931-70072f1a7460` | MPL-2.0 |
 | `github.com/anacrolix/generics` | `v0.2.0` | MPL-2.0 |
 | `github.com/egoist/mygo` | `v0.8.3` | MIT |
-| `github.com/PuerkitoBio/goquery` | `v1.13.0` | BSD-3-Clause |
 | `golang.org/x/sys` | `v0.49.0` | BSD-3-Clause |
 | `golang.org/x/time` | `v0.16.0` | BSD-3-Clause |
 | `modernc.org/sqlite` | `v1.61.1` | BSD-3-Clause |
@@ -121,7 +120,6 @@ repositories or with `go mod download`.
 `github.com/go-text/typesetting@v0.3.5`,
 `github.com/google/go-cmp@v0.7.0`,
 `github.com/google/uuid@v1.6.0`,
-`github.com/PuerkitoBio/goquery@v1.13.0`,
 `github.com/remyoudompheng/bigfft@v0.0.0-20230129092748-24d4a6f8daec`,
 `github.com/spaolacci/murmur3@v1.1.0`,
 `github.com/wlynxg/anet@v0.0.3`,
@@ -143,7 +141,6 @@ patent rights; it ships with each module.
 
 ### BSD-2-Clause
 
-`github.com/andybalholm/cascadia@v1.3.4`,
 `github.com/gorilla/websocket@v1.5.0`,
 `github.com/pkg/errors@v0.9.1`
 
@@ -175,7 +172,7 @@ belongs to the respective rights holders. They are included only as sample data
 for the interface and are not licensed under the MIT License. The screenshots
 under `docs/assets/ui/` render this sample data and carry the same limitation.
 
-The HTML and RSS captures under `internal/source/testdata/` are snapshots of
+The HTML, JSON and RSS captures under `internal/source/testdata/` are snapshots of
 Mikan pages used only to test the parser. They are not original Dipper code and
 are not licensed under the MIT License; their content belongs to Mikan and the
 respective rights holders. Anyone redistributing the source should replace
