@@ -73,9 +73,11 @@ the renders linked at the end are the baseline, not the target.
 The accent marks the core action (a primary button, the selected item, focus)
 and key live data (progress, speed). It is never used for decoration.
 
-No gradients, no saturated or neon colors, no glass or translucent chrome, no
-glow, no stacked or soft multi-layer shadows. Posters and rows rest without
-shadow.
+No gradients on controls or cards, no saturated or neon colors, no frosted or
+translucent navigation, toolbar, or dialog chrome (glass blur is reserved
+exclusively for poster overlays above artwork, while scroll edges use an
+unblurred background fade), no glow, no stacked or soft multi-layer shadows.
+Rows rest without shadow; posters deepen a quiet single shadow on hover.
 
 Values live in `cmd/dipper/appearance.go`. Text meets 4.5:1 against its actual
 surface in both themes.
@@ -88,16 +90,25 @@ surface in both themes.
 | `surface` | `#FAF8F4` | `#22201D` | Menus, inputs, secondary buttons, selected segment |
 | `surfaceHover` | `#F3F0E9` | `#2B2824` | Interactive surface hover |
 | `sunken` | `#E7E3DA` | `#0F0E0C` | Segmented well, progress wells and cover placeholders |
+| `segThumb` | `#FCFBF8` | `#2E2B27` | Active thumb inside a `sunken` segmented well |
 | `ink` | `#23201C` | `#F2EFE9` | Titles, body, controls |
 | `muted` | `#615B52` | `#BEB7AC` | Metadata, inactive controls |
+| `subtle` | `#68625A` | `#98928A` | Shortcut badges, zero-count filters, breadcrumb separators |
 | `accent` | `#23201C` | `#EFECE6` | Primary button fill (Wu-Mo ink / Ya-Bai ivory) |
 | `accentHover` | `#38332D` | `#FAF8F4` | Primary hover |
 | `accentPressed` | `#141210` | `#DCD6CC` | Primary press |
-| `accentWash` | `#E5E1D8` | `#2C2925` | Selected navigation, filters and inclusion |
+| `accentWash` | `#E5E1D8` | `#2C2925` | Selected navigation, tonal row actions, filters and inclusion |
 | `accentInk` | `#23201C` | `#F2EFE9` | Links, active navigation ink and focus |
 | `accentText` | `#FCFBF8` | `#161513` | Text on `accent` |
+| `controlBorder` / `controlBorderHover` | `#89837B` / `#6A645D` | `#78736B` / `#9A948B` | Opaque `>= 3:1` interactive input and secondary control borders |
 | `warningInk` / `warningWash` | `#6E5A20` / `#F4EFE0` | `#D8C382` / `#2E291C` | Muted antique-gold failed check or download notices |
 | `errorInk` / `errorWash` | `#8E2936` / `#F5E8EA` | `#EBA3AD` / `#321F23` | Restrained crimson blocking errors and deletion |
+| `glassBg` / `glassBorder` / `glassInk` | `rgba(24,22,19,.64)` / `rgba(255,250,240,.24)` / `#FCFBF8` | `rgba(20,19,17,.62)` / `rgba(255,248,236,.16)` / `#F5F2EC` | Media-only Liquid Glass poster pills and hover CTAs over artwork |
+| `mediaBarTrack` | `rgba(24,22,19,.42)` | `rgba(10,9,8,.50)` | Translucent track behind the flush poster bottom progress bar |
+| `scrim` | `rgba(24,22,19,.34)` | `rgba(10,9,8,.64)` | Modal dialog backdrop dimming |
+| `topHighlight` | `rgba(255,252,245,.85)` | `rgba(255,248,236,.08)` | 1 DIP top specular rim on active thumbs and dark floating layers |
+| `controlShadow` / `surfaceShadow` / `cardShadow` / `cardShadowHover` / `popoverShadow` | `ink` at 8% / 5% / 10% / 20% / 14% | `#000` at 26% / 24% / 44% / 64% / 54% | Tactile light control edge, poster hover depth, and floating popover elevation |
+| `windowCloseHoverBg` / `windowCloseHoverInk` | `#C42B1C` / `#FFFFFF` | `#C42B1C` / `#FFFFFF` | Custom Windows titlebar close-button hover state |
 
 `line`, `outline` and `hoverLine` are neutral alpha hairlines: `ink` at 8%, 16%
 and 30% in light; at 7%, 13% and 26% in dark. They separate list rows and edge
@@ -157,9 +168,9 @@ Large text is never solved by shrinking it.
 ## Geometry
 
 All spacing, sizes and radii are whole multiples of 4 DIP, without exception.
-Only a 1 DIP outline and a 2 DIP underline or progress end cap sit below the
-grid; the icon stroke below is a drawing weight, not a spacing value. Type sizes
-are a separate scale.
+Only a 1 DIP outline and a 2 DIP underline, indicator dot radius, or progress
+end cap sit below the grid; the icon stroke below is a drawing weight, not a
+spacing value. Type sizes are a separate scale.
 
 Scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64.
 
@@ -171,11 +182,13 @@ Scale: 4, 8, 12, 16, 20, 24, 32, 40, 48, 64.
 | Top bar | Fixed 64 slot on `canvas`, no divider, clear of native window controls |
 | Buttons and inputs | 44 high at 100% text; 12 × 20 padding; 8 between icon and label |
 | Compact controls | 8 × 16 padding; inline only |
-| Icon buttons | 40 × 40 hit area around the 24 × 24 icon box |
+| Icon buttons | 44 × 44 hit area around the 24 × 24 icon box |
 | Poster grid | 24 horizontal gap, 36 vertical gap, 3–6 columns, rows top-aligned |
 | Dialog | 40 padding; 24 between groups; footer outside the scroll region |
 | Menu and popover | 12 outer padding; items 8 × 12; 4 between items |
-| Status pill | 4 × 8 padding; failure and live progress only |
+| Status pill | 4 × 8 padding; failures, live progress, unwatched counts, and mode or recommendation tags |
+| Progress bar | 4 high on `sunken` track; 2 semicircular end cap (`0` when flush along a poster bottom edge) |
+| Indicator dot | 4 × 4 circle (2 radius); unread, followed, and poster status marks |
 
 The window starts at 1320 × 900, supports 1040 × 720, and the reference fixture
 is 1320 × 860. The grid's outer edges align with the page title.
@@ -204,10 +217,11 @@ mark is not an icon and is not replaced.
 
 ## Components
 
-**Navigation.** A flat `chrome` rail. The selected item is `accentWash` with
-`accent` text and a 4 DIP dot, never a colored stripe. A count shares the label
-row at 100% text and moves below it when text is enlarged. The bottom holds
-Settings and the guide.
+**Navigation.** A flat `chrome` rail. The selected item uses a gliding
+`accentWash` capsule with `accentInk` text and its outline icon, never a colored
+stripe; healthy unwatched counts on My Follows carry a 4 DIP `accent` dot. A
+count shares the label row at 100% text and moves below it when text is
+enlarged. The bottom holds Settings and the guide.
 
 **Buttons, inputs and tabs.**
 
@@ -215,6 +229,7 @@ Settings and the guide.
 | --- | --- |
 | Primary | `accent` fill, `accentText` label, weight 500 |
 | Secondary | `surface`, 1 DIP `controlBorder` + light `controlShadow`, `ink` label |
+| Tonal row action | `accentWash` fill, `ink` label (`muted` when watched); elevates to `accent` fill with `accentText` on hover, press, or focus (episode library `播放`) |
 | Quiet | No fill; `chrome` on hover |
 | Input | `surface`, 1 DIP `controlBorder`, `accent` focus ring |
 | Segmented | `sunken` well, 4 padding, gliding `segThumb` selected segment |

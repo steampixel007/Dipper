@@ -334,7 +334,7 @@ func (s *State) resourceTopbarTitle(c *ui.Context, host ui.Element, spec topbarT
 	}
 	m.barHost = host
 	pal := colors(c)
-	ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+	ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
 		dotOpacity := m.barOpacity
 		if m.progress > 0 && m.progress < 1 {
 			dotOpacity = browseUnit((m.progress - .5) * 2)

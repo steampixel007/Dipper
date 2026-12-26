@@ -227,22 +227,38 @@ func requirePaletteContrast(t *testing.T, dark bool) {
 			ink, background ui.Color
 		}{
 			{"body", p.ink, p.surface},
+			{"body hover", p.ink, p.surfaceHover},
+			{"body dialog", p.ink, p.dialogSurface},
 			{"caption", p.muted, p.surface},
+			{"caption hover", p.muted, p.surfaceHover},
+			{"caption dialog", p.muted, p.dialogSurface},
 			{"sidebar caption", p.muted, p.chrome},
 			{"recessed caption", p.muted, p.canvas},
+			{"subtle surface", p.subtle, p.surface},
+			{"subtle surface hover", p.subtle, p.surfaceHover},
+			{"subtle canvas", p.subtle, p.canvas},
+			{"subtle dialog", p.subtle, p.dialogSurface},
+			{"subtle chrome", p.subtle, p.chrome},
+			{"subtle sunken", p.subtle, p.sunken},
+			{"subtle accent wash", p.subtle, p.accentWash},
+			{"subtle segment thumb", p.subtle, p.segThumb},
 			{"primary action", p.accentText, p.accent},
 			{"primary hover", p.accentText, p.accentHover},
 			{"primary pressed", p.accentText, p.accentPressed},
 			{"body chrome", p.ink, p.chrome},
 			{"body canvas", p.ink, p.canvas},
 			{"accent action", p.accentInk, p.surface},
+			{"accent dialog", p.accentInk, p.dialogSurface},
 			{"accent chrome", p.accentInk, p.chrome},
 			{"warning action", p.warningInk, p.surface},
+			{"warning dialog", p.warningInk, p.dialogSurface},
 			{"warning chrome", p.warningInk, p.chrome},
 			{"include", p.accentInk, p.accentWash},
 			{"excluded title words", p.muted, p.sunken},
 			{"warning", p.warningInk, p.warningWash},
 			{"error", p.errorInk, p.errorWash},
+			{"error surface", p.errorInk, p.surface},
+			{"error dialog", p.errorInk, p.dialogSurface},
 		} {
 			a, b := appearanceColorLuminance(pair.ink), appearanceColorLuminance(pair.background)
 			contrast := (max(a, b) + .05) / (min(a, b) + .05)
@@ -250,6 +266,16 @@ func requirePaletteContrast(t *testing.T, dark bool) {
 				t.Errorf("%s text contrast=%.6f:1, want at least 4.5:1", pair.name, contrast)
 			}
 			t.Logf("%s contrast=%.6f:1", pair.name, contrast)
+		}
+		if p.subtle.R < p.subtle.G || p.subtle.G < p.subtle.B {
+			t.Errorf("subtle %+v has cold tint, want warm neutral R>=G>=B", p.subtle)
+		}
+		if spread := max(int(p.subtle.R), max(int(p.subtle.G), int(p.subtle.B))) - min(int(p.subtle.R), min(int(p.subtle.G), int(p.subtle.B))); spread > 14 {
+			t.Errorf("subtle %+v spread=%d exceeds warm neutral budget <=14", p.subtle, spread)
+		}
+		if wcagContrastRatio(p.subtle, p.surface) >= wcagContrastRatio(p.muted, p.surface) {
+			t.Errorf("subtle contrast %.2f:1 on surface is not quieter than muted %.2f:1",
+				wcagContrastRatio(p.subtle, p.surface), wcagContrastRatio(p.muted, p.surface))
 		}
 	}, 20, 20)
 }

@@ -906,7 +906,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 	trigger := menu.Trigger.Label(accessLabel).
 		Padding(compactPaddingY, compactPaddingX).
 		Radius(radiusSmall).
-		Gap(6).
+		Gap(8).
 		AlignItems(ui.Center).Justify(ui.Center).
 		FontSize(textSize(c, textControl)).FontWeight(500).
 		Background(pal.surface).Border(1, pal.outline).TextColor(pal.ink).
@@ -916,7 +916,7 @@ func (s *State) compactRowActionMenu(c *ui.Context, key, label, accessLabel stri
 	}
 	tactile(trigger).Children(func() {
 		ui.Text(c, label).SingleLine()
-		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		chev := ui.Box(c.Key("chevron")).Size(chevronBoxSize, chevronBoxSize).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
 			p.StrokePath(&path, 1.5, pal.muted)
@@ -994,7 +994,7 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 	}
 	tactile(trigger).Children(func() {
 		ui.Text(c, *selected).SingleLine().Grow(1).MinWidth(0)
-		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		chev := ui.Box(c.Key("chevron")).Size(chevronBoxSize, chevronBoxSize).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			path.MoveTo(r.X+r.W*0.1, r.Y+r.H*0.3).LineTo(r.X+r.W*0.5, r.Y+r.H*0.7).LineTo(r.X+r.W*0.9, r.Y+r.H*0.3)
 			p.StrokePath(&path, 1.5, pal.muted)
@@ -1031,7 +1031,7 @@ func (s *State) glidingSelect(c *ui.Context, key, label string, selected *string
 			st.popup.captureFade(c, panel, st.keyboard, resized)
 		}
 		ui.Scroll(c.Key(key + "-scroll")).FillWidth().MaxHeight(maxPopupH).Children(func() {
-			ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Column(c).FillWidth().Gap(4).Children(func() {
 				for i, opt := range options {
 					option := opt
 					chosen := option == *selected
