@@ -363,7 +363,7 @@ func (s *State) focusedTitleSamplePicker(c *ui.Context) {
 				ui.Box(c.Key(sampleKey + "-row")).FillWidth().Transition(reorderRowTransition(s.windowResized)).Children(func() {
 					btn := ui.ButtonBase(c.Key(sampleKey)).
 						Label("选择模板 "+item.Title).
-						Column().FillWidth().AlignItems(ui.Start).Gap(6).Padding(12, 16).Radius(radiusControl).
+						Column().FillWidth().AlignItems(ui.Start).Gap(8).Padding(12, 16).Radius(radiusControl).
 						Border(1, pal.line).Background(pal.surface).Cursor(ui.CursorPointer)
 					if btn.Hovered() {
 						btn.BorderColor(pal.accent).Background(pal.accentWash)
@@ -456,7 +456,7 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 		})
 
 		if hasTemplate {
-			ui.Column(c.Key("title-template-card")).FillWidth().Padding(12, 16).Gap(6).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Transition(s.panelPositionTransition(c)).Children(func() {
+			ui.Column(c.Key("title-template-card")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Transition(s.panelPositionTransition(c)).Children(func() {
 				if s.TitleManualInput {
 					guide := ui.Box(c.Key("title-template-guidance")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
 						caption(c, "点击下面标题里的任意词，可查看含义或加入包含 / 排除条件：")
@@ -537,13 +537,13 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 					limit := min(8, len(sampleRows))
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
 						for _, sample := range sampleRows[:limit] {
-							ui.Column(c.Key("tune-sample-"+sample.ID)).FillWidth().Padding(10, 12).Radius(radiusSmall).Background(pal.surface).Border(1, pal.line).Children(func() {
+							ui.Column(c.Key("tune-sample-"+sample.ID)).FillWidth().Padding(12, 12).Radius(radiusSmall).Background(pal.surface).Border(1, pal.line).Children(func() {
 								s.originalTitle(c, sample.Resource)
 							})
 						}
 					})
 				}
-				ui.Column(c).FillWidth().Gap(10).Children(func() {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 						kw := ui.TextInput(c.Key("keyword"), &s.Keyword).Label("标题关键词").Placeholder("输入标题中的词").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 						s.consumeDetailStepFocus("title-manual-input", kw)
@@ -558,7 +558,7 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 						}
 					})
 					if s.ShowAliases {
-						aliasesPanel := ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(10).Transition(s.collapseShiftTransition(c)).Children(func() {
+						aliasesPanel := ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
 							caption(c, "用 / 分隔同一类标签的不同写法，例如：简日内嵌 / CHS。")
 							ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 								ui.TextInput(c.Key("aliases"), &s.AnyDraft).Label("同义写法").Placeholder("简日内嵌 / CHS").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)

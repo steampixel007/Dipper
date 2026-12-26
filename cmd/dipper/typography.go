@@ -33,6 +33,13 @@ const (
 	controlPaddingX float32 = 20
 	compactPaddingY float32 = 8
 	compactPaddingX float32 = 16
+	iconButtonSize  float32 = 44
+	chevronBoxSize  float32 = 12
+
+	progressBarHeight float32 = 4
+	progressBarRadius float32 = 2
+	statusDotSize     float32 = 4
+	statusDotRadius   float32 = 2
 
 	sidebarWidth        float32 = 224
 	topbarHeight        float32 = 64
@@ -136,7 +143,7 @@ func buttonHeight(c *ui.Context) float32 {
 }
 
 func rowActionHeight(c *ui.Context) float32 {
-	return max(float32(40), textSize(c, textControl)*1.5+16)
+	return max(float32(44), textSize(c, textControl)*1.5+20)
 }
 
 type modalDialogNavigation struct {

@@ -115,7 +115,7 @@ func (s *State) toastViewport(c *ui.Context) {
 	ui.ToastViewportBase(c, func(viewport ui.Element, toasts []ui.Toast) {
 		// Anchor toasts inside the clear topbar band at top-right so they never
 		// shift page layout or cover bottom submission bars and form controls.
-		viewport.Justify(ui.Start).Padding(10, rightPad, 20, sidebarWidth+16).AlignItems(ui.End).Gap(10).ZIndex(70)
+		viewport.Justify(ui.Start).Padding(12, rightPad, 20, sidebarWidth+16).AlignItems(ui.End).Gap(8).ZIndex(70)
 		for _, t := range toasts {
 			if (t.ID == toastNoticeID && s.Notice == "") || (t.ID == toastUndoID && s.undoNotice == "") {
 				c.CloseToast(t.ID)
@@ -125,7 +125,7 @@ func (s *State) toastViewport(c *ui.Context) {
 			payload, _ := t.Data.(toastPayload)
 			root := toast.Root.Row().AlignItems(ui.Center).Gap(12).
 				MaxWidth(maxToastW).
-				Padding(10, 14).
+				Padding(12, 16).
 				Radius(radiusControl).
 				Background(pal.dialogSurface).
 				Border(1, pal.controlBorder).
@@ -153,7 +153,7 @@ func (s *State) toastViewport(c *ui.Context) {
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 					if t.Action != "" {
 						act := toast.ActionButton().
-							Padding(6, 12).
+							Padding(4, 12).
 							Radius(radiusSmall).
 							FontSize(textSize(c, textControl)).
 							FontWeight(600).
@@ -175,7 +175,7 @@ func (s *State) toastViewport(c *ui.Context) {
 					closeLabel := "关闭"
 					closeBtn := toast.CloseButton().
 						Label(closeLabel).
-						Padding(6, 10).
+						Padding(4, 12).
 						Radius(radiusSmall).
 						FontSize(textSize(c, textControl)).
 						FontWeight(500).

@@ -853,7 +853,7 @@ func (s *State) globalSearchDialog(c *ui.Context) {
 				moveSelection(-1)
 			}
 		})
-		c.OnWindowShortcut(ui.Ctrl, ui.KeyK, dismiss)
+		c.OnWindowShortcut(s.primaryShortcutMod(), ui.KeyK, dismiss)
 
 		submit := func() {
 			if s.globalSearchSelected >= 0 && s.globalSearchSelected < len(items) {
@@ -958,7 +958,7 @@ func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPrev
 		ui.Row(c).Padding(12, 20, 0).AlignItems(ui.Center).Children(func() {
 			back := ui.ButtonBase(c.Key("global-preview-back")).
 				Label("返回搜索结果").
-				Padding(6, 12, 6, 4).Gap(6).AlignItems(ui.Center).Radius(radiusSmall).
+				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
 			if back.Hovered() || back.FocusVisible() {
 				back.Background(pal.chrome).TextColor(pal.ink)
@@ -979,7 +979,7 @@ func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPrev
 				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
 					ui.Box(c).Radius(coverRadius).Clip().Shrink(0).
 						Shadow(0, 8, 20, -4, pal.cardShadowHover).Children(func() {
-						s.featuredCover(c, anime, 76, 106)
+						s.featuredCover(c, anime, 76, 104)
 					})
 					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 						ui.Text(c, anime.Title).
@@ -995,8 +995,8 @@ func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPrev
 							caption(c, strings.Join(metaParts, " · "))
 						}
 						if following {
-							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
-								ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).Shrink(0)
+							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
+								ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).Shrink(0)
 								ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
 							})
 							if groupsText := followedGroupsText(subs); groupsText != "" {
@@ -1035,7 +1035,7 @@ func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPrev
 									btn := ui.ButtonBase(c.Key("global-preview-group-"+g.ID)).
 										Label("选择字幕组 "+g.Name).
 										Tooltip("查看「"+g.Name+"」的资源").
-										Padding(6, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
+										Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
 										FontSize(textSize(c, textMeta)).FontWeight(500).
 										Disabled(s.Busy)
 									if followedGroup {
@@ -1136,7 +1136,7 @@ func (s *State) globalSearchIdleContent(c *ui.Context) {
 			query := q
 			btn := ui.ButtonBase(c.Key(fmt.Sprintf("global-recent-%d", i))).
 				Label("搜索 "+query).
-				Padding(6, 14).Radius(radiusSmall).Cursor(ui.CursorPointer).
+				Padding(8, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
 				Background(pal.chrome).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
 			if btn.Hovered() || btn.FocusVisible() {
@@ -1156,7 +1156,7 @@ func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []
 	pal := colors(c)
 	if len(items) > 0 {
 		s.globalSearchLocalHeader(c, len(items))
-		ui.Column(c).Gap(2).Children(func() {
+		ui.Column(c).Gap(4).Children(func() {
 			for i, item := range items {
 				s.globalSearchResultRow(c, "local", i, item, i == s.globalSearchSelected)
 			}
@@ -1234,7 +1234,7 @@ func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items [
 		})
 		return
 	}
-	ui.Column(c).Gap(2).Children(func() {
+	ui.Column(c).Gap(4).Children(func() {
 		for i, item := range items {
 			s.globalSearchResultRow(c, "remote", i, item, i == s.globalSearchSelected)
 		}
@@ -1316,7 +1316,7 @@ func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, it
 	previewed := s.globalSearchPreview != nil && s.globalSearchPreview.anime.ID == anime.ID
 	row := ui.ButtonBase(c.Key(fmt.Sprintf("global-result-%s-%s", scope, anime.ID))).
 		Label("预览 "+anime.Title).
-		FillWidth().Padding(10, 12).Radius(radiusControl).
+		FillWidth().Padding(8, 12).Radius(radiusControl).
 		Gap(16).AlignItems(ui.Center).Cursor(ui.CursorPointer)
 	active := previewed || selected || row.Hovered() || row.FocusVisible()
 	if previewed || selected {
@@ -1332,9 +1332,9 @@ func (s *State) globalSearchResultRow(c *ui.Context, scope string, index int, it
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 			ui.Text(c, anime.Title).FontSize(textSize(c, textBody)).FontWeight(500).LineHeight(1.4).TextColor(pal.ink)
 			if following || item.season != "" {
-				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+				ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
 					if following {
-						ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).Shrink(0)
+						ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).Shrink(0)
 						ui.Text(c, "已追番").SingleLine().FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.accentInk).Shrink(0)
 					}
 					if item.season != "" {

@@ -258,12 +258,12 @@ func TestUIFollowingPosterBadgesSplitCornersAndConcentricRadius(t *testing.T) {
 	}
 
 	pillBounds := func(textRect ui.Rect) ui.Rect {
-		// posterGlassPill adds 1px border + 8px horizontal padding + 6px dot + 6px gap on the left,
+		// posterGlassPill adds 1px border + 8px horizontal padding + 4px dot + 4px gap on the left,
 		// 8px padding + 1px border on the right, and 4px padding + 1px border top and bottom.
 		return ui.Rect{
-			X: textRect.X - 21,
+			X: textRect.X - 17,
 			Y: textRect.Y - 5,
-			W: textRect.W + 30,
+			W: textRect.W + 26,
 			H: textRect.H + 10,
 		}
 	}

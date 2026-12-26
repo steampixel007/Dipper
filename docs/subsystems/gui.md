@@ -24,7 +24,7 @@ components, and interaction conventions are specified in
 | `version_setup.go` | Focused single-column watch-version UI, mainstream-coverage scoring, group preview ranking, and collision warnings |
 | `title_setup.go` | Two-step pick-by-example original-title rule extraction and fine-tuning UI |
 | `browse_detail.go`, `browse_motion.go` | Browse synopsis, its independent source request, and poster-to-panel transitions |
-| `global_search.go`, `search_cache.go` | Sidebar `Ctrl+K` global search overlay, instant local multi-season index, and persisted Mikan search cache |
+| `global_search.go`, `search_cache.go` | Sidebar `Ctrl+K` / `⌘K` global search overlay, instant local multi-season index, and persisted Mikan search cache |
 | `grid_motion.go` | Poster-grid reflow (including wide split-drawer sync) and directional weekday transitions for browse and following |
 | `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
@@ -151,11 +151,11 @@ settings sections, boxed download rows, decorative dividers, and explanatory
 subtitles or helper prose.
 
 Poster status pills and hover actions use `plugins/glass` tinted Liquid Glass
-over the artwork, and the dark-mode episode library hero renders a subtle cached
-blurred ambient cover backdrop (`.Cache()`) while light paper surfaces and
-browse detail panels stay uniform `surface`. A `glass.ScrollEdge`
-softly fades scrolled content into the top bar and sticky footers, and floating
-dark dialogs carry warm top edge highlights (`InsetShadow`).
+exclusively over artwork, and the dark-mode episode library hero renders a subtle cached
+blurred ambient cover backdrop (`.Cache()`) while light paper surfaces, navigation
+rails, toolbars, and browse detail panels stay uniform opaque neutrals. A soft
+unblurred `glass.ScrollEdge` (`Hard: false`) fades scrolled content into the top bar
+and sticky footers, and floating dark dialogs carry warm top edge highlights (`InsetShadow`).
 
 The sidebar occupies 224 DIP. The top bar occupies a fixed 64 DIP slot with an
 opaque canvas background and no divider, showing a compact title on sub-pages
@@ -163,9 +163,13 @@ or once a top-level page scrolls. Page content is clipped below it; `uiScrollTo`
 relies on that slot. Browse filters sit directly on the page, with weekdays
 below. Poster radii share the 12 DIP cover token and deepen their shadow on
 hover; poster glass pills and hover CTAs inset 8 DIP inside the poster with a
-concentric 4 DIP corner radius. Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
-by size and hierarchy, and all spacing stays on the 4 DIP grid at 1.5×
-spaciousness. Navigation counts share the label row at normal text size and move
+concentric 4 DIP corner radius and 4 DIP status dots. Progress bars across follow
+posters, episode watch-resume, episode downloads, download groups/tasks, and
+software updates share a unified 4 DIP height (`progressBarHeight`) with a 2 DIP
+semicircular end cap (`progressBarRadius`, or `0` flush along a poster bottom
+edge). Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
+by size and hierarchy, and all spacing, sizes, and radii stay strictly on the 4 DIP
+grid at 1.5× spaciousness. Navigation counts share the label row at normal text size and move
 below the label when text is enlarged; bottom sidebar utilities left-align with
 icons to match the main navigation rail, and the top bar omits a duplicate help
 button. Sticky dialog and drawer footers use a bottom `glass.ScrollEdge` fade
@@ -509,7 +513,7 @@ path, library entry, metadata display, and detail reuse.
 The sidebar uses MyGo's Sidebar tree and badges. Detail selects Browse and
 the episode library selects Following. Arrow keys, Home, and End navigate
 the tree when it has focus. Directly below the app header, a `全站搜索`
-trigger (and global `Ctrl+K` shortcut from any page without an open modal)
+trigger (and global `Ctrl+K` / `⌘K` shortcut from any page without an open modal)
 opens a centered global search overlay (`global_search.go`) backed by
 `modalDialogHost`. Typing filters local data with zero network calls across
 followed anime, the active season, cached historical seasons in `catalog.json`,
@@ -525,7 +529,7 @@ clickable subtitle-group chips, and external links; choosing `选择观看版本
 subtitle group, `进入剧集库`, or `查看资源` closes the overlay and navigates
 directly without re-fetching cached detail, returning to the originating page on
 Back. Escape steps back from narrow drill-in or dismisses the overlay, and
-`Ctrl+K` toggles it closed.
+`Ctrl+K` / `⌘K` toggles it closed.
 The browse page uses MyGo's SearchField (`筛选本季番剧`): typing or clearing resets the
 catalog scroll to the top, the field has a built-in clear button, and an empty
 local search offers `去蜜柑全站搜索` beside `清除筛选` to jump straight into
@@ -659,8 +663,8 @@ with poster-only details fading apart from the cover. An interrupted return
 or reopen uses the last painted cover frame. The spring is 280 ms for pointer
 navigation and 200 ms for keyboard navigation. Reduced motion uses a 150 ms
 fade at the destination. Resize settles directly at the current page.
-Focus moves to `返回我的追番` on entry. The back button, Escape and Alt+Left
-return focus to the same visible tile without scrolling. An offscreen or
+Focus moves to `返回我的追番` on entry. The back button, Escape, and `Alt+Left`
+(`⌘[` on macOS) return focus to the same visible tile without scrolling. An offscreen or
 absent poster settles without a flight and falls back to the selected
 `我的追番` sidebar entry.
 

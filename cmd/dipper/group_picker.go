@@ -118,7 +118,7 @@ func (s *State) groupPicker(c *ui.Context) {
 				}
 				tactile(button).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(6).Children(func() {
+						ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 							textColor := pal.ink
 							weight := 500
 							if selected || previewed {
@@ -229,7 +229,7 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 							if pos > 0 {
 								ui.Divider(c).Background(pal.line)
 							}
-							ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Padding(10, 0).Children(func() {
+							ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Padding(12, 0).Children(func() {
 								if pos == bestVer {
 									statusPill(c, "推荐", pal.accentInk, pal.accentWash)
 								}

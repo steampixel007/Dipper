@@ -63,7 +63,7 @@ Click a completion notification or any poster in **我的追番** (My Follows) t
 
 ## Xuan Paper Light × Pine-Soot Dark
 
-Switch anytime between **浅色** (Light), **夜间** (Dark), and **跟随系统** (Follow System) in Settings — with smooth motion and keyboard shortcuts (`Ctrl+F`, `/`, `Alt+Left`, `Esc`).
+Switch anytime between **浅色** (Light), **夜间** (Dark), and **跟随系统** (Follow System) in Settings — with smooth motion and platform-native keyboard shortcuts (`Ctrl+K` / `⌘K`, `Ctrl+F` / `⌘F`, `/`, `Alt+Left` / `⌘[`, `Esc`).
 
 <div align="center" style="text-align: center;">
   <img src="docs/assets/readme/04-themes.png" width="960" alt="Side-by-side preview of Dipper in Xuan Paper Light and Pine-Soot Dark themes" style="display: block; margin: 0 auto;">

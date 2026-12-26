@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -105,7 +106,7 @@ func (s *State) disclosureToggle(c *ui.Context, key, text, accessLabel string, o
 		Expanded(open).
 		Padding(compactPaddingY, compactPaddingX).
 		Radius(radiusSmall).
-		Gap(6).
+		Gap(8).
 		AlignItems(ui.Center).
 		FontSize(textSize(c, textControl)).
 		FontWeight(500).
@@ -115,7 +116,7 @@ func (s *State) disclosureToggle(c *ui.Context, key, text, accessLabel string, o
 		b.Background(pal.chrome)
 	}
 	drawChevron := func() {
-		chev := ui.Box(c.Key("chevron")).Size(10, 10).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
+		chev := ui.Box(c.Key("chevron")).Size(chevronBoxSize, chevronBoxSize).Shrink(0).AccessHidden(true).Draw(func(p *ui.Painter, r ui.Rect) {
 			var path ui.Path
 			if leadingRightArrow {
 				path.MoveTo(r.X+r.W*0.3, r.Y+r.H*0.1).LineTo(r.X+r.W*0.7, r.Y+r.H*0.5).LineTo(r.X+r.W*0.3, r.Y+r.H*0.9)
@@ -203,7 +204,7 @@ func iconButton(c *ui.Context, key, label, name string, action func()) ui.Elemen
 	pal := colors(c)
 	b := ui.ButtonBase(c.Key(key)).
 		Label(label).Tooltip(label).
-		Size(40, 40).Shrink(0).Center().
+		Size(iconButtonSize, iconButtonSize).Shrink(0).Center().
 		Radius(radiusControl).
 		TextColor(pal.ink).
 		Cursor(ui.CursorPointer)
@@ -215,7 +216,7 @@ func iconButton(c *ui.Context, key, label, name string, action func()) ui.Elemen
 
 func windowControl(c *ui.Context, key, label, name string, danger bool, action func()) ui.Element {
 	pal := colors(c)
-	b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Size(46, 36).Shrink(0).Center().Cursor(ui.CursorPointer).TextColor(pal.ink).Transition(hoverTransition)
+	b := ui.ButtonBase(c.Key(key)).Label(label).Tooltip(label).Size(48, 36).Shrink(0).Center().Cursor(ui.CursorPointer).TextColor(pal.ink).Transition(hoverTransition)
 	if b.Hovered() {
 		b.Background(pal.chrome)
 		if danger {
@@ -226,11 +227,11 @@ func windowControl(c *ui.Context, key, label, name string, danger bool, action f
 }
 func posterGlassPill(c *ui.Context, text string, dotColor ui.Color, showDot bool) ui.Element {
 	pal := colors(c)
-	return ui.Row(c).Gap(6).AlignItems(ui.Center).Padding(4, 8).Radius(posterOverlayRadius).
+	return ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(4, 8).Radius(posterOverlayRadius).
 		Material(glass.Glass{Style: glass.Clear, Tint: pal.glassBg}).
 		Border(1, pal.glassBorder).Children(func() {
 		if showDot {
-			ui.Box(c).Size(6, 6).Radius(3).Background(dotColor).Shrink(0)
+			ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(dotColor).Shrink(0)
 		}
 		tabular(ui.Text(c, text)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.glassInk)
 	})
@@ -269,7 +270,7 @@ func posterGlassPillSize(c *ui.Context, text string, showDot bool) (float32, flo
 	w, h := ui.ShapeText(text, font, 0).Size()
 	width := float32(math.Ceil(float64(w))) + 18 // 8*2 horizontal padding + 1*2 border
 	if showDot {
-		width += 12 // 6 DIP dot + 6 DIP gap
+		width += 8 // 4 DIP dot + 4 DIP gap
 	}
 	height := float32(math.Ceil(float64(h))) + 10 // 4*2 vertical padding + 1*2 border
 	pillSizeCacheMu.Lock()
@@ -541,16 +542,19 @@ func (s *State) view(c *ui.Context) {
 	s.softwareUpdateDialog(c)
 	s.globalSearchDialog(c)
 	s.toastViewport(c)
+	primaryMod := s.primaryShortcutMod()
 	if s.Page == "detail" && !s.Help && !s.ClosePrompt && !s.GlobalSearchOpen {
-		c.OnShortcut(ui.Ctrl, ui.KeyZ, func() {
+		c.OnShortcut(primaryMod, ui.KeyZ, func() {
 			s.resourceFilterKeyboard = true
 			s.undoFilter()
 		})
-		c.OnShortcut(ui.Ctrl, ui.KeyY, func() {
-			s.resourceFilterKeyboard = true
-			s.redoFilter()
-		})
-		c.OnShortcut(ui.Ctrl|ui.Shift, ui.KeyZ, func() {
+		if !s.isDarwin() {
+			c.OnShortcut(ui.Ctrl, ui.KeyY, func() {
+				s.resourceFilterKeyboard = true
+				s.redoFilter()
+			})
+		}
+		c.OnShortcut(primaryMod|ui.Shift, ui.KeyZ, func() {
 			s.resourceFilterKeyboard = true
 			s.redoFilter()
 		})
@@ -560,31 +564,84 @@ func (s *State) view(c *ui.Context) {
 	}
 	noModal := !s.Help && !s.ClosePrompt && !s.RemovePrompt && !s.FilesOpen && !s.trackerManagerOpen && !s.SoftwareUpdate.Dialog && !s.GlobalSearchOpen
 	if noModal {
-		c.OnShortcut(ui.Ctrl, ui.KeyK, func() {
+		c.OnShortcut(primaryMod, ui.KeyK, func() {
 			s.openGlobalSearch("", ui.Rect{}, "sidebar-global-search", true, false)
 		})
 		if s.Page == "browse" || s.Page == "following" || (s.Page == "downloads" && !s.DownloadHistory) {
-			c.OnShortcut(ui.Ctrl, ui.KeyF, func() { s.focusSearch = true })
+			c.OnShortcut(primaryMod, ui.KeyF, func() { s.focusSearch = true })
 			if !c.FocusTakesText() {
 				c.OnShortcut(0, ui.KeySlash, func() { s.focusSearch = true })
 			}
 		}
-		goBack := func() {
-			switch s.Page {
-			case "detail":
-				s.leaveDetail(true)
-			case "episodes":
-				s.leaveLibrary(true)
-			case "downloads":
-				if s.DownloadHistory {
-					s.closeDownloadHistory(true)
+		if s.Page == "detail" || s.Page == "episodes" || (s.Page == "downloads" && s.DownloadHistory) {
+			goBack := func() {
+				switch s.Page {
+				case "detail":
+					s.leaveDetail(true)
+				case "episodes":
+					s.leaveLibrary(true)
+				case "downloads":
+					if s.DownloadHistory {
+						s.closeDownloadHistory(true)
+					}
 				}
 			}
+			backMod, backKey := s.backShortcut()
+			c.OnShortcut(backMod, backKey, goBack)
+			if (s.Page == "episodes" && !s.LibraryMenuOpen) || (s.Page == "downloads" && s.DownloadHistory) {
+				c.OnShortcut(0, ui.KeyEscape, goBack)
+			}
 		}
-		c.OnShortcut(ui.Alt, ui.KeyLeft, goBack)
-		if (s.Page == "episodes" && !s.LibraryMenuOpen) || (s.Page == "downloads" && s.DownloadHistory) {
-			c.OnShortcut(0, ui.KeyEscape, goBack)
-		}
+	}
+}
+
+func (s *State) isDarwin() bool {
+	if s != nil && s.Platform != "" {
+		return s.Platform == "darwin"
+	}
+	return runtime.GOOS == "darwin"
+}
+
+func (s *State) primaryShortcutMod() ui.Modifiers {
+	if s.isDarwin() {
+		return ui.Super
+	}
+	return ui.Ctrl
+}
+
+func (s *State) backShortcut() (ui.Modifiers, ui.Key) {
+	if s.isDarwin() {
+		return ui.Super, ui.KeyBracketLeft
+	}
+	return ui.Alt, ui.KeyLeft
+}
+
+func (s *State) globalSearchShortcutLabel() string {
+	if s.isDarwin() {
+		return "⌘K"
+	}
+	return "Ctrl+K"
+}
+
+func (s *State) undoShortcutLabel() string {
+	if s.isDarwin() {
+		return "⌘Z"
+	}
+	return "Ctrl+Z"
+}
+
+func (s *State) redoShortcutLabel() string {
+	if s.isDarwin() {
+		return "⇧⌘Z"
+	}
+	return "Ctrl+Y"
+}
+
+func (s *State) applyBackKeyShortcuts(el ui.Element, allowEscape bool) {
+	mod, key := s.backShortcut()
+	el.KeyShortcuts(mod, key)
+	if allowEscape {
+		el.KeyShortcuts(0, ui.KeyEscape)
 	}
 }
 
@@ -665,10 +722,12 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 					ui.Image(c, brandApp).Size(40, 40)
 					ui.Text(c, "Dipper").FontSize(textSize(c, textSection)).FontWeight(600).TextColor(pal.ink).LineHeight(1.35).Grow(1).MinWidth(0)
 				})
+				searchShortcut := s.globalSearchShortcutLabel()
 				var searchBtn ui.Element
 				searchBtn = ui.ButtonBase(c.Key("sidebar-global-search")).
-					Label("全站搜索").Tooltip("全站搜索番剧 (Ctrl+K)").
-					FillWidth().MinHeight(40).Padding(8, 12).Margin(0, 0, 12, 0).Gap(8).
+					Label("全站搜索").Tooltip("全站搜索番剧 ("+searchShortcut+")").
+					KeyShortcuts(s.primaryShortcutMod(), ui.KeyK).
+					FillWidth().MinHeight(buttonHeight(c)).Padding(8, 12).Margin(0, 0, 12, 0).Gap(8).
 					AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).
 					Background(pal.surface).Border(1, pal.controlBorder).TextColor(pal.muted)
 				applyControlShadow(c, searchBtn)
@@ -679,7 +738,7 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 					icon(c, "search")
 					ui.Text(c, "全站搜索").FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
 					if textScale(c) <= 1.1 {
-						mono(ui.Text(c, "Ctrl+K")).SingleLine().FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.subtle).Shrink(0)
+						mono(ui.Text(c, searchShortcut)).SingleLine().FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.subtle).Shrink(0)
 					}
 				}).OnClick(func() {
 					s.openGlobalSearch("", searchBtn.Bounds(), "sidebar-global-search", searchBtn.FocusVisible(), false)
@@ -695,7 +754,7 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 				ui.Spacer(c)
 				navItem("settings", "设置")
 				var helpBtn ui.Element
-				helpBtn = ui.ButtonBase(c.Key("help")).Label("追番小指南").FillWidth().MinHeight(40).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).TextColor(pal.muted).Children(func() {
+				helpBtn = ui.ButtonBase(c.Key("help")).Label("追番小指南").FillWidth().MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).TextColor(pal.muted).Children(func() {
 					icon(c, "help")
 					ui.Text(c, "追番小指南").FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
 				}).OnClick(func() {
@@ -730,8 +789,8 @@ func sidebarFollowingCount(c *ui.Context, item ui.Element, count, failed, unwatc
 	label := fmt.Sprintf("%d 未看", unwatched)
 	item.Children(func() {
 		render := func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(3).Background(pal.accent).AccessHidden(true)
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+				ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).AccessHidden(true)
 				tabular(ui.Badge(c, label)).FontSize(textSize(c, textMeta)).FontWeight(600).TextColor(pal.accentInk).Background(ui.Transparent).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 			})
 		}
@@ -958,7 +1017,7 @@ func (s *State) topbar(c *ui.Context) {
 	ui.Row(c).MinHeight(topbarHeight).Shrink(0).AlignItems(ui.Center).Padding(0, rightPadding, 0, pageInsetX(c)).Gap(12).
 		Background(pal.canvas).
 		DragWindow().Children(func() {
-		titles := ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(6).Clip()
+		titles := ui.Row(c).MinWidth(0).Grow(1).MinHeight(topbarHeight).AlignItems(ui.Center).Gap(8).Clip()
 		if s.Page == "settings" {
 			s.settingsTitle.measureTopbar(titles)
 		} else if s.Page == "following" && textScale(c) > 1 {
@@ -979,7 +1038,7 @@ func (s *State) topbar(c *ui.Context) {
 				if spec.secondary != "" && s.resourceTitle.active {
 					s.resourceTopbarTitle(c, titles, spec)
 				} else if spec.secondary != "" && spec.collapseProgress >= topbarTitleHandoff {
-					suffix := ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+					suffix := ui.Row(c.Key(spec.secondaryKey)).MinWidth(0).Grow(1).AlignItems(ui.Center).Gap(8).Children(func() {
 						ui.Text(c, "·").SingleLine().Shrink(0).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.subtle)
 						ui.Text(c, spec.secondary).SingleLine().MinWidth(0).Grow(1).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
 					})
@@ -1209,7 +1268,7 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 	if split {
 		yearWidth = max(float32(80), textSize(c, textControl)*5.6)
 		segPadX = 8
-		rowGap = 6
+		rowGap = 4
 	} else if windowWidth <= 1080 {
 		searchWidth = max(180, textSize(c, textControl)*13)
 	}
@@ -1280,7 +1339,7 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 				s.resetBrowseScroll()
 			})
 			if split {
-				sf.Grow(1).MinWidth(136).MaxWidth(searchWidth)
+				sf.Grow(1).MinWidth(128).MaxWidth(searchWidth)
 			} else {
 				sf.Width(searchWidth)
 			}
@@ -1723,8 +1782,9 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 				backLabel = "返回番剧详情"
 			}
 			back := ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
-				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
+				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+			s.applyBackKeyShortcuts(back, false)
 			if back.Hovered() {
 				back.Background(pal.chrome).TextColor(pal.ink)
 			}
@@ -1803,8 +1863,9 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 				backLabel = "返回番剧详情"
 			}
 			back := ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
-				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
+				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+			s.applyBackKeyShortcuts(back, false)
 			if back.Hovered() {
 				back.Background(pal.chrome).TextColor(pal.ink)
 			}
@@ -2339,14 +2400,19 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 				undoBtn = compactQuiet(c, "undo-filter", "撤销上一步", func() {
 					s.resourceFilterKeyboard = undoBtn.FocusVisible()
 					s.undoFilter()
-				}).Tooltip("撤销" + s.UndoFilters[len(s.UndoFilters)-1].Action + " (Ctrl+Z)").TextColor(pal.accentInk)
+				}).Tooltip("撤销"+s.UndoFilters[len(s.UndoFilters)-1].Action+" ("+s.undoShortcutLabel()+")").
+					KeyShortcuts(s.primaryShortcutMod(), ui.KeyZ).TextColor(pal.accentInk)
 			}
 			if len(s.RedoFilters) > 0 {
 				var redoBtn ui.Element
 				redoBtn = compactQuiet(c, "redo-filter", "重做筛选", func() {
 					s.resourceFilterKeyboard = redoBtn.FocusVisible()
 					s.redoFilter()
-				}).Tooltip("重做" + s.RedoFilters[len(s.RedoFilters)-1].Action + " (Ctrl+Y)").TextColor(pal.accentInk)
+				}).Tooltip("重做" + s.RedoFilters[len(s.RedoFilters)-1].Action + " (" + s.redoShortcutLabel() + ")").TextColor(pal.accentInk)
+				if !s.isDarwin() {
+					redoBtn.KeyShortcuts(ui.Ctrl, ui.KeyY)
+				}
+				redoBtn.KeyShortcuts(s.primaryShortcutMod()|ui.Shift, ui.KeyZ)
 			}
 		})
 		if s.FilterFeedback != "" {
@@ -2742,21 +2808,21 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 			}
 			content.Children(func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
-					ui.Column(c).Grow(1).MinWidth(0).Gap(6).Children(func() {
+					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 						showFocusedSummary := focused && s.detailReady() && s.canSaveDetailRule() && allRecognizedEpisodes
 						if showFocusedSummary {
 							pillText := fmt.Sprintf("%d 集 · %s", len(resources), resourceSizes(resources))
 							pillFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 600, Features: "tnum"}
 							textW, _ := ui.ShapeText(pillText, pillFont, 0).Size()
-							pillW := float32(int(textW)) + 20
+							pillW := float32(int(textW)) + 16
 							if textW > float32(int(textW)) {
 								pillW++
 							}
-							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 								// Weight 600 (YaHei Bold + Geist SemiBold) with whole-pixel pill width and
 								// integer line height (14*1.5=21px) keeps strokes solid on 1x DPI Windows ClearType.
 								ui.Row(c).Width(pillW).AlignItems(ui.Center).
-									Background(pal.sunken).Radius(radiusSmall).Padding(2, 10).Children(func() {
+									Background(pal.sunken).Radius(radiusSmall).Padding(4, 8).Children(func() {
 									tabular(ui.Text(c, pillText)).
 										FontSize(textSize(c, textControl)).FontWeight(600).LineHeight(1.5).
 										TextColor(pal.ink).ContentTransition(s.contentTextTransition(c))
@@ -2843,7 +2909,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 						MinHeight(buttonHeight(c)).
 						MinWidth(136).
 						Radius(radiusControl).
-						Padding(10, controlPaddingX).
+						Padding(8, controlPaddingX).
 						Center().
 						Background(pal.accent).
 						TextColor(pal.accentText).
@@ -3453,7 +3519,7 @@ func (s *State) followCoverDetails(c *ui.Context, sub Subscription, posterWidth 
 			val = bar.Animate("value", val, 320*time.Millisecond)
 		}
 		bar.Children(func() {
-			ui.Progress(c, float64(val)).Height(4).Radius(0).TextColor(pal.glassInk).Background(ui.Transparent)
+			ui.Progress(c, float64(val)).Height(progressBarHeight).Radius(0).TextColor(pal.glassInk).Background(ui.Transparent)
 		})
 	}
 	if showCTA {
@@ -3508,8 +3574,9 @@ func (s *State) library(c *ui.Context) {
 				backLabel = "返回设置"
 			}
 			back := ui.ButtonBase(c.Key("back-following")).Label(backLabel).
-				Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
+				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
 				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+			s.applyBackKeyShortcuts(back, !s.LibraryMenuOpen)
 			if back.Hovered() {
 				back.Background(pal.chrome).TextColor(pal.ink)
 			}
@@ -3664,7 +3731,7 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 				dotKey := "ep-unread-dot-" + download.ID
 				if download.isCompleted() && !download.Watched {
-					dot := ui.Box(c.Key(dotKey)).Size(6, 6).Radius(3).Background(pal.accent).AccessHidden(true)
+					dot := ui.Box(c.Key(dotKey)).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).AccessHidden(true)
 					if !s.windowResized && !s.reducedMotion(c) {
 						dot.Transition(fadeTransition)
 					}
@@ -3719,20 +3786,20 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 			}
 			resumeKey := "ep-watch-progress-" + download.ID
 			if download.hasResumePoint() && download.watchFraction() > 0 {
-				bar := ui.Box(c.Key(resumeKey)).MaxWidth(480).Height(3).Transition(s.collapseShiftTransition(c))
+				bar := ui.Box(c.Key(resumeKey)).MaxWidth(480).Height(progressBarHeight).Transition(s.collapseShiftTransition(c))
 				s.applyReducedReveal(c, resumeKey, bar)
 				val := bar.Animate("value", float32(download.watchFraction()), 320*time.Millisecond)
 				bar.Children(func() {
-					ui.Progress(c, float64(val)).Height(3).Radius(2).TextColor(pal.accent).Background(pal.sunken)
+					ui.Progress(c, float64(val)).Height(progressBarHeight).Radius(progressBarRadius).TextColor(pal.accent).Background(pal.sunken)
 				})
 			} else {
 				s.clearReducedReveal(resumeKey)
 			}
 			if download.Progress < 1 && !download.Failed && !download.Stopped && !download.Paused && !download.Queued {
-				bar := ui.Box(c.Key("ep-progress-" + download.ID)).MaxWidth(480).Height(5)
+				bar := ui.Box(c.Key("ep-progress-" + download.ID)).MaxWidth(480).Height(progressBarHeight)
 				val := bar.Animate("value", float32(download.Progress), 320*time.Millisecond)
 				bar.Children(func() {
-					ui.Progress(c, float64(val)).Height(5).Radius(3).TextColor(pal.accent).Background(pal.sunken)
+					ui.Progress(c, float64(val)).Height(progressBarHeight).Radius(progressBarRadius).TextColor(pal.accent).Background(pal.sunken)
 				})
 			}
 			if download.Error != "" && !download.NeedsManualRetry && !download.TransferConflict {
@@ -4214,6 +4281,7 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 				backBtn = compactQuiet(c, "download-history-back", "返回当前下载", func() {
 					s.closeDownloadHistory(backBtn.FocusVisible())
 				}).TextColor(pal.accentInk).Opacity(motion.bodyEnterOpacity())
+				s.applyBackKeyShortcuts(backBtn, true)
 				s.focusDownloadHistoryBack(backBtn)
 			})
 			bodyHost := ui.Box(c.Key("downloads-body-host")).Grow(1).MinHeight(0).FillWidth().Clip()
@@ -4525,7 +4593,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 								menuKey := "remove-group-menu-" + group.animeID
 								menu := ui.MenuBase(c.Key(menuKey), menuOpen)
 								trigger := menu.Trigger.Label("下载分组操作 "+s.anime(group.animeID).Title).Tooltip("更多操作").
-									Size(40, 40).Center().Radius(radiusControl).TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
+									Size(iconButtonSize, iconButtonSize).Center().Radius(radiusControl).TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
 								if trigger.Hovered() || *menuOpen {
 									trigger.Background(pal.chrome).TextColor(pal.ink)
 								}
@@ -4601,11 +4669,11 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							totals = "总大小超出可显示范围"
 						} else if group.bytes > 0 {
 							share := float64(group.done) / float64(group.bytes)
-							box := ui.Box(c.Key("download-group-progress-" + group.animeID)).Height(4)
+							box := ui.Box(c.Key("download-group-progress-" + group.animeID)).Height(progressBarHeight)
 							listMotion.capture("progress-"+group.animeID, group.animeID, box, nil)
 							value := box.Animate("value", float32(share), 360*time.Millisecond)
 							box.Children(func() {
-								ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(pal.accent).Background(pal.sunken)
+								ui.Progress(c, float64(value)).Height(progressBarHeight).Radius(progressBarRadius).TextColor(pal.accent).Background(pal.sunken)
 							})
 							totals = "已下载 " + byteSizeText(group.done) + " / " + byteSizeText(group.bytes)
 							if group.done == 0 {
@@ -4638,15 +4706,15 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							line := ui.Divider(c.Key("download-sep-" + d.ID)).Background(pal.line).Transition(rowMotion)
 							listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
 						}
-						row := ui.Column(c.Key("download-"+d.ID)).Padding(12, 12).Gap(6).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
+						row := ui.Column(c.Key("download-"+d.ID)).Padding(12, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
 						listMotion.capture("task-"+d.ID, group.animeID, row, nil)
 						if row.Hovered() {
 							row.Background(pal.chrome)
 						}
 						row.Children(func() {
 							versionSummary := s.cachedDownloadRowVersionSummary(d)
-							ui.Column(c).FillWidth().Gap(2).Children(func() {
-								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
+							ui.Column(c).FillWidth().Gap(4).Children(func() {
+								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 									ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
 										if d.Episode != "" {
 											tabular(ui.Text(c, episodeLabel(d.Episode))).FontSize(textSize(c, textBody)).FontWeight(600).LineHeight(1.35).TextColor(pal.ink)
@@ -4690,9 +4758,11 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							case d.Progress >= 1:
 								barCol = pal.muted
 							}
-							progress := ui.Box(c.Key("transfer-progress")).Height(4)
+							progress := ui.Box(c.Key("transfer-progress")).Height(progressBarHeight)
 							value := progress.Animate("value", float32(d.Progress), 360*time.Millisecond)
-							progress.Children(func() { ui.Progress(c, float64(value)).Height(4).Radius(2).TextColor(barCol).Background(pal.sunken) })
+							progress.Children(func() {
+								ui.Progress(c, float64(value)).Height(progressBarHeight).Radius(progressBarRadius).TextColor(barCol).Background(pal.sunken)
+							})
 							metrics := func() {
 								tabular(ui.Textf(c, "%.0f%%", d.Progress*100)).FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.ink).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 								if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {

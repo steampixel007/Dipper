@@ -23,20 +23,20 @@ func TestUIEpisodeLibraryPosterFocusRoundTrip(t *testing.T) {
 		textScale     float32
 		title         string
 		noCover       bool
-		returnWith    func(*ui.Tester) error
+		returnWith    func(*ui.Tester, *State) error
 	}{
-		{name: "mouse", returnWith: func(tt *ui.Tester) error { return tt.Click(back) }},
-		{name: "keyboard_midflight", keyboard: true, returnWith: func(tt *ui.Tester) error {
+		{name: "mouse", returnWith: func(tt *ui.Tester, _ *State) error { return tt.Click(back) }},
+		{name: "keyboard_midflight", keyboard: true, returnWith: func(tt *ui.Tester, _ *State) error {
 			tt.Key(0, ui.KeyEscape)
 			return nil
 		}},
-		{name: "system_reduced_motion", keyboard: true, reducedMotion: true, returnWith: func(tt *ui.Tester) error {
-			tt.Key(ui.Alt, ui.KeyLeft)
+		{name: "system_reduced_motion", keyboard: true, reducedMotion: true, returnWith: func(tt *ui.Tester, s *State) error {
+			tt.Key(s.backShortcut())
 			return nil
 		}},
 		{name: "dark_large_text_long_title_without_cover", keyboard: true, dark: true, textScale: 2, noCover: true,
 			title: "这是一部片名很长的番剧，用来覆盖海报标题换行以及剧集库大标题区域的布局",
-			returnWith: func(tt *ui.Tester) error {
+			returnWith: func(tt *ui.Tester, _ *State) error {
 				tt.Key(0, ui.KeyEscape)
 				return nil
 			}},
@@ -77,7 +77,7 @@ func TestUIEpisodeLibraryPosterFocusRoundTrip(t *testing.T) {
 				t.Fatal("opening the poster did not focus the first control in the library")
 			}
 			tt.Advance(50 * time.Millisecond)
-			if err := test.returnWith(tt); err != nil {
+			if err := test.returnWith(tt, s); err != nil {
 				t.Fatal(err)
 			}
 			tt.Advance(32 * time.Millisecond)

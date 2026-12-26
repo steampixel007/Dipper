@@ -1,11 +1,15 @@
 package main
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"image"
 	"image/color"
 	"math"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -259,4 +263,148 @@ func TestDesignSystemNoHardcodedHexColorsOutsideAppearance(t *testing.T) {
 			t.Errorf("%s contains hardcoded ui.Hex(...) outside appearance.go; use colorPalette tokens", name)
 		}
 	}
+}
+
+func TestDesignSystemFourDIPGridInSourceAndTokens(t *testing.T) {
+	for _, tok := range []struct {
+		name string
+		val  float32
+	}{
+		{"radiusSmall", radiusSmall},
+		{"radiusControl", radiusControl},
+		{"radiusPanel", radiusPanel},
+		{"radiusSheet", radiusSheet},
+		{"radiusDialog", radiusDialog},
+		{"radiusLargeSheet", radiusLargeSheet},
+		{"posterOverlayInset", posterOverlayInset},
+		{"posterOverlayRadius", posterOverlayRadius},
+		{"controlGap", controlGap},
+		{"controlPaddingY", controlPaddingY},
+		{"controlPaddingX", controlPaddingX},
+		{"compactPaddingY", compactPaddingY},
+		{"compactPaddingX", compactPaddingX},
+		{"iconButtonSize", iconButtonSize},
+		{"chevronBoxSize", chevronBoxSize},
+		{"progressBarHeight", progressBarHeight},
+		{"statusDotSize", statusDotSize},
+		{"sidebarWidth", sidebarWidth},
+		{"topbarHeight", topbarHeight},
+		{"posterGapX", posterGapX},
+		{"posterGapY", posterGapY},
+		{"settingsMaxWidth", settingsMaxWidth},
+	} {
+		if tok.val <= 0 || math.Mod(float64(tok.val), 4) != 0 {
+			t.Errorf("token %s = %g is not a positive multiple of 4 DIP", tok.name, tok.val)
+		}
+	}
+	if progressBarRadius != 2 || statusDotRadius != 2 {
+		t.Errorf("sub-grid end-cap radii = (%g, %g), want (2, 2)", progressBarRadius, statusDotRadius)
+	}
+
+	spacingMethods := map[string]bool{
+		"Padding": true, "PaddingStart": true, "PaddingEnd": true,
+		"Gap": true, "Margin": true,
+	}
+	sizeAndRadiusMethods := map[string]bool{
+		"Radius": true, "Width": true, "Height": true,
+		"MinHeight": true, "MinWidth": true, "MaxWidth": true, "MaxHeight": true,
+		"Size": true, "Top": true, "Bottom": true, "Left": true, "Right": true,
+	}
+
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if entry.IsDir() || !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, filepath.Join(".", name), nil, 0)
+		if err != nil {
+			t.Fatalf("parse %s: %v", name, err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) == 0 {
+				return true
+			}
+			sel, ok := call.Fun.(*ast.SelectorExpr)
+			if !ok {
+				return true
+			}
+			method := sel.Sel.Name
+			isSpacing := spacingMethods[method]
+			isSizeOrRadius := sizeAndRadiusMethods[method]
+			if !isSpacing && !isSizeOrRadius {
+				return true
+			}
+			for _, arg := range call.Args {
+				lit, ok := arg.(*ast.BasicLit)
+				if !ok || (lit.Kind != token.INT && lit.Kind != token.FLOAT) {
+					continue
+				}
+				v, err := strconv.ParseFloat(lit.Value, 64)
+				if err != nil {
+					continue
+				}
+				pos := fset.Position(lit.Pos())
+				if isSpacing {
+					if math.Mod(v, 4) != 0 {
+						t.Errorf("%s:%d: %s(%s) violates 4 DIP spacing grid", name, pos.Line, method, lit.Value)
+					}
+					continue
+				}
+				// Size, inset, and radius literals: must be multiples of 4 DIP, except 0, 1 (outline), or 2 (underline / semicircular cap).
+				if math.Mod(v, 4) != 0 && v != 0 && v != 1 && v != 2 {
+					t.Errorf("%s:%d: %s(%s) violates 4 DIP geometry/radius grid", name, pos.Line, method, lit.Value)
+				}
+			}
+			return true
+		})
+	}
+}
+
+func TestDesignSystemUnifiedProgressBars(t *testing.T) {
+	requireProgressHeights := func(t *testing.T, scope string, tt *ui.Tester, wantCount int) {
+		t.Helper()
+		count := 0
+		for _, info := range tt.AccessAll() {
+			if info.Role != ui.RoleProgress || info.Bounds.W <= 0 || info.Bounds.H <= 0 {
+				continue
+			}
+			count++
+			if info.Bounds.H != progressBarHeight {
+				t.Errorf("%s progress bar #%d (%q) height = %.1f DIP, want unified %g DIP",
+					scope, count, info.Name, info.Bounds.H, progressBarHeight)
+			}
+		}
+		if count < wantCount {
+			t.Errorf("%s rendered %d visible RoleProgress bars, want at least %d", scope, count, wantCount)
+		}
+	}
+
+	// 1. Episode library: completed mid-episode watch-resume bar + active episode download bar.
+	episodes := uiFixture(t, "episodes")
+	episodes.LibraryID = episodes.Subscriptions[0].ID
+	episodes.Downloads[2].Watched = false
+	episodes.Downloads[2].WatchPosSec = 754
+	episodes.Downloads[2].WatchDurSec = 1440
+	ett := newTestUIWith(t, episodes.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	requireProgressHeights(t, "episodes", ett, 2)
+
+	// 2. Downloads page: series aggregate bar + active/completed task transfer bars.
+	dl := uiFixture(t, "downloads")
+	dtt := newTestUIWith(t, dl.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	requireProgressHeights(t, "downloads", dtt, 4)
+
+	// 3. Settings page: software update download progress bar.
+	settings := uiFixture(t, "settings")
+	settings.SoftwareUpdate.Busy = true
+	settings.SoftwareUpdate.Progress = 50
+	settings.SoftwareUpdate.Total = 100
+	stt := newTestUIWith(t, settings.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
+	uiScrollTo(t, stt, "更新下载进度")
+	requireProgressHeights(t, "settings", stt, 1)
 }

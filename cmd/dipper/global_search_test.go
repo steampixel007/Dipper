@@ -178,10 +178,9 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 	updates := coverUpdates(t, state)
 	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
-	// Ctrl+K opens global search from the Following page without switching pages.
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(state.primaryShortcutMod(), ui.KeyK)
 	if !state.GlobalSearchOpen || state.Page != "following" {
-		t.Fatalf("Ctrl+K state: open=%v page=%q, want open=true page=following", state.GlobalSearchOpen, state.Page)
+		t.Fatalf("按下全站搜索快捷键后，搜索弹窗应打开并留在追番页（打开=%v，页面=%q）", state.GlobalSearchOpen, state.Page)
 	}
 
 	// Typing and pressing Enter fetches Mikan /Home/Search once.
@@ -390,7 +389,7 @@ func TestUIGlobalSearchKeyboardAndResponsiveLayout(t *testing.T) {
 			})
 
 			requireLayoutBound(t, tt, "全站搜索", sidebarWidth, 720)
-			tt.Key(ui.Ctrl, ui.KeyK)
+			tt.Key(state.primaryShortcutMod(), ui.KeyK)
 			tt.Advance(200 * time.Millisecond)
 			tt.Type("星海")
 			tt.Frame()
@@ -458,7 +457,7 @@ func TestUIGlobalSearchResultCoversUseViewportDemand(t *testing.T) {
 	}
 
 	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(state.primaryShortcutMod(), ui.KeyK)
 	tt.Advance(200 * time.Millisecond)
 	tt.Type("封面测试番剧")
 	tt.Frame()
@@ -504,7 +503,7 @@ func TestUIGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *testing.T
 	}
 
 	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(state.primaryShortcutMod(), ui.KeyK)
 	tt.Advance(200 * time.Millisecond)
 	tt.Type("滚动测试番剧")
 	tt.Frame()
@@ -541,7 +540,7 @@ func TestUIVirtualGlobalSearchKeyboardNavigationScrollsSelectedRowIntoView(t *te
 	}
 
 	tt := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(state.primaryShortcutMod(), ui.KeyK)
 	tt.Advance(200 * time.Millisecond)
 	tt.Type("滚动测试番剧")
 	tt.Advance(500 * time.Millisecond)
@@ -604,7 +603,7 @@ func TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen(t *testing
 		t.Fatal("timed out waiting for canceled search callback")
 	}
 	tt.Frame()
-	tt.Key(ui.Ctrl, ui.KeyK)
+	tt.Key(state.primaryShortcutMod(), ui.KeyK)
 	tt.Advance(200 * time.Millisecond)
 	tt.Frame()
 
