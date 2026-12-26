@@ -494,6 +494,7 @@ func isRawGroupName(name string) bool {
 
 type groupPreviewEntry struct {
 	ready        bool
+	resources    []Resource
 	signature    uint64
 	summary      string
 	versions     []versionOption
@@ -521,12 +522,26 @@ func groupPreviewSignature(preview []source.Resource) uint64 {
 	return hash
 }
 
-func computeGroupPreviewEntry(preview []source.Resource, sig uint64) groupPreviewEntry {
-	entry := groupPreviewEntry{ready: true, signature: sig}
+func (entry groupPreviewEntry) matches(preview []source.Resource) bool {
+	if !entry.ready || len(entry.resources) != len(preview) {
+		return false
+	}
+	for i := range preview {
+		raw, parsed := &preview[i], &entry.resources[i]
+		if raw.ID != parsed.ID || raw.Title != parsed.Title || raw.Size != parsed.Bytes || raw.Published != parsed.Published {
+			return false
+		}
+	}
+	return true
+}
+
+func computeGroupPreviewEntry(preview []source.Resource) groupPreviewEntry {
+	entry := groupPreviewEntry{ready: true, signature: groupPreviewSignature(preview)}
 	if len(preview) == 0 {
 		return entry
 	}
 	resources := buildResources(preview)
+	entry.resources = resources
 	versions, _, _ := collectVersions(resources)
 	entry.versions = versions
 	eps := map[string]bool{}
@@ -581,7 +596,7 @@ func (s *State) precomputeGroupPreviews() {
 	}
 	entries := make([]groupPreviewEntry, len(s.GroupPreviews))
 	for i, preview := range s.GroupPreviews {
-		entries[i] = computeGroupPreviewEntry(preview, groupPreviewSignature(preview))
+		entries[i] = computeGroupPreviewEntry(preview)
 	}
 	s.groupPreviewCache = entries
 }
@@ -589,12 +604,7 @@ func (s *State) precomputeGroupPreviews() {
 func (s *State) invalidateGroupPreview(index int) {
 	s.altGroupCache = altGroupCache{}
 	if index >= 0 && index < len(s.groupPreviewCache) {
-		if index < len(s.GroupPreviews) {
-			preview := s.GroupPreviews[index]
-			s.groupPreviewCache[index] = computeGroupPreviewEntry(preview, groupPreviewSignature(preview))
-		} else {
-			s.groupPreviewCache[index] = groupPreviewEntry{}
-		}
+		s.groupPreviewCache[index] = groupPreviewEntry{}
 	}
 }
 
@@ -603,11 +613,10 @@ func (s *State) groupPreviewData(index int) groupPreviewEntry {
 		return groupPreviewEntry{}
 	}
 	preview := s.GroupPreviews[index]
-	sig := groupPreviewSignature(preview)
-	if index < len(s.groupPreviewCache) && s.groupPreviewCache[index].ready && s.groupPreviewCache[index].signature == sig {
+	if index < len(s.groupPreviewCache) && s.groupPreviewCache[index].matches(preview) {
 		return s.groupPreviewCache[index]
 	}
-	entry := computeGroupPreviewEntry(preview, sig)
+	entry := computeGroupPreviewEntry(preview)
 	if len(s.groupPreviewCache) < len(s.GroupPreviews) {
 		grown := make([]groupPreviewEntry, len(s.GroupPreviews))
 		copy(grown, s.groupPreviewCache)

@@ -124,10 +124,13 @@ func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
 	if !needDownloadIdentity {
 		return hash
 	}
-	hash = hashUint64(hash, uint64(len(s.History)))
-	for _, resource := range s.History {
-		hash = hashString(hash, resource.ID)
-		hash = hashString(hash, resource.Magnet)
+	// Publishing immutable history resets the entire plan in setResourceList.
+	if !s.resourceListManaged {
+		hash = hashUint64(hash, uint64(len(s.History)))
+		for _, resource := range s.History {
+			hash = hashString(hash, resource.ID)
+			hash = hashString(hash, resource.Magnet)
+		}
 	}
 	if s.downloadQueueRevision != 0 {
 		hash = hashUint64(hash, 1)

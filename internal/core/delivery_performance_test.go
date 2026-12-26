@@ -1,0 +1,176 @@
+package core
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"testing"
+)
+
+func deliveryFixture(t testing.TB, count int) *Core {
+	t.Helper()
+	dir := t.TempDir()
+	c, err := Open(filepath.Join(dir, "core.db"), Options{DownloadRoot: dir, DisableScheduler: true, Downloader: &fakeDownloader{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := c.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	ctx := context.Background()
+	err = c.transaction(ctx, func(tx *sql.Tx, state *diskState) error {
+		sub := Subscription{ID: SubscriptionID(anime.ID, group.ID), Anime: anime, Group: group, Revision: 1, Items: make(map[string]Item, count)}
+		for i := range count {
+			r := resource(fmt.Sprint(i), i+1, fmt.Sprintf("[Test] Example - %02d [1080p].mkv", i+1))
+			hash, err := ResourceHash(r)
+			if err != nil {
+				return err
+			}
+			sub.Items[r.ID] = Item{Hash: hash, Resource: r, Status: ItemDownloaded, Read: true}
+			task := DownloadTask{Hash: hash, SubscriptionID: sub.ID, AnimeID: anime.ID, Resource: r, Directory: dir}
+			if err := saveTask(ctx, tx, TaskRecord{Task: task, Accepted: true}); err != nil {
+				return err
+			}
+		}
+		state.Subscriptions[sub.ID] = sub
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func BenchmarkIdleDelivery(b *testing.B) {
+	for _, size := range []int{120, 1200} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			c := deliveryFixture(b, size)
+			b.ReportAllocs()
+			for b.Loop() {
+				if err := c.flush(context.Background(), "", false, false); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func BenchmarkCreateSeason(b *testing.B) {
+	var rows []Resource
+	var ids []string
+	for i := range 48 {
+		r := resource(fmt.Sprint(i), i+1, fmt.Sprintf("[Group] Example - %02d [1080p].mkv", i+1))
+		rows = append(rows, r)
+		ids = append(ids, r.ID)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		b.StopTimer()
+		c := deliveryFixture(b, 0)
+		b.StartTimer()
+		_, err := c.CreateSubscription(context.Background(), Anime{ID: "new", Title: "Example"}, group, Rule{}, rows, ids)
+		if err != nil {
+			b.Fatal(err)
+		}
+		b.StopTimer()
+		if err := c.Close(); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+	}
+}
+
+func TestSeasonOnlyCommitsIntentAndAcceptances(t *testing.T) {
+	c := deliveryFixture(t, 0)
+	rows := []Resource{resource("a", 1, "Example - 01"), resource("b", 2, "Example - 02")}
+	_, before, err := c.SnapshotSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := c.CreateSubscription(context.Background(), Anime{ID: "new", Title: "Example"}, group, Rule{}, rows, []string{"a", "b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, after, err := c.SnapshotSince(before)
+	if err != nil || state == nil || len(state.Tasks) != 2 || !state.Tasks[0].Accepted || !state.Tasks[1].Accepted || !sub.Items["a"].Read || !sub.Items["b"].Read {
+		t.Fatalf("missing accepted releases: %+v, %v", sub, err)
+	}
+	if after-before != 3 {
+		t.Fatalf("two new releases committed %d transactions, want one intent and two acceptances", after-before)
+	}
+}
+
+func TestDeliveryPreservesInterveningEdits(t *testing.T) {
+	c := deliveryFixture(t, 0)
+	ctx := t.Context()
+	id := SubscriptionID(anime.ID, group.ID)
+	c.opts.Downloader.(*fakeDownloader).setHook(func(task DownloadTask) error {
+		return c.UpdateRule(ctx, id, Rule{All: []string{"keep"}})
+	})
+	rows := []Resource{resource("a", 1, "Example - 01"), resource("b", 2, "Example - 02")}
+	if _, err := c.CreateSubscription(ctx, Anime{ID: "new", Title: "Example"}, group, Rule{}, rows, []string{"a", "b"}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := c.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range state.Subscriptions {
+		if sub.ID == id && sub.Revision == 3 && len(sub.Rule.All) == 1 && sub.Rule.All[0] == "keep" {
+			return
+		}
+	}
+	t.Fatal("a delivery overwrote an edit committed during Ensure")
+}
+
+func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
+	c := deliveryFixture(t, 0)
+	ctx := t.Context()
+	initial, err := c.RefreshSince(0)
+	if err != nil || initial.State == nil {
+		t.Fatalf("initial snapshot: %+v, %v", initial, err)
+	}
+	record := func(position float64) {
+		t.Helper()
+		if err := c.RecordWatchProgress(ctx, "ABC", "file", position, 100, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record(1)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := c.RecordWatchProgress(canceled, "abc", "file", 99, 100, false); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled update: %v", err)
+	}
+	record(2)
+	for range 2 {
+		got, err := c.RefreshSince(initial.Revision)
+		if err != nil || got.State != nil || len(got.Progress) != 2 || got.Progress[0].PositionSec != 1 || got.Progress[1].PositionSec != 2 || got.Progress[0].TaskHash != "abc" {
+			t.Fatalf("ordered progress: %+v, %v", got, err)
+		}
+		got.Progress[0].PositionSec = 42
+	}
+	record(3)
+	full, err := c.RefreshSince(initial.Revision)
+	if err != nil || full.State == nil || len(full.State.Watch) != 1 || full.State.Watch[0].PositionSec != 3 {
+		t.Fatalf("missed updates: %+v, %v", full, err)
+	}
+	if err := c.SetWatched(ctx, "other", "", true); err != nil {
+		t.Fatal(err)
+	}
+	record(4)
+	mixed, err := c.RefreshSince(full.Revision)
+	if err != nil || mixed.State == nil || len(mixed.State.Watch) != 2 {
+		t.Fatalf("missed intervening change: %+v, %v", mixed, err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.RefreshSince(mixed.Revision - 1); !errors.Is(err, ErrClosed) {
+		t.Fatalf("refresh after close: %v", err)
+	}
+}

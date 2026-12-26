@@ -26,6 +26,27 @@ func BenchmarkPollDownloadSnapshots(b *testing.B) {
 	}
 }
 
+func BenchmarkScheduleFinishedTasks(b *testing.B) {
+	e := snapshotFixture(5760)
+	for _, task := range e.tasks {
+		e.enqueueLocked(task)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		e.scheduleLocked(true)
+	}
+}
+
+func TestScheduleFinishedTasksSkipsQueueAllocation(t *testing.T) {
+	e := snapshotFixture(120)
+	for _, task := range e.tasks {
+		e.enqueueLocked(task)
+	}
+	if allocs := testing.AllocsPerRun(5, func() { e.scheduleLocked(true) }); allocs != 0 {
+		t.Fatalf("scheduling a finished library allocated %.0f times", allocs)
+	}
+}
+
 func TestDownloadSnapshotPollReusesOnlyUnchangedSnapshots(t *testing.T) {
 	e := snapshotFixture(120)
 	previous := e.Snapshot()
