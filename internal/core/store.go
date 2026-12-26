@@ -28,7 +28,7 @@ type Core struct {
 	opts     Options
 	mu       sync.Mutex
 	revision uint64
-	// Delivery passes share this immutable projection until the next non-playback commit.
+	// Readers may still be using an earlier snapshot after we publish a new one.
 	deliveryCache *deliverySnapshot
 	// A player flush can write a file and its task in two consecutive commits.
 	progress [2]WatchRecord
@@ -239,10 +239,17 @@ func (c *Core) readTx(ctx context.Context, fn func(*sql.Tx, *diskState) error) e
 }
 
 func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
-	return c.commitTx(ctx, nil, fn)
+	return c.commitTx(ctx, commitChanges{}, fn)
 }
 
-func (c *Core) commitTx(ctx context.Context, progress *WatchRecord, fn func(*sql.Tx) error) error {
+// The zero value invalidates both projections. Publish narrower changes only
+// after SQLite has committed, while readers are still excluded.
+type commitChanges struct {
+	progress *WatchRecord
+	checked  *Subscription
+}
+
+func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql.Tx) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -266,12 +273,23 @@ func (c *Core) commitTx(ctx context.Context, progress *WatchRecord, fn func(*sql
 		return err
 	}
 	c.revision++
-	if progress == nil {
-		c.deliveryCache = nil
-		c.progress = [2]WatchRecord{}
-	} else {
+	if progress := changes.progress; progress != nil {
 		c.progress[0], c.progress[1] = c.progress[1], *progress
+		return nil
 	}
+	c.progress = [2]WatchRecord{}
+	if changes.checked != nil && c.deliveryCache != nil {
+		next := *c.deliveryCache
+		next.Subscriptions = slices.Clone(next.Subscriptions)
+		for i := range next.Subscriptions {
+			if next.Subscriptions[i].ID == changes.checked.ID {
+				next.Subscriptions[i].NextCheck = changes.checked.NextCheck
+				c.deliveryCache = &next
+				return nil
+			}
+		}
+	}
+	c.deliveryCache = nil
 	return nil
 }
 

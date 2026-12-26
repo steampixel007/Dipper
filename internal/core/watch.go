@@ -102,7 +102,7 @@ func (c *Core) RecordWatchProgress(ctx context.Context, taskHash, fileKey string
 	}
 	now := c.opts.Now()
 	var progress WatchRecord
-	return c.commitTx(ctx, &progress, func(tx *sql.Tx) error {
+	return c.commitTx(ctx, commitChanges{progress: &progress}, func(tx *sql.Tx) error {
 		rec, _, err := watchByKey(ctx, tx, hash, key)
 		if err != nil {
 			return err

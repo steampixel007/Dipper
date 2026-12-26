@@ -59,6 +59,53 @@ func BenchmarkIdleDelivery(b *testing.B) {
 	}
 }
 
+func TestKnownFeedOnlyCommitsCheckResult(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	id := SubscriptionID(anime.ID, group.ID)
+	c.opts.Feed = func(context.Context, string, string) ([]Resource, error) {
+		return []Resource{resource("0", 1, "[Test] Example - 01 [1080p].mkv")}, nil
+	}
+	var before deliverySnapshot
+	if err := before.refresh(c, false); err != nil {
+		t.Fatal(err)
+	}
+	counts := installWriteAuditTriggers(t, c)
+	if err := c.Check(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if state, tasks := counts(); state != 1 || tasks != 0 {
+		t.Errorf("known feed wrote state %d times and tasks %d times", state, tasks)
+	}
+	var after deliverySnapshot
+	if c.deliveryCache == nil {
+		t.Error("known feed discarded the delivery cache")
+	}
+	if err := after.refresh(c, false); err != nil {
+		t.Fatal(err)
+	}
+	sub := current(t, c, id)
+	if len(sub.Items) != 120 || sub.LastSuccess.IsZero() ||
+		!after.Subscriptions[0].NextCheck.Equal(sub.LastSuccess.Add(c.opts.Interval)) ||
+		!before.Subscriptions[0].NextCheck.IsZero() {
+		t.Fatalf("incorrect check deadlines: before %v after %v", before.Subscriptions[0].NextCheck, after.Subscriptions[0].NextCheck)
+	}
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UploadLimitBytes++
+	c.opts.Feed = func(context.Context, string, string) ([]Resource, error) {
+		return nil, c.SetSettings(settings)
+	}
+	if err := c.Check(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.GetSettings(); err != nil || got.UploadLimitBytes != settings.UploadLimitBytes {
+		t.Fatalf("check overwrote concurrent upload limit: %d, %v", got.UploadLimitBytes, err)
+	}
+}
+
 func TestIdleDeliverySkipsCompletedHistory(t *testing.T) {
 	c := deliveryFixture(t, 120)
 	ctx := t.Context()

@@ -38,10 +38,11 @@ One SQLite file holds everything. Three tables:
 
 The database opens with `journal_mode=WAL`, `synchronous=FULL`, a 5000 ms
 `busy_timeout`, and `SetMaxOpenConns(1)`. **The single connection is load-bearing**:
-every mutation takes `c.mu` and runs either `c.transaction` (which loads
-`core_state`, applies the callback, and rewrites the whole `diskState` row) or
-`c.writeTx` (for mutations confined to `core_tasks` or `core_watch`, avoiding a
-`core_state` rewrite). Read-only paths use `c.readTx` or `c.readTablesTx`,
+every mutation takes `c.mu` through `commitTx`. The `transaction` helper loads
+`core_state`, applies the callback and rewrites the whole `diskState` row.
+Check results and delivery acknowledgments can reuse a private decoded state
+under the same lock when the core revision still matches. Task and watch
+writes alone skip the state rewrite. Read-only paths use `c.readTx` or `c.readTablesTx`,
 which roll back without committing or advancing the snapshot revision. Two
 connections would let two read-modify-write cycles interleave and lose one.
 
@@ -148,7 +149,9 @@ An explicit item with a resolved hash, no retry state and an existing
 deliverable pending task has already completed these steps. The scheduler
 retains subscription deadlines, revisions, pause state, pending items and
 tasks awaiting acceptance, retry or removal. Playback progress writes keep
-this snapshot valid. Other successful commits invalidate it under `c.mu`.
+this snapshot valid. Checking an unchanged feed still retries pending work
+and records the result once. The new check deadline is published in a copy
+of the schedule after commit. Other successful commits invalidate it under `c.mu`.
 Startup recovery and replay share one read of all tasks, including accepted
 ones. A commit during recovery forces replay to refresh. Delivery skips watch
 history and checks the revision under the transaction lock before reusing
@@ -433,8 +436,8 @@ Points a change is expected to prove:
 
 ## Invariants a change must preserve
 
-- Every state mutation goes through `transaction` (when modifying `core_state`)
-  or `writeTx` (when modifying only `core_tasks` or `core_watch`). No direct
+- Every mutation goes through `commitTx`, directly or via `transaction`
+  or `writeTx`. No direct
   `db.Exec` outside `store.go`'s open path.
 - A write that a reader could observe half-done is not allowed: whenever
   `core_state` changes, the whole `diskState` is rewritten in one statement.

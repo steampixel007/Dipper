@@ -705,17 +705,27 @@ func (c *Core) recoverRemoval(ctx context.Context, hash string, force bool) {
 	_ = c.forgetTask(ctx, hash, status, reason, read)
 }
 
-func (c *Core) getSubscription(ctx context.Context, id string) (Subscription, error) {
-	var sub Subscription
+type feedCheck struct {
+	sub      Subscription
+	state    *diskState
+	revision uint64
+}
+
+func (c *Core) beginCheck(ctx context.Context, id string) (feedCheck, context.Context, func(), error) {
+	var check feedCheck
+	var cleanup func()
 	err := c.readTx(ctx, func(_ *sql.Tx, s *diskState) error {
-		var ok bool
-		sub, ok = s.Subscriptions[id]
+		sub, ok := s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
 		}
+		check = feedCheck{sub: sub, state: s, revision: c.revision}
+		if !sub.Paused {
+			ctx, cleanup = c.registerLocked(ctx, id)
+		}
 		return nil
 	})
-	return sub, err
+	return check, ctx, cleanup, err
 }
 
 func (c *Core) Check(ctx context.Context, id string) error {
@@ -728,30 +738,42 @@ func (c *Core) Check(ctx context.Context, id string) error {
 }
 
 func (c *Core) check(ctx context.Context, id string) error {
-	sub, err := c.getSubscription(ctx, id)
-	if err != nil {
-		return err
-	}
-	if sub.Paused {
-		return nil
-	}
-	ctx, cleanup, err := c.watchSubscription(ctx, id, sub.Revision)
-	if err != nil {
+	check, ctx, cleanup, err := c.beginCheck(ctx, id)
+	if err != nil || check.sub.Paused {
 		return err
 	}
 	defer cleanup()
+	sub := check.sub
 	if c.opts.Feed == nil {
-		return c.finishCheck(ctx, id, sub.Revision, errors.New("resource source is not configured"))
+		return c.finishCheck(ctx, check, errors.New("resource source is not configured"))
 	}
 	resources, err := c.opts.Feed(ctx, sub.Anime.ID, sub.Group.ID)
 	if err != nil {
-		return c.finishCheck(ctx, id, sub.Revision, err)
+		return c.finishCheck(ctx, check, err)
 	}
+	// Items keep their keys even when a download is removed. Edits that
+	// replace the subscription cancel this check. Always retry pending work.
+	for _, r := range resources {
+		key := resourceKey(r)
+		if _, known := sub.Items[key]; !known || key == "" {
+			if err := c.addFeedResources(ctx, sub, resources); err != nil {
+				return err
+			}
+			break
+		}
+	}
+	err = c.flush(ctx, id, false, true)
+	return c.finishCheck(ctx, check, err)
+}
+
+func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources []Resource) error {
 	release, err := c.acquireDelivery(ctx)
 	if err != nil {
 		return err
 	}
-	err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+	defer release()
+	id := sub.ID
+	return c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
 		current, ok := s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
@@ -802,12 +824,6 @@ func (c *Core) check(ctx context.Context, id string) error {
 		s.Subscriptions[id] = current
 		return nil
 	})
-	release()
-	if err != nil {
-		return err
-	}
-	err = c.flush(ctx, id, false, true)
-	return c.finishCheck(ctx, id, sub.Revision, err)
 }
 
 func (c *Core) backoff(n int) time.Duration {
@@ -824,14 +840,26 @@ func (c *Core) backoff(n int) time.Duration {
 	return d
 }
 
-func (c *Core) finishCheck(ctx context.Context, id string, revision uint64, checkErr error) error {
+func (c *Core) finishCheck(ctx context.Context, check feedCheck, checkErr error) error {
 	failure := checkFailure(checkErr)
-	err := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
-		sub, ok := s.Subscriptions[id]
+	var sub Subscription
+	err := c.commitTx(ctx, commitChanges{checked: &sub}, func(tx *sql.Tx) error {
+		// A fetch or retry can overlap another write, even to a different subscription.
+		s := check.state
+		if check.revision != c.revision {
+			current, err := loadState(ctx, tx)
+			if err != nil {
+				return err
+			}
+			s = &current
+		}
+		id := check.sub.ID
+		var ok bool
+		sub, ok = s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
 		}
-		if sub.Paused || sub.Revision != revision {
+		if sub.Paused || sub.Revision != check.sub.Revision {
 			return ErrStale
 		}
 		sub.LastCheck = c.opts.Now()
@@ -846,7 +874,7 @@ func (c *Core) finishCheck(ctx context.Context, id string, revision uint64, chec
 			sub.NextCheck = sub.LastCheck.Add(c.backoff(sub.Failures))
 		}
 		s.Subscriptions[id] = sub
-		return nil
+		return saveState(ctx, tx, s)
 	})
 	if err != nil {
 		return err
