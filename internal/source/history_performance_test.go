@@ -1,47 +1,52 @@
 package source
 
 import (
-	"bytes"
+	"encoding/json"
 	"net/url"
 	"os"
 	"testing"
-
-	"github.com/PuerkitoBio/goquery"
 )
 
-func historyParseFixture(t testing.TB) (*goquery.Selection, *url.URL) {
+func historyParseFixture(t testing.TB) ([]apiEpisode, *url.URL) {
 	t.Helper()
-	body, err := os.ReadFile("testdata/probe-b227-g161-take1523.html")
+	body, err := os.ReadFile("testdata/history-4063-370.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
-	if err != nil {
+	var page apiPage[apiEpisode]
+	if err := json.Unmarshal(body, &page); err != nil {
 		t.Fatal(err)
 	}
-	return doc.Find(".episode-table"), &url.URL{Scheme: "https", Host: "mikanani.me"}
+	return page.Items, &url.URL{Scheme: "https", Host: "mikanani.me"}
 }
 
 func BenchmarkParseCapturedHistory(b *testing.B) {
-	table, base := historyParseFixture(b)
+	items, base := historyParseFixture(b)
 	b.ReportAllocs()
 	for b.Loop() {
-		items, err := parseTable(table, base)
-		if err != nil || len(items) != 1522 {
-			b.Fatalf("parse history: %d releases, %v", len(items), err)
+		for _, e := range items {
+			if _, err := e.resource(base, "4063", "370"); err != nil {
+				b.Fatal(err)
+			}
 		}
 	}
 }
 
 func TestParseCapturedHistoryAllocationBudget(t *testing.T) {
-	table, base := historyParseFixture(t)
+	body := fixture(t, "episodes-227.json")
+	base := &url.URL{Scheme: "https", Host: "mikanani.me"}
 	allocs := testing.AllocsPerRun(3, func() {
-		items, err := parseTable(table, base)
-		if err != nil || len(items) != 1522 {
-			t.Fatalf("parse history: %d releases, %v", len(items), err)
+		var page apiPage[apiEpisode]
+		if err := json.Unmarshal(body, &page); err != nil || len(page.Items) != 100 {
+			t.Fatalf("page: %d, %v", len(page.Items), err)
+		}
+		for _, e := range page.Items {
+			if _, err := e.resource(base, "227", e.SubtitleGroupID.String()); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
-	if perRelease := allocs / 1522; perRelease > 35 {
-		t.Fatalf("history parser allocated %.1f times per release, want at most 35", perRelease)
+	if perRelease := allocs / 100; perRelease > 35 {
+		t.Fatalf("history allocated %.1f times per release, want at most 35", perRelease)
 	}
 }

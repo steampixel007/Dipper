@@ -7,7 +7,7 @@ GUI consume.
 ## What it owns
 
 - HTTP access to the source, with shared concurrency and per-origin pacing.
-- Turning HTML and RSS into `Anime`, `Group` and `Resource`.
+- Turning Public API v1 JSON and RSS into `Anime`, `Group` and `Resource`.
 - Deciding when a response is unusable, and saying why.
 
 ## Files
@@ -15,7 +15,9 @@ GUI consume.
 | File | Holds |
 | --- | --- |
 | `client.go` | `Client`, the rate limit, redirect and size limits, the challenge check, `Cover` |
-| `html.go` | Catalog, global search, detail page and episode-history parsing |
+| `api.go` | Public API v1 requests, pagination, seasonal catalog, search and metadata |
+| `episodes.go` | Subtitle-group previews, complete history and resource identity |
+| `parse.go` | Source identifiers, sizes, links and text normalization |
 | `feed.go` | RSS parsing |
 
 ## Types and their traps
@@ -28,25 +30,25 @@ from the hash when it has one; the source ID is only the catalog's key.
 never parsed into a `time.Time`, because the source does not say which zone it
 means and guessing would shift every release by hours.
 
-`Resource.Size` is approximate for HTML and zero when the source omits it. A
+`Resource.Size` is approximate for API releases and zero when the source omits it. A
 zero size means *unknown*, not *empty* — the downloader must not treat it as a
 zero-byte target. Source sizes may use thousands separators, as in
 `1,017.6 MB`; only valid three-digit grouping is accepted, and the commas are
 removed only after that check. A grouped size parses to the same approximate
 byte value as the ungrouped spelling.
 
-`Group.Count` is `-1` when the detail page only shows a truncated preview, which
-is different from `0`. `Group.Preview` retains the resources parsed from that
-detail-page table: when `Count >= 0` it is the group's complete history, and
-when `Count == -1` it is a truncated preview that must not be submitted as
-complete history.
+The detail endpoint reports a count per subtitle group. The first page of
+releases supplies previews. A group whose preview matches its count can be
+used immediately. Otherwise `Group.Count` is `-1`, and the caller must fetch
+its complete history before submitting. This includes groups with no recent
+releases on the first page.
 
 ## The client
 
 One `Client` is shared by the catalog, subscriptions and covers. Reusing one
 client shares transport admission and the cover slot budget; pacing and
 server-requested cooldowns are tracked per origin.
-`New` uses `https://mikanani.me` (line two) when no origin is supplied.
+`New` uses `https://mikanani.me` (line one) when no origin is supplied.
 The client's transport resolves its proxy through `internal/proxy`, so the
 setting chosen in the window applies to catalog, history, RSS and cover
 requests alike; loopback addresses stay direct.
@@ -84,7 +86,7 @@ The cap is applied twice — once against `ContentLength` and once against the
 bytes actually read through an `io.LimitReader` — because a lying
 `Content-Length` must not be able to allocate unbounded memory.
 
-Catalog cover URLs carry `width` and `height` parameters that crop full poster
+Legacy catalog cover URLs carry `width` and `height` parameters that crop full poster
 art into square thumbnails. `Cover` removes both through `OriginalCoverURL`
 before requesting. The response is then the complete artwork; displaying it at a fixed
 square size would undo this at the last step.
@@ -109,63 +111,53 @@ cooldown.
 
 A detected challenge is `ErrChallenge`, never a parse failure. The distinction
 matters: a challenge is transient and should be retried later, while a parse
-failure means the page structure changed and retrying will not help.
+failure indicates invalid data or an inconsistent snapshot.
 
-## Parsing
+## Public API v1
 
-Detail pages provide an optional synopsis in the direct `.header2-desc` child
-of the desktop `.central-container`. It is normalized as plain text and kept
-in `Anime.Summary`; descriptions inside individual resource entries are not
-anime synopses. Detail metadata rows (`.bangumi-info`) also provide optional
-premiere dates (`放送开始：`, kept in `Anime.BroadcastStart`) and external links
-(`官方网站：` and `Bangumi番组计划链接：`, validated as absolute HTTP(S) URLs
-without userinfo and kept in `Anime.OfficialURL` and `Anime.BangumiURL`).
-Missing or unsafe optional metadata is ignored and does not block subtitle
-groups.
+The source reads JSON from the selected origin. Multi-request operations keep
+the origin they started with, including when the user switches lines.
 
-The catalog, global search and history parsers are positional: they read a
-table's rows and cells or card containers by their place in the markup. This is
-why `testdata/` holds saved pages — a parser change is checked against the real
-markup it must read, not against a fixture written from the same assumption as
-the parser.
+- `/api/v1/bangumi` takes `year` and the Chinese `season`. Catalog entries
+  retain source order and the first occurrence of each ID. Movies and OVAs
+  have no broadcast weekday in the view. Relative covers resolve against
+  the final response URL.
+- `/api/v1/search?q=...` returns releases. Search groups them by
+  `bangumiId` in first-seen order across pages. Explicit ID zero means an
+  unlinked release. Missing identifiers and missing titles for linked shows
+  are errors. For results without a known cover, the window calls `PosterURL`
+  for visible rows. This reads the show's metadata without fetching episodes.
+- `/api/v1/bangumi/{id}` returns the title, cover, optional synopsis,
+  premiere date, external links and subtitle groups. Only HTTP(S) external
+  links without credentials are accepted. Premiere dates keep the existing
+  month/day/year display format.
+- `/api/v1/bangumi/{id}/episodes` returns recent releases across groups.
+  History adds `subtitleGroupId` and reads every page. An empty response
+  needs a matching zero-count group in the detail metadata.
 
-Episode table parsing reuses compiled selectors and reserves row storage
-from the table's row count. History subset validation needs an ID index only
-after a previous probe returned rows.
+List requests ask for 100 rows. The API sets the effective page size. Each
+page must agree with its position, count and continuation flag. A change in
+total, page size or cache key version invalidates a multi-page result.
+History rejects repeated release IDs, mismatched anime or group IDs, and
+inconsistent magnet, episode and torrent links. An interrupted read
+discards partial history.
 
-`Search` queries `/Home/Search?searchstr=...` and reads the anime cards under
-`.central-container .an-ul > li` (extracting each bangumi ID from
-`/Home/Bangumi/<id>`, title, and cover URL without a broadcast weekday). A real
-no-result page carrying `.no-subscribe-bangumi` or a `.central-container` with
-an `.episode-table` and no recommended anime cards returns an empty slice rather
-than an error; a missing or unrecognized structure returns `ErrStructure`, and a
-Cloudflare interstitial returns `ErrChallenge`.
-
-Episode rows read single text nodes directly and use goquery's full text
-extraction for nested markup. HTML and RSS reuse the validated HTTP URL to
-check the torrent filename against the episode ID. Simple magnet links have
-one literal `xt=urn:btih:` parameter. Encoded or multi-parameter links go
-through the standard URL query decoder.
-
-`document` guards one specific failure: the HTML parser repairs a truncated
-table, so a cut-off response would otherwise look like a legitimately short
-final history page. If an episode table is present but the body has no closing
-`</table>` (checked with a zero-allocation reverse ASCII case-insensitive scan),
-the response is `ErrStructure` rather than a short history.
-
-Season and weekday names arrive in Chinese and are mapped to internal values.
-Those literals are data from the source, not UI strings, and must not be
-translated.
+The API's `hash` field matches the episode ID embedded in RSS links. The
+numeric release `id` belongs to a different namespace. Source IDs remain
+separate from verified BT identities. Public Mikan download links resolve
+against the active line because the API can advertise HTTP even over HTTPS.
+Scheduled checks continue to use `/RSS/Bangumi` with `bangumiId` and
+`subgroupid`.
 
 ## Errors
 
 | Error | Means | Retry helps |
 | --- | --- | --- |
-| `ErrStructure` | The response parsed but is not the shape expected | No — the page changed |
+| `ErrStructure` | Malformed data or inconsistent pages | Only after the data changes |
 | `ErrChallenge` | An access challenge was served | Yes, later |
 | `ErrIncompleteHistory` | The history cannot be confirmed complete | Maybe |
 | `ErrNotFound` | The anime or group does not exist | No |
-| `ErrResponseTooLarge` | The body exceeded its cap | No |
+| `ErrResponseTooLarge` | The response exceeded the byte or item limit | No |
 | `*HTTPError` | A non-200 status | Depends on the status and `RetryAfter` |
 
 The difference between "unknown" and "empty" is load-bearing here: a history
@@ -175,14 +167,14 @@ because an empty list would silently mark every past release as new.
 ## Tests
 
 `internal/source` is the one package that talks to a real host. Its tests must
-not: a test that needs a page serves it from `httptest` out of
-`testdata/*.html`, captured from the real source. A test that genuinely needs the
+not: a test that needs a response serves it from `httptest` out of
+`testdata/`, captured from the real source. A test that genuinely needs the
 live host is skipped under `testing.Short()` and says in the PR that it was not
 run.
 
 Points a change is expected to prove:
 
-- A truncated episode table is `ErrStructure`, not a short history.
+- Truncated JSON and inconsistent pages fail without exposing partial history.
 - A challenge page is `ErrChallenge`, not `ErrStructure`.
 - A redirect to a non-HTTP scheme is refused.
 - A `Content-Length` larger than the cap is refused before reading.
@@ -200,4 +192,4 @@ Points a change is expected to prove:
 - A challenge is never reported as a parse failure, and a parse failure is never
   retried as if it were transient.
 - Source-side Chinese literals stay untranslated.
-- Parsers are checked against `testdata/` markup captured from the real source.
+- Parsers are checked against `testdata/` responses captured from the real source.

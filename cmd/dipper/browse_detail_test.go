@@ -5,8 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -109,12 +107,14 @@ func TestUIBrowseDetailAtNarrowWidth(t *testing.T) {
 }
 
 func TestBrowseSummaryCachesOnlyActiveResponse(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4071.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := sourceFixture(t, "bangumi-4071.json")
+	episodes := sourceFixture(t, "episodes-4071.json")
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/Home/Bangumi/4071" {
+		if request.URL.Path == "/api/v1/bangumi/4071/episodes" {
+			writer.Write(episodes)
+			return
+		}
+		if request.URL.Path != "/api/v1/bangumi/4071" {
 			t.Errorf("unexpected request: %s", request.URL)
 			http.NotFound(writer, request)
 			return
@@ -199,22 +199,16 @@ func TestBrowseSummaryCachesOnlyActiveResponse(t *testing.T) {
 }
 
 func TestUIBrowseDetailShowsGroupsMetadataAndReusesCachedDetail(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4071.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	historyBody, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "probe-b4063-g370-take65.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := sourceFixture(t, "bangumi-4071.json")
+	episodes := sourceFixture(t, "episodes-4071.json")
 	var detailCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
-		case request.URL.Path == "/Home/Bangumi/4071":
+		case request.URL.Path == "/api/v1/bangumi/4071/episodes":
+			writer.Write(episodes)
+		case request.URL.Path == "/api/v1/bangumi/4071":
 			detailCalls.Add(1)
 			writer.Write(body)
-		case request.URL.Path == "/Home/ExpandEpisodeTable":
-			writer.Write(historyBody)
 		case strings.HasPrefix(request.URL.Path, "/images/"):
 			http.NotFound(writer, request)
 		default:
@@ -262,7 +256,7 @@ func TestUIBrowseDetailShowsGroupsMetadataAndReusesCachedDetail(t *testing.T) {
 	}
 
 	uiClick(t, tester, "选择观看版本")
-	if state.Page != "detail" || state.DetailLoading || len(state.Groups) != 5 || state.Groups[0] != "LoliHouse" {
+	if state.Page != "detail" || state.DetailLoading || len(state.Groups) != 5 || state.Groups[1] != "LoliHouse" {
 		t.Fatalf("detail page did not reuse cached groups immediately: page=%q loading=%v groups=%v", state.Page, state.DetailLoading, state.Groups)
 	}
 	if got := detailCalls.Load(); got != 1 {
@@ -312,14 +306,14 @@ func TestUIBrowseDetailFollowedShowsGroupsAndOpensLibrary(t *testing.T) {
 }
 
 func TestUIBrowseDetailEmptySummaryReusesCacheAndEmptyGroupsState(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4063.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := sourceFixture(t, "bangumi-4063.json")
+	episodes := sourceFixture(t, "episodes-4063.json")
 	var detailCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
-		case request.URL.Path == "/Home/Bangumi/4063":
+		case request.URL.Path == "/api/v1/bangumi/4063/episodes":
+			writer.Write(episodes)
+		case request.URL.Path == "/api/v1/bangumi/4063":
 			detailCalls.Add(1)
 			writer.Write(body)
 		case strings.HasPrefix(request.URL.Path, "/images/"):
@@ -370,14 +364,14 @@ func TestUIBrowseDetailEmptySummaryReusesCacheAndEmptyGroupsState(t *testing.T) 
 }
 
 func TestUIBrowseDetailReloadsAfterCacheInvalidation(t *testing.T) {
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "bangumi-4071.html"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	body := sourceFixture(t, "bangumi-4071.json")
+	episodes := sourceFixture(t, "episodes-4071.json")
 	var routeOneCalls, routeTwoCalls atomic.Int32
 	routeOne := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
-		case request.URL.Path == "/Home/Bangumi/4071":
+		case request.URL.Path == "/api/v1/bangumi/4071/episodes":
+			writer.Write(episodes)
+		case request.URL.Path == "/api/v1/bangumi/4071":
 			routeOneCalls.Add(1)
 			writer.Write(body)
 		case strings.HasPrefix(request.URL.Path, "/images/"):
@@ -393,7 +387,9 @@ func TestUIBrowseDetailReloadsAfterCacheInvalidation(t *testing.T) {
 	failNext.Store(true)
 	routeTwo := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		switch {
-		case request.URL.Path == "/Home/Bangumi/4071":
+		case request.URL.Path == "/api/v1/bangumi/4071/episodes":
+			writer.Write(episodes)
+		case request.URL.Path == "/api/v1/bangumi/4071":
 			routeTwoCalls.Add(1)
 			if failNext.Swap(false) {
 				http.Error(writer, "temporary failure", http.StatusServiceUnavailable)

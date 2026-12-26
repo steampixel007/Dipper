@@ -2,12 +2,11 @@ package main
 
 import (
 	"context"
-	"html"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"testing"
 	"time"
 
@@ -17,12 +16,12 @@ import (
 func TestCatalogRefreshRetainsLoadedAnimeSummary(t *testing.T) {
 	state := uiFixture(t, "browse")
 	state.Subscriptions = nil
-	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "catalog-source.html"))
+	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/Home/BangumiCoverFlowByDayOfWeek" {
+		if request.URL.Path != "/api/v1/bangumi" {
 			t.Errorf("unexpected request: %s", request.URL)
 			http.NotFound(writer, request)
 			return
@@ -30,9 +29,13 @@ func TestCatalogRefreshRetainsLoadedAnimeSummary(t *testing.T) {
 		writer.Write(body)
 	}))
 	defer server.Close()
+	var catalog struct{ Items []struct{ CoverURL string } }
+	if err := json.Unmarshal(body, &catalog); err != nil {
+		t.Fatal(err)
+	}
 	var coverURLs []string
-	for _, match := range regexp.MustCompile(`data-src="([^"]+)"`).FindAllStringSubmatch(string(body), -1) {
-		coverURLs = append(coverURLs, server.URL+html.UnescapeString(match[1]))
+	for _, row := range catalog.Items {
+		coverURLs = append(coverURLs, server.URL+row.CoverURL)
 	}
 	coversMu.Lock()
 	for _, coverURL := range coverURLs {

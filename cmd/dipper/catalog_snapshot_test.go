@@ -84,14 +84,14 @@ func TestCatalogSnapshotCleansOnlyStaleTemps(t *testing.T) {
 
 func TestCatalogSnapshotRendersBeforeRefresh(t *testing.T) {
 	resetCoverCache(t)
-	catalog, err := os.ReadFile("../../internal/source/testdata/catalog-source.html")
+	catalog, err := os.ReadFile("../../internal/source/testdata/catalog.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	var requests atomic.Int32
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-		if request.URL.Path != "/Home/BangumiCoverFlowByDayOfWeek" {
+		if request.URL.Path != "/api/v1/bangumi" {
 			http.NotFound(response, request)
 			return
 		}

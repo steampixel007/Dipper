@@ -92,7 +92,7 @@ func TestSourceRouteSwitchReusesProbedCatalog(t *testing.T) {
 	}))
 	defer initial.Close()
 
-	const routeTwoMarkup = `<div class="sk-bangumi" data-dayofweek="2"><ul class="an-ul"><li><span data-bangumiid="42" data-src="/cover-b.png"></span><a class="an-text" href="/Home/Bangumi/42">线路二新番</a></li></ul></div>`
+	const routeTwoMarkup = `{"items":[{"id":42,"title":"线路二新番","dayOfWeek":"星期二","coverUrl":"/cover-b.png"}],"page":1,"pageSize":1,"total":1,"hasMore":false}`
 	var requests atomic.Int32
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		requests.Add(1)

@@ -323,7 +323,7 @@ origin with one catalog probe before committing it, reuses that probed catalog
 response directly on success instead of issuing a duplicate catalog fetch,
 rolls the client back on failure, and applies the saved origin at startup. The
 preference stores the ASCII origin URL, never the Chinese label, so rewording
-the label does not reset a user's choice. Line two (`mikanani.me`) is the
+the label does not reset a user's choice. Line one (`mikanani.me`) is the
 default when there is no saved origin. An explicit `--source` takes precedence
 at startup.
 
@@ -434,7 +434,7 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   layout, confirm whether to download aired episodes or follow future updates
   only, and optionally expand the per-episode detail list (`自选集数 / 查看明细`).
   The synopsis request caches the full `Detail` response (including each group's
-  detail-page `Preview`) per origin and anime ID so opening watch-version setup
+  first-page `Preview`) per origin and anime ID so opening watch-version setup
   reuses it without a second `Detail` fetch. A new setup defaults to the best
   subtitle group using those previews — preferring Chinese-subtitled groups with
   recognized versions and stronger episode coverage, breaking ties by the user's
@@ -518,12 +518,16 @@ opens a centered global search overlay (`global_search.go`) backed by
 `modalDialogHost`. Typing filters local data with zero network calls across
 followed anime, the active season, cached historical seasons in `catalog.json`,
 and previously searched anime in `search-cache.json`. Pressing Enter or
-clicking `搜全站` / `在蜜柑全站搜索「…」` queries Mikan's `/Home/Search`
+clicking `搜全站` / `在蜜柑全站搜索「…」` queries Mikan's `/api/v1/search`
 endpoint (reusing fresh origin-scoped cached results within 24 hours unless
 `刷新` is clicked), drops stale responses via `globalSearchRevision` /
 `globalSearchCancel`, and previews the selected anime inside the same overlay
 (as a split right pane on wide windows, or a single-pane drill-in with
-`返回搜索结果` on narrow windows and enlarged text). The preview reuses
+`返回搜索结果` on narrow windows and enlarged text). Search results reuse known
+covers. Visible remote results with missing covers resolve one poster URL at
+a time through the metadata endpoint and save it to the search cache. Scrolling,
+changing the query or closing the dialog can withdraw the request. Opening a
+preview takes priority. The preview reuses
 `detailCache` per origin and shows cover, broadcast metadata, synopsis,
 clickable subtitle-group chips, and external links; choosing `选择观看版本`, a
 subtitle group, `进入剧集库`, or `查看资源` closes the overlay and navigates

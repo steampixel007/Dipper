@@ -74,12 +74,12 @@ torrent URL has been resolved. The [source](subsystems/source.md) and
 
 ## Complete history before RSS updates
 
-Mikan's `ExpandEpisodeTable` accepts an absolute `take` count, not an offset or
-cursor. `internal/source/html.go` increases `take` until the endpoint returns
-fewer rows than requested; otherwise it reports incomplete history. RSS holds
-at most 100 recent entries, so it cannot establish all existing releases for a
-long-running anime. A new subscription uses the history list; scheduled checks
-use RSS for later updates. This is covered by `TestHistory1522AndRSS100`.
+Mikan Public API v1 returns releases in pages. `internal/source/episodes.go`
+uses a complete group preview or requests the group's full history, checking
+the total, page boundaries and release IDs before submission. The RSS window
+holds at most 100 recent entries. Scheduled checks use RSS for later updates
+and match the same source IDs as the initial history. See
+`TestPublicAPIHistoryPagesAndRSS` and `TestVersionSetupEndToEnd`.
 
 ## One owner of persistent state
 

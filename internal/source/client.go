@@ -27,20 +27,17 @@ type Anime struct {
 
 type Group struct {
 	ID, Name string
-	// Count is -1 when the detail page only contains a truncated preview.
-	Count int
-	// Preview holds the resources parsed from the detail page table. When Count
-	// is nonnegative it is the group's complete history; when Count is -1 it is
-	// a truncated preview and must not be treated as complete history.
+	// Count is -1 until the preview covers the group's complete history.
+	Count   int
 	Preview []Resource
 }
 
 type Resource struct {
 	// ID is the lowercase source episode ID, not a verified torrent infohash.
 	// Published retains the source's timezone-less text. RSS Magnet is empty;
-	// HTML history preserves the magnet explicitly supplied by the source.
+	// API history preserves the magnet explicitly supplied by the source.
 	ID, Title, Published, Magnet, TorrentURL string
-	// Size is bytes (HTML sizes are approximate), or zero when the source omits it.
+	// Size is bytes (API sizes are approximate), or zero when the source omits it.
 	Size int64
 }
 
@@ -83,8 +80,6 @@ type Client struct {
 	interval      time.Duration
 	coverInterval time.Duration
 	timeout       time.Duration
-	initialTake   int
-	maxTake       int
 }
 
 type originRate struct {
@@ -131,7 +126,7 @@ func newClient(baseURL string, resolveProxy func(*http.Request) (*url.URL, error
 		gate: make(chan struct{}, 1), coverGate: make(chan struct{}, MaxConcurrentCovers),
 		rates:    make(map[string]*originRate),
 		interval: 1500 * time.Millisecond, coverInterval: 750 * time.Millisecond,
-		timeout: 30 * time.Second, initialTake: 1000, maxTake: 128000,
+		timeout: 30 * time.Second,
 	}
 	return c
 }
@@ -331,7 +326,7 @@ func (c *Client) getOnce(ctx context.Context, rate *originRate, rawURL string, l
 		return nil, nil, err
 	}
 	req.Header.Set("User-Agent", "Dipper/0.1 (Mikan public source reader)")
-	req.Header.Set("Accept", "text/html,application/rss+xml,application/xml,image/*;q=0.9,*/*;q=0.5")
+	req.Header.Set("Accept", "application/json,application/rss+xml,application/xml,image/*;q=0.9,*/*;q=0.5")
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return nil, nil, fmt.Errorf("mikan: GET %s: %w", rawURL, err)
@@ -501,10 +496,9 @@ func OriginalCoverURL(raw string) string {
 	return u.String()
 }
 
-// Probe checks the source origin the way a real request reaches it, rate
-// limit and proxy included, without parsing the page it gets back.
+// Probe checks connectivity to the catalog API through the configured proxy.
 func (c *Client) Probe(ctx context.Context) error {
-	root, err := c.endpoint("/", nil)
+	root, err := c.endpoint(bangumiPath, nil)
 	if err != nil {
 		return err
 	}

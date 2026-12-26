@@ -18,8 +18,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/PuerkitoBio/goquery"
-
 	"github.com/steampixel007/Dipper/internal/proxy"
 )
 
@@ -70,44 +68,8 @@ func TestClientSendsRequestsThroughConfiguredProxy(t *testing.T) {
 	}
 }
 
-func TestCatalogRealSample(t *testing.T) {
-	body := fixture(t, "catalog-source.html")
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/Home/BangumiCoverFlowByDayOfWeek" || r.URL.Query().Get("year") != "2026" || r.URL.Query().Get("seasonStr") != "秋" {
-			t.Errorf("unexpected catalog URL: %s", r.URL)
-		}
-		w.Write(body)
-	})
-	items, err := c.Catalog(t.Context(), 2026, "秋")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(items) != 83 {
-		t.Fatalf("catalog has %d entries, want all 83 including unreleased titles", len(items))
-	}
-	if a := items[0]; a.ID != "4031" || a.Title != "天是红河岸" || a.Day != "2" || !strings.HasPrefix(a.Cover, c.base.String()+"/images/") {
-		t.Fatalf("first anime: %+v", a)
-	}
-	var unreleased, movie bool
-	for _, a := range items {
-		if a.Day != "" && (len(a.Day) != 1 || a.Day[0] < '0' || a.Day[0] > '6') {
-			t.Errorf("invalid UI day: %+v", a)
-		}
-		if a.ID == "3975" {
-			unreleased = strings.Contains(a.Title, "角落小伙伴") && a.Day == ""
-		}
-		if a.ID == "4122" {
-			movie = a.Day == ""
-		}
-	}
-	if !unreleased || !movie {
-		t.Fatal("unreleased/movie cards were lost")
-	}
-}
-
 func TestCatalogDeduplicatesAcrossDays(t *testing.T) {
-	body := `<div class="sk-bangumi" data-dayofweek="0"><ul class="an-ul"><li><span data-bangumiid="1" data-src="/cover.png"></span><a class="an-text" href="/Home/Bangumi/1">节目</a></li></ul></div>`
-	body += strings.Replace(body, `data-dayofweek="0"`, `data-dayofweek="3"`, 1)
+	body := `{"items":[{"id":1,"title":"节目","coverUrl":"/cover.png","dayOfWeek":"星期日"},{"id":1,"title":"节目","coverUrl":"/cover.png","dayOfWeek":"星期三"}],"page":1,"pageSize":2,"total":2,"hasMore":false}`
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) })
 	items, err := c.Catalog(t.Context(), 2025, "winter")
 	if err != nil || len(items) != 1 || items[0].Day != "0" {
@@ -115,16 +77,29 @@ func TestCatalogDeduplicatesAcrossDays(t *testing.T) {
 	}
 }
 
+func detailClient(t *testing.T, id string, body []byte) *Client {
+	t.Helper()
+	episodes := fixture(t, "episodes-"+id+".json")
+	return testClient(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/bangumi/" + id:
+			w.Write(body)
+		case "/api/v1/bangumi/" + id + "/episodes":
+			if r.URL.Query().Has("subtitleGroupId") {
+				t.Error("unexpected group filter on preview")
+			}
+			w.Write(episodes)
+		default:
+			http.NotFound(w, r)
+		}
+	})
+}
+
 func TestDetailRealSamples(t *testing.T) {
 	for _, id := range []string{"4063", "227"} {
 		t.Run(id, func(t *testing.T) {
-			body := fixture(t, "bangumi-"+id+".html")
-			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/Home/Bangumi/"+id {
-					t.Errorf("wrong detail path %s", r.URL)
-				}
-				w.Write(body)
-			})
+			body := fixture(t, "bangumi-"+id+".json")
+			c := detailClient(t, id, body)
 			detail, err := c.Detail(t.Context(), id)
 			if err != nil {
 				t.Fatal(err)
@@ -135,7 +110,7 @@ func TestDetailRealSamples(t *testing.T) {
 			found := false
 			for _, group := range detail.Groups {
 				if id == "4063" && group.ID == "370" {
-					found = group.Name == "LoliHouse" && group.Count == 3 && detail.Anime.Day == "1" && len(detail.Groups) == 4
+					found = group.Name == "LoliHouse" && group.Count == 7 && detail.Anime.Day == "1" && len(detail.Groups) == 4
 				}
 				if id == "227" && group.ID == "161" {
 					found = group.Name == "银色子弹字幕组" && group.Count == -1 && detail.Anime.Day == "0"
@@ -149,13 +124,8 @@ func TestDetailRealSamples(t *testing.T) {
 }
 
 func TestDetailGroupedSizeRealSample(t *testing.T) {
-	body := fixture(t, "bangumi-4071.html")
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/Home/Bangumi/4071" {
-			t.Errorf("wrong detail path %s", r.URL)
-		}
-		w.Write(body)
-	})
+	body := fixture(t, "bangumi-4071.json")
+	c := detailClient(t, "4071", body)
 	detail, err := c.Detail(t.Context(), "4071")
 	if err != nil {
 		t.Fatal(err)
@@ -167,10 +137,10 @@ func TestDetailGroupedSizeRealSample(t *testing.T) {
 		name  string
 		count int
 	}{
-		"370":  {"LoliHouse", 6},
-		"1256": {"Nix-Raws", 6},
-		"615":  {"Kirara Fantasia", -1},
-		"583":  {"ANi", 6},
+		"370":  {"LoliHouse", 13},
+		"1256": {"Nix-Raws", 12},
+		"615":  {"Kirara Fantasia", 35},
+		"583":  {"ANi", 12},
 		"202":  {"生肉/不明字幕", 2},
 	}
 	if len(detail.Groups) != len(want) {
@@ -209,117 +179,30 @@ func TestParseSizeGroupedThousands(t *testing.T) {
 	}
 }
 
-func TestHistory1522AndRSS100(t *testing.T) {
-	first := fixture(t, "probe-b227-g161-take1000.html")
-	full := fixture(t, "probe-b227-g161-take1523.html")
+func TestRSSWindow(t *testing.T) {
 	rss := fixture(t, "rss-227-161.xml")
-	var takes []int
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/Home/ExpandEpisodeTable":
-			q := r.URL.Query()
-			if q.Get("bangumiId") != "227" || q.Get("subtitleGroupId") != "161" || q.Get("offset") != "" || q.Get("page") != "" {
-				t.Errorf("wrong history parameters: %s", r.URL)
-			}
-			take, _ := strconv.Atoi(q.Get("take"))
-			takes = append(takes, take)
-			if take == 1000 {
-				w.Write(first)
-			} else if take > 1522 {
-				w.Write(full)
-			} else {
-				t.Errorf("unexpected take %d", take)
-				w.WriteHeader(500)
-			}
-		case "/RSS/Bangumi":
-			if r.URL.Query().Get("subgroupid") != "161" {
-				t.Error("missing RSS subgroupid")
-			}
-			w.Write(rss)
-		default:
-			t.Errorf("unexpected request %s", r.URL)
-			w.WriteHeader(404)
+		if r.URL.Path != "/RSS/Bangumi" || r.URL.Query().Get("subgroupid") != "161" {
+			t.Errorf("wrong RSS request: %s", r.URL)
 		}
+		w.Write(rss)
 	})
-	history, err := c.History(t.Context(), "227", "161")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(history) != 1522 || fmt.Sprint(takes) != "[1000 2000]" {
-		t.Fatalf("history=%d takes=%v", len(history), takes)
-	}
-	if history[0].ID != "3039d91aff2ab0dd0f2946df88e4aa3499050b88" || history[0].Published != "2026/10/18 01:13" || history[0].Size != 380003942 {
-		t.Fatalf("unexpected first episode %+v", history[0])
-	}
-	if !strings.HasPrefix(history[1521].Published, "2015/06/13") {
-		t.Fatalf("oldest episode lost: %+v", history[1521])
-	}
 	feed, err := c.Feed(t.Context(), "227", "161")
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(feed) != 100 {
+		t.Fatalf("RSS window: %d, %v", len(feed), err)
 	}
-	if len(feed) != 100 {
-		t.Fatalf("RSS count %d, want 100", len(feed))
-	}
-	for i, item := range feed {
-		if item.ID != history[i].ID || item.Magnet != "" || item.TorrentURL == "" || history[i].Magnet == "" || item.Size <= 0 || strings.HasSuffix(item.Published, "Z") {
-			t.Fatalf("RSS resource %d mismatch: %+v", i, item)
-		}
-	}
-}
-
-func TestHistoryExactTakeMustRequestMore(t *testing.T) {
-	full := fixture(t, "probe-b227-g161-take1522.html")
-	requests := 0
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		requests++
-		w.Write(full)
-	})
-	c.initialTake = 1522
-	items, err := c.History(t.Context(), "227", "161")
-	if err != nil || len(items) != 1522 || requests != 2 {
-		t.Fatalf("len=%d requests=%d err=%v", len(items), requests, err)
-	}
-	c.maxTake = 1522
-	items, err = c.History(t.Context(), "227", "161")
-	if !errors.Is(err, ErrIncompleteHistory) || items != nil {
-		t.Fatalf("limit must not return partial history: len=%d err=%v", len(items), err)
-	}
-}
-
-func TestShortHistoryAndRSS(t *testing.T) {
-	html := fixture(t, "probe-b4063-g370-take65.html")
-	rss := fixture(t, "rss-4063-370.xml")
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/RSS/Bangumi" {
-			w.Write(rss)
-		} else {
-			w.Write(html)
-		}
-	})
-	history, err := c.History(t.Context(), "4063", "370")
-	if err != nil {
-		t.Fatal(err)
-	}
-	feed, err := c.Feed(t.Context(), "4063", "370")
-	if err != nil || len(history) != 3 || len(feed) != 3 {
-		t.Fatalf("history=%d feed=%d err=%v", len(history), len(feed), err)
-	}
-	if feed[0].Size != 512124512 || feed[0].Published != "2026-10-20T14:19:00" {
-		t.Fatalf("bad RSS extension parsing: %+v", feed[0])
-	}
-	for i := range history {
-		if history[i].ID != feed[i].ID || !strings.HasPrefix(history[i].TorrentURL, c.base.String()+"/Download/") {
-			t.Fatalf("short history mismatch: %+v vs %+v", history[i], feed[i])
+	for _, item := range feed {
+		if item.Magnet != "" || item.TorrentURL == "" || item.Size <= 0 || strings.HasSuffix(item.Published, "Z") {
+			t.Fatalf("bad RSS row: %+v", item)
 		}
 	}
 }
 
 func TestEmptyHistoryIsVerified(t *testing.T) {
-	empty := fixture(t, "probe-b227-g999999-take65.html")
-	detail := fixture(t, "bangumi-227.html")
+	empty := fixture(t, "history-empty.json")
+	detail := fixture(t, "bangumi-227.json")
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/Home/Bangumi/") {
+		if r.URL.Path == "/api/v1/bangumi/227" {
 			w.Write(detail)
 		} else {
 			w.Write(empty)
@@ -332,47 +215,6 @@ func TestEmptyHistoryIsVerified(t *testing.T) {
 	items, err = c.History(t.Context(), "227", "161")
 	if !errors.Is(err, ErrIncompleteHistory) || items != nil {
 		t.Fatalf("false empty group: items=%v err=%v", items, err)
-	}
-}
-
-func TestHistoryRejectsRegressionAndDuplicates(t *testing.T) {
-	body := fixture(t, "probe-b4063-g370-take65.html")
-	for _, mode := range []string{"regression", "duplicate", "malformed", "truncated"} {
-		t.Run(mode, func(t *testing.T) {
-			first, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
-			if err != nil {
-				t.Fatal(err)
-			}
-			first.Find("tbody tr").Slice(2, 3).Remove()
-			firstHTML, _ := first.Html()
-			second, _ := goquery.NewDocumentFromReader(bytes.NewReader(body))
-			switch mode {
-			case "regression":
-				second.Find("tbody tr").First().Remove()
-			case "duplicate":
-				second.Find("tbody").AppendSelection(second.Find("tbody tr").First().Clone())
-			case "malformed":
-				second.Find("tbody tr").Last().Find(".magnet-link-wrap").Remove()
-			}
-			secondHTML, _ := second.Html()
-			if mode == "truncated" {
-				secondHTML = strings.Split(secondHTML, "</tbody>")[0]
-			}
-			count := 0
-			c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-				count++
-				if count == 1 {
-					io.WriteString(w, firstHTML)
-				} else {
-					io.WriteString(w, secondHTML)
-				}
-			})
-			c.initialTake = 2
-			items, err := c.History(t.Context(), "4063", "370")
-			if !errors.Is(err, ErrIncompleteHistory) || items != nil {
-				t.Fatalf("%s must fail: len=%d err=%v", mode, len(items), err)
-			}
-		})
 	}
 }
 
@@ -793,14 +635,14 @@ func (repeatingReader) Read(p []byte) (int, error) {
 }
 
 func TestRedirectedOriginResolvesResourceURLs(t *testing.T) {
-	body := fixture(t, "probe-b4063-g370-take65.html")
+	body := bytes.ReplaceAll(fixture(t, "history-4063-370.json"), []byte("http://mikanani.me/Download/"), []byte("/Download/"))
 	destination := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(body) }))
 	defer destination.Close()
 	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, destination.URL+r.URL.RequestURI(), http.StatusFound)
 	})
 	items, err := c.History(t.Context(), "4063", "370")
-	if err != nil || len(items) != 3 || !strings.HasPrefix(items[0].TorrentURL, destination.URL+"/Download/") {
+	if err != nil || len(items) != 7 || !strings.HasPrefix(items[0].TorrentURL, destination.URL+"/Download/") {
 		t.Fatalf("redirected resource URLs: %+v err=%v", items, err)
 	}
 }
@@ -828,32 +670,26 @@ func TestInvalidInputsDoNotRequest(t *testing.T) {
 }
 
 func TestDetailPopulatesGroupPreviews(t *testing.T) {
-	body := fixture(t, "bangumi-4071.html")
-	c := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Write(body)
-	})
-	detail, err := c.Detail(t.Context(), "4071")
+	c := detailClient(t, "227", fixture(t, "bangumi-227.json"))
+	detail, err := c.Detail(t.Context(), "227")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(detail.Groups) == 0 {
-		t.Fatal("expected subtitle groups")
-	}
-	sawComplete, sawTruncated := false, false
-	for _, g := range detail.Groups {
-		if g.Count >= 0 {
-			sawComplete = true
-			if len(g.Preview) != g.Count {
-				t.Fatalf("group %s: complete preview len=%d, count=%d", g.Name, len(g.Preview), g.Count)
+	var complete, partial, missing bool
+	for _, group := range detail.Groups {
+		switch {
+		case group.Count >= 0:
+			complete = true
+			if len(group.Preview) != group.Count {
+				t.Fatalf("incomplete preview accepted for %s", group.ID)
 			}
-		} else {
-			sawTruncated = true
-			if len(g.Preview) == 0 {
-				t.Fatalf("group %s: truncated group missing preview rows", g.Name)
-			}
+		case len(group.Preview) > 0:
+			partial = true
+		default:
+			missing = true
 		}
 	}
-	if !sawComplete || !sawTruncated {
-		t.Fatalf("fixture did not cover both complete (%v) and truncated (%v) groups", sawComplete, sawTruncated)
+	if !complete || !partial || !missing {
+		t.Fatalf("complete=%v partial=%v missing=%v", complete, partial, missing)
 	}
 }

@@ -43,14 +43,15 @@ func TestEpisodeMagnetMatchesFastPathWithTrackers(t *testing.T) {
 }
 
 func TestParseCapturedHistoryTightAllocationBudget(t *testing.T) {
-	table, base := historyParseFixture(t)
+	items, base := historyParseFixture(t)
 	allocs := testing.AllocsPerRun(3, func() {
-		items, err := parseTable(table, base)
-		if err != nil || len(items) != 1522 {
-			t.Fatalf("parse history: %d releases, %v", len(items), err)
+		for _, e := range items {
+			if _, err := e.resource(base, "4063", "370"); err != nil {
+				t.Fatal(err)
+			}
 		}
 	})
-	if perRelease := allocs / 1522; perRelease > 3 {
+	if perRelease := allocs / float64(len(items)); perRelease > 3 {
 		t.Fatalf("history parser allocated %.2f times per release, want <= 3", perRelease)
 	}
 }

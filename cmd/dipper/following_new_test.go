@@ -14,12 +14,12 @@ func TestUIFollowedResourcesMarkNewReleases(t *testing.T) {
 	defer cleanup()
 	state.Ctx, state.Source = context.Background(), source.New(server.URL)
 	sub := state.Subscriptions[0]
-	sub.AnimeID, sub.GroupID, sub.GroupName = "227", "161", "字幕组161"
+	sub.AnimeID, sub.GroupID, sub.GroupName = "4063", "370", "LoliHouse"
 	state.Subscriptions[0] = sub
 	updates := make(chan func(), 4)
 	state.Update = func(update func()) { updates <- update }
 	tester := newTestUI(t, state.view, 1320, 860)
-	uiClick(t, tester, "打开追番 字幕组161")
+	uiClick(t, tester, "打开追番 "+sub.GroupName)
 	uiClick(t, tester, "更多操作")
 	uiClick(t, tester, "查看资源")
 	deadline := time.NewTimer(10 * time.Second)

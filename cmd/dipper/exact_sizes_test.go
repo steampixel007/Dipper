@@ -171,17 +171,17 @@ func TestDownloadSizeProjectionPreservesBytes(t *testing.T) {
 
 func queuedHistoryUpdate(t *testing.T) (*State, func()) {
 	t.Helper()
-	html, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "probe-b4063-g370-take65.html"))
+	body, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "history-4063-370.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/Home/ExpandEpisodeTable" {
+		if r.URL.Path != "/api/v1/bangumi/4063/episodes" {
 			t.Errorf("unexpected source request %s", r.URL.Path)
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = w.Write(html)
+		_, _ = w.Write(body)
 	}))
 	t.Cleanup(server.Close)
 	s := uiFixture(t, "detail")
@@ -218,7 +218,7 @@ func TestHistoryResourceProjectionPreservesBytes(t *testing.T) {
 	s, update := queuedHistoryUpdate(t)
 	update()
 	s.historyCancel()
-	if s.HistoryError != "" || s.HistoryLoading || len(s.ResourceList) != 3 || len(s.History) != 3 {
+	if s.HistoryError != "" || s.HistoryLoading || len(s.ResourceList) != 7 || len(s.History) != 7 {
 		t.Fatalf("history error=%q loading=%v resources=%d source=%d", s.HistoryError, s.HistoryLoading, len(s.ResourceList), len(s.History))
 	}
 	for index, resource := range s.ResourceList {

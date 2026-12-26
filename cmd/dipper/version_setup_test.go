@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha1"
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -60,15 +61,18 @@ func versionTestTorrent(index int) (string, string) {
 	return fmt.Sprintf("%x", sha1.Sum([]byte(info))), "d4:info" + info + "e"
 }
 
-func versionTestTable(releases []versionTestRelease) string {
-	var table strings.Builder
-	table.WriteString(`<div class="episode-table"><table><tbody>`)
-	for index, release := range releases {
-		id, _ := versionTestTorrent(index)
-		fmt.Fprintf(&table, `<tr><td><a class="magnet-link-wrap" href="/Home/Episode/%[1]s">%[2]s</a><button data-magnet="magnet:?xt=urn:btih:%[1]s"></button></td><td>%[3]d MB</td><td>2026-10-23 08:00:00</td><td><a href="/Download/20261023/%[1]s.torrent">下载</a></td></tr>`, id, html.EscapeString(release.title), release.size)
+func versionTestEpisodes(animeID, groupID, offset int, releases []versionTestRelease) []map[string]any {
+	rows := make([]map[string]any, 0, len(releases))
+	for i, release := range releases {
+		id, _ := versionTestTorrent(i + offset)
+		rows = append(rows, map[string]any{"bangumiId": animeID, "subtitleGroupId": groupID, "hash": id, "title": release.title,
+			"magnetUrl": "magnet:?xt=urn:btih:" + id, "size": fmt.Sprintf("%d MB", release.size), "publishedAt": "2026-10-23T08:00:00", "torrentUrl": "/Download/20261023/" + id + ".torrent"})
 	}
-	table.WriteString(`</tbody></table></div>`)
-	return table.String()
+	return rows
+}
+
+func writeVersionPage(w http.ResponseWriter, rows []map[string]any, total int) {
+	json.NewEncoder(w).Encode(map[string]any{"items": rows, "page": 1, "pageSize": len(rows), "total": total, "hasMore": len(rows) < total})
 }
 
 func awaitVersionState(t *testing.T, updates chan func(), ready func() bool) {
@@ -102,16 +106,17 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 	}
 	handler := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
-		case "/Home/Bangumi/1":
-			io.WriteString(w, `<div class="bangumi-title">示例番剧<a class="mikan-rss" href="/RSS/Bangumi?bangumiId=1"></a></div><div class="bangumi-poster" style="background-image:url('/cover.png')"></div><div class="leftbar-nav"></div><div class="central-container">`)
-			io.WriteString(w, `<div class="subgroup-text" id="2"><a href="/Home/PublishGroup/2">较少资源组</a></div>`+versionTestTable(history[3:4]))
-			io.WriteString(w, `<div class="subgroup-text" id="3"><a href="/Home/PublishGroup/3">最多资源组</a></div>`+versionTestTable(history[:1]))
-			io.WriteString(w, `<button class="js-expand-episode" data-bangumiid="1" data-subtitlegroupid="3"></button></div>`)
-		case "/Home/ExpandEpisodeTable":
-			if req.URL.Query().Get("subtitleGroupId") == "3" {
-				io.WriteString(w, versionTestTable(history))
-			} else {
-				io.WriteString(w, versionTestTable(history[3:4]))
+		case "/api/v1/bangumi/1":
+			io.WriteString(w, `{"id":1,"title":"示例番剧","coverUrl":"/cover.png","subtitleGroups":[{"id":2,"name":"较少资源组","episodeCount":1},{"id":3,"name":"最多资源组","episodeCount":5}]}`)
+		case "/api/v1/bangumi/1/episodes":
+			switch req.URL.Query().Get("subtitleGroupId") {
+			case "3":
+				writeVersionPage(w, versionTestEpisodes(1, 3, 0, history), len(history))
+			case "":
+				rows := versionTestEpisodes(1, 2, 3, history[3:4])
+				writeVersionPage(w, append(rows, versionTestEpisodes(1, 3, 0, history[:1])...), len(history)+1)
+			default:
+				http.NotFound(w, req)
 			}
 		case "/RSS/Bangumi":
 			if req.URL.Query().Get("subgroupid") != "3" {
@@ -141,7 +146,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 	t.Run("truncated-preview-allows-switching-group-and-blocks-submit", func(t *testing.T) {
 		releaseHistory := make(chan struct{})
 		slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-			if req.URL.Path == "/Home/ExpandEpisodeTable" && req.URL.Query().Get("subtitleGroupId") == "3" {
+			if req.URL.Path == "/api/v1/bangumi/1/episodes" && req.URL.Query().Get("subtitleGroupId") == "3" {
 				select {
 				case <-releaseHistory:
 				case <-req.Context().Done():
@@ -320,10 +325,14 @@ func TestBrowseDetailCacheAvoidsDuplicateDetailFetch(t *testing.T) {
 	detailCalls, historyCalls := 0, 0
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		switch req.URL.Path {
-		case "/Home/Bangumi/99":
+		case "/api/v1/bangumi/99":
 			detailCalls++
-			io.WriteString(w, `<div class="bangumi-title">示例番剧<a class="mikan-rss" href="/RSS/Bangumi?bangumiId=99"></a></div><div class="bangumi-poster" style="background-image:url('/cover.png')"></div><div class="leftbar-nav"></div><div class="central-container"><div class="header2-desc">一段简短介绍。</div><div class="subgroup-text" id="10"><a href="/Home/PublishGroup/10">风车</a></div>`+versionTestTable(releases)+`</div>`)
-		case "/Home/ExpandEpisodeTable":
+			io.WriteString(w, `{"id":99,"title":"示例番剧","description":"一段简短介绍。","coverUrl":"/cover.png","subtitleGroups":[{"id":10,"name":"风车","episodeCount":2}]}`)
+		case "/api/v1/bangumi/99/episodes":
+			if !req.URL.Query().Has("subtitleGroupId") {
+				writeVersionPage(w, versionTestEpisodes(99, 10, 0, releases), 2)
+				return
+			}
 			historyCalls++
 			http.NotFound(w, req)
 		default:

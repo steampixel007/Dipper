@@ -468,14 +468,14 @@ func TestCoverColdFirstBatchStartsBeforeAnyResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	const firstBatch = 6
-	catalog, err := os.ReadFile("../../internal/source/testdata/catalog-source.html")
+	catalog, err := os.ReadFile("../../internal/source/testdata/catalog.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	starts := make(chan struct{}, firstBatch)
 	release := make(chan struct{})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/Home/BangumiCoverFlowByDayOfWeek" {
+		if r.URL.Path == "/api/v1/bangumi" {
 			_, _ = w.Write(catalog)
 			return
 		}
