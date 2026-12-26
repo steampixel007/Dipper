@@ -476,50 +476,75 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 	s.projectTransfers(snapshots)
 }
 
+func sameTransferOrder(previous, current []downloader.Snapshot) bool {
+	if previous == nil || len(previous) != len(current) {
+		return false
+	}
+	for i := range previous {
+		if previous[i].ID != current[i].ID {
+			return false
+		}
+	}
+	return true
+}
+
 func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	previous := s.projectedSnapshots
-	sameOrder := previous != nil && slices.EqualFunc(previous, snapshots, func(a, b downloader.Snapshot) bool {
-		return a.ID == b.ID
-	})
-	followChanged, watchChanged, completionChanged := !sameOrder, !sameOrder, !sameOrder
+	sameOrder := sameTransferOrder(previous, snapshots)
+	watchChanged, completionChanged, historyChanged := !sameOrder, !sameOrder, !sameOrder
 	if sameOrder {
-		for i, snap := range snapshots {
-			if snap == previous[i] {
+		changedAnime := make(map[string]bool)
+		for i := range snapshots {
+			if snapshots[i] == previous[i] {
 				continue
 			}
+			snap := snapshots[i]
 			index, found := s.downloadLookup.byHash[snap.ID]
 			if !found {
 				continue
 			}
 			old := s.Downloads[index]
 			current := s.projectTransfer(index, snap, true)
-			followChanged = followChanged || old.Progress != current.Progress ||
+			if old.Progress != current.Progress ||
 				old.CompletedBytes != current.CompletedBytes || old.Bytes != current.Bytes ||
-				downloadState(old) != downloadState(current)
+				downloadState(old) != downloadState(current) {
+				changedAnime[current.AnimeID] = true
+			}
+			historyChanged = historyChanged || old.Failed != current.Failed || downloadInQueue(old) != downloadInQueue(current)
 			watchChanged = watchChanged || old.isCompleted() != current.isCompleted()
 			completionChanged = completionChanged || watchChanged || old.Failed != current.Failed
 		}
+		if len(changedAnime) > 0 {
+			s.recomputeFollowProgress(changedAnime)
+		}
 	} else {
-		byID := make(map[string]downloader.Snapshot, len(snapshots))
-		for _, snap := range snapshots {
-			byID[snap.ID] = snap
+		byID := make(map[string]int, len(snapshots))
+		for i := range snapshots {
+			byID[snapshots[i].ID] = i
 		}
-		for i, base := range s.downloadBases {
-			snap, exists := byID[base.ID]
-			s.projectTransfer(i, snap, exists)
+		for i := range s.downloadBases {
+			if j, ok := byID[s.downloadBases[i].ID]; ok {
+				s.projectTransfer(i, snapshots[j], true)
+			} else {
+				s.projectTransfer(i, downloader.Snapshot{}, false)
+			}
 		}
+		s.recomputeFollowProgress(nil)
 	}
 	s.projectedSnapshots = snapshots
-	if followChanged {
-		s.recomputeFollowProgress()
-	}
 	if watchChanged {
 		s.recomputeWatchSummaries()
 	}
 	if completionChanged {
+		s.resourceListCache.planReady = false
 		s.observeDownloadCompletions(s.Downloads)
 	}
-	s.invalidateDownloadQueueCache()
+	if historyChanged {
+		s.invalidateDownloadQueueCache()
+	} else {
+		// Group ETAs and speeds may change while history membership stays fixed.
+		s.invalidateDownloadQueueRows()
+	}
 }
 
 func (s *State) projectTransfer(index int, snap downloader.Snapshot, exists bool) Download {
@@ -567,35 +592,36 @@ func (s *State) projectTransfer(index int, snap downloader.Snapshot, exists bool
 	return d
 }
 
-func (s *State) recomputeFollowProgress() {
+func (s *State) recomputeFollowProgress(changedAnime map[string]bool) {
 	type followProgress struct {
 		known, done, count, sum float64
 		completed               int
 		active, queued          bool
 	}
-	weights := make(map[string]followProgress, len(s.Subscriptions))
-	for _, d := range s.Downloads {
-		w := weights[d.AnimeID]
-		w.count++
-		w.sum += d.Progress
-		if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {
-			w.known += float64(bytes)
-			w.done += float64(downloadDoneBytes(d))
-		}
-		if d.Progress >= 1 && !d.Failed {
-			w.completed++
-		}
-		switch downloadState(d) {
-		case downloadsDownloading:
-			w.active = true
-		case downloadsQueued:
-			w.queued = true
-		}
-		weights[d.AnimeID] = w
-	}
 	for i := range s.Subscriptions {
 		v := &s.Subscriptions[i]
-		w := weights[v.AnimeID]
+		if changedAnime != nil && !changedAnime[v.AnimeID] {
+			continue
+		}
+		var w followProgress
+		for _, index := range s.downloadLookup.byAnime[v.AnimeID] {
+			d := s.Downloads[index]
+			w.count++
+			w.sum += d.Progress
+			if bytes := sizeBytes(d.Bytes, d.MB); bytes > 0 {
+				w.known += float64(bytes)
+				w.done += float64(downloadDoneBytes(d))
+			}
+			if d.Progress >= 1 && !d.Failed {
+				w.completed++
+			}
+			switch downloadState(d) {
+			case downloadsDownloading:
+				w.active = true
+			case downloadsQueued:
+				w.queued = true
+			}
+		}
 		v.Active, v.Queued = !v.Paused && w.active, !v.Paused && w.queued
 		v.Completed = w.completed
 		v.Progress = 0

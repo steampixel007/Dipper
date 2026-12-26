@@ -28,6 +28,8 @@ type Core struct {
 	opts     Options
 	mu       sync.Mutex
 	revision uint64
+	// Delivery passes share this immutable projection until the next non-playback commit.
+	deliveryCache *deliverySnapshot
 	// A player flush can write a file and its task in two consecutive commits.
 	progress [2]WatchRecord
 	// delivery is the single slot that serializes every admission and removal.
@@ -265,6 +267,7 @@ func (c *Core) commitTx(ctx context.Context, progress *WatchRecord, fn func(*sql
 	}
 	c.revision++
 	if progress == nil {
+		c.deliveryCache = nil
 		c.progress = [2]WatchRecord{}
 	} else {
 		c.progress[0], c.progress[1] = c.progress[1], *progress

@@ -868,7 +868,7 @@ func (s *State) loadGroupHistory(index int) {
 		return
 	}
 	if index < len(s.GroupPreviews) && len(s.GroupPreviews[index]) > 0 {
-		s.setPreviewHistory(s.groupPreviewData(index).resources)
+		s.setPreviewHistory(s.groupPreviewData(index))
 	}
 	s.refreshHistory()
 }
@@ -951,6 +951,7 @@ func (s *State) refreshHistory() {
 		var preview groupPreviewEntry
 		if err == nil {
 			preview = computeGroupPreviewEntry(rows)
+			preview.historyHashes(rows)
 		}
 		s.Update(func() {
 			if rev != s.historyRevision || s.AnimeID != animeID || ctx.Err() != nil {
@@ -973,7 +974,7 @@ func (s *State) refreshHistory() {
 					s.groupPreviewCache[groupIndex] = preview
 				}
 			}
-			s.publishHistory(rows, preview.resources)
+			s.publishHistory(rows, &preview)
 		})
 	}()
 }
@@ -1001,32 +1002,33 @@ func parseResources(list []Resource, rows []source.Resource) {
 	}
 }
 
-func (s *State) setPreviewHistory(resources []Resource) {
+func (s *State) setPreviewHistory(preview groupPreviewEntry) {
 	s.HistoryPreviewOnly = true
 	s.HistoryError = ""
 	s.History = nil
 	s.historyHashes = nil
-	s.setResourceList(resources)
-	s.setupVersions()
+	s.setResourceList(preview.resources)
+	s.setupVersionsFrom(&preview)
 	s.initSelection()
 }
 
 func (s *State) setHistory(rows []source.Resource) {
 	if s.Group >= 0 && s.Group < len(s.groupPreviewCache) && s.groupPreviewCache[s.Group].matches(rows) {
-		s.publishHistory(rows, s.groupPreviewCache[s.Group].resources)
+		s.publishHistory(rows, &s.groupPreviewCache[s.Group])
 		return
 	}
-	s.publishHistory(rows, buildResources(rows))
+	preview := computeGroupPreviewEntry(rows)
+	s.publishHistory(rows, &preview)
 }
 
-func (s *State) publishHistory(rows []source.Resource, resources []Resource) {
+func (s *State) publishHistory(rows []source.Resource, preview *groupPreviewEntry) {
 	s.HistoryPreviewOnly = false
 	s.HistoryLoading = false
 	s.HistoryError = ""
 	s.History = rows
-	s.historyHashes = buildResourceHashes(coreResources(rows))
-	s.setResourceList(resources)
-	s.setupVersions()
+	s.historyHashes = preview.historyHashes(rows)
+	s.setResourceList(preview.resources)
+	s.setupVersionsFrom(preview)
 	s.initSelection()
 	s.Notice = fmt.Sprintf("已加载 %d 条历史资源", len(rows))
 }

@@ -55,8 +55,12 @@ path. The core revision skips unchanged SQLite reads. The downloader compares
 against the last published snapshot, so an idle poll can reuse both projections
 and skip the window update. With stable task membership, a transfer-only poll
 updates changed download rows through the existing task index. Speed changes
-keep the follow and watch summaries. Progress and status changes update the
-affected summaries and completion tracking.
+keep the follow and watch summaries. Progress and status changes use the
+anime-to-download index to recalculate progress for affected follows. Changes
+to speed and progress refresh group ETAs and speed totals while reusing the
+history indices until queue membership, failure state or task order changes.
+Submission plans survive transfer updates until the task list, completion
+or failure state changes.
 Playback-only refreshes apply the committed file and task records in order.
 Task progress invalidates the affected library's resume choice, and watched
 status changes refresh the follow counts. Transfer speed changes reuse the
@@ -75,11 +79,17 @@ cached until their underlying inputs change.
 The detail and history workers parse each group's releases before publishing
 the result. Large groups use up to four workers writing disjoint ranges in
 source order. The current anime's group picker, recent rows and selection
-share those releases. Selecting a cached group cancels an outstanding history
-request and discards queued results for the old selection.
+share those releases. Each selection sorts its own copy of the version options.
+Reopening a group reuses the resource hashes after checking the magnets as well
+as the preview fields. When each match has a distinct, known episode number,
+changing a checkbox leaves the episode choices valid. Selecting a cached group
+cancels an outstanding history request and discards queued results for the old
+selection.
 `refresh_performance_test.go` checks reuse, ordering and allocation growth.
 
-Publishing a new resource history invalidates its content signature. Preview
+Publishing a new resource history invalidates its content signature. Reusing
+the same immutable rows preserves their sort order and rule matches but
+invalidates the submission plan in case the magnets changed. Preview
 and comparison rows reuse the formatted episode, size, and version labels
 until the matching or filter inputs change. Above 32 results, both views
 mount rows in the existing scroll viewport plus three rows on either side.

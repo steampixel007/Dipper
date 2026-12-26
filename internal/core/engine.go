@@ -958,13 +958,39 @@ func (c *Core) flushFrom(ctx context.Context, onlyID string, replay, force bool,
 	return c.flushLocked(ctx, onlyID, "", replay, force, snap)
 }
 
-// A delivery pass can reuse its own read-only state until a commit intervenes.
 type deliverySnapshot struct {
-	State
-	revision uint64
+	Subscriptions []Subscription
+	Tasks         []TaskRecord
+	revision      uint64
 }
 
-func (snap *deliverySnapshot) refresh(c *Core) error {
+// Keep deadlines and pending work without retaining the completed library.
+// Only startup replay needs accepted tasks with no outstanding error.
+func scheduledDelivery(state State) *deliverySnapshot {
+	snap := &deliverySnapshot{Subscriptions: make([]Subscription, len(state.Subscriptions))}
+	for i, sub := range state.Subscriptions {
+		next := &snap.Subscriptions[i]
+		*next = Subscription{
+			ID: sub.ID, Revision: sub.Revision, Paused: sub.Paused, NextCheck: sub.NextCheck,
+		}
+		for key, item := range sub.Items {
+			if item.Status == ItemPending {
+				if next.Items == nil {
+					next.Items = make(map[string]Item)
+				}
+				next.Items[key] = item
+			}
+		}
+	}
+	for _, record := range state.Tasks {
+		if !record.Accepted || record.Removing || record.LastError != "" {
+			snap.Tasks = append(snap.Tasks, record)
+		}
+	}
+	return snap
+}
+
+func (snap *deliverySnapshot) refresh(c *Core, replay bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -973,11 +999,21 @@ func (snap *deliverySnapshot) refresh(c *Core) error {
 	if snap.revision == c.revision {
 		return nil
 	}
+	if !replay && c.deliveryCache != nil {
+		*snap = *c.deliveryCache
+		snap.revision = c.revision
+		return nil
+	}
 	state, err := c.snapshotLocked(false)
 	if err != nil {
 		return err
 	}
-	snap.State, snap.revision = state, c.revision
+	c.deliveryCache = scheduledDelivery(state)
+	*snap = *c.deliveryCache
+	if replay {
+		snap.Tasks = state.Tasks
+	}
+	snap.revision = c.revision
 	return nil
 }
 
@@ -996,7 +1032,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 		return err
 	}
 	var errs []error
-	err := snap.refresh(c)
+	err := snap.refresh(c, replay)
 	if err != nil {
 		return err
 	}
@@ -1080,9 +1116,12 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			}
 		}
 	}
-	err = snap.refresh(c)
+	err = snap.refresh(c, replay)
 	if err != nil {
 		return err
+	}
+	if len(snap.Tasks) == 0 {
+		return errors.Join(errs...)
 	}
 	pendingHashes := make(map[string]bool)
 	for _, sub := range snap.Subscriptions {
@@ -1317,8 +1356,14 @@ func (c *Core) Start() error {
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		c.recoverRemovals(c.ctx, true)
-		_ = c.flush(c.ctx, "", true, true)
+		var snap deliverySnapshot
+		if err := snap.refresh(c, true); err == nil {
+			c.recoverTasks(c.ctx, snap.Tasks, true)
+		} else {
+			// Tombstones can still be recovered if subscription state is unreadable.
+			c.recoverRemovals(c.ctx, true)
+		}
+		_ = c.flushFrom(c.ctx, "", true, true, &snap)
 		if c.opts.DisableScheduler {
 			return
 		}
@@ -1341,7 +1386,7 @@ func (c *Core) schedule() {
 			return
 		}
 		var snap deliverySnapshot
-		if err := snap.refresh(c); err != nil {
+		if err := snap.refresh(c, false); err != nil {
 			return
 		}
 		now := c.opts.Now()
@@ -1353,12 +1398,12 @@ func (c *Core) schedule() {
 				return
 			}
 		}
-		if err := snap.refresh(c); err != nil {
+		if err := snap.refresh(c, false); err != nil {
 			return
 		}
 		c.recoverTasks(c.ctx, snap.Tasks, false)
 		_ = c.flushFrom(c.ctx, "", false, false, &snap)
-		if err := snap.refresh(c); err != nil {
+		if err := snap.refresh(c, false); err != nil {
 			return
 		}
 		delay := c.opts.Interval

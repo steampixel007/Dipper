@@ -65,6 +65,11 @@ func (c resourceListCache) match(resource Resource, rule Rule) (bool, string) {
 
 // setResourceList replaces the history projection. Published entries are immutable.
 func (s *State) setResourceList(resources []Resource) {
+	if s.resourceListManaged && len(resources) > 0 && len(resources) == len(s.ResourceList) && &resources[0] == &s.ResourceList[0] {
+		// Magnets are stored separately from the immutable display rows.
+		s.resourceListCache.planReady = false
+		return
+	}
 	s.ResourceList = resources
 	s.resourceListManaged = true
 	s.resourceListCache = resourceListCache{}

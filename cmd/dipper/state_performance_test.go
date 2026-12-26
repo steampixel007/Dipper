@@ -161,6 +161,38 @@ func TestProjectActiveTransferReusesUnchangedSummaries(t *testing.T) {
 	}
 }
 
+func TestProgressRefreshKeepsDownloadHistory(t *testing.T) {
+	s, initial := transferProjectionFixture(12, 48)
+	first := append([]downloader.Snapshot(nil), initial...)
+	for i := 1; i < len(first); i++ {
+		first[i].AutoStopped = true
+	}
+	second := append([]downloader.Snapshot(nil), first...)
+	second[0].DownloadSpeed = 250000
+	second[0].Progress, second[0].CompletedBytes = .5, 50
+	s.projectTransfers(second)
+	s.downloadStatsSnapshot()
+	allocs := testing.AllocsPerRun(5, func() {
+		s.projectTransfers(first)
+		s.downloadStatsSnapshot()
+		s.projectTransfers(second)
+		s.downloadStatsSnapshot()
+	})
+	if allocs != 0 {
+		t.Errorf("two progress ticks with unchanged history allocated %.0f times", allocs)
+	}
+	stats := s.downloadStatsSnapshot()
+	if stats.totalDownSpeed != .25 || len(stats.historyIndices) != len(first)-1 || s.Subscriptions[0].Progress != 47.5/48 || s.Subscriptions[1].Progress != 1 {
+		t.Fatalf("speed=%g history=%d progress=%g,%g", stats.totalDownSpeed, len(stats.historyIndices), s.Subscriptions[0].Progress, s.Subscriptions[1].Progress)
+	}
+	first[48].Error = "disk error"
+	s.projectTransfers(first)
+	stats = s.downloadStatsSnapshot()
+	if stats.failedCount != 1 || stats.queuedCount != 2 || len(stats.historyIndices) != len(first)-2 || s.Subscriptions[1].Completed != 47 {
+		t.Fatalf("failed=%d queue=%d history=%d completed=%d", stats.failedCount, stats.queuedCount, len(stats.historyIndices), s.Subscriptions[1].Completed)
+	}
+}
+
 func TestUIVirtualDownloadQueueReachesLastGroup(t *testing.T) {
 	s := downloadQueueFixture(60, 2)
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})

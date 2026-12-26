@@ -223,9 +223,13 @@ func (s *State) downloadQueueRows(queue downloadQueueCache) []downloadQueueRow {
 }
 
 func (s *State) invalidateDownloadQueueCache() {
+	s.invalidateDownloadQueueRows()
+	s.downloadStatsCache = downloadStatsCache{}
+}
+
+func (s *State) invalidateDownloadQueueRows() {
 	s.downloadQueueRevision++
 	s.downloadQueueCache = downloadQueueCache{}
-	s.downloadStatsCache = downloadStatsCache{}
 }
 
 type downloadStatsCache struct {
@@ -241,11 +245,19 @@ type downloadStatsCache struct {
 
 func (s *State) downloadStatsSnapshot() downloadStatsCache {
 	cache := s.downloadStatsCache
-	if s.downloadQueueRevision != 0 {
-		if cache.ready && cache.revision == s.downloadQueueRevision {
-			return cache
+	if s.downloadQueueRevision != 0 && cache.ready {
+		if cache.revision != s.downloadQueueRevision {
+			cache.totalDownSpeed, cache.totalUpSpeed = 0, 0
+			for i := range s.Downloads {
+				cache.totalDownSpeed += s.Downloads[i].DownSpeed
+				cache.totalUpSpeed += s.Downloads[i].UpSpeed
+			}
+			cache.revision = s.downloadQueueRevision
+			s.downloadStatsCache = cache
 		}
-	} else {
+		return cache
+	}
+	if s.downloadQueueRevision == 0 {
 		sig := downloadStatsSignature(s)
 		if cache.ready && cache.signature == sig {
 			return cache
@@ -320,10 +332,14 @@ func (s *State) libraryProjectionFor(animeID string) libraryProjection {
 		cache.signature = sig
 	}
 
-	indices := make([]int, 0)
-	for i, d := range s.Downloads {
-		if d.AnimeID == animeID {
-			indices = append(indices, i)
+	var indices []int
+	if s.downloadBases != nil {
+		indices = slices.Clone(s.downloadLookup.byAnime[animeID])
+	} else {
+		for i := range s.Downloads {
+			if s.Downloads[i].AnimeID == animeID {
+				indices = append(indices, i)
+			}
 		}
 	}
 	slices.SortStableFunc(indices, func(a, b int) int {

@@ -74,7 +74,9 @@ fields parsed from the title. Those fields form one signature, including
 unmarked fields. Equivalent spellings share a signature, and a missing or
 changed field can put a release outside that version. The resource preview
 reuses the cached parse of the title. Future RSS checks use the same parser
-and comparison.
+and comparison. At initialization the parser extracts required literals from
+label expressions. It can skip a regular expression only when every possible
+literal alternative is absent. Patterns without such a guarantee run normally.
 
 Follow checks skip newly discovered collections using the parsed `Collection`
 field, even if the saved rule matches them. A skipped collection is recorded
@@ -143,12 +145,16 @@ item it:
 4. enqueues a `TaskRecord` if the item is still pending.
 
 An explicit item with a resolved hash, no retry state and an existing
-deliverable pending task has already completed these steps. A scheduler pass
-reuses its snapshot of subscriptions and tasks until a commit changes the
-revision. Delivery skips watch history. The pass checks the revision again
-under the transaction lock before reusing decoded subscription state after
-each `Ensure`. Each acceptance still commits independently.
-`delivery_performance_test.go` checks the commit count and edits during delivery.
+deliverable pending task has already completed these steps. The scheduler
+retains subscription deadlines, revisions, pause state, pending items and
+tasks awaiting acceptance, retry or removal. Playback progress writes keep
+this snapshot valid. Other successful commits invalidate it under `c.mu`.
+Startup recovery and replay share one read of all tasks, including accepted
+ones. A commit during recovery forces replay to refresh. Delivery skips watch
+history and checks the revision under the transaction lock before reusing
+decoded subscription state after each `Ensure`. Each acceptance still commits
+independently. `delivery_performance_test.go` checks idle passes, replay,
+new work, the commit count and edits during delivery.
 
 Then, for each task record not yet accepted, it calls `Downloader.Ensure` and
 writes the result back to the task and to every pending item sharing its hash.

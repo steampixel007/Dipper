@@ -59,6 +59,58 @@ func BenchmarkIdleDelivery(b *testing.B) {
 	}
 }
 
+func TestIdleDeliverySkipsCompletedHistory(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	flush := func() {
+		if err := c.flush(ctx, "", false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flush()
+	if err := c.RecordWatchProgress(ctx, "playing", "", 12, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	if allocs := testing.AllocsPerRun(5, flush); allocs > 12 {
+		t.Errorf("idle delivery with 120 accepted tasks allocated %.0f times", allocs)
+	}
+	dl := c.opts.Downloader.(*fakeDownloader)
+	if err := c.flush(ctx, "", true, true); err != nil || dl.count() != 120 {
+		t.Fatalf("startup replay submitted %d of 120 tasks: %v", dl.count(), err)
+	}
+	id := SubscriptionID(anime.ID, group.ID)
+	next := resource("new", 121, "Example - 121")
+	if _, err := c.DownloadExisting(ctx, id, []Resource{next}, []string{next.ID}); err != nil || dl.count() != 121 {
+		t.Fatalf("new intent after idle pass: %d submissions, %v", dl.count(), err)
+	}
+}
+
+func TestStartupReadsAcceptedTasksOnce(t *testing.T) {
+	const count = 120
+	// AllocsPerRun starts one fresh core for warmup and one for measurement.
+	cores := []*Core{deliveryFixture(t, count), deliveryFixture(t, count)}
+	replayCore := cores[1]
+	startup := testing.AllocsPerRun(1, func() {
+		c := cores[0]
+		cores = cores[1:]
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		c.wg.Wait()
+		if got := c.opts.Downloader.(*fakeDownloader).count(); got != count {
+			t.Fatalf("startup replay submitted %d of %d tasks", got, count)
+		}
+	})
+	replay := testing.AllocsPerRun(2, func() {
+		if err := replayCore.flush(t.Context(), "", true, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if startup > replay*1.25 {
+		t.Fatalf("startup allocated %.0f times for %d accepted tasks, a single replay allocated %.0f", startup, count, replay)
+	}
+}
+
 func BenchmarkCreateSeason(b *testing.B) {
 	var rows []Resource
 	var ids []string
