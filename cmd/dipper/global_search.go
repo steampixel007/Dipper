@@ -22,11 +22,12 @@ type localSearchItem struct {
 }
 
 type localSearchIndexEntry struct {
-	anime     Anime
-	normTitle string
-	season    string
-	followed  bool
-	source    int
+	anime         Anime
+	normTitle     string
+	altNormTitles []string
+	season        string
+	followed      bool
+	source        int
 }
 
 type localSearchIndexMeta struct {
@@ -585,8 +586,12 @@ func (s *State) ensureLocalSearchIndex(origin string) []localSearchIndexEntry {
 		if a.ID == "" || strings.TrimSpace(a.Title) == "" {
 			return
 		}
+		normTitle := s.normalizedSearchTitle(a.Title)
 		if idx, exists := indexByID[a.ID]; exists {
 			existing := &entries[idx]
+			if normTitle != "" && normTitle != existing.normTitle && !slices.Contains(existing.altNormTitles, normTitle) {
+				existing.altNormTitles = append(existing.altNormTitles, normTitle)
+			}
 			if existing.season == "" && season != "" {
 				existing.season = season
 			}
@@ -601,13 +606,19 @@ func (s *State) ensureLocalSearchIndex(origin string) []localSearchIndexEntry {
 		}
 		known, hasKnown := s.KnownAnime[a.ID]
 		a = mergeKnownAnime(a, known, hasKnown)
+		mergedNorm := s.normalizedSearchTitle(a.Title)
+		var altTitles []string
+		if normTitle != "" && normTitle != mergedNorm {
+			altTitles = []string{normTitle}
+		}
 		indexByID[a.ID] = len(entries)
 		entries = append(entries, localSearchIndexEntry{
-			anime:     a,
-			normTitle: s.normalizedSearchTitle(a.Title),
-			season:    season,
-			followed:  followedIDs[a.ID],
-			source:    sourceRank,
+			anime:         a,
+			normTitle:     mergedNorm,
+			altNormTitles: altTitles,
+			season:        season,
+			followed:      followedIDs[a.ID],
+			source:        sourceRank,
 		})
 	}
 
@@ -669,6 +680,11 @@ func (s *State) localSearchMatches(query string) []localSearchItem {
 	var out []localSearchItem
 	for _, entry := range entries {
 		rank, ok := matchTitleRank(entry.normTitle, norm)
+		for _, alt := range entry.altNormTitles {
+			if altRank, altOK := matchTitleRank(alt, norm); altOK && (!ok || altRank < rank) {
+				rank, ok = altRank, true
+			}
+		}
 		if !ok {
 			continue
 		}

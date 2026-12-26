@@ -672,10 +672,8 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec, metadataAlreadyS
 	j.torrent, j.storage, j.err, j.requested, j.hasInfo = t, store, nil, false, false
 	j.metadataSaved = metadataAlreadySaved && t.Info() != nil
 	j.appliedTrackers = injected
+	oldHash := j.InfoHash
 	j.InfoHash = t.InfoHash().HexString()
-	if e.tasksByHash != nil && j.InfoHash != "" {
-		e.tasksByHash[j.InfoHash] = j
-	}
 	if e.active != nil {
 		e.active[j.ID] = j
 	}
@@ -694,6 +692,14 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec, metadataAlreadyS
 			delete(e.active, j.ID)
 		}
 		return err
+	}
+	if e.tasksByHash != nil && e.tasks[j.ID] == j {
+		if oldHash != "" && oldHash != j.InfoHash && e.tasksByHash[oldHash] == j {
+			delete(e.tasksByHash, oldHash)
+		}
+		if j.InfoHash != "" {
+			e.tasksByHash[j.InfoHash] = j
+		}
 	}
 	return nil
 }

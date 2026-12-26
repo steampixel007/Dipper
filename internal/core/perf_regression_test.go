@@ -96,3 +96,16 @@ func TestReleaseVersionStripsOnlyOnEAC3(t *testing.T) {
 		t.Fatalf("expected only EAC3 (not AC3) in %+v", v)
 	}
 }
+
+func TestResourceHashFallsBackForPercentEncodedMagnetKey(t *testing.T) {
+	const want = "0123456789abcdef0123456789abcdef01234567"
+	for _, magnet := range []string{
+		"magnet:?x%74=urn:btih:" + want,
+		"magnet:?%78t=urn:btih:" + want + "&dn=Episode+01",
+	} {
+		got, err := ResourceHash(Resource{Magnet: magnet})
+		if err != nil || got != want {
+			t.Fatalf("ResourceHash(%q) = %q, %v; want %q, nil", magnet, got, err, want)
+		}
+	}
+}

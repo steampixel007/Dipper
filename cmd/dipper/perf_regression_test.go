@@ -34,6 +34,28 @@ func TestLocalSearchPreservesNormalizedTitlesAndRebuildsIndex(t *testing.T) {
 	}
 }
 
+func TestLocalSearchPreservesAlternateTitlesAcrossSources(t *testing.T) {
+	s := newState("")
+	s.Year, s.Season = "2026", "春"
+	s.Catalog = []Anime{{ID: "3141", Title: "葬送的芙莉莲 第二季", Day: 5}}
+	s.cachedSeasonsLoaded = true
+	s.cachedSeasonsLoadedDir = s.Dir
+	s.cachedSeasonsLoadedOrigin = s.sourceOriginKey()
+	s.cachedSeasons = []catalogSnapshot{{
+		Key:  catalogKey{Origin: s.sourceOriginKey(), Year: 2025, Season: "秋"},
+		Rows: []source.Anime{{ID: "3141", Title: "Frieren Legacy Title"}},
+	}}
+
+	byCurrent := s.localSearchMatches("芙莉莲")
+	if len(byCurrent) != 1 || byCurrent[0].anime.ID != "3141" {
+		t.Fatalf("search by current title = %+v, want [3141]", byCurrent)
+	}
+	byAlternate := s.localSearchMatches("Legacy")
+	if len(byAlternate) != 1 || byAlternate[0].anime.ID != "3141" {
+		t.Fatalf("search by historical alternate title = %+v, want [3141]", byAlternate)
+	}
+}
+
 func TestBestDefaultGroupZeroAllocWhenCached(t *testing.T) {
 	s := newState("")
 	s.Groups = []string{"生肉组", "字幕组A"}

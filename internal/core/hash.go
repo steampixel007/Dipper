@@ -104,7 +104,8 @@ func fastMagnetHash(raw string) (string, bool, error) {
 			return "", false, nil
 		}
 		if !strings.HasPrefix(part, "xt=") {
-			if len(part) >= 2 && (part[0] == 'x' || part[0] == 'X') && (part[1] == 't' || part[1] == 'T') && strings.IndexByte(part, '%') >= 0 {
+			eq := strings.IndexByte(part, '=')
+			if eq < 0 || strings.IndexByte(part[:eq], '%') >= 0 {
 				return "", false, nil
 			}
 			continue
