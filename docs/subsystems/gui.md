@@ -78,7 +78,9 @@ and failure counts, episode library projections (including duplicate-episode
 version labels and next-episode selection), browse catalog normalized titles and
 filtered views, subtitle-group preview summaries and alternative-language
 candidates, title samples, quick words, and word-popover rule match counts are
-cached until their underlying inputs change.
+cached until their underlying inputs change. Editing a rule reuses the stable
+episode order and parsed revision numbers for the same releases. Matches,
+episode choices, visible rows and submission plans follow the new rule.
 The detail and history workers parse each group's releases before publishing
 the result. Large groups use up to four workers writing disjoint ranges in
 source order. The current anime's group picker, recent rows and selection

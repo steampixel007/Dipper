@@ -27,6 +27,7 @@ type resourceContentCache struct {
 }
 
 type resourceListCache struct {
+	contentSignature uint64
 	signature        uint64
 	sorted           []Resource
 	matching         []Resource
@@ -101,26 +102,30 @@ func (s *State) resourceListSnapshot() resourceListCache {
 	contentSignature := s.currentResourceListContentSignature()
 	signature := hashUint64(contentSignature, hashRule(resourceHashOffset, s.Rule))
 	cache := s.resourceListCache
-	if cache.signature == signature {
+	sameContent := cache.matches != nil && cache.contentSignature == contentSignature
+	if sameContent && cache.signature == signature {
 		return cache
 	}
 
-	s.episodeRevisionCache = make(map[episodeRevisionKey]int)
-	sorted := slices.Clone(s.resources())
-	slices.SortStableFunc(sorted, func(a, b Resource) int {
-		ea, oka := episodeNumber(a.Episode)
-		eb, okb := episodeNumber(b.Episode)
-		switch {
-		case oka && okb:
-			return cmp.Compare(ea, eb)
-		case oka:
-			return -1
-		case okb:
-			return 1
-		default:
-			return 0
-		}
-	})
+	sorted := cache.sorted
+	if !sameContent {
+		s.episodeRevisionCache = nil
+		sorted = slices.Clone(s.resources())
+		slices.SortStableFunc(sorted, func(a, b Resource) int {
+			ea, oka := episodeNumber(a.Episode)
+			eb, okb := episodeNumber(b.Episode)
+			switch {
+			case oka && okb:
+				return cmp.Compare(ea, eb)
+			case oka:
+				return -1
+			case okb:
+				return 1
+			default:
+				return 0
+			}
+		})
+	}
 
 	matching := make([]Resource, 0, len(sorted))
 	matches := make(map[string]resourceMatchResult, len(sorted))
@@ -135,10 +140,11 @@ func (s *State) resourceListSnapshot() resourceListCache {
 	}
 
 	cache = resourceListCache{
-		signature: signature,
-		sorted:    sorted,
-		matching:  matching,
-		matches:   matches,
+		contentSignature: contentSignature,
+		signature:        signature,
+		sorted:           sorted,
+		matching:         matching,
+		matches:          matches,
 	}
 	s.resourceListCache = cache
 	return cache
