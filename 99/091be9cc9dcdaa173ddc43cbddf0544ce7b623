@@ -1,0 +1,19 @@
+cmd/dipper/continuity_followup_test.go
+  s_fde9d7238977a5::t_0fc4a1a072f002 199-203,213-215,217,303-306,312-314
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "99091be9cc9dcdaa173ddc43cbddf0544ce7b623",
+  "prompts": {},
+  "sessions": {
+    "s_fde9d7238977a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b274-a050-7bf1-bfe5-1f8d84bb8e6e",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
