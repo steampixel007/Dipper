@@ -1,0 +1,28 @@
+cmd/dipper/episode_library_test.go
+  s_fde9d7238977a5::t_597a4a92e8100e 26,28-29,33-34,39,80
+cmd/dipper/ui_polish_test.go
+  s_fde9d7238977a5::t_597a4a92e8100e 153,156,161,164
+cmd/dipper/continuity_motion_test.go
+  s_fde9d7238977a5::t_597a4a92e8100e 2074,2076,2079,3796,3799,3811,3823,3893,3896,6445,6447,6775,6777,7591-7592,7594,7599
+  s_fde9d7238977a5::t_f5df9e8bf00edc 4031,4036
+cmd/dipper/continuity_followup_test.go
+  s_fde9d7238977a5::t_597a4a92e8100e 126,330
+cmd/dipper/global_search_test.go
+  s_fde9d7238977a5::t_597a4a92e8100e 181,183,392,460,506,543,606
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cfa7d7857a897cb7de36286fb8d5f64641b14816",
+  "prompts": {},
+  "sessions": {
+    "s_fde9d7238977a5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b274-a050-7bf1-bfe5-1f8d84bb8e6e",
+        "model": "ly/gpt-6.2-sol"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
