@@ -6,11 +6,12 @@ package proxy
 
 import (
 	"errors"
-	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -26,32 +27,59 @@ type System struct {
 	Bypass []string
 }
 
+type proxyConfig struct {
+	mode     string
+	address  string
+	parsed   *url.URL
+	parseErr error
+}
+
+type compiledBypass struct {
+	local    bool
+	exact    []string
+	suffixes []string
+}
+
+type cachedSystem struct {
+	raw      System
+	parsed   *url.URL
+	parseErr error
+	bypass   compiledBypass
+}
+
 var (
-	mu       sync.Mutex
-	mode     = ModeAuto
-	custom   string
-	sysMu    sync.Mutex
-	sysAt    time.Time
-	sysVal   System
-	readSys  = readSystem
-	envProxy = http.ProxyFromEnvironment
+	configPtr    atomic.Pointer[proxyConfig]
+	sysMu        sync.RWMutex
+	sysRefreshMu sync.Mutex
+	sysAt        time.Time
+	sysVal       System
+	sysParsed    cachedSystem
+	readSys      = readSystem
+	envProxy     = http.ProxyFromEnvironment
 )
 
-// Configure stores the user's choice. Mode and address are published under
-// one lock so a request cannot mix the old choice with a new address.
-func Configure(modeName, customURL string) {
+func init() {
+	configPtr.Store(&proxyConfig{mode: ModeAuto})
+}
+
+func makeConfig(modeName, customURL string) *proxyConfig {
 	modeName = strings.TrimSpace(modeName)
 	switch modeName {
 	case ModeDirect:
-		modeName, customURL = ModeDirect, ""
+		return &proxyConfig{mode: ModeDirect}
 	case ModeCustom:
 		customURL = strings.TrimSpace(customURL)
+		u, err := parse(customURL)
+		return &proxyConfig{mode: ModeCustom, address: customURL, parsed: u, parseErr: err}
 	default:
-		modeName, customURL = ModeAuto, ""
+		return &proxyConfig{mode: ModeAuto}
 	}
-	mu.Lock()
-	mode, custom = modeName, customURL
-	mu.Unlock()
+}
+
+// Configure stores the user's choice. Mode and address are published atomically
+// so a request cannot mix the old choice with a new address.
+func Configure(modeName, customURL string) {
+	configPtr.Store(makeConfig(modeName, customURL))
 }
 
 // Validate checks a mode and address as they are persisted. An unknown mode
@@ -75,17 +103,25 @@ func Validate(modeName, address string) error {
 // Func is an http.Transport Proxy function. Loopback never goes through a
 // proxy: tests and local tooling must be able to observe requests.
 func Func(req *http.Request) (*url.URL, error) {
-	modeName, address := snapshot()
-	return resolve(req, modeName, address)
+	return resolveConfig(req, configPtr.Load())
 }
 
 func ForSettings(modeName, address string) func(*http.Request) (*url.URL, error) {
+	cfg := makeConfig(modeName, address)
 	return func(req *http.Request) (*url.URL, error) {
-		return resolve(req, modeName, address)
+		return resolveConfig(req, cfg)
 	}
 }
 
-func resolve(req *http.Request, modeName, address string) (*url.URL, error) {
+func cloneURL(u *url.URL) *url.URL {
+	if u == nil {
+		return nil
+	}
+	cp := *u
+	return &cp
+}
+
+func resolveConfig(req *http.Request, cfg *proxyConfig) (*url.URL, error) {
 	if req == nil || req.URL == nil {
 		return nil, nil
 	}
@@ -93,20 +129,26 @@ func resolve(req *http.Request, modeName, address string) (*url.URL, error) {
 	if loopback(host) {
 		return nil, nil
 	}
-	switch modeName {
+	switch cfg.mode {
 	case ModeDirect:
 		return nil, nil
 	case ModeCustom:
-		return parse(address)
+		if cfg.parseErr != nil {
+			return nil, cfg.parseErr
+		}
+		return cloneURL(cfg.parsed), nil
 	}
 	if p, err := envProxy(req); p != nil || err != nil {
 		return p, err
 	}
-	sys := system()
-	if sys.URL == "" || bypassed(host, sys.Bypass) {
+	sys := systemCached()
+	if sys.raw.URL == "" || sys.bypass.matches(host) {
 		return nil, nil
 	}
-	return parse(sys.URL)
+	if sys.parseErr != nil {
+		return nil, sys.parseErr
+	}
+	return cloneURL(sys.parsed), nil
 }
 
 func SplitAddress(address string) (host, username, password string) {
@@ -136,12 +178,6 @@ func AddressWithCredentials(address, username, password string) (string, error) 
 	return parsed.String(), nil
 }
 
-func snapshot() (string, string) {
-	mu.Lock()
-	defer mu.Unlock()
-	return mode, custom
-}
-
 // parse reads a proxy address; a bare host:port is an HTTP proxy.
 func parse(s string) (*url.URL, error) {
 	s = strings.TrimSpace(s)
@@ -155,35 +191,74 @@ func parse(s string) (*url.URL, error) {
 }
 
 func loopback(host string) bool {
+	if host == "" {
+		return false
+	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return true
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+	first := host[0]
+	if (first < '0' || first > '9') && strings.IndexByte(host, ':') < 0 {
+		return false
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
-// bypassed matches the system exception list: exact hosts, "*.example.com"
-// or ".example.com" suffixes, and "<local>" for dotless names.
-func bypassed(host string, list []string) bool {
-	host = strings.ToLower(host)
+func compileBypass(list []string) compiledBypass {
+	var out compiledBypass
 	for _, b := range list {
 		b = strings.ToLower(strings.TrimSpace(b))
 		switch {
 		case b == "":
 		case b == "<local>":
-			if !strings.Contains(host, ".") {
-				return true
-			}
+			out.local = true
 		case strings.HasPrefix(b, "*."), strings.HasPrefix(b, "."):
-			suffix := strings.TrimPrefix(b, "*")
-			if strings.HasSuffix(host, suffix) || host == suffix[1:] {
-				return true
-			}
-		case host == b:
+			out.suffixes = append(out.suffixes, strings.TrimPrefix(b, "*"))
+		default:
+			out.exact = append(out.exact, b)
+		}
+	}
+	return out
+}
+
+func (c compiledBypass) matches(host string) bool {
+	if !c.local && len(c.exact) == 0 && len(c.suffixes) == 0 {
+		return false
+	}
+	for i := 0; i < len(host); i++ {
+		if host[i] >= 'A' && host[i] <= 'Z' {
+			host = strings.ToLower(host)
+			break
+		}
+	}
+	if c.local && strings.IndexByte(host, '.') < 0 {
+		return true
+	}
+	for _, exact := range c.exact {
+		if host == exact {
+			return true
+		}
+	}
+	for _, suffix := range c.suffixes {
+		if strings.HasSuffix(host, suffix) || host == suffix[1:] {
 			return true
 		}
 	}
 	return false
+}
+
+// bypassed matches the system exception list: exact hosts, "*.example.com"
+// or ".example.com" suffixes, and "<local>" for dotless names.
+func bypassed(host string, list []string) bool {
+	return compileBypass(list).matches(host)
+}
+
+func systemTTL(raw System) time.Duration {
+	if raw.URL == "" {
+		return 2 * time.Second
+	}
+	return 15 * time.Second
 }
 
 // System reads the system proxy, at most every 15 seconds while one is set
@@ -191,16 +266,48 @@ func bypassed(host string, list []string) bool {
 // proxy client does, and a long cache would leave its requests direct for
 // minutes after the user turned the proxy on.
 func system() System {
+	return systemCached().raw
+}
+
+func systemCached() cachedSystem {
+	sysMu.RLock()
+	if !sysAt.IsZero() && time.Since(sysAt) <= systemTTL(sysVal) {
+		cached := sysParsed
+		sysMu.RUnlock()
+		return cached
+	}
+	sysMu.RUnlock()
+
+	sysRefreshMu.Lock()
+	defer sysRefreshMu.Unlock()
+
+	sysMu.RLock()
+	if !sysAt.IsZero() && time.Since(sysAt) <= systemTTL(sysVal) {
+		cached := sysParsed
+		sysMu.RUnlock()
+		return cached
+	}
+	sysMu.RUnlock()
+
+	raw := readSys()
+	var parsed *url.URL
+	var parseErr error
+	if raw.URL != "" {
+		parsed, parseErr = parse(raw.URL)
+	}
+	next := cachedSystem{
+		raw:      raw,
+		parsed:   parsed,
+		parseErr: parseErr,
+		bypass:   compileBypass(raw.Bypass),
+	}
+	now := time.Now()
 	sysMu.Lock()
-	defer sysMu.Unlock()
-	keep := 15 * time.Second
-	if sysVal.URL == "" {
-		keep = 2 * time.Second
-	}
-	if sysAt.IsZero() || time.Since(sysAt) > keep {
-		sysVal, sysAt = readSys(), time.Now()
-	}
-	return sysVal
+	sysVal = raw
+	sysParsed = next
+	sysAt = now
+	sysMu.Unlock()
+	return next
 }
 
 // Describe says what auto mode uses right now: the proxy address, where it

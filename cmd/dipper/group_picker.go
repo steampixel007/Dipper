@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
-	"github.com/steampixel007/Dipper/internal/core"
 )
 
 func groupRowKey(groupIDs []string, index int) string {
@@ -18,11 +17,14 @@ func groupRowKey(groupIDs []string, index int) string {
 }
 
 func (s *State) filteredGroupIndices() ([]int, []string) {
-	query := strings.TrimSpace(normalize(s.GroupSearch))
-	var matches []int
-	var keys []string
+	query := ""
+	if s.GroupSearch != "" {
+		query = strings.TrimSpace(normalize(s.GroupSearch))
+	}
+	matches := make([]int, 0, len(s.Groups))
+	keys := make([]string, 0, len(s.Groups))
 	for index, name := range s.Groups {
-		if strings.Contains(normalize(name), query) {
+		if query == "" || strings.Contains(normalize(name), query) {
 			matches = append(matches, index)
 			keys = append(keys, groupRowKey(s.GroupIDs, index))
 		}
@@ -218,24 +220,7 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 				}).Disabled(disabled)
 			})
 
-			if len(data.versions) > 0 {
-				versions := slices.Clone(data.versions)
-				lang, prio := s.VersionLanguage, s.VersionPriority
-				mainstreamMin := mainstreamEpisodeThreshold(versions, lang)
-				slices.SortStableFunc(versions, func(left, right versionOption) int {
-					lm, rm := versionMatchesLanguage(left, lang), versionMatchesLanguage(right, lang)
-					if lm != rm {
-						if lm {
-							return -1
-						}
-						return 1
-					}
-					return -compareVersionOptions(left, right, lang, prio, mainstreamMin)
-				})
-				bestVer := recommendedVersionIn(versions, lang, prio)
-				if bestVer < 0 {
-					bestVer = recommendedVersionIn(versions, core.SubtitleUnknown, prio)
-				}
+			if versions, bestVer := s.groupPreviewSortedVersions(idx); len(versions) > 0 {
 				limit := min(4, len(versions))
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					ui.Text(c, "版本预览").FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.muted)

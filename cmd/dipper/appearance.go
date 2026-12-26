@@ -884,7 +884,21 @@ type revealFadeState struct {
 	lastFrame uint64
 }
 
+func (s *State) pruneRevealFadesLocked() {
+	if len(s.revealFades) <= 256 {
+		return
+	}
+	for k, v := range s.revealFades {
+		if v.started.IsZero() && v.lastFrame+2 < s.viewFrame {
+			delete(s.revealFades, k)
+		}
+	}
+}
+
 func (s *State) clearReducedReveal(key string) {
+	if !s.lastReducedMotion {
+		return
+	}
 	if s.revealFades == nil {
 		s.revealFades = map[string]revealFadeState{}
 	}
@@ -892,6 +906,7 @@ func (s *State) clearReducedReveal(key string) {
 		present:   false,
 		lastFrame: s.viewFrame,
 	}
+	s.pruneRevealFadesLocked()
 }
 
 // markReducedScope tracks whether a dynamic container (such as the title rule
@@ -899,6 +914,9 @@ func (s *State) clearReducedReveal(key string) {
 // items inside it fade in over 150 ms under reduced motion without fading
 // already-settled items on initial page entry.
 func (s *State) markReducedScope(scopeKey string) bool {
+	if !s.lastReducedMotion {
+		return false
+	}
 	if s.revealFades == nil {
 		s.revealFades = map[string]revealFadeState{}
 	}
@@ -909,10 +927,14 @@ func (s *State) markReducedScope(scopeKey string) bool {
 		present:   true,
 		lastFrame: s.viewFrame,
 	}
+	s.pruneRevealFadesLocked()
 	return ready
 }
 
 func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, el ui.Element) ui.Element {
+	if !s.reducedMotion(c) {
+		return el
+	}
 	if s.revealFades == nil {
 		s.revealFades = map[string]revealFadeState{}
 	}
@@ -922,7 +944,7 @@ func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, e
 		started:   prev.started,
 		lastFrame: s.viewFrame,
 	}
-	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+	if s.windowResized || s.viewFrame <= 1 {
 		next.started = time.Time{}
 		s.revealFades[key] = next
 		return el
@@ -932,6 +954,7 @@ func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, e
 	}
 	if next.started.IsZero() {
 		s.revealFades[key] = next
+		s.pruneRevealFadesLocked()
 		return el
 	}
 	const duration = 150 * time.Millisecond
@@ -955,6 +978,9 @@ func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, e
 // banner or conditional settings row appears under reduced motion, without any
 // spatial shift or layout reflow.
 func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.Element {
+	if !s.reducedMotion(c) {
+		return el
+	}
 	if s.revealFades == nil {
 		s.revealFades = map[string]revealFadeState{}
 	}
@@ -964,7 +990,7 @@ func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.
 		started:   prev.started,
 		lastFrame: s.viewFrame,
 	}
-	if !s.reducedMotion(c) || s.windowResized || s.viewFrame <= 1 {
+	if s.windowResized || s.viewFrame <= 1 {
 		next.started = time.Time{}
 		s.revealFades[key] = next
 		return el
@@ -974,6 +1000,7 @@ func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.
 	}
 	if next.started.IsZero() {
 		s.revealFades[key] = next
+		s.pruneRevealFadesLocked()
 		return el
 	}
 	const duration = 150 * time.Millisecond

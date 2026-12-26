@@ -44,7 +44,7 @@ type rssItem struct {
 // Feed returns the current RSS window (at most 100 entries on Mikan), not complete
 // history. Use History for subscription initialization and backfills.
 func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource, error) {
-	if !numericID.MatchString(animeID) || !numericID.MatchString(groupID) {
+	if !isNumericID(animeID) || !isNumericID(groupID) {
 		return nil, fmt.Errorf("mikan: invalid anime or subtitle group ID")
 	}
 	endpoint, err := c.endpoint("/RSS/Bangumi", url.Values{"bangumiId": {animeID}, "subgroupid": {groupID}})
@@ -68,7 +68,7 @@ func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource,
 		if err != nil {
 			return nil, fmt.Errorf("%w: malformed RSS trailer", ErrStructure)
 		}
-		if text, ok := token.(xml.CharData); ok && strings.TrimSpace(string(text)) == "" {
+		if text, ok := token.(xml.CharData); ok && len(bytes.TrimSpace(text)) == 0 {
 			continue
 		}
 		if _, ok := token.(xml.Comment); !ok {
@@ -80,15 +80,20 @@ func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource,
 	}
 	channel := feed.Channels[0]
 	link, err := url.Parse(strings.TrimSpace(channel.Link))
-	if err != nil || clean(channel.Title) == "" || queryValue(link, "bangumiId") != animeID || queryValue(link, "subgroupid") != groupID {
+	if err != nil || clean(channel.Title) == "" {
+		return nil, fmt.Errorf("%w: missing or mismatched RSS identity", ErrStructure)
+	}
+	query := link.Query()
+	if queryValueFrom(query, "bangumiId") != animeID || queryValueFrom(query, "subgroupid") != groupID {
 		return nil, fmt.Errorf("%w: missing or mismatched RSS identity", ErrStructure)
 	}
 	items := make([]Resource, 0, len(channel.Items))
 	seen := make(map[string]bool, len(channel.Items))
 	for _, item := range channel.Items {
 		id, err := idFromURL(strings.TrimSpace(item.Link), "/Home/Episode/")
-		id = strings.ToLower(id)
-		if err != nil || !hashID.MatchString(id) || seen[id] || clean(item.Title) == "" {
+		id = asciiLowerIfNeeded(id)
+		title := strings.TrimSpace(item.Title)
+		if err != nil || !isHashID(id) || seen[id] || title == "" {
 			return nil, fmt.Errorf("%w: malformed or duplicate RSS episode", ErrStructure)
 		}
 		if item.Torrent.Link != "" {
@@ -101,16 +106,18 @@ func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource,
 		if err != nil || item.Enclosure.Type != "application/x-bittorrent" {
 			return nil, fmt.Errorf("%w: missing or invalid RSS torrent enclosure", ErrStructure)
 		}
-		length := strings.TrimSpace(item.Enclosure.Length)
+		enclosureLen := strings.TrimSpace(item.Enclosure.Length)
+		torrentLen := strings.TrimSpace(item.Torrent.Length)
+		length := enclosureLen
 		if length == "" {
-			length = strings.TrimSpace(item.Torrent.Length)
+			length = torrentLen
 		}
 		size, err := strconv.ParseInt(length, 10, 64)
 		if err != nil || size < 0 {
 			return nil, fmt.Errorf("%w: invalid RSS content length", ErrStructure)
 		}
-		if item.Torrent.Length != "" {
-			otherSize, err := strconv.ParseInt(strings.TrimSpace(item.Torrent.Length), 10, 64)
+		if enclosureLen != "" && torrentLen != "" && torrentLen != enclosureLen {
+			otherSize, err := strconv.ParseInt(torrentLen, 10, 64)
 			if err != nil || size != otherSize {
 				return nil, fmt.Errorf("%w: mismatched RSS content lengths", ErrStructure)
 			}
@@ -125,16 +132,16 @@ func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource,
 		seen[id] = true
 		// RSS supplies a source ID and torrent URL, not a verified BT identity.
 		// The download layer must read the torrent before confirming its infohash.
-		items = append(items, Resource{ID: id, Title: strings.TrimSpace(item.Title), Published: published,
+		items = append(items, Resource{ID: id, Title: title, Published: published,
 			TorrentURL: torrent, Size: size})
 	}
 	return items, nil
 }
 
-func queryValue(u *url.URL, key string) string {
-	for name, values := range u.Query() {
-		if strings.EqualFold(name, key) && len(values) == 1 {
-			return values[0]
+func queryValueFrom(values url.Values, key string) string {
+	for name, vals := range values {
+		if strings.EqualFold(name, key) && len(vals) == 1 {
+			return vals[0]
 		}
 	}
 	return ""

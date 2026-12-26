@@ -25,8 +25,19 @@ func networkAvailable() bool {
 			continue
 		}
 		for _, address := range addresses {
-			ip, _, err := net.ParseCIDR(address.String())
-			if err == nil && ip.IsGlobalUnicast() && !ip.IsLoopback() {
+			var ip net.IP
+			switch addr := address.(type) {
+			case *net.IPNet:
+				ip = addr.IP
+			case *net.IPAddr:
+				ip = addr.IP
+			default:
+				parsed, _, err := net.ParseCIDR(address.String())
+				if err == nil {
+					ip = parsed
+				}
+			}
+			if ip != nil && ip.IsGlobalUnicast() && !ip.IsLoopback() {
 				return true
 			}
 		}

@@ -27,27 +27,34 @@ type resourceContentCache struct {
 }
 
 type resourceListCache struct {
-	contentSignature uint64
-	signature        uint64
-	sorted           []Resource
-	matching         []Resource
-	matches          map[string]resourceMatchResult
-	wordMatchCounts  map[wordCountKey]int
-	choicesSignature uint64
-	choicesReady     bool
-	choices          []Resource
-	byEpisode        map[string]Resource
-	visibleSignature uint64
-	visibleReady     bool
-	visible          []Resource
-	visibleIDs       []string
-	duplicateCounts  map[string]int
-	rowLabels        []resourceRowLabels
-	collisionReady   bool
-	collisions       int
-	planSignature    uint64
-	planReady        bool
-	plan             submissionPlan
+	contentSignature    uint64
+	signature           uint64
+	sorted              []Resource
+	matching            []Resource
+	matches             map[string]resourceMatchResult
+	wordChoices         map[string]wordChoice
+	wordMatchCounts     map[wordCountKey]int
+	matchSummaryReady   bool
+	matchEpisodes       int
+	matchMB             int
+	choicesSignature    uint64
+	choicesReady        bool
+	choices             []Resource
+	byEpisode           map[string]Resource
+	visibleSignature    uint64
+	visibleReady        bool
+	visible             []Resource
+	visibleIDs          []string
+	duplicateCounts     map[string]int
+	rowLabels           []resourceRowLabels
+	collisionReady      bool
+	collisions          int
+	hasAnyDownloadReady bool
+	hasAnyDownloadRev   uint64
+	hasAnyDownload      bool
+	planSignature       uint64
+	planReady           bool
+	plan                submissionPlan
 }
 
 type resourceRowLabels struct {
@@ -198,6 +205,13 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	visible := make([]Resource, 0, len(cache.sorted))
 	ids := make([]string, 0, len(cache.sorted))
 	duplicateCounts := make(map[string]int)
+	var newTitles map[string]bool
+	filterNew := s.OnlyNew && s.ViewResources && s.EditID != ""
+	if filterNew {
+		if sub, ok := s.subscription(s.EditID); ok {
+			newTitles = sub.NewTitles
+		}
+	}
 	for _, resource := range cache.sorted {
 		ok, _ := cache.match(resource, s.Rule)
 		if ok && resource.Episode != "" {
@@ -218,7 +232,7 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 				continue
 			}
 		}
-		if s.OnlyNew && s.ViewResources && s.EditID != "" && !s.isNewRelease(resource.Title) {
+		if filterNew && !newTitles[normalize(resource.Title)] {
 			continue
 		}
 		visible = append(visible, resource)
@@ -263,25 +277,39 @@ func resourceListContentSignature(s *State) uint64 {
 
 func resourceFilterSignature(s *State, sorted []Resource, base uint64, manual bool, byEpisode map[string]Resource) uint64 {
 	hash := base
+	var flags uint64
 	if manual {
-		hash = hashUint64(hash, 1)
+		flags |= 1 << 0
 	}
-	for _, value := range []bool{s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, s.ViewResources} {
-		if value {
-			hash = hashUint64(hash, 1)
-		} else {
-			hash = hashUint64(hash, 0)
-		}
+	if s.OnlyMatches {
+		flags |= 1 << 1
 	}
+	if s.OnlyDownloaded {
+		flags |= 1 << 2
+	}
+	if s.OnlyNew {
+		flags |= 1 << 3
+	}
+	if s.ViewResources {
+		flags |= 1 << 4
+	}
+	hash = hashUint64(hash, flags)
 	hash = hashString(hash, s.EpisodeFilter)
 	hash = hashString(hash, s.EditID)
+	filterNew := s.OnlyNew && s.ViewResources && s.EditID != ""
+	var newTitles map[string]bool
+	if filterNew {
+		if sub, ok := s.subscription(s.EditID); ok {
+			newTitles = sub.NewTitles
+		}
+	}
 	for _, resource := range sorted {
 		if choice, ok := byEpisode[resource.Episode]; ok {
 			hash = hashString(hash, resource.Episode)
 			hash = hashString(hash, choice.ID)
 		}
-		if s.OnlyNew && s.ViewResources && s.EditID != "" {
-			if s.isNewRelease(resource.Title) {
+		if filterNew {
+			if newTitles[normalize(resource.Title)] {
 				hash = hashUint64(hash, 1)
 			} else {
 				hash = hashUint64(hash, 0)

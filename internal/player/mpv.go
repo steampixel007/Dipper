@@ -2,6 +2,7 @@ package player
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -14,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -54,6 +56,7 @@ type trackConfig struct {
 type Session struct {
 	mu          sync.Mutex
 	filePath    string
+	filePathKey string
 	rawPath     string
 	workingDir  string
 	pos         float64
@@ -71,11 +74,13 @@ func newSession(onProgress func(Progress)) *Session {
 }
 
 func newSessionForFile(initialPath string, onProgress func(Progress)) *Session {
+	resolved := resolvePlayerPath("", initialPath)
 	return &Session{
-		filePath:   resolvePlayerPath("", initialPath),
-		rawPath:    strings.TrimSpace(initialPath),
-		onProgress: onProgress,
-		done:       make(chan struct{}),
+		filePath:    resolved,
+		filePathKey: CanonicalPathKey(resolved),
+		rawPath:     strings.TrimSpace(initialPath),
+		onProgress:  onProgress,
+		done:        make(chan struct{}),
 	}
 }
 
@@ -106,6 +111,7 @@ func (s *Session) setWorkingDir(dir string) {
 	s.workingDir = trimmed
 	if s.rawPath != "" && !filepath.IsAbs(s.rawPath) {
 		s.filePath = resolvePlayerPath(trimmed, s.rawPath)
+		s.filePathKey = CanonicalPathKey(s.filePath)
 	}
 	s.mu.Unlock()
 }
@@ -125,10 +131,12 @@ func (s *Session) observePath(rawPath string, now time.Time) bool {
 		return false
 	}
 	prevPath := s.filePath
-	same := prevPath == "" || CanonicalPathKey(prevPath) == CanonicalPathKey(resolved)
+	resolvedKey := CanonicalPathKey(resolved)
+	same := prevPath == "" || s.filePathKey == resolvedKey
 	if same {
 		s.rawPath = trimmed
 		s.filePath = resolved
+		s.filePathKey = resolvedKey
 		s.mu.Unlock()
 		return false
 	}
@@ -140,6 +148,7 @@ func (s *Session) observePath(rawPath string, now time.Time) bool {
 	s.resetPlaybackLocked()
 	s.rawPath = trimmed
 	s.filePath = resolved
+	s.filePathKey = resolvedKey
 	s.mu.Unlock()
 	return true
 }
@@ -232,34 +241,53 @@ func (s *Session) emitIfNeeded(final bool, now time.Time) {
 	}
 }
 
+var (
+	jsonNullBytes  = []byte("null")
+	jsonTrueBytes  = []byte("true")
+	jsonFalseBytes = []byte("false")
+	jsonEventKey   = []byte(`"event"`)
+)
+
 func parseNonNullFloat(raw json.RawMessage) (float64, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
+	b := bytes.TrimSpace(raw)
+	if len(b) == 0 || bytes.Equal(b, jsonNullBytes) {
 		return 0, false
 	}
-	var v float64
-	if err := json.Unmarshal(raw, &v); err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+	// JSON numbers start with '-' or '0'..'9' and never contain '_' or hex.
+	c := b[0]
+	if c != '-' && (c < '0' || c > '9') {
+		return 0, false
+	}
+	for i := 1; i < len(b); i++ {
+		if b[i] == '_' || b[i] == 'x' || b[i] == 'X' {
+			return 0, false
+		}
+	}
+	v, err := strconv.ParseFloat(string(b), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
 	return v, true
 }
 
 func parseNonNullBool(raw json.RawMessage) (bool, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
-		return false, false
+	b := bytes.TrimSpace(raw)
+	if bytes.Equal(b, jsonTrueBytes) {
+		return true, true
 	}
-	var v bool
-	if err := json.Unmarshal(raw, &v); err != nil {
-		return false, false
+	if bytes.Equal(b, jsonFalseBytes) {
+		return false, true
 	}
-	return v, true
+	return false, false
 }
 
 func parseNonNullString(raw json.RawMessage) (string, bool) {
-	if len(raw) == 0 || string(raw) == "null" {
+	b := bytes.TrimSpace(raw)
+	if len(b) < 2 || b[0] != '"' {
 		return "", false
 	}
 	var v string
-	if err := json.Unmarshal(raw, &v); err != nil {
+	if err := json.Unmarshal(b, &v); err != nil {
 		return "", false
 	}
 	return v, true
@@ -352,10 +380,23 @@ func (iw *ipcWriter) run(w io.Writer) {
 		iw.queue = nil
 		iw.mu.Unlock()
 
-		for _, line := range batch {
-			if _, err := io.WriteString(w, line); err != nil {
+		if len(batch) == 1 {
+			if _, err := io.WriteString(w, batch[0]); err != nil {
 				return
 			}
+			continue
+		}
+		total := 0
+		for _, line := range batch {
+			total += len(line)
+		}
+		var combined strings.Builder
+		combined.Grow(total)
+		for _, line := range batch {
+			combined.WriteString(line)
+		}
+		if _, err := io.WriteString(w, combined.String()); err != nil {
+			return
 		}
 	}
 }
@@ -478,11 +519,14 @@ func trackIPC(ctx context.Context, conn io.ReadWriteCloser, sess *Session, cfg t
 		if ctx.Err() != nil {
 			break
 		}
-		var msg ipcMessage
-		if err := json.Unmarshal(scanner.Bytes(), &msg); err != nil {
+		line := scanner.Bytes()
+		if !bytes.Contains(line, jsonEventKey) {
 			continue
 		}
-		now := cfg.Now()
+		var msg ipcMessage
+		if err := json.Unmarshal(line, &msg); err != nil {
+			continue
+		}
 		switch msg.Event {
 		case "property-change":
 			switch msg.Name {
@@ -492,14 +536,14 @@ func trackIPC(ctx context.Context, conn io.ReadWriteCloser, sess *Session, cfg t
 				}
 			case "path":
 				if rawPath, ok := parseNonNullString(msg.Data); ok {
-					if sess.observePath(rawPath, now) {
+					if sess.observePath(rawPath, cfg.Now()) {
 						switched = true
 						resumedCurrentFile = false
 						clearStart()
 					}
 				}
 			default:
-				if sess.observe(msg.Name, msg.Data, now, cfg.FlushInterval) {
+				if sess.observe(msg.Name, msg.Data, cfg.Now(), cfg.FlushInterval) {
 					markInitialReady()
 				}
 			}
@@ -517,7 +561,7 @@ func trackIPC(ctx context.Context, conn io.ReadWriteCloser, sess *Session, cfg t
 			}
 		case "end-file":
 			clearStart()
-			sess.endFile(msg.Reason == "eof", now)
+			sess.endFile(msg.Reason == "eof", cfg.Now())
 			markInitialReady()
 			switched = true
 			resumedCurrentFile = false

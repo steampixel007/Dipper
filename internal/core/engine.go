@@ -5,7 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
+	"sort"
 	"strings"
 	"time"
 )
@@ -78,7 +80,7 @@ func (c *Core) PreviewDirectory(anime Anime) (string, error) {
 	}
 	var dir string
 	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
-		dir = animeDirectory(s, anime)
+		dir = resolveAnimeDirectory(s, anime)
 		return nil
 	})
 	return dir, err
@@ -104,14 +106,26 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 		return result, err
 	}
 	defer done()
-	selected := map[string]bool{}
+	selected := make(map[string]bool, len(selectedIDs))
 	for _, id := range selectedIDs {
 		selected[id] = true
 	}
-	known := map[string]bool{}
+	normRule := NormalizeRule(rule)
+	known := make(map[string]bool, len(history))
+	keys := make([]string, len(history))
+	hashes := make([]string, len(history))
 	matches := make([]MatchResult, len(history))
 	for i, r := range history {
-		key := resourceKey(r)
+		hash, _ := ResourceHash(r)
+		hashes[i] = hash
+		key := r.ID
+		if key == "" {
+			if hash != "" {
+				key = hash
+			} else {
+				key = r.TorrentURL
+			}
+		}
 		if key == "" {
 			return result, errors.New("history resource has no identity")
 		}
@@ -119,7 +133,15 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 			return result, fmt.Errorf("duplicate history resource: %s", key)
 		}
 		known[key] = true
-		matches[i] = Match(r.Title, rule)
+		keys[i] = key
+		if normRule.Version != nil {
+			normTitle := Normalize(r.Title)
+			matches[i] = matchReleaseWithNormalizedRule(r.Title, parseReleaseVersionNormalized(normTitle), normRule)
+		} else if len(normRule.All) == 0 && len(normRule.None) == 0 && len(normRule.Any) == 0 {
+			matches[i] = MatchResult{true, "符合条件"}
+		} else {
+			matches[i] = matchNormalizedTitle(Normalize(r.Title), normRule)
+		}
 		if selected[key] && !matches[i].Matches {
 			return result, fmt.Errorf("selected resource does not match rule: %s", key)
 		}
@@ -140,12 +162,12 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 		if _, ok := s.Subscriptions[id]; ok {
 			return ErrExists
 		}
-		result = Subscription{ID: id, Anime: anime, Group: group, Rule: NormalizeRule(rule), Directory: animeDirectory(s, anime), Revision: 1, CreatedAt: c.opts.Now(), NextCheck: c.opts.Now().Add(c.opts.Interval), Items: map[string]Item{}}
+		now := c.opts.Now()
+		result = Subscription{ID: id, Anime: anime, Group: group, Rule: normRule, Directory: animeDirectory(s, anime), Revision: 1, CreatedAt: now, NextCheck: now.Add(c.opts.Interval), Items: make(map[string]Item, len(history))}
 		for i, r := range history {
-			key := resourceKey(r)
+			key := keys[i]
 			m := matches[i]
-			item := Item{Resource: r, Read: true, Status: ItemExcluded, Reason: m.Reason}
-			item.Hash, _ = ResourceHash(r)
+			item := Item{Resource: r, Hash: hashes[i], Read: true, Status: ItemExcluded, Reason: m.Reason}
 			if m.Matches {
 				item.Status = ItemSkipped
 				item.Reason = "创建订阅时取消勾选"
@@ -157,7 +179,7 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 				}
 			}
 			if item.Status == ItemPending {
-				if err := c.enqueue(ctx, tx, s, &result, &item); err != nil {
+				if err := c.enqueueWithHint(ctx, tx, s, &result, &item, hashes[i] != ""); err != nil {
 					return err
 				}
 			}
@@ -208,7 +230,7 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 			if current.Revision != result.Revision {
 				return ErrStale
 			}
-			result = current
+			result = cloneSubscription(current)
 			return nil
 		})
 	}
@@ -220,6 +242,10 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 }
 
 func (c *Core) enqueue(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subscription, item *Item) error {
+	return c.enqueueWithHint(ctx, tx, s, sub, item, false)
+}
+
+func (c *Core) enqueueWithHint(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subscription, item *Item, magnetVerified bool) error {
 	if item.Hash == "" {
 		return nil
 	}
@@ -240,8 +266,10 @@ func (c *Core) enqueue(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subsc
 		return err
 	}
 	resource := item.Resource
-	if hash, hashErr := ResourceHash(resource); hashErr != nil || hash != item.Hash {
-		resource.Magnet = "magnet:?xt=urn:btih:" + item.Hash
+	if !magnetVerified {
+		if hash, hashErr := ResourceHash(resource); hashErr != nil || hash != item.Hash {
+			resource.Magnet = "magnet:?xt=urn:btih:" + item.Hash
+		}
 	}
 	directory, err := groupDirectory(ctx, tx, s, sub)
 	if err != nil {
@@ -279,31 +307,6 @@ func (c *Core) acquireDelivery(ctx context.Context) (release func(), err error) 
 	}
 }
 
-// supersedeBlockedTask clears a removal a failed or interrupted delete left
-// behind, so an explicit new intent is not swept up when recovery finishes it.
-// The caller holds the delivery slot, so the tombstone cannot belong to a
-// removal still in flight.
-func (c *Core) supersedeBlockedTask(ctx context.Context, tx *sql.Tx, hash string) error {
-	if hash == "" {
-		return nil
-	}
-	record, err := taskByHash(ctx, tx, hash)
-	if err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil
-		}
-		return err
-	}
-	if !record.Removing && !record.NeedsManualRetry() {
-		return nil
-	}
-	record.Accepted, record.Independent = false, false
-	record.Removing, record.RemoveRedownload = false, false
-	record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
-	record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
-	return saveTask(ctx, tx, record)
-}
-
 // DownloadExisting records explicit download intents and returns whether they
 // were saved, even when a later delivery attempt fails.
 func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resource, selectedIDs []string) (bool, error) {
@@ -312,7 +315,7 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 		return false, err
 	}
 	defer done()
-	resources := map[string]Resource{}
+	resources := make(map[string]Resource, len(history))
 	for _, r := range history {
 		key := resourceKey(r)
 		if key == "" {
@@ -337,9 +340,13 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 		if !ok {
 			return ErrNotFound
 		}
+		if len(selectedIDs) == 0 {
+			return errNoChange
+		}
 		for _, key := range selectedIDs {
 			r := resources[key]
 			hash, _ := ResourceHash(r)
+			magnetVerified := hash != ""
 			if old, ok := sub.Items[key]; ok && old.Hash != "" {
 				if hash != "" && old.Hash != hash {
 					return fmt.Errorf("resource identity changed: %s", key)
@@ -347,14 +354,41 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 				if hash == "" {
 					hash = old.Hash
 					r.Magnet = "magnet:?xt=urn:btih:" + hash
+					magnetVerified = true
 				}
 			}
-			if err := c.supersedeBlockedTask(ctx, tx, hash); err != nil {
-				return err
-			}
 			item := Item{Resource: r, Hash: hash, Status: ItemPending, Reason: "主动补下载，等待提交", Explicit: true}
-			if err := c.enqueue(ctx, tx, s, &sub, &item); err != nil {
-				return err
+			if hash != "" {
+				record, recErr := taskByHash(ctx, tx, hash)
+				if recErr == nil {
+					if record.Removing || record.NeedsManualRetry() {
+						record.Accepted, record.Independent = false, false
+						record.Removing, record.RemoveRedownload = false, false
+						record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
+						record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+						if err := saveTask(ctx, tx, record); err != nil {
+							return err
+						}
+					} else if record.Accepted {
+						item.Read = true
+						item.Status = ItemDownloaded
+						item.Reason = "该 BT 资源已提交"
+					}
+				} else if errors.Is(recErr, sql.ErrNoRows) {
+					resource := item.Resource
+					if !magnetVerified {
+						resource.Magnet = "magnet:?xt=urn:btih:" + item.Hash
+					}
+					directory, err := groupDirectory(ctx, tx, s, &sub)
+					if err != nil {
+						return err
+					}
+					if err := saveTask(ctx, tx, TaskRecord{Task: DownloadTask{Hash: item.Hash, AnimeID: sub.Anime.ID, SubscriptionID: sub.ID, Resource: resource, Directory: directory, SharedDirectory: true}}); err != nil {
+						return err
+					}
+				} else {
+					return recErr
+				}
 			}
 			sub.Items[key] = item
 		}
@@ -371,23 +405,26 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 }
 
 func (c *Core) SetPaused(ctx context.Context, id string, paused bool) error {
+	changed := false
 	err := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
 		sub, ok := s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
 		}
-		if sub.Paused != paused {
-			c.cancelSubscriptionLocked(id)
-			sub.Paused = paused
-			sub.Revision++
-			if !paused {
-				sub.NextCheck = c.opts.Now()
-			}
-			s.Subscriptions[id] = sub
+		if sub.Paused == paused {
+			return errNoChange
 		}
+		c.cancelSubscriptionLocked(id)
+		sub.Paused = paused
+		sub.Revision++
+		if !paused {
+			sub.NextCheck = c.opts.Now()
+		}
+		s.Subscriptions[id] = sub
+		changed = true
 		return nil
 	})
-	if err == nil {
+	if err == nil && changed {
 		c.signal()
 	}
 	return err
@@ -531,7 +568,7 @@ func (c *Core) RemoveTask(ctx context.Context, hash string, redownload bool, rem
 		} else if !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		s, err := loadState(ctx, tx)
+		s, err := c.ensureStateInTxLocked(ctx, tx)
 		if err != nil {
 			return err
 		}
@@ -568,7 +605,8 @@ func (c *Core) RemoveTask(ctx context.Context, hash string, redownload bool, rem
 }
 
 func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, reason string, read bool) error {
-	err := c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+	var published *diskState
+	err := c.commitTx(ctx, commitChanges{nextState: &published}, func(tx *sql.Tx) error {
 		found := false
 		record, recordErr := taskByHash(ctx, tx, hash)
 		if recordErr == nil {
@@ -579,9 +617,16 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 		} else if !errors.Is(recordErr, sql.ErrNoRows) {
 			return recordErr
 		}
+		cached, err := c.ensureStateInTxLocked(ctx, tx)
+		if err != nil {
+			return err
+		}
 		hasItem := false
-		for id, sub := range s.Subscriptions {
-			changed := false
+		stateChanged := false
+		var next diskState
+		for id, sub := range cached.Subscriptions {
+			subChanged := false
+			var subCopy Subscription
 			for key, item := range sub.Items {
 				conflictSkipped := recordErr == nil && item.Status == ItemSkipped &&
 					item.LastError != "" && item.LastError == record.LastError
@@ -593,6 +638,16 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 				if status == ItemPending && item.Status == ItemPending {
 					continue
 				}
+				if !stateChanged {
+					next = *cached
+					next.Subscriptions = maps.Clone(cached.Subscriptions)
+					stateChanged = true
+				}
+				if !subChanged {
+					subCopy = sub
+					subCopy.Items = maps.Clone(sub.Items)
+					subChanged = true
+				}
 				item.Status = status
 				item.Read = read
 				item.Reason = reason
@@ -601,15 +656,20 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 				if conflictSkipped && status == ItemPending {
 					item.Explicit = true
 				}
-				sub.Items[key] = item
-				changed = true
+				subCopy.Items[key] = item
 			}
-			if changed {
-				s.Subscriptions[id] = sub
+			if subChanged {
+				next.Subscriptions[id] = subCopy
 			}
 		}
 		if !found {
 			return ErrTaskNotFound
+		}
+		if stateChanged {
+			if err := saveState(ctx, tx, &next); err != nil {
+				return err
+			}
+			published = &next
 		}
 		if status == ItemPending && !hasItem && recordErr == nil {
 			record.Accepted = false
@@ -707,25 +767,33 @@ func (c *Core) recoverRemoval(ctx context.Context, hash string, force bool) {
 
 type feedCheck struct {
 	sub      Subscription
-	state    *diskState
 	revision uint64
 }
 
 func (c *Core) beginCheck(ctx context.Context, id string) (feedCheck, context.Context, func(), error) {
 	var check feedCheck
 	var cleanup func()
-	err := c.readTx(ctx, func(_ *sql.Tx, s *diskState) error {
-		sub, ok := s.Subscriptions[id]
-		if !ok {
-			return ErrNotFound
-		}
-		check = feedCheck{sub: sub, state: s, revision: c.revision}
-		if !sub.Paused {
-			ctx, cleanup = c.registerLocked(ctx, id)
-		}
-		return nil
-	})
-	return check, ctx, cleanup, err
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return check, ctx, nil, ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return check, ctx, nil, err
+	}
+	s, err := c.ensureStateLocked(ctx)
+	if err != nil {
+		return check, ctx, nil, err
+	}
+	sub, ok := s.Subscriptions[id]
+	if !ok {
+		return check, ctx, nil, ErrNotFound
+	}
+	check = feedCheck{sub: cloneSubscription(sub), revision: c.stateRevision}
+	if !sub.Paused {
+		ctx, cleanup = c.registerLocked(ctx, id)
+	}
+	return check, ctx, cleanup, nil
 }
 
 func (c *Core) Check(ctx context.Context, id string) error {
@@ -781,23 +849,39 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 		if current.Paused || current.Revision != sub.Revision {
 			return ErrStale
 		}
+		normRule := NormalizeRule(current.Rule)
+		var byHash map[string]Item
 		for _, r := range resources {
-			key := resourceKey(r)
+			hash, _ := ResourceHash(r)
+			key := r.ID
+			if key == "" {
+				if hash != "" {
+					key = hash
+				} else {
+					key = r.TorrentURL
+				}
+			}
 			if key == "" {
 				return errors.New("feed resource has no identity")
 			}
 			if _, known := current.Items[key]; known {
 				continue
 			}
-			hash, _ := ResourceHash(r)
 			var alias *Item
 			if hash != "" {
-				for _, v := range current.Items {
-					if v.Hash == hash {
-						copy := v
-						alias = &copy
-						break
+				if byHash == nil {
+					byHash = make(map[string]Item, len(current.Items))
+					for _, v := range current.Items {
+						if v.Hash != "" {
+							if _, exists := byHash[v.Hash]; !exists {
+								byHash[v.Hash] = v
+							}
+						}
 					}
+				}
+				if v, ok := byHash[hash]; ok {
+					copyItem := v
+					alias = &copyItem
 				}
 			}
 			if alias != nil {
@@ -805,21 +889,36 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 				current.Items[key] = *alias
 				continue
 			}
-			version := ParseReleaseVersion(r.Title)
+			normTitle := Normalize(r.Title)
+			version := parseReleaseVersionNormalized(normTitle)
 			if version.Collection {
-				current.Items[key] = Item{Resource: r, Hash: hash, Read: true, Status: ItemSkipped, Reason: "自动跳过合集"}
+				item := Item{Resource: r, Hash: hash, Read: true, Status: ItemSkipped, Reason: "自动跳过合集"}
+				current.Items[key] = item
+				if byHash != nil && hash != "" {
+					byHash[hash] = item
+				}
 				continue
 			}
-			m := MatchRelease(r.Title, version, current.Rule)
+			var m MatchResult
+			if normRule.Version != nil && version != *normRule.Version {
+				m = MatchResult{false, "标题标注的版本不同"}
+			} else if len(normRule.All) == 0 && len(normRule.None) == 0 && len(normRule.Any) == 0 {
+				m = MatchResult{true, "符合条件"}
+			} else {
+				m = matchNormalizedTitle(normTitle, normRule)
+			}
 			item := Item{Resource: r, Hash: hash, Read: !m.Matches, Status: ItemExcluded, Reason: m.Reason}
 			if m.Matches {
 				item.Status = ItemPending
 				item.Reason = "等待提交下载"
-				if err := c.enqueue(ctx, tx, s, &current, &item); err != nil {
+				if err := c.enqueueWithHint(ctx, tx, s, &current, &item, hash != ""); err != nil {
 					return err
 				}
 			}
 			current.Items[key] = item
+			if byHash != nil && hash != "" {
+				byHash[hash] = item
+			}
 		}
 		s.Subscriptions[id] = current
 		return nil
@@ -843,25 +942,23 @@ func (c *Core) backoff(n int) time.Duration {
 func (c *Core) finishCheck(ctx context.Context, check feedCheck, checkErr error) error {
 	failure := checkFailure(checkErr)
 	var sub Subscription
-	err := c.commitTx(ctx, commitChanges{checked: &sub}, func(tx *sql.Tx) error {
-		// A fetch or retry can overlap another write, even to a different subscription.
-		s := check.state
-		if check.revision != c.revision {
-			current, err := loadState(ctx, tx)
-			if err != nil {
-				return err
-			}
-			s = &current
+	var published *diskState
+	err := c.commitTx(ctx, commitChanges{checked: &sub, nextState: &published}, func(tx *sql.Tx) error {
+		cached, err := c.ensureStateInTxLocked(ctx, tx)
+		if err != nil {
+			return err
 		}
 		id := check.sub.ID
 		var ok bool
-		sub, ok = s.Subscriptions[id]
+		sub, ok = cached.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
 		}
 		if sub.Paused || sub.Revision != check.sub.Revision {
 			return ErrStale
 		}
+		next := *cached
+		next.Subscriptions = maps.Clone(cached.Subscriptions)
 		sub.LastCheck = c.opts.Now()
 		if failure == nil {
 			sub.LastSuccess = sub.LastCheck
@@ -873,8 +970,12 @@ func (c *Core) finishCheck(ctx context.Context, check feedCheck, checkErr error)
 			sub.Failures++
 			sub.NextCheck = sub.LastCheck.Add(c.backoff(sub.Failures))
 		}
-		s.Subscriptions[id] = sub
-		return saveState(ctx, tx, s)
+		next.Subscriptions[id] = sub
+		if err := saveState(ctx, tx, &next); err != nil {
+			return err
+		}
+		published = &next
+		return nil
 	})
 	if err != nil {
 		return err
@@ -943,10 +1044,11 @@ func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(Task
 			return err
 		}
 		if !record.NeedsManualRetry() {
-			return nil
+			return errNoChange
 		}
 		hasItem := false
 		for id, sub := range s.Subscriptions {
+			subChanged := false
 			for key, item := range sub.Items {
 				if item.Hash != hash || (item.Status != ItemPending && item.Status != ItemDownloaded &&
 					(item.Status != ItemSkipped || item.LastError != record.LastError)) {
@@ -957,8 +1059,11 @@ func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(Task
 				item.NextRetry = time.Time{}
 				sub.Items[key] = item
 				hasItem = true
+				subChanged = true
 			}
-			s.Subscriptions[id] = sub
+			if subChanged {
+				s.Subscriptions[id] = sub
+			}
 		}
 		record.Accepted = false
 		record.Independent = record.Independent || !hasItem
@@ -994,11 +1099,10 @@ type deliverySnapshot struct {
 
 // Keep deadlines and pending work without retaining the completed library.
 // Only startup replay needs accepted tasks with no outstanding error.
-func scheduledDelivery(state State) *deliverySnapshot {
-	snap := &deliverySnapshot{Subscriptions: make([]Subscription, len(state.Subscriptions))}
-	for i, sub := range state.Subscriptions {
-		next := &snap.Subscriptions[i]
-		*next = Subscription{
+func scheduledDeliveryFromState(s *diskState, tasks []TaskRecord) *deliverySnapshot {
+	snap := &deliverySnapshot{Subscriptions: make([]Subscription, 0, len(s.Subscriptions))}
+	for _, sub := range s.Subscriptions {
+		next := Subscription{
 			ID: sub.ID, Revision: sub.Revision, Paused: sub.Paused, NextCheck: sub.NextCheck,
 		}
 		for key, item := range sub.Items {
@@ -1009,8 +1113,10 @@ func scheduledDelivery(state State) *deliverySnapshot {
 				next.Items[key] = item
 			}
 		}
+		snap.Subscriptions = append(snap.Subscriptions, next)
 	}
-	for _, record := range state.Tasks {
+	sort.Slice(snap.Subscriptions, func(i, j int) bool { return snap.Subscriptions[i].ID < snap.Subscriptions[j].ID })
+	for _, record := range tasks {
 		if !record.Accepted || record.Removing || record.LastError != "" {
 			snap.Tasks = append(snap.Tasks, record)
 		}
@@ -1032,27 +1138,59 @@ func (snap *deliverySnapshot) refresh(c *Core, replay bool) error {
 		snap.revision = c.revision
 		return nil
 	}
-	state, err := c.snapshotLocked(false)
+	tx, err := c.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return err
 	}
-	c.deliveryCache = scheduledDelivery(state)
+	defer tx.Rollback()
+	s, err := c.ensureStateInTxLocked(context.Background(), tx)
+	if err != nil {
+		return err
+	}
+	tasks, err := readTasks(context.Background(), tx)
+	if err != nil {
+		return err
+	}
+	c.deliveryCache = scheduledDeliveryFromState(s, tasks)
 	*snap = *c.deliveryCache
 	if replay {
-		snap.Tasks = state.Tasks
+		snap.Tasks = tasks
 	}
 	snap.revision = c.revision
 	return nil
 }
 
 func (snap *deliverySnapshot) alreadyQueued(item Item) bool {
-	if !item.Explicit || item.Hash == "" || item.LastError != "" || !item.NextRetry.IsZero() {
+	if item.Hash == "" || item.LastError != "" || !item.NextRetry.IsZero() {
 		return false
 	}
 	i, found := slices.BinarySearchFunc(snap.Tasks, item.Hash, func(r TaskRecord, hash string) int {
 		return strings.Compare(r.Task.Hash, hash)
 	})
 	return found && !snap.Tasks[i].Accepted && !snap.Tasks[i].NeedsManualRetry() && !snap.Tasks[i].Removing
+}
+
+type pendingItemRef struct {
+	subID string
+	key   string
+}
+
+func buildPendingByHash(s *diskState) map[string][]pendingItemRef {
+	var out map[string][]pendingItemRef
+	for id, sub := range s.Subscriptions {
+		if sub.Paused {
+			continue
+		}
+		for key, item := range sub.Items {
+			if item.Status == ItemPending && item.Hash != "" {
+				if out == nil {
+					out = make(map[string][]pendingItemRef)
+				}
+				out[item.Hash] = append(out[item.Hash], pendingItemRef{subID: id, key: key})
+			}
+		}
+	}
+	return out
 }
 
 func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay, force bool, snap *deliverySnapshot) error {
@@ -1064,6 +1202,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 	if err != nil {
 		return err
 	}
+	now := c.opts.Now()
 	for _, sub := range snap.Subscriptions {
 		if sub.Paused || (onlyID != "" && sub.ID != onlyID) {
 			continue
@@ -1072,7 +1211,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			if item.Status != ItemPending || (onlyHash != "" && item.Hash != onlyHash) {
 				continue
 			}
-			if !force && item.Hash == "" && item.NextRetry.After(c.opts.Now()) {
+			if !force && !item.NextRetry.IsZero() && item.NextRetry.After(now) {
 				continue
 			}
 			if snap.alreadyQueued(item) {
@@ -1117,7 +1256,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				}
 				v := current.Items[key]
 				if v.Status != ItemPending {
-					return nil
+					return errNoChange
 				}
 				v.Hash = hash
 				v.LastError = ""
@@ -1151,28 +1290,25 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 	if len(snap.Tasks) == 0 {
 		return errors.Join(errs...)
 	}
-	pendingHashes := make(map[string]bool)
+	var pendingHashes map[string]bool
 	for _, sub := range snap.Subscriptions {
 		for _, item := range sub.Items {
 			if item.Status == ItemPending && item.Hash != "" {
+				if pendingHashes == nil {
+					pendingHashes = make(map[string]bool)
+				}
 				pendingHashes[item.Hash] = true
 			}
 		}
 	}
-	// Each acceptance still commits separately. Reuse the decoded state within
-	// this pass only while its revision matches under the transaction lock.
-	var state diskState
-	var stateRevision uint64
-	loadCurrent := func(tx *sql.Tx) error {
-		if stateRevision == c.revision {
-			return nil
+	var pendingByHash map[string][]pendingItemRef
+	var indexStateRev uint64
+	ensurePendingIndexLocked := func(s *diskState) {
+		if indexStateRev == c.stateRevision {
+			return
 		}
-		current, err := loadState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		state, stateRevision = current, c.revision
-		return nil
+		pendingByHash = buildPendingByHash(s)
+		indexStateRev = c.stateRevision
 	}
 	for _, record := range snap.Tasks {
 		if record.Removing || record.NeedsManualRetry() || (onlyHash != "" && record.Task.Hash != onlyHash) {
@@ -1200,32 +1336,37 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			deliveryCtx = ctx
 			cleanup = func() {}
 		} else {
-			err = c.readTablesTx(ctx, func(tx *sql.Tx) error {
-				// A concurrent RemoveTask is draining this hash; do not admit it again.
-				if c.removing[record.Task.Hash] > 0 {
-					return nil
-				}
-				if err := loadCurrent(tx); err != nil {
-					return err
-				}
-				for _, sub := range state.Subscriptions {
-					if sub.Paused || (onlyID != "" && sub.ID != onlyID) {
-						continue
-					}
-					for _, item := range sub.Items {
-						if item.Hash == record.Task.Hash && item.Status == ItemPending {
+			c.mu.Lock()
+			if c.closed {
+				err = ErrClosed
+			} else if ctxErr := ctx.Err(); ctxErr != nil {
+				err = ctxErr
+			} else if c.removing[record.Task.Hash] == 0 {
+				var s *diskState
+				s, err = c.ensureStateLocked(ctx)
+				if err == nil {
+					ensurePendingIndexLocked(s)
+					for _, ref := range pendingByHash[record.Task.Hash] {
+						if onlyID != "" && ref.subID != onlyID {
+							continue
+						}
+						sub, ok := s.Subscriptions[ref.subID]
+						if !ok || sub.Paused {
+							continue
+						}
+						if item, ok := sub.Items[ref.key]; ok && item.Hash == record.Task.Hash && item.Status == ItemPending {
 							deliveryCtx, cleanup = c.registerTaskLocked(ctx, sub.ID, record.Task.Hash)
-							return nil
+							break
 						}
 					}
+					// A reset without a surviving subscription keeps its saved task as an
+					// independent intent; it delivers under the caller's context alone.
+					if deliveryCtx == nil && record.Independent && onlyID == "" {
+						deliveryCtx, cleanup = c.registerTaskLocked(ctx, "", record.Task.Hash)
+					}
 				}
-				// A reset without a surviving subscription keeps its saved task as an
-				// independent intent; it delivers under the caller's context alone.
-				if record.Independent && onlyID == "" {
-					deliveryCtx, cleanup = c.registerTaskLocked(ctx, "", record.Task.Hash)
-				}
-				return nil
-			})
+			}
+			c.mu.Unlock()
 			if err != nil {
 				if cleanup != nil {
 					cleanup()
@@ -1268,10 +1409,10 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			permanent = true
 			conflictPath = conflict.ConflictPath()
 		}
-		updateTask := func(tx *sql.Tx, s *diskState) error {
+		applyTaskUpdate := func(tx *sql.Tx, updateState bool) (*diskState, error) {
 			latest, err := taskByHash(ctx, tx, task.Hash)
 			if err != nil {
-				return err
+				return nil, err
 			}
 			latest.Attempts++
 			if submitErr != nil {
@@ -1291,69 +1432,85 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 					latest.LastError = submitErr.Error()
 					latest.NextRetry = c.opts.Now().Add(c.backoff(latest.Attempts))
 				}
-				if s != nil {
-					for id, sub := range s.Subscriptions {
-						if sub.Paused {
-							continue
-						}
-						for key, item := range sub.Items {
-							if item.Hash == task.Hash && item.Status == ItemPending {
-								if permanent {
-									item.Read = true
-									item.Status = ItemSkipped
-								}
-								item.Reason = latest.LastError
-								item.LastError = latest.LastError
-								item.Attempts = latest.Attempts
-								item.NextRetry = latest.NextRetry
-								sub.Items[key] = item
-							}
-						}
-						s.Subscriptions[id] = sub
-					}
-				}
 			} else {
 				latest.Accepted = true
 				latest.LastError = ""
 				latest.NextRetry = time.Time{}
 				latest.UnownedFile, latest.ConflictPath, latest.ConflictFolder = false, "", ""
-				if s != nil {
-					for id, sub := range s.Subscriptions {
-						if sub.Paused {
-							continue
-						}
-						for key, item := range sub.Items {
-							if item.Hash == task.Hash && item.Status == ItemPending {
-								item.Read = true
-								item.Status = ItemDownloaded
-								item.Reason = "已提交下载"
-								item.LastError = ""
-								item.NextRetry = time.Time{}
-								sub.Items[key] = item
-							}
-						}
-						s.Subscriptions[id] = sub
-					}
-				}
 			}
-			return saveTask(ctx, tx, latest)
+			var nextPtr *diskState
+			if updateState {
+				cached, err := c.ensureStateInTxLocked(ctx, tx)
+				if err != nil {
+					return nil, err
+				}
+				ensurePendingIndexLocked(cached)
+				refs := pendingByHash[task.Hash]
+				next := *cached
+				next.Subscriptions = maps.Clone(cached.Subscriptions)
+				clonedSubs := make(map[string]struct{}, len(refs))
+				for _, ref := range refs {
+					sub, ok := next.Subscriptions[ref.subID]
+					if !ok || sub.Paused {
+						continue
+					}
+					item, ok := sub.Items[ref.key]
+					if !ok || item.Hash != task.Hash || item.Status != ItemPending {
+						continue
+					}
+					if _, cloned := clonedSubs[ref.subID]; !cloned {
+						sub.Items = maps.Clone(sub.Items)
+						clonedSubs[ref.subID] = struct{}{}
+					}
+					if submitErr != nil {
+						if permanent {
+							item.Read = true
+							item.Status = ItemSkipped
+						}
+						item.Reason = latest.LastError
+						item.LastError = latest.LastError
+						item.Attempts = latest.Attempts
+						item.NextRetry = latest.NextRetry
+					} else {
+						item.Read = true
+						item.Status = ItemDownloaded
+						item.Reason = "已提交下载"
+						item.LastError = ""
+						item.NextRetry = time.Time{}
+					}
+					sub.Items[ref.key] = item
+					next.Subscriptions[ref.subID] = sub
+				}
+				if err := saveState(deliveryCtx, tx, &next); err != nil {
+					return nil, err
+				}
+				nextPtr = &next
+			}
+			if err := saveTask(ctx, tx, latest); err != nil {
+				return nil, err
+			}
+			return nextPtr, nil
 		}
 		if pendingHashes[task.Hash] {
-			err = c.writeTx(deliveryCtx, func(tx *sql.Tx) error {
-				if err := loadCurrent(tx); err != nil {
+			var published *diskState
+			err = c.commitTx(deliveryCtx, commitChanges{nextState: &published}, func(tx *sql.Tx) error {
+				nextPtr, err := applyTaskUpdate(tx, true)
+				if err != nil {
 					return err
 				}
-				if err := updateTask(tx, &state); err != nil {
-					return err
-				}
-				return saveState(deliveryCtx, tx, &state)
+				published = nextPtr
+				return nil
 			})
 			if err == nil {
-				stateRevision++
+				if submitErr == nil || permanent {
+					delete(pendingByHash, task.Hash)
+				}
+				indexStateRev++
 			}
 		} else {
 			err = c.writeTx(deliveryCtx, func(tx *sql.Tx) error {
-				return updateTask(tx, nil)
+				_, err := applyTaskUpdate(tx, false)
+				return err
 			})
 		}
 		cleanup()
@@ -1403,6 +1560,7 @@ func (c *Core) Start() error {
 func (c *Core) schedule() {
 	timer := time.NewTimer(0)
 	defer timer.Stop()
+	var snap deliverySnapshot
 	for {
 		select {
 		case <-c.ctx.Done():
@@ -1413,7 +1571,6 @@ func (c *Core) schedule() {
 		if c.ctx.Err() != nil {
 			return
 		}
-		var snap deliverySnapshot
 		if err := snap.refresh(c, false); err != nil {
 			return
 		}
@@ -1434,20 +1591,24 @@ func (c *Core) schedule() {
 		if err := snap.refresh(c, false); err != nil {
 			return
 		}
+		now = c.opts.Now()
 		delay := c.opts.Interval
-		activePending := make(map[string]bool)
+		var activePending map[string]bool
 		for _, sub := range snap.Subscriptions {
 			if !sub.Paused {
-				d := sub.NextCheck.Sub(c.opts.Now())
+				d := sub.NextCheck.Sub(now)
 				if d < delay {
 					delay = d
 				}
 				for _, item := range sub.Items {
 					if item.Status == ItemPending && item.Hash != "" {
+						if activePending == nil {
+							activePending = make(map[string]bool)
+						}
 						activePending[item.Hash] = true
 					}
 					if item.Status == ItemPending && item.Hash == "" && !item.NextRetry.IsZero() {
-						d := item.NextRetry.Sub(c.opts.Now())
+						d := item.NextRetry.Sub(now)
 						if d < delay {
 							delay = d
 						}
@@ -1461,7 +1622,7 @@ func (c *Core) schedule() {
 			}
 			if r.LastError != "" {
 				if r.Accepted || r.Independent || activePending[r.Task.Hash] {
-					d := r.NextRetry.Sub(c.opts.Now())
+					d := r.NextRetry.Sub(now)
 					if d < delay {
 						delay = d
 					}

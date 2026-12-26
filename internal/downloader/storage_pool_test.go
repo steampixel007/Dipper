@@ -1024,7 +1024,7 @@ func TestEngineLifecycleReleasesPooledHandles(t *testing.T) {
 	}
 	dt.poolMu.Lock()
 	for _, h := range dt.handles {
-		if h.writable {
+		if h != nil && h.writable {
 			dt.poolMu.Unlock()
 			t.Fatalf("writable handle remained open while seeding: %s", dt.files[h.fileIndex].name)
 		}

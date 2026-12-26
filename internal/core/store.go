@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -24,10 +25,12 @@ import (
 )
 
 type Core struct {
-	db       *sql.DB
-	opts     Options
-	mu       sync.Mutex
-	revision uint64
+	db            *sql.DB
+	opts          Options
+	mu            sync.Mutex
+	revision      uint64
+	stateRevision uint64
+	stateCache    *diskState
 	// Readers may still be using an earlier snapshot after we publish a new one.
 	deliveryCache *deliverySnapshot
 	// Keep two complete commits so a file and its task can arrive together.
@@ -76,29 +79,102 @@ func (c *Core) cancelSubscriptionLocked(id string) {
 }
 
 func (c *Core) watchSubscription(ctx context.Context, id string, revision uint64) (context.Context, func(), error) {
-	var child context.Context
-	var cleanup func()
-	err := c.readTx(ctx, func(_ *sql.Tx, s *diskState) error {
-		sub, ok := s.Subscriptions[id]
-		if !ok {
-			return ErrNotFound
-		}
-		if sub.Paused || sub.Revision != revision {
-			return ErrStale
-		}
-		child, cleanup = c.registerLocked(ctx, id)
-		return nil
-	})
-	if err != nil && cleanup != nil {
-		cleanup()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil, nil, ErrClosed
 	}
-	return child, cleanup, err
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	s, err := c.ensureStateLocked(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	sub, ok := s.Subscriptions[id]
+	if !ok {
+		return nil, nil, ErrNotFound
+	}
+	if sub.Paused || sub.Revision != revision {
+		return nil, nil, ErrStale
+	}
+	child, cleanup := c.registerLocked(ctx, id)
+	return child, cleanup, nil
 }
 
 type diskState struct {
 	Settings      Settings
 	Anime         map[string]AnimeRecord
 	Subscriptions map[string]Subscription
+}
+
+func cloneSettings(s Settings) Settings {
+	if len(s.TrackerLists) > 0 {
+		lists := make([]TrackerList, len(s.TrackerLists))
+		for i, list := range s.TrackerLists {
+			list.Trackers = slices.Clone(list.Trackers)
+			lists[i] = list
+		}
+		s.TrackerLists = lists
+	}
+	s.DisabledTrackers = slices.Clone(s.DisabledTrackers)
+	return s
+}
+
+func cloneRule(r Rule) Rule {
+	r.All = slices.Clone(r.All)
+	r.None = slices.Clone(r.None)
+	if len(r.Any) > 0 {
+		anyCopy := make([][]string, len(r.Any))
+		for i, g := range r.Any {
+			anyCopy[i] = slices.Clone(g)
+		}
+		r.Any = anyCopy
+	}
+	if r.Version != nil {
+		v := *r.Version
+		r.Version = &v
+	}
+	return r
+}
+
+func cloneAnimeRecord(a AnimeRecord) AnimeRecord {
+	if a.GroupDirectories != nil {
+		a.GroupDirectories = maps.Clone(a.GroupDirectories)
+	}
+	return a
+}
+
+func cloneSubscription(sub Subscription) Subscription {
+	sub.Rule = cloneRule(sub.Rule)
+	if sub.Items != nil {
+		sub.Items = maps.Clone(sub.Items)
+	}
+	return sub
+}
+
+func cloneDiskState(s diskState) diskState {
+	out := diskState{
+		Settings:      cloneSettings(s.Settings),
+		Anime:         make(map[string]AnimeRecord, len(s.Anime)),
+		Subscriptions: make(map[string]Subscription, len(s.Subscriptions)),
+	}
+	for k, a := range s.Anime {
+		out.Anime[k] = cloneAnimeRecord(a)
+	}
+	for k, sub := range s.Subscriptions {
+		out.Subscriptions[k] = cloneSubscription(sub)
+	}
+	return out
+}
+
+func normalizeLoadedState(s *diskState) {
+	if s.Anime == nil {
+		s.Anime = map[string]AnimeRecord{}
+	}
+	if s.Subscriptions == nil {
+		s.Subscriptions = map[string]Subscription{}
+	}
 }
 
 func Open(path string, opts Options) (*Core, error) {
@@ -138,7 +214,7 @@ func Open(path string, opts Options) (*Core, error) {
 	}
 	db.SetMaxOpenConns(1)
 	ctx, cancel := context.WithCancel(context.Background())
-	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1, httpClient: newTorrentHTTPClient()}
+	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1, stateRevision: 1, httpClient: newTorrentHTTPClient()}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 		CREATE TABLE IF NOT EXISTS core_state (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS core_tasks (hash TEXT PRIMARY KEY, body BLOB NOT NULL);
@@ -159,10 +235,13 @@ func Open(path string, opts Options) (*Core, error) {
 		if homeErr == nil {
 			legacy := filepath.Join(home, "Downloads", "Dipper")
 			var needsMigration bool
-			err = c.readTx(ctx, func(_ *sql.Tx, state *diskState) error {
-				needsMigration = filepath.Clean(state.Settings.DownloadRoot) == legacy
-				return nil
-			})
+			c.mu.Lock()
+			s, loadErr := c.ensureStateLocked(ctx)
+			if loadErr == nil {
+				needsMigration = filepath.Clean(s.Settings.DownloadRoot) == legacy
+			}
+			c.mu.Unlock()
+			err = loadErr
 			if err == nil && needsMigration {
 				err = c.transaction(ctx, func(_ *sql.Tx, state *diskState) error {
 					if filepath.Clean(state.Settings.DownloadRoot) == legacy {
@@ -206,7 +285,39 @@ func loadState(ctx context.Context, tx *sql.Tx) (diskState, error) {
 		return state, err
 	}
 	err := json.Unmarshal(body, &state)
+	if err == nil {
+		normalizeLoadedState(&state)
+	}
 	return state, err
+}
+
+func (c *Core) ensureStateLocked(ctx context.Context) (*diskState, error) {
+	if c.stateCache != nil {
+		return c.stateCache, nil
+	}
+	tx, err := c.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	s, err := loadState(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	c.stateCache = &s
+	return c.stateCache, nil
+}
+
+func (c *Core) ensureStateInTxLocked(ctx context.Context, tx *sql.Tx) (*diskState, error) {
+	if c.stateCache != nil {
+		return c.stateCache, nil
+	}
+	s, err := loadState(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	c.stateCache = &s
+	return c.stateCache, nil
 }
 
 var errNoChange = errors.New("no state change")
@@ -229,13 +340,19 @@ func (c *Core) readTablesTx(ctx context.Context, fn func(*sql.Tx) error) error {
 }
 
 func (c *Core) readTx(ctx context.Context, fn func(*sql.Tx, *diskState) error) error {
-	return c.readTablesTx(ctx, func(tx *sql.Tx) error {
-		s, err := loadState(ctx, tx)
-		if err != nil {
-			return err
-		}
-		return fn(tx, &s)
-	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	s, err := c.ensureStateLocked(ctx)
+	if err != nil {
+		return err
+	}
+	return fn(nil, s)
 }
 
 func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
@@ -245,8 +362,10 @@ func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
 // The zero value invalidates both projections. Publish narrower changes only
 // after SQLite has committed, while readers are still excluded.
 type commitChanges struct {
-	progress *[]WatchUpdate
-	checked  *Subscription
+	progress          *[]WatchUpdate
+	checked           *Subscription
+	nextState         **diskState
+	keepDeliveryCache bool
 }
 
 func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql.Tx) error) error {
@@ -273,11 +392,18 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 		return err
 	}
 	c.revision++
+	if changes.nextState != nil && *changes.nextState != nil {
+		c.stateCache = *changes.nextState
+		c.stateRevision++
+	}
 	if changes.progress != nil && len(*changes.progress) > 0 {
 		c.progress[0], c.progress[1] = c.progress[1], *changes.progress
 		return nil
 	}
 	c.progress = [2][]WatchUpdate{}
+	if changes.keepDeliveryCache {
+		return nil
+	}
 	if changes.checked != nil && c.deliveryCache != nil {
 		next := *c.deliveryCache
 		next.Subscriptions = slices.Clone(next.Subscriptions)
@@ -294,15 +420,21 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 }
 
 func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) error) error {
-	return c.writeTx(ctx, func(tx *sql.Tx) error {
-		s, err := loadState(ctx, tx)
+	var published *diskState
+	return c.commitTx(ctx, commitChanges{nextState: &published}, func(tx *sql.Tx) error {
+		cached, err := c.ensureStateInTxLocked(ctx, tx)
 		if err != nil {
 			return err
 		}
-		if err = fn(tx, &s); err != nil {
+		next := cloneDiskState(*cached)
+		if err = fn(tx, &next); err != nil {
 			return err
 		}
-		return saveState(ctx, tx, &s)
+		if err := saveState(ctx, tx, &next); err != nil {
+			return err
+		}
+		published = &next
+		return nil
 	})
 }
 
@@ -357,16 +489,24 @@ func readTasks(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
 
 func (c *Core) Snapshot() (State, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.snapshotLocked(true)
+	out, err := c.snapshotLocked(true)
+	c.mu.Unlock()
+	if err == nil {
+		sortState(&out)
+	}
+	return out, err
 }
 
 // SnapshotSince returns nil when no transaction has committed since revision.
 // The revision belongs to this Core instance; zero requests the initial state.
 func (c *Core) SnapshotSince(revision uint64) (*State, uint64, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.snapshotSinceLocked(revision)
+	state, next, err := c.snapshotSinceLocked(revision)
+	c.mu.Unlock()
+	if err == nil && state != nil {
+		sortState(state)
+	}
+	return state, next, err
 }
 
 type WatchUpdate struct {
@@ -384,18 +524,28 @@ type Refresh struct {
 // since revision. All other changes require a complete, independent snapshot.
 func (c *Core) RefreshSince(revision uint64) (Refresh, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if !c.closed && revision != 0 && revision < c.revision {
 		count := c.revision - revision
 		if count <= uint64(len(c.progress)) {
 			commits := c.progress[len(c.progress)-int(count):]
 			if len(commits[0]) > 0 {
-				return Refresh{Revision: c.revision, Progress: slices.Concat(commits...)}, nil
+				res := Refresh{Revision: c.revision, Progress: slices.Concat(commits...)}
+				c.mu.Unlock()
+				return res, nil
 			}
 		}
 	}
 	state, next, err := c.snapshotSinceLocked(revision)
+	c.mu.Unlock()
+	if err == nil && state != nil {
+		sortState(state)
+	}
 	return Refresh{Revision: next, State: state}, err
+}
+
+func sortState(out *State) {
+	sort.Slice(out.Anime, func(i, j int) bool { return out.Anime[i].Anime.ID < out.Anime[j].Anime.ID })
+	sort.Slice(out.Subscriptions, func(i, j int) bool { return out.Subscriptions[i].ID < out.Subscriptions[j].ID })
 }
 
 func (c *Core) snapshotSinceLocked(revision uint64) (*State, uint64, error) {
@@ -422,37 +572,33 @@ func (c *Core) snapshotLocked(includeWatch bool) (State, error) {
 		return out, err
 	}
 	defer tx.Rollback()
-	s, err := loadState(context.Background(), tx)
+	s, err := c.ensureStateInTxLocked(context.Background(), tx)
 	if err != nil {
 		return out, err
 	}
-	err = func() error {
-		out.Settings = s.Settings
-		for _, a := range s.Anime {
-			out.Anime = append(out.Anime, a)
-		}
-		for _, sub := range s.Subscriptions {
-			out.Subscriptions = append(out.Subscriptions, sub)
-		}
-		var err error
-		out.Tasks, err = readTasks(context.Background(), tx)
-		if err != nil {
-			return err
-		}
-		if includeWatch {
-			out.Watch, err = readWatchRecords(context.Background(), tx)
-		}
-		return err
-	}()
-	sort.Slice(out.Anime, func(i, j int) bool { return out.Anime[i].Anime.ID < out.Anime[j].Anime.ID })
-	sort.Slice(out.Subscriptions, func(i, j int) bool { return out.Subscriptions[i].ID < out.Subscriptions[j].ID })
+	out.Settings = cloneSettings(s.Settings)
+	out.Anime = make([]AnimeRecord, 0, len(s.Anime))
+	for _, a := range s.Anime {
+		out.Anime = append(out.Anime, cloneAnimeRecord(a))
+	}
+	out.Subscriptions = make([]Subscription, 0, len(s.Subscriptions))
+	for _, sub := range s.Subscriptions {
+		out.Subscriptions = append(out.Subscriptions, cloneSubscription(sub))
+	}
+	out.Tasks, err = readTasks(context.Background(), tx)
+	if err != nil {
+		return out, err
+	}
+	if includeWatch {
+		out.Watch, err = readWatchRecords(context.Background(), tx)
+	}
 	return out, err
 }
 
 func (c *Core) GetSettings() (Settings, error) {
 	var out Settings
 	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
-		out = s.Settings
+		out = cloneSettings(s.Settings)
 		return nil
 	})
 	return out, err
@@ -463,7 +609,7 @@ func (c *Core) Subscriptions() ([]Subscription, error) {
 	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
 		out = make([]Subscription, 0, len(s.Subscriptions))
 		for _, sub := range s.Subscriptions {
-			out = append(out, sub)
+			out = append(out, cloneSubscription(sub))
 		}
 		return nil
 	})
@@ -486,7 +632,7 @@ func (c *Core) Anime() ([]AnimeRecord, error) {
 	err := c.readTx(context.Background(), func(_ *sql.Tx, s *diskState) error {
 		out = make([]AnimeRecord, 0, len(s.Anime))
 		for _, a := range s.Anime {
-			out = append(out, a)
+			out = append(out, cloneAnimeRecord(a))
 		}
 		return nil
 	})
@@ -531,7 +677,11 @@ func (c *Core) UpdateSettings(ctx context.Context, settings Settings) error {
 
 func safeName(title string) string {
 	name := strings.Map(func(r rune) rune {
-		if r < 32 || strings.ContainsRune(`<>:"/\|?*`, r) {
+		if r < 32 {
+			return '_'
+		}
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
 			return '_'
 		}
 		return r
@@ -540,7 +690,8 @@ func safeName(title string) string {
 	if name == "" {
 		name = "番剧"
 	}
-	stem := strings.ToUpper(strings.Split(name, ".")[0])
+	stemPart, _, _ := strings.Cut(name, ".")
+	stem := strings.ToUpper(stemPart)
 	if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || (len(stem) == 4 && (strings.HasPrefix(stem, "COM") || strings.HasPrefix(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9') {
 		name = "_" + name
 	}
@@ -553,7 +704,7 @@ func safeName(title string) string {
 	return strings.TrimRight(name, " .")
 }
 
-func animeDirectory(s *diskState, a Anime) string {
+func resolveAnimeDirectory(s *diskState, a Anime) string {
 	if existing, ok := s.Anime[a.ID]; ok {
 		return existing.Directory
 	}
@@ -566,6 +717,14 @@ func animeDirectory(s *diskState, a Anime) string {
 			break
 		}
 	}
+	return dir
+}
+
+func animeDirectory(s *diskState, a Anime) string {
+	if existing, ok := s.Anime[a.ID]; ok {
+		return existing.Directory
+	}
+	dir := resolveAnimeDirectory(s, a)
 	s.Anime[a.ID] = AnimeRecord{Anime: a, Directory: dir}
 	return dir
 }

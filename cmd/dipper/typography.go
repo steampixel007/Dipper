@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/plugins/glass"
@@ -85,15 +86,44 @@ func pageInsetX(c *ui.Context) float32 {
 	return 40
 }
 
+type themeCacheKey struct {
+	dark         bool
+	fontSize     float32
+	highContrast bool
+}
+
+var (
+	themeCacheMu sync.RWMutex
+	themeCache   = make(map[themeCacheKey]*ui.Theme, 8)
+)
+
 func installTheme(c *ui.Context, dark bool) {
+	key := themeCacheKey{
+		dark:         dark,
+		fontSize:     textSize(c, textControl),
+		highContrast: c.Preferences().HighContrast,
+	}
+	themeCacheMu.RLock()
+	cached := themeCache[key]
+	themeCacheMu.RUnlock()
+	if cached != nil {
+		c.SetTheme(cached)
+		return
+	}
 	theme := spectrumTheme(dark)
-	theme.FontSize = textSize(c, textControl)
-	if c.Preferences().HighContrast {
+	theme.FontSize = key.fontSize
+	if key.highContrast {
 		theme.Border = theme.Border.Mix(theme.Text, .45)
 		theme.TextMuted = theme.TextMuted.Mix(theme.Text, .4)
 		theme.Focus.A = 255
 		theme.Scrollbar = theme.Scrollbar.Alpha(1.6)
 	}
+	themeCacheMu.Lock()
+	if len(themeCache) >= 16 {
+		clear(themeCache)
+	}
+	themeCache[key] = theme
+	themeCacheMu.Unlock()
 	c.SetTheme(theme)
 }
 

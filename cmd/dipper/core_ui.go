@@ -389,16 +389,16 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		if n, err := strconv.Atoi(a.Day); err == nil {
 			day = n
 		}
-		s.setKnownAnime(a.ID, mergeAnimeDetails(Anime{ID: a.ID, Title: a.Title, Cover: a.Cover, Day: day, Source: "蜜柑计划"}, s.KnownAnime[a.ID]))
+		s.setKnownAnime(a.ID, mergeAnimeDetails(Anime{ID: a.ID, Title: a.Title, Cover: coverURL(a.Cover), Day: day, Source: "蜜柑计划"}, s.KnownAnime[a.ID]))
 	}
 	previousSubscriptions := s.Subscriptions
-	s.Subscriptions = nil
+	s.Subscriptions = make([]Subscription, 0, len(state.Subscriptions))
 	for _, sub := range state.Subscriptions {
 		check := "尚未检查"
 		if !sub.LastCheck.IsZero() {
 			check = sub.LastCheck.Local().Format("01-02 15:04:05")
 		}
-		v := Subscription{ID: sub.ID, AnimeID: sub.Anime.ID, GroupID: sub.Group.ID, GroupName: sub.Group.Name, Group: -1, Rule: uiRule(sub.Rule), Folder: sub.Directory, Paused: sub.Paused, LastCheck: check, LastError: sub.LastError, CheckFailed: sub.LastError != "", NewTitles: map[string]bool{}}
+		v := Subscription{ID: sub.ID, AnimeID: sub.Anime.ID, GroupID: sub.Group.ID, GroupName: sub.Group.Name, Group: -1, Rule: uiRule(sub.Rule), Folder: sub.Directory, Paused: sub.Paused, LastCheck: check, LastError: sub.LastError, CheckFailed: sub.LastError != ""}
 		for key, item := range sub.Items {
 			if item.Status == core.ItemSkipped {
 				v.Skipped = append(v.Skipped, key)
@@ -408,6 +408,9 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			}
 			if item.Status == core.ItemPending {
 				v.NewCount++
+				if v.NewTitles == nil {
+					v.NewTitles = make(map[string]bool)
+				}
 				v.NewTitles[normalize(item.Resource.Title)] = true
 				if len(v.Recent) < 3 {
 					v.Recent = append(v.Recent, item.Resource.Title)
@@ -421,6 +424,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		return a.AnimeID == b.AnimeID
 	}) {
 		s.searchMatches = searchMatchesCache{}
+		s.localSearchIndexDirty = true
 	}
 	s.WatchByFile = make(map[string]core.WatchRecord, len(state.Watch))
 	watchByTask := make(map[string]core.WatchRecord, len(state.Watch))
@@ -431,6 +435,10 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		}
 	}
 	episodes := make(map[string]string, len(state.Tasks))
+	var versionSummaries map[string]string
+	if len(s.parsedVersionSummaries) > 0 {
+		versionSummaries = make(map[string]string, len(state.Tasks))
+	}
 	s.downloadBases = make([]Download, 0, len(state.Tasks))
 	for _, record := range state.Tasks {
 		task := record.Task
@@ -440,6 +448,11 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			episode = core.ParseEpisode(r.Title)
 		}
 		episodes[r.Title] = episode
+		if versionSummaries != nil {
+			if summary, ok := s.parsedVersionSummaries[r.Title]; ok {
+				versionSummaries[r.Title] = summary
+			}
+		}
 		d := Download{
 			ID:               task.Hash,
 			AnimeID:          task.AnimeID,
@@ -465,6 +478,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		s.downloadBases = append(s.downloadBases, d)
 	}
 	s.parsedEpisodes = episodes
+	s.parsedVersionSummaries = versionSummaries
 	s.Downloads = slices.Clone(s.downloadBases)
 	s.downloadLookup = indexDownloads(s.Downloads)
 	for id := range s.knownCompletion {

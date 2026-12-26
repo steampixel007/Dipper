@@ -149,10 +149,10 @@ func (c *searchCacheFile) clone() searchCacheFile {
 }
 
 func (disk *searchCacheDisk) write(ctx context.Context, dir string, cache searchCacheFile) {
-	disk.writeSeq(ctx, dir, disk.nextSeq(), cache)
+	disk.writeSeq(ctx, dir, disk.nextSeq(), cache.clone())
 }
 
-func (disk *searchCacheDisk) writeSeq(ctx context.Context, dir string, seq uint64, cache searchCacheFile) {
+func (disk *searchCacheDisk) writeSeq(ctx context.Context, dir string, seq uint64, payload searchCacheFile) {
 	if dir == "" || ctx.Err() != nil {
 		return
 	}
@@ -162,13 +162,19 @@ func (disk *searchCacheDisk) writeSeq(ctx context.Context, dir string, seq uint6
 		return
 	}
 	removeStaleTemps(dir, searchCacheTempPrefix, time.Hour)
-	payload := cache.clone()
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
 	for len(data) > searchCacheLimit && len(payload.Entries) > 1 {
-		payload.Entries = payload.Entries[:len(payload.Entries)-1]
+		nextLen := len(payload.Entries) * searchCacheLimit / len(data)
+		if nextLen >= len(payload.Entries) {
+			nextLen = len(payload.Entries) - 1
+		}
+		if nextLen < 1 {
+			nextLen = 1
+		}
+		payload.Entries = payload.Entries[:nextLen]
 		data, err = json.Marshal(payload)
 		if err != nil {
 			return

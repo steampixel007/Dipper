@@ -3,6 +3,7 @@ package update
 import (
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -65,7 +66,7 @@ func VerifyUpdateDownload(downloaded Download) error {
 }
 
 func Checksum(body []byte, name string) (string, error) {
-	scanner := bufio.NewScanner(strings.NewReader(string(body)))
+	scanner := bufio.NewScanner(bytes.NewReader(body))
 	var expected string
 	for scanner.Scan() {
 		line := scanner.Text()

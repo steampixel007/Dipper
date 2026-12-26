@@ -47,6 +47,7 @@ type coverLoader struct {
 	featured, visible, nearby []string
 	wanted                    []string
 	next                      []string
+	seen                      map[string]struct{}
 	keep                      map[string]bool
 	ratios                    map[string]float32
 	stages                    map[string]coverStage
@@ -102,14 +103,20 @@ func (s *State) syncCovers() {
 		loader.stages = make(map[string]coverStage)
 		loader.keep = make(map[string]bool)
 		loader.ratios = make(map[string]float32)
+		loader.seen = make(map[string]struct{}, 64)
 	}
 	if loader.decodeGate == nil {
 		loader.decodeGate = make(chan struct{}, coverDecodeLimit)
 	}
 	loader.next = loader.next[:0]
+	clear(loader.seen)
 	for _, keys := range [][]string{loader.featured, loader.visible, loader.nearby} {
 		for _, key := range keys {
-			if key != "" && !slices.Contains(loader.next, key) {
+			if key == "" {
+				continue
+			}
+			if _, ok := loader.seen[key]; !ok {
+				loader.seen[key] = struct{}{}
 				loader.next = append(loader.next, key)
 			}
 		}
@@ -119,10 +126,20 @@ func (s *State) syncCovers() {
 		clear(loader.keep)
 		for _, key := range loader.wanted {
 			loader.keep[key] = true
-			if cachedCover(key) != nil {
-				touchCover(key)
+		}
+		coversMu.Lock()
+		for _, key := range loader.wanted {
+			if covers[key] != nil {
+				touchCoverLocked(key)
 			}
 		}
+		for key := range loader.ratios {
+			if !loader.keep[key] && covers[key] == nil {
+				delete(loader.ratios, key)
+			}
+		}
+		evictCoversReserveLocked(loader.keep, 0)
+		coversMu.Unlock()
 		for key, stage := range loader.stages {
 			if !loader.keep[key] && stage != coverProbe {
 				delete(loader.stages, key)
@@ -138,13 +155,7 @@ func (s *State) syncCovers() {
 				flight.cancel()
 			}
 		}
-		for key := range loader.ratios {
-			if !loader.keep[key] && cachedCover(key) == nil {
-				delete(loader.ratios, key)
-			}
-		}
 		s.preemptOffscreenCovers()
-		evictCovers(loader.keep)
 	}
 	s.pumpCovers()
 }
@@ -154,10 +165,14 @@ func (s *State) syncCovers() {
 // cover is still probing disk.
 func (s *State) preemptOffscreenCovers() {
 	loader := &s.coverLoader
+	if len(loader.fetching) == 0 {
+		return
+	}
 	urgent := false
+	coversMu.Lock()
 	for _, keys := range [][]string{loader.featured, loader.visible} {
 		for _, key := range keys {
-			if cachedCover(key) == nil && loader.fetching[key] == nil && loader.stages[key] != coverFailed {
+			if covers[key] == nil && loader.fetching[key] == nil && loader.stages[key] != coverFailed {
 				urgent = true
 				break
 			}
@@ -166,6 +181,7 @@ func (s *State) preemptOffscreenCovers() {
 			break
 		}
 	}
+	coversMu.Unlock()
 	if !urgent {
 		return
 	}
@@ -195,30 +211,32 @@ func (s *State) retryVisibleCovers() {
 
 func (s *State) pumpCovers() {
 	loader := &s.coverLoader
-	if s.Ctx.Err() != nil {
+	if s.Ctx.Err() != nil || len(loader.wanted) == 0 {
 		return
 	}
-	for _, key := range loader.wanted {
-		if cachedCover(key) != nil || loader.fetching[key] != nil {
-			continue
-		}
-		if _, scheduled := loader.stages[key]; !scheduled && loader.probes < coverProbeLimit {
-			s.probeCover(key)
-		}
-	}
+	var toProbe []string
 	fetch := ""
+	probeRoom := coverProbeLimit - loader.probes
+	coversMu.Lock()
 	for _, key := range loader.wanted {
-		if cachedCover(key) != nil || loader.fetching[key] != nil {
+		if covers[key] != nil || loader.fetching[key] != nil {
 			continue
 		}
 		stage, scheduled := loader.stages[key]
-		if !scheduled || stage == coverProbe {
+		if !scheduled {
+			if probeRoom > 0 {
+				toProbe = append(toProbe, key)
+				probeRoom--
+			}
 			continue
 		}
-		if stage == coverMiss {
+		if fetch == "" && stage == coverMiss {
 			fetch = key
-			break
 		}
+	}
+	coversMu.Unlock()
+	for _, key := range toProbe {
+		s.probeCover(key)
 	}
 	if fetch == "" {
 		return
@@ -450,12 +468,18 @@ func (s *State) decodeCoverData(ctx context.Context, data []byte, prepare bool) 
 		case <-ctx.Done():
 			return nil, nil, ctx.Err()
 		}
-		defer func() { <-gate }()
 	}
+	var bitmap *ui.Bitmap
+	var scaled *image.RGBA
+	var err error
 	if ctx.Err() != nil {
-		return nil, nil, ctx.Err()
+		err = ctx.Err()
+	} else {
+		bitmap, scaled, err = decodeCover(data)
 	}
-	bitmap, scaled, err := decodeCover(data)
+	if gate != nil {
+		<-gate
+	}
 	if err != nil || scaled == nil || !prepare || ctx.Err() != nil {
 		return bitmap, nil, err
 	}
@@ -519,11 +543,19 @@ func storeCoverBitmap(key string, bitmap *ui.Bitmap) {
 
 func touchCover(key string) {
 	coversMu.Lock()
-	defer coversMu.Unlock()
+	touchCoverLocked(key)
+	coversMu.Unlock()
+}
+
+func touchCoverLocked(key string) {
 	for index, used := range coverOrder {
 		if used == key {
-			coverOrder = append(coverOrder[:index], coverOrder[index+1:]...)
-			break
+			if index == len(coverOrder)-1 {
+				return
+			}
+			copy(coverOrder[index:], coverOrder[index+1:])
+			coverOrder[len(coverOrder)-1] = key
+			return
 		}
 	}
 	coverOrder = append(coverOrder, key)
@@ -540,12 +572,19 @@ func evictCovers(keep map[string]bool) {
 
 func evictCoversReserve(keep map[string]bool, reserve int64) {
 	coversMu.Lock()
-	defer coversMu.Unlock()
+	evictCoversReserveLocked(keep, reserve)
+	coversMu.Unlock()
+}
+
+func evictCoversReserveLocked(keep map[string]bool, reserve int64) {
 	var total int64
 	for _, key := range coverOrder {
 		if bitmap := covers[key]; bitmap != nil {
 			total += coverBitmapBytes(bitmap)
 		}
+	}
+	if total+reserve <= coverMemoryCap {
+		return
 	}
 	retained := coverOrder[:0]
 	for _, key := range coverOrder {

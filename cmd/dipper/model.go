@@ -202,6 +202,7 @@ type State struct {
 	downloadBases                                      []Download
 	projectedSnapshots                                 []downloader.Snapshot
 	parsedEpisodes                                     map[string]string
+	parsedVersionSummaries                             map[string]string
 	refreshMu                                          sync.Mutex
 	refreshRevision                                    uint64
 	refreshSnapshots                                   []downloader.Snapshot
@@ -236,6 +237,9 @@ type State struct {
 	searchCacheDisk                                    searchCacheDisk
 	searchMatches                                      searchMatchesCache
 	searchNormalizedTitles                             map[string]string
+	localSearchIndex                                   []localSearchIndexEntry
+	localSearchIndexDirty                              bool
+	localSearchIndexMeta                               localSearchIndexMeta
 	GlobalSearchOpen                                   bool
 	GlobalSearchQuery                                  string
 	GlobalSearchResults                                []Anime
@@ -378,6 +382,7 @@ type State struct {
 	settingsTitle                   scrollTitleMotion
 	followingTitle                  scrollTitleMotion
 	viewFrame                       uint64
+	lastReducedMotion               bool
 	lastRenderedPage                string
 	pageFadeStarted                 time.Time
 	revealFades                     map[string]revealFadeState
@@ -423,6 +428,7 @@ type State struct {
 	catalogNormalizedTitles           []string
 	browseCatalogCache                browseCatalogCache
 	groupPreviewCache                 []groupPreviewEntry
+	bestDefaultGroupCache             bestDefaultGroupCache
 	altGroupCache                     altGroupCache
 	resourceListCache                 resourceListCache
 	resourceContentCache              resourceContentCache
@@ -578,17 +584,22 @@ const (
 )
 
 func (s *State) wordChoice(word string) wordChoice {
-	for _, w := range s.Rule.None {
-		if normalize(w) == normalize(word) {
-			return wordAvoid
-		}
+	if len(s.Rule.None) == 0 && len(s.Rule.All) == 0 {
+		return wordUnrestricted
 	}
-	for _, w := range s.Rule.All {
-		if normalize(w) == normalize(word) {
-			return wordWant
+	cache := s.resourceListSnapshot()
+	if cache.wordChoices == nil {
+		choices := make(map[string]wordChoice, len(s.Rule.All)+len(s.Rule.None))
+		for _, w := range s.Rule.All {
+			choices[normalize(w)] = wordWant
 		}
+		for _, w := range s.Rule.None {
+			choices[normalize(w)] = wordAvoid
+		}
+		s.resourceListCache.wordChoices = choices
+		cache.wordChoices = choices
 	}
-	return wordUnrestricted
+	return cache.wordChoices[normalize(word)]
 }
 
 func ruleWithWord(rule Rule, word string, choice wordChoice) Rule {
@@ -727,15 +738,22 @@ func (s *State) selected() ([]Resource, int) {
 	return plan.Selected, total
 }
 func (s *State) matchSummary() (int, int, int) {
-	matches := s.resourceListSnapshot().matching
+	cache := s.resourceListSnapshot()
+	if cache.matchSummaryReady {
+		return len(cache.matching), cache.matchEpisodes, cache.matchMB
+	}
+	matches := cache.matching
 	n, total := len(matches), 0
-	eps := map[string]bool{}
+	eps := make(map[string]struct{}, len(matches))
 	for _, r := range matches {
 		total += r.MB
 		if r.Episode != "" {
-			eps[r.Episode] = true
+			eps[r.Episode] = struct{}{}
 		}
 	}
+	s.resourceListCache.matchSummaryReady = true
+	s.resourceListCache.matchEpisodes = len(eps)
+	s.resourceListCache.matchMB = total
 	return n, len(eps), total
 }
 

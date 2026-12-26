@@ -133,11 +133,11 @@ var releaseEdition = releaseLabels(
 )
 
 var (
-	releaseResolution          = regexp.MustCompile(`\b(?:(?:bd|ai)?(2160|1440|1080|960|900|820|818|816|810|800|768|720|576|540|480|360)[pi]|\d{3,4}\s*[x×*]\s*(2160|1440|1080|960|900|820|818|816|810|800|768|720|576|540|480|360)p?)\b`)
 	release4K                  = regexp.MustCompile(`\b(?:4k|uhd)\b`)
 	releaseDepth               = regexp.MustCompile(`\b(?:(8|10|12)[- ]?bits?|(?:hi|ma(?:in)?)(10)p)\b`)
 	releaseHDR                 = regexp.MustCompile(`\b(?:hdr(?:10\+?)?|hlg|dolby[. -]?vision|dovi)\b`)
-	releaseCollection          = regexp.MustCompile(`合[集輯]|全集|全(?:[2-9]|[1-9][0-9]+)[集话話]|批量|\b(?:batch|complete)\b|[\[(]\d{1,4}\s*[-~]\s*\d{1,4}(?:\s*fin|\s*合[集輯])?[\])]|\bs\d+e\d+\s*[-~]\s*\d+\b`)
+	releaseCollectionKeyword   = regexp.MustCompile(`合[集輯]|全集|全(?:[2-9]|[1-9][0-9]+)[集话話]|批量|\b(?:batch|complete)\b`)
+	releaseSeasonEpisodeRange  = regexp.MustCompile(`\bs\d+e\d+\s*[-~]\s*\d+\b`)
 	releaseLanguageBoth        = regexp.MustCompile(`[简簡]繁|繁[简簡](?:[日中英双雙内內外字]|$|[^[:alnum:]\p{Han}])|[简簡][体體][&+ /]*繁[体體]|[\[(][简簡]\s*[/&+]\s*繁[\])]`)
 	releaseLanguageASCII       = regexp.MustCompile(`\b(?:zh[- ]?hans|zh[- ]?cn|chs|gbk?|gb2312)\b`)
 	releaseTraditionalASCII    = regexp.MustCompile(`\b(?:zh[- ]?hant|zh[- ]?(?:tw|hk)|cht|big[- ]?5)\b`)
@@ -148,27 +148,359 @@ var (
 	releaseNoChineseSubtitles  = regexp.MustCompile(`[无無](?:中文字幕|中文字|字幕)|[日英]语无字|[日英]語無字|[\[(]生肉`)
 	releaseLanguageSimple      = regexp.MustCompile(`简体|簡體|简中|簡中|[简簡][日英](?:[双雙内內外字]|[\])]|$)|[简簡](?:[双雙]语|[双雙]語|内嵌|內嵌|内封|內封|外挂|外掛|字幕)|[\[(][简簡](?:[\])]|$)`)
 	releaseLanguageTraditional = regexp.MustCompile(`繁[体體中]|繁[日英](?:[双雙内內外字]|[\])]|$)|繁(?:[双雙]语|[双雙]語|内嵌|內嵌|内封|內封|外挂|外掛|字幕)|[\[(]繁(?:[\])]|$)`)
-	releaseGroupPrefix         = regexp.MustCompile(`^\s*\[[^\]]+\]`)
 	releaseTextNormalizer      = strings.NewReplacer("【", "[", "】", "]", "_", " ")
 )
 
-var releasePrefixedEpisodeRange = regexp.MustCompile(`(?i)\bep?\s*\d{1,4}\s*[-~]\s*(?:ep?\s*)?\d{1,4}\b`)
+func hasASCIIWord(text, word string) bool {
+	wl := len(word)
+	off := 0
+	for {
+		idx := strings.Index(text[off:], word)
+		if idx < 0 {
+			return false
+		}
+		start := off + idx
+		end := start + wl
+		if (start == 0 || !isASCIIWord(text[start-1])) && isASCIIWordEnd(text, end) {
+			return true
+		}
+		off = start + 1
+	}
+}
+
+func scanBracketRangeCollection(text string) bool {
+	n := len(text)
+	for i := 0; i < n; i++ {
+		if text[i] != '[' && text[i] != '(' {
+			continue
+		}
+		j := i + 1
+		d1 := j
+		for j < n && j-d1 < 4 && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		if j == d1 {
+			continue
+		}
+		for j < n && isRegexSpace(text[j]) {
+			j++
+		}
+		if j >= n || (text[j] != '-' && text[j] != '~') {
+			continue
+		}
+		j++
+		for j < n && isRegexSpace(text[j]) {
+			j++
+		}
+		d2 := j
+		for j < n && j-d2 < 4 && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		if j == d2 {
+			continue
+		}
+		if j < n && (text[j] == ']' || text[j] == ')') {
+			return true
+		}
+		k := j
+		for k < n && isRegexSpace(text[k]) {
+			k++
+		}
+		if k+3 <= n && text[k:k+3] == "fin" {
+			k += 3
+			if k < n && (text[k] == ']' || text[k] == ')') {
+				return true
+			}
+		} else if k+6 <= n && (text[k:k+6] == "合集" || text[k:k+6] == "合輯") {
+			k += 6
+			if k < n && (text[k] == ']' || text[k] == ')') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// scanPrefixedEpisodeRange matches \bep?\s*\d{1,4}\s*[-~]\s*(?:ep?\s*)?\d{1,4}\b without regexp.
+func scanPrefixedEpisodeRange(text string) bool {
+	n := len(text)
+	for i := 0; i < n; i++ {
+		if text[i] != 'e' || (i > 0 && isASCIIWord(text[i-1])) {
+			continue
+		}
+		j := i + 1
+		if j < n && text[j] == 'p' {
+			j++
+		}
+		for j < n && isRegexSpace(text[j]) {
+			j++
+		}
+		d1 := j
+		for j < n && j-d1 < 4 && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		if j == d1 {
+			continue
+		}
+		for j < n && isRegexSpace(text[j]) {
+			j++
+		}
+		if j >= n || (text[j] != '-' && text[j] != '~') {
+			continue
+		}
+		j++
+		for j < n && isRegexSpace(text[j]) {
+			j++
+		}
+		if j < n && text[j] == 'e' {
+			k := j + 1
+			if k < n && text[k] == 'p' {
+				k++
+			}
+			for k < n && isRegexSpace(text[k]) {
+				k++
+			}
+			if k < n && text[k] >= '0' && text[k] <= '9' {
+				j = k
+			}
+		}
+		d2 := j
+		for j < n && j-d2 < 4 && text[j] >= '0' && text[j] <= '9' {
+			j++
+		}
+		if j > d2 && isASCIIWordEnd(text, j) {
+			return true
+		}
+	}
+	return false
+}
+
+func stripLeadingGroupPrefix(text string) string {
+	i := 0
+	for i < len(text) {
+		switch text[i] {
+		case ' ', '\t', '\n', '\r', '\f', '\v':
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(text) || text[i] != '[' {
+		return text
+	}
+	end := strings.IndexByte(text[i+1:], ']')
+	if end <= 0 {
+		return text
+	}
+	after := i + 1 + end + 1
+	if after < len(text) {
+		return text[after:]
+	}
+	return text
+}
+
+func matchesReleaseCollection(text string) bool {
+	if (strings.Contains(text, "合") || strings.Contains(text, "全") || strings.Contains(text, "批") ||
+		strings.Contains(text, "batch") || strings.Contains(text, "complete")) &&
+		releaseCollectionKeyword.MatchString(text) {
+		return true
+	}
+	hasRangeSep := strings.IndexByte(text, '-') >= 0 || strings.IndexByte(text, '~') >= 0
+	if !hasRangeSep {
+		return false
+	}
+	if (strings.IndexByte(text, '[') >= 0 || strings.IndexByte(text, '(') >= 0) && scanBracketRangeCollection(text) {
+		return true
+	}
+	if strings.IndexByte(text, 'e') >= 0 {
+		if strings.IndexByte(text, 's') >= 0 && releaseSeasonEpisodeRange.MatchString(text) {
+			return true
+		}
+		if scanPrefixedEpisodeRange(text) {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesReleaseContainer(text string) (string, bool) {
+	var value string
+	check := func(word, label string) bool {
+		if !hasASCIIWord(text, word) {
+			return false
+		}
+		if value != "" && value != label {
+			value = ""
+			return true
+		}
+		value = label
+		return false
+	}
+	if check("mp4", "MP4") || check("mkv", "MKV") || check("avi", "AVI") || check("rmvb", "RMVB") || check("webm", "WebM") {
+		return "", true
+	}
+	return value, false
+}
+
+func matchesReleaseHDR(text string) bool {
+	if strings.Contains(text, "hdr") || strings.Contains(text, "hlg") ||
+		strings.Contains(text, "dolby") || strings.Contains(text, "dovi") {
+		return releaseHDR.MatchString(text)
+	}
+	return false
+}
+
+func matchesRelease4K(text string) bool {
+	if strings.Contains(text, "4k") || strings.Contains(text, "uhd") {
+		return release4K.MatchString(text)
+	}
+	return false
+}
+
+func knownResolutionHeight(s string) int {
+	switch s {
+	case "2160":
+		return 2160
+	case "1440":
+		return 1440
+	case "1080":
+		return 1080
+	case "960":
+		return 960
+	case "900":
+		return 900
+	case "820":
+		return 820
+	case "818":
+		return 818
+	case "816":
+		return 816
+	case "810":
+		return 810
+	case "800":
+		return 800
+	case "768":
+		return 768
+	case "720":
+		return 720
+	case "576":
+		return 576
+	case "540":
+		return 540
+	case "480":
+		return 480
+	case "360":
+		return 360
+	}
+	return 0
+}
+
+func isRegexSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+// scanReleaseResolutions matches releaseResolution without allocating submatch slices.
+func scanReleaseResolutions(text string) (height int, ambiguous bool) {
+	n := len(text)
+	for i := 0; i < n; {
+		if !isASCIIWord(text[i]) || (i > 0 && isASCIIWord(text[i-1])) {
+			i++
+			continue
+		}
+		// Form 1: \b(?:bd|ai)?(height)[pi]\b
+		j := i
+		if j+2 < n && ((text[j] == 'b' && text[j+1] == 'd') || (text[j] == 'a' && text[j+1] == 'i')) {
+			j += 2
+		}
+		if j < n && text[j] >= '0' && text[j] <= '9' {
+			dEnd := j
+			for dEnd < n && text[dEnd] >= '0' && text[dEnd] <= '9' {
+				dEnd++
+			}
+			if dEnd < n && (text[dEnd] == 'p' || text[dEnd] == 'i') && isASCIIWordEnd(text, dEnd+1) {
+				if h := knownResolutionHeight(text[j:dEnd]); h != 0 {
+					if height != 0 && height != h {
+						ambiguous = true
+					}
+					height = h
+					i = dEnd + 1
+					continue
+				}
+			}
+		}
+		// Form 2: \b\d{3,4}\s*[x×*]\s*(height)p?\b
+		if text[i] >= '0' && text[i] <= '9' {
+			dEnd := i
+			for dEnd < n && text[dEnd] >= '0' && text[dEnd] <= '9' {
+				dEnd++
+			}
+			dLen := dEnd - i
+			if dLen == 3 || dLen == 4 {
+				k := dEnd
+				for k < n && isRegexSpace(text[k]) {
+					k++
+				}
+				sepWidth := 0
+				if k < n && (text[k] == 'x' || text[k] == '*') {
+					sepWidth = 1
+				} else if k+1 < n && text[k] == 0xc3 && text[k+1] == 0x97 { // '×'
+					sepWidth = 2
+				}
+				if sepWidth > 0 {
+					k += sepWidth
+					for k < n && isRegexSpace(text[k]) {
+						k++
+					}
+					hStart := k
+					for k < n && text[k] >= '0' && text[k] <= '9' {
+						k++
+					}
+					if h := knownResolutionHeight(text[hStart:k]); h != 0 {
+						end := k
+						if end < n && text[end] == 'p' {
+							end++
+						}
+						if isASCIIWordEnd(text, end) {
+							if height != 0 && height != h {
+								ambiguous = true
+							}
+							height = h
+							i = end
+							continue
+						}
+					}
+				}
+			}
+		}
+		for i < n && isASCIIWord(text[i]) {
+			i++
+		}
+	}
+	return height, ambiguous
+}
 
 func releaseLanguage(text string) SubtitleLanguage {
 	if strings.Contains(text, "gb") {
 		text = releaseSizeGB.ReplaceAllString(text, " ")
 	}
-	if releaseNoChineseSubtitles.MatchString(text) {
+	if (strings.Contains(text, "无") || strings.Contains(text, "無") || strings.Contains(text, "生肉")) &&
+		releaseNoChineseSubtitles.MatchString(text) {
 		return SubtitleUnknown
 	}
-	var language SubtitleLanguage
-	if releaseLanguageBoth.MatchString(text) {
+	hasTradChar := strings.Contains(text, "繁")
+	hasSimpChar := strings.Contains(text, "简") || strings.Contains(text, "簡")
+	if hasTradChar && hasSimpChar && releaseLanguageBoth.MatchString(text) {
 		return SubtitleSimplified | SubtitleTraditional
 	}
-	if releaseLanguageSimple.MatchString(text) || releaseLanguageASCII.MatchString(text) || releaseSimplifiedShort.MatchString(text) {
+	var language SubtitleLanguage
+	if (hasSimpChar && releaseLanguageSimple.MatchString(text)) ||
+		((strings.Contains(text, "zh") || strings.Contains(text, "chs") || strings.Contains(text, "gb")) && releaseLanguageASCII.MatchString(text)) ||
+		(strings.Contains(text, "sc") && releaseSimplifiedShort.MatchString(text)) {
 		language |= SubtitleSimplified
 	}
-	if releaseLanguageTraditional.MatchString(text) || (releaseTraditionalShort.MatchString(text) && !releaseCamera.MatchString(text)) || releaseTraditionalASCII.MatchString(text) {
+	if (hasTradChar && releaseLanguageTraditional.MatchString(text)) ||
+		(strings.Contains(text, "tc") && releaseTraditionalShort.MatchString(text) && !releaseCamera.MatchString(text)) ||
+		((strings.Contains(text, "zh") || strings.Contains(text, "cht") || strings.Contains(text, "big")) && releaseTraditionalASCII.MatchString(text)) {
 		language |= SubtitleTraditional
 	}
 	return language
@@ -189,47 +521,53 @@ func singleReleaseLabel(text string, labels []releaseLabel) (string, bool) {
 }
 
 func ParseReleaseVersion(title string) ReleaseVersion {
-	text := Normalize(title)
+	return parseReleaseVersionNormalized(Normalize(title))
+}
+
+func parseReleaseVersionNormalized(text string) ReleaseVersion {
 	if strings.ContainsAny(text, "【】_") {
 		text = releaseTextNormalizer.Replace(text)
 	}
-	if prefix := releaseGroupPrefix.FindStringIndex(text); prefix != nil && prefix[1] < len(text) {
-		text = text[prefix[1]:]
-	}
+	text = stripLeadingGroupPrefix(text)
 	var version ReleaseVersion
 	version.Language = releaseLanguage(text)
-	version.Collection = releaseCollection.MatchString(text) || releasePrefixedEpisodeRange.MatchString(text)
-	version.HDR = releaseHDR.MatchString(text)
-	for _, match := range releaseResolution.FindAllStringSubmatchIndex(text, -1) {
-		height := releaseNumber(text, match)
-		if version.Height != 0 && version.Height != height {
-			version.Ambiguous = true
-		}
-		version.Height = height
-	}
-	if release4K.MatchString(text) {
+	version.Collection = matchesReleaseCollection(text)
+	version.HDR = matchesReleaseHDR(text)
+	version.Height, version.Ambiguous = scanReleaseResolutions(text)
+	if matchesRelease4K(text) {
 		if version.Height != 0 && version.Height != 2160 {
 			version.Ambiguous = true
 		}
 		version.Height = 2160
 	}
-	for _, match := range releaseDepth.FindAllStringSubmatchIndex(text, -1) {
-		depth := releaseNumber(text, match)
-		if version.BitDepth != 0 && version.BitDepth != depth {
-			version.Ambiguous = true
+	if strings.Contains(text, "bit") || strings.Contains(text, "10p") {
+		rest := text
+		for {
+			match := releaseDepth.FindStringSubmatchIndex(rest)
+			if match == nil {
+				break
+			}
+			depth := releaseNumber(rest, match)
+			if version.BitDepth != 0 && version.BitDepth != depth {
+				version.Ambiguous = true
+			}
+			version.BitDepth = depth
+			if match[1] <= 0 || match[1] >= len(rest) {
+				break
+			}
+			rest = rest[match[1]:]
 		}
-		version.BitDepth = depth
 	}
-	for _, field := range []struct {
-		value  *string
-		labels []releaseLabel
-	}{
-		{&version.Video, releaseVideo},
-		{&version.Container, releaseContainer},
-		{&version.Subtitles, releaseSubtitleFormat},
-	} {
-		value, ambiguous := singleReleaseLabel(text, field.labels)
-		*field.value = value
+	if value, ambiguous := singleReleaseLabel(text, releaseVideo); value != "" || ambiguous {
+		version.Video = value
+		version.Ambiguous = version.Ambiguous || ambiguous
+	}
+	if value, ambiguous := matchesReleaseContainer(text); value != "" || ambiguous {
+		version.Container = value
+		version.Ambiguous = version.Ambiguous || ambiguous
+	}
+	if value, ambiguous := matchesReleaseSubtitleFormat(text); value != "" || ambiguous {
+		version.Subtitles = value
 		version.Ambiguous = version.Ambiguous || ambiguous
 	}
 	version.Audio = releaseAudioValue(text)
@@ -260,13 +598,13 @@ func releaseNumber(text string, match []int) int {
 
 func ReleaseWordMeaning(word string) string {
 	text := releaseTextNormalizer.Replace(Normalize(strings.TrimSpace(word)))
-	if releaseResolution.MatchString(text) || release4K.MatchString(text) {
+	if h, _ := scanReleaseResolutions(text); h != 0 || matchesRelease4K(text) {
 		return "画面分辨率，数字越大通常越清晰"
 	}
-	if releaseDepth.MatchString(text) {
+	if (strings.Contains(text, "bit") || strings.Contains(text, "10p")) && releaseDepth.MatchString(text) {
 		return "视频色深，影响色彩过渡和设备兼容性"
 	}
-	if releaseHDR.MatchString(text) {
+	if matchesReleaseHDR(text) {
 		return "高动态范围，需要屏幕和播放器支持"
 	}
 	switch releaseLanguage("[" + text + "]") {
@@ -284,34 +622,98 @@ func ReleaseWordMeaning(word string) string {
 			}
 		}
 	}
-	if releaseCollection.MatchString(text) || releasePrefixedEpisodeRange.MatchString(text) {
+	if matchesReleaseCollection(text) {
 		return "包含多集的发布"
 	}
 	return "含义未识别"
 }
 
+func matchesReleaseSubtitleFormat(text string) (string, bool) {
+	var value string
+	record := func(v string) bool {
+		if value != "" && value != v {
+			value = ""
+			return true
+		}
+		value = v
+		return false
+	}
+	if strings.Contains(text, "内嵌") || strings.Contains(text, "內嵌") ||
+		strings.Contains(text, "硬字幕") || strings.Contains(text, "硬压") || strings.Contains(text, "硬壓") ||
+		(strings.Contains(text, "hard") && releaseSubtitleFormat[0].pattern.MatchString(text)) {
+		if record("内嵌") {
+			return "", true
+		}
+	}
+	if strings.Contains(text, "内封") || strings.Contains(text, "內封") ||
+		strings.Contains(text, "内挂") || strings.Contains(text, "內掛") ||
+		strings.Contains(text, "软字幕") || strings.Contains(text, "軟字幕") ||
+		(strings.Contains(text, "soft") && releaseSubtitleFormat[1].pattern.MatchString(text)) {
+		if record("内封") {
+			return "", true
+		}
+	}
+	if strings.Contains(text, "外挂") || strings.Contains(text, "外掛") ||
+		(strings.Contains(text, "external") && releaseSubtitleFormat[2].pattern.MatchString(text)) {
+		if record("外挂") {
+			return "", true
+		}
+	}
+	return value, false
+}
+
 func releaseAudioValue(text string) string {
 	remaining := text
+	var first string
 	var values []string
+	add := func(v string) {
+		if first == "" {
+			first = v
+			return
+		}
+		if values == nil {
+			values = []string{first, v}
+			return
+		}
+		values = append(values, v)
+	}
 	for _, label := range releaseAudio {
 		if !label.possible(remaining) {
 			continue
 		}
-		matches := label.pattern.FindAllStringIndex(remaining, -1)
-		if len(matches) == 0 {
+		// Only EAC3 patterns (e-ac3, e-ac-3, dd+2.0) can overlap a subsequent
+		// pattern (AC3). Other codecs never overlap later patterns, so they
+		// can test without allocating match indices or rewriting remaining.
+		if label.value == "EAC3" {
+			if !((strings.IndexByte(remaining, '3') >= 0 && strings.Contains(remaining, "ac")) ||
+				strings.Contains(remaining, "ddp") || strings.Contains(remaining, "dd+")) {
+				continue
+			}
+			matches := label.pattern.FindAllStringIndex(remaining, -1)
+			if len(matches) == 0 {
+				continue
+			}
+			add(label.value)
+			if strings.Contains(remaining, "ac") || strings.Contains(remaining, "dd") {
+				var rest strings.Builder
+				rest.Grow(len(remaining))
+				last := 0
+				for _, match := range matches {
+					rest.WriteString(remaining[last:match[0]])
+					rest.WriteByte(' ')
+					last = match[1]
+				}
+				rest.WriteString(remaining[last:])
+				remaining = rest.String()
+			}
 			continue
 		}
-		values = append(values, label.value)
-		var rest strings.Builder
-		rest.Grow(len(remaining))
-		last := 0
-		for _, match := range matches {
-			rest.WriteString(remaining[last:match[0]])
-			rest.WriteByte(' ')
-			last = match[1]
+		if label.pattern.MatchString(remaining) {
+			add(label.value)
 		}
-		rest.WriteString(remaining[last:])
-		remaining = rest.String()
+	}
+	if values == nil {
+		return first
 	}
 	return strings.Join(values, "+")
 }
