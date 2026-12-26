@@ -61,7 +61,8 @@ to speed and progress refresh group ETAs and speed totals while reusing the
 history indices until queue membership, failure state or task order changes.
 Submission plans survive transfer updates until the task list, completion
 or failure state changes.
-Playback-only refreshes apply the committed file and task records in order.
+Playback, marking and undo apply committed file and task changes in order,
+removing records deleted by undo. Only affected anime need a new watch summary.
 Task progress invalidates the affected library's resume choice, and watched
 status changes refresh the follow counts. Transfer speed changes reuse the
 library's episode order and duplicate-version labels.

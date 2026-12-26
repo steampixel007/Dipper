@@ -226,6 +226,37 @@ func TestDeliveryPreservesInterveningEdits(t *testing.T) {
 	t.Fatal("a delivery overwrote an edit committed during Ensure")
 }
 
+func TestWatchChangesRefreshOnlyAffectedRecords(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	start, err := c.RefreshSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("%040x", 1)
+	targets := []WatchTarget{{TaskHash: hash}, {TaskHash: hash, FileKey: "episode.mkv"}}
+	changes, err := c.SetWatchedTargetsWithUndo(ctx, targets, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := c.RefreshSince(start.Revision)
+	if err != nil || marked.State != nil || len(marked.Progress) != 2 ||
+		!marked.Progress[0].Watched || marked.Progress[1].FileKey != "episode.mkv" {
+		t.Fatalf("expected two watch updates, got %d and full state %v: %v", len(marked.Progress), marked.State != nil, err)
+	}
+	if skipped, err := c.RestoreWatchedTargets(ctx, changes); err != nil || skipped != 0 {
+		t.Fatalf("undo skipped %d: %v", skipped, err)
+	}
+	if err := c.SetWatched(ctx, hash, "", true); err != nil {
+		t.Fatal(err)
+	}
+	updates, err := c.RefreshSince(marked.Revision)
+	if err != nil || updates.State != nil || len(updates.Progress) != 3 ||
+		!updates.Progress[0].Deleted || !updates.Progress[1].Deleted || updates.Progress[2].Deleted || !updates.Progress[2].Watched {
+		t.Fatalf("expected ordered undo and rewatch, got %+v: %v", updates.Progress, err)
+	}
+}
+
 func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
 	c := deliveryFixture(t, 0)
 	ctx := t.Context()
@@ -258,7 +289,7 @@ func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
 	if err != nil || full.State == nil || len(full.State.Watch) != 1 || full.State.Watch[0].PositionSec != 3 {
 		t.Fatalf("missed updates: %+v, %v", full, err)
 	}
-	if err := c.SetWatched(ctx, "other", "", true); err != nil {
+	if err := c.RecordTaskCompleted(ctx, []string{"other"}); err != nil {
 		t.Fatal(err)
 	}
 	record(4)

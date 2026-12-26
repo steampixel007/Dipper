@@ -148,7 +148,7 @@ item it:
 An explicit item with a resolved hash, no retry state and an existing
 deliverable pending task has already completed these steps. The scheduler
 retains subscription deadlines, revisions, pause state, pending items and
-tasks awaiting acceptance, retry or removal. Playback progress writes keep
+tasks awaiting acceptance, retry or removal. Playback, marking and undo keep
 this snapshot valid. Checking an unchanged feed still retries pending work
 and records the result once. The new check deadline is published in a copy
 of the schedule after commit. Other successful commits invalidate it under `c.mu`.
@@ -257,9 +257,9 @@ do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
 
-`RefreshSince` also supports incremental playback updates. The core retains
-the last two consecutive progress writes so a file and its task mirror can
-reach the UI together. It returns a copy in commit order. Initial reads,
+`RefreshSince` retains the last two consecutive watch transactions, covering
+playback, manual marks, batches and undo. It returns a detached copy in commit
+order, including explicit deletions for records removed by undo. Initial reads,
 gaps beyond that window and intervening writes of other kinds require a full
 snapshot. Failed transactions leave the revision and progress window intact.
 

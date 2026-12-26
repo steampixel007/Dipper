@@ -204,6 +204,53 @@ func BenchmarkPlaybackRefresh(b *testing.B) {
 	}
 }
 
+func TestWatchUpdatesRefreshFollowCounts(t *testing.T) {
+	s, _ := transferProjectionFixture(3, 4)
+	first := s.Downloads[1]
+	second := s.Downloads[4]
+	s.libraryProjectionFor(first.AnimeID)
+	updates := []core.WatchUpdate{
+		{WatchRecord: core.WatchRecord{TaskHash: first.ID, Watched: true}},
+		{WatchRecord: core.WatchRecord{TaskHash: second.ID, Watched: true}},
+	}
+	s.projectProgress(updates)
+	if s.Subscriptions[0].Unwatched != 2 || s.Subscriptions[1].Unwatched != 3 ||
+		s.watchSummaryTotalUnwatched != 9 || s.unwatchedDownloads(first.AnimeID) != 2 {
+		t.Fatal("batch marks left stale follow or library counts")
+	}
+	s.projectProgress([]core.WatchUpdate{{WatchRecord: core.WatchRecord{TaskHash: first.ID}, Deleted: true}})
+	if s.watchSummaryTotalUnwatched != 10 || s.Downloads[1].Watched || !s.Downloads[4].Watched ||
+		s.unwatchedDownloads(first.AnimeID) != 3 {
+		t.Fatal("undo failed to restore just the first follow")
+	}
+}
+
+func TestWatchBatchRefreshKeepsUnrelatedHistory(t *testing.T) {
+	s := progressRefreshFixture(t, 120)
+	ctx := t.Context()
+	targets := []core.WatchTarget{{TaskHash: "playing"}, {TaskHash: "playing", FileKey: "episode.mkv"}}
+	allocs := testing.AllocsPerRun(3, func() {
+		changes, err := s.Core.SetWatchedTargetsWithUndo(ctx, targets, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.refreshState()
+		if len(s.WatchByFile) != 122 || !s.WatchByFile[watchFileLookupKey("playing", "")].Watched {
+			t.Fatal("missing watch updates")
+		}
+		if _, err := s.Core.RestoreWatchedTargets(ctx, changes); err != nil {
+			t.Fatal(err)
+		}
+		s.refreshState()
+		if len(s.WatchByFile) != 120 {
+			t.Fatal("undo retained newly created records")
+		}
+	})
+	if allocs > 800 {
+		t.Fatalf("watch and undo with 120 unrelated files allocated %.0f times", allocs)
+	}
+}
+
 func TestProgressRefreshSkipsUnrelatedWatchHistory(t *testing.T) {
 	s := progressRefreshFixture(t, 120)
 	allocs := testing.AllocsPerRun(3, func() {

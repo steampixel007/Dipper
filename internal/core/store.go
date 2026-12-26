@@ -30,8 +30,8 @@ type Core struct {
 	revision uint64
 	// Readers may still be using an earlier snapshot after we publish a new one.
 	deliveryCache *deliverySnapshot
-	// A player flush can write a file and its task in two consecutive commits.
-	progress [2]WatchRecord
+	// Keep two complete commits so a file and its task can arrive together.
+	progress [2][]WatchUpdate
 	// delivery is the single slot that serializes every admission and removal.
 	// A transaction that records or forgets a task holds it until the intent
 	// has been submitted, so a removal's finalize can never land between an
@@ -245,7 +245,7 @@ func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
 // The zero value invalidates both projections. Publish narrower changes only
 // after SQLite has committed, while readers are still excluded.
 type commitChanges struct {
-	progress *WatchRecord
+	progress *[]WatchUpdate
 	checked  *Subscription
 }
 
@@ -273,11 +273,11 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 		return err
 	}
 	c.revision++
-	if progress := changes.progress; progress != nil {
-		c.progress[0], c.progress[1] = c.progress[1], *progress
+	if changes.progress != nil && len(*changes.progress) > 0 {
+		c.progress[0], c.progress[1] = c.progress[1], *changes.progress
 		return nil
 	}
-	c.progress = [2]WatchRecord{}
+	c.progress = [2][]WatchUpdate{}
 	if changes.checked != nil && c.deliveryCache != nil {
 		next := *c.deliveryCache
 		next.Subscriptions = slices.Clone(next.Subscriptions)
@@ -369,13 +369,18 @@ func (c *Core) SnapshotSince(revision uint64) (*State, uint64, error) {
 	return c.snapshotSinceLocked(revision)
 }
 
+type WatchUpdate struct {
+	WatchRecord
+	Deleted bool
+}
+
 type Refresh struct {
 	Revision uint64
 	State    *State
-	Progress []WatchRecord
+	Progress []WatchUpdate
 }
 
-// RefreshSince returns ordered progress upserts when they cover every commit
+// RefreshSince returns ordered watch changes when they cover every commit
 // since revision. All other changes require a complete, independent snapshot.
 func (c *Core) RefreshSince(revision uint64) (Refresh, error) {
 	c.mu.Lock()
@@ -383,9 +388,9 @@ func (c *Core) RefreshSince(revision uint64) (Refresh, error) {
 	if !c.closed && revision != 0 && revision < c.revision {
 		count := c.revision - revision
 		if count <= uint64(len(c.progress)) {
-			records := c.progress[len(c.progress)-int(count):]
-			if records[0].TaskHash != "" {
-				return Refresh{Revision: c.revision, Progress: slices.Clone(records)}, nil
+			commits := c.progress[len(c.progress)-int(count):]
+			if len(commits[0]) > 0 {
+				return Refresh{Revision: c.revision, Progress: slices.Concat(commits...)}, nil
 			}
 		}
 	}

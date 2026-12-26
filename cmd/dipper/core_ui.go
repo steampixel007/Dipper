@@ -676,10 +676,16 @@ func (d *Download) applyProgress(rec core.WatchRecord) {
 	d.LastPlayedAt, d.CompletedAt = rec.LastPlayedAt, rec.CompletedAt
 }
 
-func (s *State) projectProgress(records []core.WatchRecord) {
-	watchedChanged := false
-	for _, rec := range records {
-		s.WatchByFile[watchFileLookupKey(rec.TaskHash, rec.FileKey)] = rec
+func (s *State) projectProgress(updates []core.WatchUpdate) {
+	changed := make(map[string]bool)
+	for _, update := range updates {
+		rec := update.WatchRecord
+		key := watchFileLookupKey(rec.TaskHash, rec.FileKey)
+		if update.Deleted {
+			delete(s.WatchByFile, key)
+		} else {
+			s.WatchByFile[key] = rec
+		}
 		if rec.FileKey != "" {
 			continue
 		}
@@ -691,14 +697,16 @@ func (s *State) projectProgress(records []core.WatchRecord) {
 			}
 		}
 		d := &s.Downloads[index]
-		watchedChanged = watchedChanged || d.Watched != rec.Watched
+		if d.Watched != rec.Watched {
+			changed[d.AnimeID] = true
+		}
 		d.applyProgress(rec)
 		if s.libraryCache.animeID == d.AnimeID {
 			s.libraryCache = libraryProjection{}
 		}
 	}
-	if watchedChanged {
-		s.recomputeWatchSummaries()
+	if len(changed) > 0 {
+		s.recomputeWatchSummariesFor(changed)
 	}
 }
 
