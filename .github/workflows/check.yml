@@ -4,12 +4,47 @@ on:
     branches: [main]
   pull_request:
   workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
+  main-scope:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    outputs:
+      linux_only: ${{ steps.diff.outputs.linux_only }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: diff
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # Refresh all three default-branch Go caches when dependencies change.
+          # A missing base (e.g. a multi-commit push) also selects the full matrix.
+          if git cat-file -e "$BEFORE" && git diff --quiet "$BEFORE" HEAD -- \
+              go.mod go.sum .gitattributes .github/workflows/check.yml scripts/; then
+            echo 'linux_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
   test:
+    needs: main-scope
+    # PRs and release tags skip main-scope and always require all platforms.
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-24.04]
+        os: >-
+          ${{ fromJSON(needs.main-scope.outputs.linux_only == 'true'
+              && '["ubuntu-24.04"]'
+              || '["windows-latest","macos-latest","ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     env:
       CGO_ENABLED: '0'
@@ -43,6 +78,7 @@ jobs:
           GOFLAGS: -mod=readonly
         run: go tool mygo --help
       - uses: actions/upload-artifact@v7.0.2
+        if: github.ref_type != 'tag'
         with:
           name: dipper-${{ matrix.os }}
           path: dist/
