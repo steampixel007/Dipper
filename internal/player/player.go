@@ -86,10 +86,14 @@ func InferKind(binPath string) Kind {
 // user-selected binary path. ModeSystem always returns KindNone so callers fall
 // back to the operating system's default player.
 func Detect(mode, customPath string) Detected {
-	return detectWith(mode, customPath, exec.LookPath, isExecutableFile, platformCandidates())
+	return detectWithLazyCandidates(mode, customPath, exec.LookPath, isExecutableFile, platformCandidates)
 }
 
 func detectWith(mode, customPath string, lookPath func(string) (string, error), exists func(string) bool, candidates []string) Detected {
+	return detectWithLazyCandidates(mode, customPath, lookPath, exists, func() []string { return candidates })
+}
+
+func detectWithLazyCandidates(mode, customPath string, lookPath func(string) (string, error), exists func(string) bool, candidatesFn func() []string) Detected {
 	norm := NormalizeMode(mode)
 	if norm == ModeSystem {
 		return Detected{}
@@ -106,17 +110,16 @@ func detectWith(mode, customPath string, lookPath func(string) (string, error), 
 			return Detected{}
 		}
 	}
-	if norm == ModeMPV {
-		// When explicitly set to mpv without a custom path, still probe standard locations.
-	}
 	for _, name := range lookupNames() {
 		if resolved, err := lookPath(name); err == nil && exists(resolved) {
 			return Detected{Kind: InferKind(resolved), Path: resolved, Auto: true}
 		}
 	}
-	for _, candidate := range candidates {
-		if candidate != "" && exists(candidate) {
-			return Detected{Kind: InferKind(candidate), Path: candidate, Auto: true}
+	if candidatesFn != nil {
+		for _, candidate := range candidatesFn() {
+			if candidate != "" && exists(candidate) {
+				return Detected{Kind: InferKind(candidate), Path: candidate, Auto: true}
+			}
 		}
 	}
 	return Detected{}

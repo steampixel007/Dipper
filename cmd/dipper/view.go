@@ -236,14 +236,48 @@ func posterGlassPill(c *ui.Context, text string, dotColor ui.Color, showDot bool
 	})
 }
 
+type pillSizeKey struct {
+	text       string
+	fontFamily string
+	fontSize   float32
+	showDot    bool
+}
+
+type pillSizeValue struct {
+	w, h float32
+}
+
+var (
+	pillSizeCacheMu sync.RWMutex
+	pillSizeCache   = make(map[pillSizeKey]pillSizeValue, 64)
+)
+
 func posterGlassPillSize(c *ui.Context, text string, showDot bool) (float32, float32) {
-	font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textMeta), Weight: 500, Features: "tnum"}
+	key := pillSizeKey{
+		text:       text,
+		fontFamily: c.Theme().Font,
+		fontSize:   textSize(c, textMeta),
+		showDot:    showDot,
+	}
+	pillSizeCacheMu.RLock()
+	cached, ok := pillSizeCache[key]
+	pillSizeCacheMu.RUnlock()
+	if ok {
+		return cached.w, cached.h
+	}
+	font := ui.Font{Family: key.fontFamily, Size: key.fontSize, Weight: 500, Features: "tnum"}
 	w, h := ui.ShapeText(text, font, 0).Size()
 	width := float32(math.Ceil(float64(w))) + 18 // 8*2 horizontal padding + 1*2 border
 	if showDot {
 		width += 12 // 6 DIP dot + 6 DIP gap
 	}
 	height := float32(math.Ceil(float64(h))) + 10 // 4*2 vertical padding + 1*2 border
+	pillSizeCacheMu.Lock()
+	if len(pillSizeCache) >= 512 {
+		clear(pillSizeCache)
+	}
+	pillSizeCache[key] = pillSizeValue{w: width, h: height}
+	pillSizeCacheMu.Unlock()
 	return width, height
 }
 
@@ -370,6 +404,7 @@ func (s *State) view(c *ui.Context) {
 		defer func() { s.downloadLookup = downloadLookup{} }()
 	}
 	s.viewFrame++
+	s.lastReducedMotion = s.reducedMotion(c)
 	s.filesPanelMotion.returnTo = ui.Rect{}
 	s.removePanelMotion.returnTo = ui.Rect{}
 	loader := &s.coverLoader
@@ -1416,18 +1451,39 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 	return b.OnClick(func() { open(b.FocusVisible()) })
 }
 
+var weekdayLabels = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
 func dayName(d int) string {
 	if d < 0 || d > 6 {
 		return "更新时间未知"
 	}
-	return []string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}[d%7]
+	return weekdayLabels[d]
 }
 
+var (
+	catalogYearsMu    sync.RWMutex
+	catalogYearsYear  int
+	catalogYearsCache []string
+)
+
 func catalogYears() []string {
-	var years []string
-	for year := time.Now().Year(); year >= earliestCatalogYear; year-- {
+	nowYear := time.Now().Year()
+	catalogYearsMu.RLock()
+	if catalogYearsYear == nowYear && len(catalogYearsCache) > 0 {
+		out := catalogYearsCache
+		catalogYearsMu.RUnlock()
+		return out
+	}
+	catalogYearsMu.RUnlock()
+
+	years := make([]string, 0, max(0, nowYear-earliestCatalogYear+1))
+	for year := nowYear; year >= earliestCatalogYear; year-- {
 		years = append(years, strconv.Itoa(year))
 	}
+	catalogYearsMu.Lock()
+	catalogYearsYear = nowYear
+	catalogYearsCache = years
+	catalogYearsMu.Unlock()
 	return years
 }
 
@@ -2981,6 +3037,15 @@ func joinWords(words []string) string {
 	return strings.Join(words, "、")
 }
 
+func (s *State) hasRetryableChecks() bool {
+	for _, sub := range s.Subscriptions {
+		if sub.CheckFailed && !sub.Paused {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *State) retryableChecks() []string {
 	var pending []string
 	for _, sub := range s.Subscriptions {
@@ -3040,7 +3105,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 				}
 			})
 			ui.Spacer(c)
-			if len(s.retryableChecks()) > 0 {
+			if s.hasRetryableChecks() {
 				quiet(c, "retry-failed-checks", "重试检查", s.retryFailedChecks).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
 			}
 			if unwatchedTotal > 0 {
@@ -3783,8 +3848,15 @@ func downloadCanPause(state DownloadFilter) bool {
 // still waiting in the subscription's pending set, so 只看新资源 only shows
 // when it can hide something.
 func (s *State) hasNewRelease() bool {
+	if s.EditID == "" {
+		return false
+	}
+	sub, ok := s.subscription(s.EditID)
+	if !ok || len(sub.NewTitles) == 0 {
+		return false
+	}
 	for _, res := range s.resources() {
-		if s.isNewRelease(res.Title) {
+		if sub.NewTitles[normalize(res.Title)] {
 			return true
 		}
 	}
@@ -4061,6 +4133,21 @@ func (s *State) fadeDownloadHistoryNavigation(c *ui.Context, host ui.Element) {
 	}
 	host.Opacity(float32(elapsed) / float32(duration))
 	c.AnimationFrame()
+}
+
+func (s *State) cachedDownloadRowVersionSummary(d Download) string {
+	if s.parsedVersionSummaries == nil {
+		s.parsedVersionSummaries = make(map[string]string, len(s.Downloads))
+	}
+	if summary, ok := s.parsedVersionSummaries[d.Title]; ok {
+		return summary
+	}
+	summary := downloadRowVersionSummary(d)
+	if len(s.parsedVersionSummaries) >= 4096 {
+		clear(s.parsedVersionSummaries)
+	}
+	s.parsedVersionSummaries[d.Title] = summary
+	return summary
 }
 
 func downloadRowVersionSummary(d Download) string {
@@ -4557,7 +4644,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							row.Background(pal.chrome)
 						}
 						row.Children(func() {
-							versionSummary := downloadRowVersionSummary(d)
+							versionSummary := s.cachedDownloadRowVersionSummary(d)
 							ui.Column(c).FillWidth().Gap(2).Children(func() {
 								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(10).Children(func() {
 									ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
@@ -5117,11 +5204,8 @@ func (s *State) filesDialog(c *ui.Context) {
 		}
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "files", "files-content", 580, radiusDialog, panelTransition, func() {
 			var d Download
-			for _, v := range s.Downloads {
-				if v.ID == s.FilesID {
-					d = v
-					break
-				}
+			if idx, ok := s.downloadByHashIndex(s.FilesID); ok {
+				d = s.Downloads[idx]
 			}
 			ui.Row(c).AlignItems(ui.Center).Gap(12).Children(func() {
 				pageTitle(c, d.Title).Grow(1).MinWidth(0)

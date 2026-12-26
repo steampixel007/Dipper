@@ -216,6 +216,15 @@ func (m *scrollTitleMotion) shape(title string, page, bar ui.Font) {
 	m.mediumInk = ui.Shape(title, page)
 }
 
+type resourceTitleShapeCache struct {
+	title    string
+	pageFont ui.Font
+	barFont  ui.Font
+	bodyW    float32
+	barW     float32
+	compact  string
+}
+
 type resourceTitleMotion struct {
 	active                  bool
 	page, animeID           string
@@ -226,6 +235,7 @@ type resourceTitleMotion struct {
 	body, bar, barHost      ui.Element
 	viewport                ui.Element
 	shown                   browseFrame
+	compactCache            resourceTitleShapeCache
 }
 
 func (s *State) prepareResourceTitle(c *ui.Context) {
@@ -403,7 +413,12 @@ func (s *State) paintResourceTitle(c *ui.Context) {
 			// Enter the topbar above its title slot, clear of the breadcrumb.
 			horizontal := browseTitleEase(m.progress / .72)
 			dx := (bar.X - body.X) * (horizontal - m.progress)
-			if compact := resourceCompactTitle(title, barFont, bar.W); compact != title {
+			compact := m.compactCache.compact
+			if m.compactCache.title != title || m.compactCache.barFont != barFont || m.compactCache.barW != bar.W {
+				compact = resourceCompactTitle(title, barFont, bar.W)
+				m.compactCache = resourceTitleShapeCache{title: title, barFont: barFont, barW: bar.W, compact: compact}
+			}
+			if compact != title {
 				draw := func() {
 					color := ink
 					if heroOwnsTitle {
@@ -459,18 +474,25 @@ func resourceCompactTitle(title string, font ui.Font, width float32) string {
 		return title
 	}
 	runes := []rune(line)
-	cut, units := 0, 0
+	boundaries := make([]int, 0, len(runes))
+	units := 0
 	for i, r := range runes {
 		units += utf16.RuneLen(r)
-		if layout.NextBoundary(units-1) != units {
-			continue
+		if layout.NextBoundary(units-1) == units {
+			boundaries = append(boundaries, i+1)
 		}
-		candidate := string(runes[:i+1]) + "…"
-		w, _ := ui.ShapeText(candidate, font, 0).Size()
-		if w > width {
-			break
+	}
+	lo, hi, cut := 0, len(boundaries)-1, 0
+	for lo <= hi {
+		mid := lo + (hi-lo)/2
+		candidate := string(runes[:boundaries[mid]]) + "…"
+		cw, _ := ui.ShapeText(candidate, font, 0).Size()
+		if cw <= width {
+			cut = boundaries[mid]
+			lo = mid + 1
+		} else {
+			hi = mid - 1
 		}
-		cut = i + 1
 	}
 	return strings.TrimRightFunc(string(runes[:cut]), unicode.IsSpace) + "…"
 }

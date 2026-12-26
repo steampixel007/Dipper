@@ -107,7 +107,7 @@ func fromAnime(a source.Anime) Anime {
 	return Anime{
 		ID:             a.ID,
 		Title:          a.Title,
-		Cover:          a.Cover,
+		Cover:          coverURL(a.Cover),
 		Day:            day,
 		Source:         "蜜柑计划",
 		Summary:        a.Summary,

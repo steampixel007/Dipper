@@ -503,16 +503,29 @@ func isRawGroupName(name string) bool {
 }
 
 type groupPreviewEntry struct {
-	ready        bool
-	resources    []Resource
-	signature    uint64
-	summary      string
-	versions     []versionOption
-	episodeCount int
-	collections  int
-	unclassified int
-	magnets      []string
-	hashes       map[string]string
+	ready          bool
+	resources      []Resource
+	signature      uint64
+	summary        string
+	versions       []versionOption
+	sortedVersions []versionOption
+	sortedBestVer  int
+	sortedLang     core.SubtitleLanguage
+	sortedPrio     versionPriority
+	sortedReady    bool
+	episodeCount   int
+	collections    int
+	unclassified   int
+	magnets        []string
+	hashes         map[string]string
+}
+
+type bestDefaultGroupCache struct {
+	ready     bool
+	signature uint64
+	language  core.SubtitleLanguage
+	priority  versionPriority
+	result    int
 }
 
 type altGroupCache struct {
@@ -603,6 +616,7 @@ func computeGroupPreviewEntry(preview []source.Resource) groupPreviewEntry {
 }
 
 func (s *State) precomputeGroupPreviews() {
+	s.bestDefaultGroupCache = bestDefaultGroupCache{}
 	s.altGroupCache = altGroupCache{}
 	if len(s.GroupPreviews) == 0 {
 		s.groupPreviewCache = nil
@@ -616,10 +630,47 @@ func (s *State) precomputeGroupPreviews() {
 }
 
 func (s *State) invalidateGroupPreview(index int) {
+	s.bestDefaultGroupCache = bestDefaultGroupCache{}
 	s.altGroupCache = altGroupCache{}
 	if index >= 0 && index < len(s.groupPreviewCache) {
 		s.groupPreviewCache[index] = groupPreviewEntry{}
 	}
+}
+
+func (s *State) groupPreviewSortedVersions(index int) ([]versionOption, int) {
+	data := s.groupPreviewData(index)
+	if len(data.versions) == 0 {
+		return nil, -1
+	}
+	lang, prio := s.VersionLanguage, s.VersionPriority
+	if data.sortedReady && data.sortedLang == lang && data.sortedPrio == prio {
+		return data.sortedVersions, data.sortedBestVer
+	}
+	versions := slices.Clone(data.versions)
+	mainstreamMin := mainstreamEpisodeThreshold(versions, lang)
+	slices.SortStableFunc(versions, func(left, right versionOption) int {
+		lm, rm := versionMatchesLanguage(left, lang), versionMatchesLanguage(right, lang)
+		if lm != rm {
+			if lm {
+				return -1
+			}
+			return 1
+		}
+		return -compareVersionOptions(left, right, lang, prio, mainstreamMin)
+	})
+	bestVer := recommendedVersionIn(versions, lang, prio)
+	if bestVer < 0 {
+		bestVer = recommendedVersionIn(versions, core.SubtitleUnknown, prio)
+	}
+	if index >= 0 && index < len(s.groupPreviewCache) && s.groupPreviewCache[index].ready {
+		entry := &s.groupPreviewCache[index]
+		entry.sortedVersions = versions
+		entry.sortedBestVer = bestVer
+		entry.sortedLang = lang
+		entry.sortedPrio = prio
+		entry.sortedReady = true
+	}
+	return versions, bestVer
 }
 
 func (s *State) groupPreviewData(index int) groupPreviewEntry {
@@ -761,27 +812,40 @@ func (s *State) bestDefaultGroup() int {
 	if len(s.Groups) == 0 || len(s.GroupIDs) == 0 {
 		return -1
 	}
+	sig := s.allGroupsPreviewSignature()
+	if s.bestDefaultGroupCache.ready &&
+		s.bestDefaultGroupCache.signature == sig &&
+		s.bestDefaultGroupCache.language == s.VersionLanguage &&
+		s.bestDefaultGroupCache.priority == s.VersionPriority {
+		return s.bestDefaultGroupCache.result
+	}
 	hasPreviews := slices.ContainsFunc(s.GroupPreviews, func(rows []source.Resource) bool { return len(rows) > 0 })
+	bestIndex := -1
 	if !hasPreviews {
-		best := -1
 		for index, count := range s.GroupCounts {
-			if index < len(s.GroupIDs) && s.GroupIDs[index] != "" && count >= 0 && (best < 0 || count > s.GroupCounts[best]) {
-				best = index
+			if index < len(s.GroupIDs) && s.GroupIDs[index] != "" && count >= 0 && (bestIndex < 0 || count > s.GroupCounts[bestIndex]) {
+				bestIndex = index
 			}
 		}
-		return best
+	} else {
+		var bestCand groupCandidate
+		for index := range s.Groups {
+			if index >= len(s.GroupIDs) || s.GroupIDs[index] == "" {
+				continue
+			}
+			cand := s.evaluateGroupCandidate(index)
+			if bestIndex < 0 || compareGroupCandidates(cand, bestCand, s.VersionLanguage, s.VersionPriority) > 0 {
+				bestIndex = index
+				bestCand = cand
+			}
+		}
 	}
-	bestIndex := -1
-	var bestCand groupCandidate
-	for index := range s.Groups {
-		if index >= len(s.GroupIDs) || s.GroupIDs[index] == "" {
-			continue
-		}
-		cand := s.evaluateGroupCandidate(index)
-		if bestIndex < 0 || compareGroupCandidates(cand, bestCand, s.VersionLanguage, s.VersionPriority) > 0 {
-			bestIndex = index
-			bestCand = cand
-		}
+	s.bestDefaultGroupCache = bestDefaultGroupCache{
+		ready:     true,
+		signature: sig,
+		language:  s.VersionLanguage,
+		priority:  s.VersionPriority,
+		result:    bestIndex,
 	}
 	return bestIndex
 }
@@ -1634,12 +1698,23 @@ func (s *State) hasAnyDownloadForResources() bool {
 	if len(s.Downloads) == 0 {
 		return false
 	}
+	cache := s.resourceListSnapshot()
+	if s.downloadBases != nil && cache.hasAnyDownloadReady && cache.hasAnyDownloadRev == s.downloadQueueRevision {
+		return cache.hasAnyDownload
+	}
+	foundAny := false
 	for _, r := range s.resources() {
 		if _, _, found := s.downloadForResource(r); found {
-			return true
+			foundAny = true
+			break
 		}
 	}
-	return false
+	if s.downloadBases != nil {
+		s.resourceListCache.hasAnyDownloadReady = true
+		s.resourceListCache.hasAnyDownloadRev = s.downloadQueueRevision
+		s.resourceListCache.hasAnyDownload = foundAny
+	}
+	return foundAny
 }
 
 func (s *State) focusedEpisodesDetailList(c *ui.Context, choices []Resource, byEpisode map[string]Resource, selected []Resource) {

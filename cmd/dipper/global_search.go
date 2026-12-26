@@ -21,6 +21,28 @@ type localSearchItem struct {
 	rank     int // 0=exact, 1=prefix, 2=substring
 }
 
+type localSearchIndexEntry struct {
+	anime     Anime
+	normTitle string
+	season    string
+	followed  bool
+	source    int
+}
+
+type localSearchIndexMeta struct {
+	origin     string
+	year       string
+	season     string
+	subRev     uint64
+	subLen     int
+	catalogRev uint64
+	catalogLen int
+	cachedLen  int
+	searchLen  int
+	knownLen   int
+	ready      bool
+}
+
 type searchMatchesCache struct {
 	query, origin, year, season string
 	remote                      bool
@@ -29,7 +51,7 @@ type searchMatchesCache struct {
 
 func (s *State) invalidateGlobalSearch() {
 	s.searchMatches = searchMatchesCache{}
-	s.searchNormalizedTitles = nil
+	s.localSearchIndexDirty = true
 }
 
 func (s *State) setKnownAnime(id string, anime Anime) {
@@ -520,39 +542,51 @@ func formatCatalogSeasonTag(year int, season string) string {
 	return fmt.Sprintf("%d %s季", year, season)
 }
 
-func (s *State) localSearchMatches(query string) []localSearchItem {
-	norm := normalize(strings.TrimSpace(query))
-	if norm == "" {
-		return nil
+func (s *State) normalizedSearchTitle(title string) string {
+	if s.searchNormalizedTitles == nil {
+		s.searchNormalizedTitles = make(map[string]string, 256)
 	}
-	s.ensureSearchCachesLoaded()
-	origin := s.sourceOriginKey()
-	items := map[string]localSearchItem{}
+	if norm, exists := s.searchNormalizedTitles[title]; exists {
+		return norm
+	}
+	if len(s.searchNormalizedTitles) >= 16384 {
+		clear(s.searchNormalizedTitles)
+	}
+	norm := normalize(title)
+	s.searchNormalizedTitles[title] = norm
+	return norm
+}
+
+func (s *State) ensureLocalSearchIndex(origin string) []localSearchIndexEntry {
+	meta := localSearchIndexMeta{
+		origin:     origin,
+		year:       s.Year,
+		season:     s.Season,
+		subRev:     s.subscriptionRevision,
+		subLen:     len(s.Subscriptions),
+		catalogRev: s.catalogContentRevision,
+		catalogLen: len(s.Catalog),
+		cachedLen:  len(s.cachedSeasons),
+		searchLen:  len(s.searchCache.Entries),
+		knownLen:   len(s.KnownAnime),
+		ready:      true,
+	}
+	if !s.localSearchIndexDirty && s.localSearchIndexMeta == meta {
+		return s.localSearchIndex
+	}
 	followedIDs := make(map[string]bool, len(s.Subscriptions))
 	for _, sub := range s.Subscriptions {
 		followedIDs[sub.AnimeID] = true
 	}
-	if s.searchNormalizedTitles == nil {
-		s.searchNormalizedTitles = make(map[string]string)
-	}
+	indexByID := make(map[string]int, len(s.KnownAnime)+len(s.Catalog))
+	entries := make([]localSearchIndexEntry, 0, len(s.KnownAnime)+len(s.Catalog))
 
 	add := func(a Anime, season string, sourceRank int) {
 		if a.ID == "" || strings.TrimSpace(a.Title) == "" {
 			return
 		}
-		title, exists := s.searchNormalizedTitles[a.Title]
-		if !exists {
-			title = normalize(a.Title)
-			s.searchNormalizedTitles[a.Title] = title
-		}
-		rank, ok := matchTitleRank(title, norm)
-		if !ok {
-			return
-		}
-		known, hasKnown := s.KnownAnime[a.ID]
-		a = mergeKnownAnime(a, known, hasKnown)
-		followed := followedIDs[a.ID]
-		if existing, exists := items[a.ID]; exists {
+		if idx, exists := indexByID[a.ID]; exists {
+			existing := &entries[idx]
 			if existing.season == "" && season != "" {
 				existing.season = season
 			}
@@ -563,20 +597,18 @@ func (s *State) localSearchMatches(query string) []localSearchItem {
 			if sourceRank < existing.source {
 				existing.source = sourceRank
 			}
-			if rank < existing.rank {
-				existing.rank = rank
-			}
-			existing.followed = existing.followed || followed
-			items[a.ID] = existing
 			return
 		}
-		items[a.ID] = localSearchItem{
-			anime:    a,
-			season:   season,
-			followed: followed,
-			source:   sourceRank,
-			rank:     rank,
-		}
+		known, hasKnown := s.KnownAnime[a.ID]
+		a = mergeKnownAnime(a, known, hasKnown)
+		indexByID[a.ID] = len(entries)
+		entries = append(entries, localSearchIndexEntry{
+			anime:     a,
+			normTitle: s.normalizedSearchTitle(a.Title),
+			season:    season,
+			followed:  followedIDs[a.ID],
+			source:    sourceRank,
+		})
 	}
 
 	// 1. Followed anime first.
@@ -620,9 +652,33 @@ func (s *State) localSearchMatches(query string) []localSearchItem {
 		add(a, "", 4)
 	}
 
-	out := make([]localSearchItem, 0, len(items))
-	for _, item := range items {
-		out = append(out, item)
+	s.localSearchIndex = entries
+	s.localSearchIndexMeta = meta
+	s.localSearchIndexDirty = false
+	return entries
+}
+
+func (s *State) localSearchMatches(query string) []localSearchItem {
+	norm := normalize(strings.TrimSpace(query))
+	if norm == "" {
+		return nil
+	}
+	s.ensureSearchCachesLoaded()
+	origin := s.sourceOriginKey()
+	entries := s.ensureLocalSearchIndex(origin)
+	var out []localSearchItem
+	for _, entry := range entries {
+		rank, ok := matchTitleRank(entry.normTitle, norm)
+		if !ok {
+			continue
+		}
+		out = append(out, localSearchItem{
+			anime:    entry.anime,
+			season:   entry.season,
+			followed: entry.followed,
+			source:   entry.source,
+			rank:     rank,
+		})
 	}
 	slices.SortFunc(out, func(a, b localSearchItem) int {
 		if a.followed != b.followed {

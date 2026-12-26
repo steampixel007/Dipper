@@ -109,16 +109,17 @@ func newClient(baseURL string, resolveProxy func(*http.Request) (*url.URL, error
 		baseURL = DefaultOrigin
 	}
 	u, err := httpURL(baseURL)
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = resolveProxy
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 2 * MaxConcurrentCovers
+	transport.MaxIdleConnsPerHost = MaxConcurrentCovers + 2
+	transport.IdleConnTimeout = 90 * time.Second
+	transport.ReadBufferSize = 32 << 10
 	c := &Client{
 		base: u, initErr: err,
 		http: &http.Client{
-			Transport: &http.Transport{
-				Proxy:               resolveProxy,
-				ForceAttemptHTTP2:   true,
-				MaxIdleConns:        2 * MaxConcurrentCovers,
-				MaxIdleConnsPerHost: MaxConcurrentCovers + 2,
-				IdleConnTimeout:     90 * time.Second,
-			},
+			Transport: transport,
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				if len(via) >= 5 {
 					return errors.New("mikan: too many redirects")
@@ -350,10 +351,20 @@ func (c *Client) getOnce(ctx context.Context, rate *originRate, rawURL string, l
 	if resp.ContentLength > limit {
 		return nil, nil, ErrResponseTooLarge
 	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
+	var buf bytes.Buffer
+	if resp.ContentLength > 0 {
+		capHint := resp.ContentLength + 1
+		if capHint > 2<<20 {
+			capHint = 2 << 20
+		}
+		buf.Grow(int(capHint))
+	} else {
+		buf.Grow(16 << 10)
+	}
+	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, limit+1)); err != nil {
 		return nil, nil, fmt.Errorf("mikan: read response: %w", err)
 	}
+	body := buf.Bytes()
 	if int64(len(body)) > limit {
 		return nil, nil, ErrResponseTooLarge
 	}
@@ -397,12 +408,56 @@ func isImageBody(body []byte) bool {
 	return strings.HasPrefix(http.DetectContentType(body), "image/")
 }
 
+var challengeMarkers = [...][]byte{
+	[]byte("/cdn-cgi/challenge-platform/"),
+	[]byte("cf-chl-"),
+	[]byte("verify you are human"),
+	[]byte("<title>just a moment"),
+	[]byte("<title>access denied"),
+	[]byte("<title>attention required"),
+	[]byte(`id="captcha"`),
+	[]byte(`class="g-recaptcha"`),
+	[]byte("人机验证"),
+}
+
 func challenge(body []byte) bool {
 	// Cloudflare analytics is present on ordinary pages and is not a challenge.
-	lower := bytes.ToLower(body)
-	for _, marker := range []string{"/cdn-cgi/challenge-platform/", "cf-chl-", "verify you are human", "<title>just a moment", "<title>access denied", "<title>attention required", "id=\"captcha\"", "class=\"g-recaptcha\"", "人机验证"} {
-		if bytes.Contains(lower, []byte(marker)) {
-			return true
+	// Fold only ASCII A-Z into a stack buffer with overlap so multi-megabyte
+	// responses are scanned without allocating a lowercased copy.
+	const (
+		bufSize = 8192
+		overlap = 32
+	)
+	var buf [bufSize]byte
+	keep := 0
+	for pos := 0; pos < len(body); {
+		avail := bufSize - keep
+		n := len(body) - pos
+		if n > avail {
+			n = avail
+		}
+		dst := buf[keep : keep+n]
+		src := body[pos : pos+n]
+		for i, c := range src {
+			if c >= 'A' && c <= 'Z' {
+				c += 'a' - 'A'
+			}
+			dst[i] = c
+		}
+		window := buf[:keep+n]
+		for _, marker := range challengeMarkers {
+			if bytes.Contains(window, marker) {
+				return true
+			}
+		}
+		pos += n
+		if pos < len(body) {
+			if len(window) > overlap {
+				copy(buf[:overlap], window[len(window)-overlap:])
+				keep = overlap
+			} else {
+				keep = len(window)
+			}
 		}
 	}
 	return false
@@ -432,6 +487,9 @@ func (c *Client) CoverWhenReady(ctx context.Context, imageURL string, start func
 // posters into square catalog thumbnails, so a smaller size is not a complete
 // image.
 func OriginalCoverURL(raw string) string {
+	if strings.IndexByte(raw, '?') < 0 && strings.IndexByte(raw, '#') < 0 && !strings.ContainsAny(raw, " \t\r\n") {
+		return raw
+	}
 	u, err := url.Parse(raw)
 	if err != nil {
 		return raw

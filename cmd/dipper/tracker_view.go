@@ -159,6 +159,7 @@ func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) 
 		} else {
 			s.clearReducedReveal("tracker-manual-empty")
 		}
+		disabledSet := trackerDisabledSet(draft.disabled)
 		for index, address := range draft.manual {
 			if draft.editing == "manual" && index == draft.editIndex {
 				s.manualTrackerEditor(c, draft)
@@ -196,7 +197,7 @@ func (s *State) manualTrackerSection(c *ui.Context, draft *trackerManagerDraft) 
 				if draft.editing == "" {
 					draft.consumeEditFocus(key+"-menu", menuBtn)
 				}
-				if slices.Contains(draft.disabled, addr) {
+				if _, disabled := disabledSet[addr]; disabled {
 					compactSecondary(c, "restore", "添加回来", func() { draft.setAddressRemoved(addr, false) }).Label("添加回来 " + addr).Disabled(locked)
 				}
 			})
@@ -362,10 +363,25 @@ func (s *State) trackerListRow(c *ui.Context, draft *trackerManagerDraft, key, t
 	return detailsBtn
 }
 
+func trackerDisabledSet(disabled []string) map[string]struct{} {
+	if len(disabled) == 0 {
+		return nil
+	}
+	set := make(map[string]struct{}, len(disabled))
+	for _, address := range disabled {
+		set[address] = struct{}{}
+	}
+	return set
+}
+
 func trackerAddressCount(draft *trackerManagerDraft, addresses []string) int {
+	if len(draft.disabled) == 0 {
+		return len(addresses)
+	}
+	disabledSet := trackerDisabledSet(draft.disabled)
 	count := 0
 	for _, address := range addresses {
-		if !slices.Contains(draft.disabled, address) {
+		if _, disabled := disabledSet[address]; !disabled {
 			count++
 		}
 	}
@@ -467,7 +483,17 @@ func (s *State) trackerListDetails(c *ui.Context, draft *trackerManagerDraft) {
 			return
 		}
 		s.clearReducedReveal("tracker-list-no-addresses")
-		removedCount := len(list.Trackers) - trackerAddressCount(draft, list.Trackers)
+		disabledSet := trackerDisabledSet(draft.disabled)
+		activeCount := len(list.Trackers)
+		if len(disabledSet) > 0 {
+			activeCount = 0
+			for _, address := range list.Trackers {
+				if _, disabled := disabledSet[address]; !disabled {
+					activeCount++
+				}
+			}
+		}
+		removedCount := len(list.Trackers) - activeCount
 		if removedCount > 0 || draft.showRemoved {
 			pal := colors(c)
 			toggleRow := ui.Row(c.Key("tracker-removed-toggle")).FillWidth().
@@ -503,7 +529,8 @@ func (s *State) trackerListDetails(c *ui.Context, draft *trackerManagerDraft) {
 		}
 		var addresses []string
 		for _, address := range list.Trackers {
-			if slices.Contains(draft.disabled, address) == draft.showRemoved {
+			_, disabled := disabledSet[address]
+			if disabled == draft.showRemoved {
 				addresses = append(addresses, address)
 			}
 		}
@@ -557,9 +584,10 @@ func (s *State) trackerSubscriptionEditor(c *ui.Context, draft *trackerManagerDr
 			for _, address := range existing {
 				known[address] = true
 			}
+			disabledSet := trackerDisabledSet(draft.disabled)
 			duplicates := 0
 			for _, address := range draft.preview.Trackers {
-				if known[address] && !slices.Contains(draft.disabled, address) {
+				if _, disabled := disabledSet[address]; known[address] && !disabled {
 					duplicates++
 				}
 			}

@@ -41,13 +41,13 @@ func (disk *coverDisk) read(dir, key string) ([]byte, bool) {
 	}
 	now := time.Now()
 	disk.mu.Lock()
-	defer disk.mu.Unlock()
 	if disk.dir == dir {
 		if entry, ok := disk.files[key]; ok {
 			entry.used = now
 			disk.files[key] = entry
 		}
 	}
+	disk.mu.Unlock()
 	if statErr == nil && now.Sub(info.ModTime()) >= time.Hour {
 		_ = os.Chtimes(path, now, now)
 	}
@@ -55,18 +55,27 @@ func (disk *coverDisk) read(dir, key string) ([]byte, bool) {
 }
 
 func (disk *coverDisk) write(dir, key string, data []byte, keep ...string) {
-	if dir == "" || os.MkdirAll(dir, 0755) != nil {
+	if dir == "" {
 		return
 	}
 	disk.mu.Lock()
 	defer disk.mu.Unlock()
 	if disk.dir != dir {
+		if os.MkdirAll(dir, 0755) != nil {
+			return
+		}
 		disk.index(dir)
 	}
 	path := filepath.Join(dir, key)
 	file, err := os.CreateTemp(dir, ".cover-*")
 	if err != nil {
-		return
+		if os.MkdirAll(dir, 0755) != nil {
+			return
+		}
+		file, err = os.CreateTemp(dir, ".cover-*")
+		if err != nil {
+			return
+		}
 	}
 	defer os.Remove(file.Name())
 	_, err = file.Write(data)
@@ -76,12 +85,16 @@ func (disk *coverDisk) write(dir, key string, data []byte, keep ...string) {
 	}
 	disk.total += int64(len(data)) - disk.files[key].size
 	disk.files[key] = coverDiskFile{size: int64(len(data)), used: time.Now()}
+	limit := disk.capacity()
+	if disk.total <= limit {
+		return
+	}
 	keys := make([]string, 0, len(keep)+1)
 	keys = append(keys, key)
 	for _, cover := range keep {
 		keys = append(keys, coverCacheKey(cover))
 	}
-	disk.evict(disk.capacity(), keys...)
+	disk.evict(limit, keys...)
 }
 
 func (disk *coverDisk) capacity() int64 {
@@ -95,10 +108,16 @@ func (disk *coverDisk) index(dir string) {
 	disk.dir = dir
 	disk.files = make(map[string]coverDiskFile)
 	disk.total = 0
-	removeStaleTemps(dir, ".cover-", time.Hour)
 	entries, _ := os.ReadDir(dir)
+	now := time.Now()
 	for _, entry := range entries {
 		key := entry.Name()
+		if strings.HasPrefix(key, ".cover-") {
+			if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > time.Hour {
+				_ = os.Remove(filepath.Join(dir, key))
+			}
+			continue
+		}
 		if entry.Type() != 0 || len(key) != 64 {
 			continue
 		}

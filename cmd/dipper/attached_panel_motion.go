@@ -27,6 +27,13 @@ type attachedPanelContent struct {
 	continued           bool
 }
 
+type attachedSourceLabelCache struct {
+	message, tag string
+	font         ui.Font
+	textBox      ui.Rect
+	label        attachedPanelLabel
+}
+
 type attachedPanelMotion struct {
 	open, managed, reduced bool
 	start                  time.Time
@@ -38,6 +45,7 @@ type attachedPanelMotion struct {
 	travelStart            time.Time
 	travelFrom             ui.Rect
 	sourceLabel            attachedPanelLabel
+	sourceLabelCache       attachedSourceLabelCache
 	labelBox               ui.Rect
 	labelText              string
 	loading                bool
@@ -189,16 +197,25 @@ func (m *attachedPanelMotion) mount(c *ui.Context, key string, backdrop, panel u
 func (m *attachedPanelMotion) captureSourceLabel(element ui.Element, message, tag string, font ui.Font, paddingX, paddingY float32) {
 	element.Cache().Effect(browseCaptureEffect{margin: 4, paint: func(p *ui.Painter, box ui.Rect, part browseImagePart) {
 		textBox := ui.Rect{X: box.X + paddingX, Y: box.Y + paddingY, W: box.W - 2*paddingX, H: box.H - 2*paddingY}
-		label, baseline := attachedLabelBounds(message, tag, font, textBox)
-		if !browseRectVisible(label) {
-			m.sourceLabel = attachedPanelLabel{}
+		if m.sourceLabelCache.message != message || m.sourceLabelCache.tag != tag ||
+			m.sourceLabelCache.font != font || m.sourceLabelCache.textBox != textBox {
+			label, baseline := attachedLabelBounds(message, tag, font, textBox)
+			var computed attachedPanelLabel
+			if browseRectVisible(label) {
+				computed = attachedPanelLabel{box: label, baseline: baseline, glyphs: ui.Shape(tag, font)}
+			}
+			m.sourceLabelCache = attachedSourceLabelCache{
+				message: message, tag: tag, font: font, textBox: textBox, label: computed,
+			}
+		}
+		m.sourceLabel = m.sourceLabelCache.label
+		if !browseRectVisible(m.sourceLabel.box) {
 			part.draw(p, part.box, 1)
 			return
 		}
-		m.sourceLabel = attachedPanelLabel{box: label, baseline: baseline, glyphs: ui.Shape(tag, font)}
 		elapsed := p.Now().Sub(m.start)
 		if m.duration > 0 && !m.reduced && elapsed < m.duration && (elapsed > 0 || !m.open || m.from.scrim > 0) {
-			drawBrowseBody(p, browsePanelImage{box: part.box, whole: part, title: browseImagePart{box: label}}, 1)
+			drawBrowseBody(p, browsePanelImage{box: part.box, whole: part, title: browseImagePart{box: m.sourceLabel.box}}, 1)
 		} else {
 			part.draw(p, part.box, 1)
 		}

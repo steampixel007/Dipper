@@ -55,8 +55,12 @@ func (e *Engine) scheduleLocked(rotateIdle bool) {
 	if e.closed {
 		return
 	}
+	source := e.tasks
+	if e.active != nil {
+		source = e.active
+	}
 	var incomplete []*entry
-	for _, task := range e.tasks {
+	for _, task := range source {
 		switch {
 		case task.torrent == nil || task.err != nil || task.Policy.Paused || task.Policy.ManuallyStopped || task.Policy.AutoStopped:
 			task.setTransferLocked(transferWaiting)
@@ -65,6 +69,9 @@ func (e *Engine) scheduleLocked(rotateIdle bool) {
 		default:
 			incomplete = append(incomplete, task)
 		}
+	}
+	if len(incomplete) == 0 {
+		return
 	}
 	sortByQueueOrder(incomplete)
 	slots := min(e.downloadLimit, len(incomplete))

@@ -123,6 +123,10 @@ func BundleDigest(bundle string) (string, error) {
 		return "", errors.New("application bundle must be a directory")
 	}
 	hash := sha256.New()
+	fileHasher := sha256.New()
+	copyBuf := make([]byte, 128<<10)
+	var sumBuf [sha256.Size]byte
+	var hexBuf [sha256.Size * 2]byte
 	var total int64
 	count := 0
 	err = filepath.WalkDir(bundle, func(target string, entry fs.DirEntry, walkErr error) error {
@@ -152,11 +156,18 @@ func BundleDigest(bundle string) (string, error) {
 			return errors.New("application bundle exceeds size limit")
 		}
 		total += info.Size()
-		digest, err := fileHash(target)
+		file, err := os.Open(target)
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(hash, "file %q %d %o %s\n", filepath.ToSlash(relative), info.Size(), info.Mode().Perm(), digest)
+		fileHasher.Reset()
+		_, copyErr := io.CopyBuffer(fileHasher, file, copyBuf)
+		closeErr := file.Close()
+		if err := errors.Join(copyErr, closeErr); err != nil {
+			return err
+		}
+		hex.Encode(hexBuf[:], fileHasher.Sum(sumBuf[:0]))
+		fmt.Fprintf(hash, "file %q %d %o %s\n", filepath.ToSlash(relative), info.Size(), info.Mode().Perm(), hexBuf[:])
 		return nil
 	})
 	if err != nil {

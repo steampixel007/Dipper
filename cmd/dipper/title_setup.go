@@ -133,7 +133,9 @@ func extractSampleKeywords(sample Resource, all []Resource) []string {
 		recognized bool
 	}
 	sameEpOthers := 0
-	for _, r := range all {
+	normTitles := make([]string, len(all))
+	for i, r := range all {
+		normTitles[i] = normalize(r.Title)
 		if sample.Episode != "" && r.Episode == sample.Episode && r.ID != sample.ID {
 			sameEpOthers++
 		}
@@ -144,8 +146,8 @@ func extractSampleKeywords(sample Resource, all []Resource) []string {
 		df := 0
 		eps := map[string]bool{}
 		sameEpMiss := 0
-		for _, r := range all {
-			has := strings.Contains(normalize(r.Title), norm)
+		for i, r := range all {
+			has := strings.Contains(normTitles[i], norm)
 			if has {
 				df++
 				if r.Episode != "" {
@@ -207,10 +209,10 @@ func extractSampleKeywords(sample Resource, all []Resource) []string {
 	}
 
 	// First eliminate same-episode competing releases using greedy set cover.
-	var competing []Resource
-	for _, r := range all {
+	var competing []int
+	for i, r := range all {
 		if sample.Episode != "" && r.Episode == sample.Episode && r.ID != sample.ID {
-			competing = append(competing, r)
+			competing = append(competing, i)
 		}
 	}
 	for len(competing) > 0 && len(chosen) < 3 {
@@ -221,8 +223,8 @@ func extractSampleKeywords(sample Resource, all []Resource) []string {
 				continue
 			}
 			elim := 0
-			for _, r := range competing {
-				if !strings.Contains(normalize(r.Title), st.norm) {
+			for _, idx := range competing {
+				if !strings.Contains(normTitles[idx], st.norm) {
 					elim++
 				}
 			}
@@ -237,10 +239,10 @@ func extractSampleKeywords(sample Resource, all []Resource) []string {
 		picked := stats[bestIdx]
 		chosen = append(chosen, picked.word)
 		chosenNorms = append(chosenNorms, picked.norm)
-		var still []Resource
-		for _, r := range competing {
-			if strings.Contains(normalize(r.Title), picked.norm) {
-				still = append(still, r)
+		var still []int
+		for _, idx := range competing {
+			if strings.Contains(normTitles[idx], picked.norm) {
+				still = append(still, idx)
 			}
 		}
 		competing = still

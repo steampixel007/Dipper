@@ -46,6 +46,8 @@ func newIPCPath(sessionID string) string {
 // IPC; separate overlapped I/O matches Unix-socket concurrency in ipc_other.go.
 type windowsPipeConn struct {
 	handle       windows.Handle
+	readEv       windows.Handle
+	writeEv      windows.Handle
 	mu           sync.Mutex
 	cond         *sync.Cond
 	closed       bool
@@ -58,6 +60,12 @@ type windowsPipeConn struct {
 func newWindowsPipeConn(handle windows.Handle) *windowsPipeConn {
 	c := &windowsPipeConn{handle: handle}
 	c.cond = sync.NewCond(&c.mu)
+	if ev, err := windows.CreateEvent(nil, 1, 0, nil); err == nil {
+		c.readEv = ev
+	}
+	if ev, err := windows.CreateEvent(nil, 1, 0, nil); err == nil {
+		c.writeEv = ev
+	}
 	return c
 }
 
@@ -90,17 +98,27 @@ func (c *windowsPipeConn) Read(p []byte) (int, error) {
 	c.rmu.Lock()
 	defer c.rmu.Unlock()
 
-	ev, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseHandle(ev)
-
 	h, err := c.acquire()
 	if err != nil {
 		return 0, err
 	}
 	defer c.release()
+
+	ev := c.readEv
+	var tempEv bool
+	if ev != 0 {
+		if err := windows.ResetEvent(ev); err != nil {
+			return 0, err
+		}
+	} else {
+		ev, err = windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			return 0, err
+		}
+		tempEv = true
+		defer windows.CloseHandle(ev)
+	}
+	_ = tempEv
 
 	if c.beforeSubmit != nil {
 		c.beforeSubmit()
@@ -135,17 +153,24 @@ func (c *windowsPipeConn) Write(p []byte) (int, error) {
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
 
-	ev, err := windows.CreateEvent(nil, 1, 0, nil)
-	if err != nil {
-		return 0, err
-	}
-	defer windows.CloseHandle(ev)
-
 	h, err := c.acquire()
 	if err != nil {
 		return 0, err
 	}
 	defer c.release()
+
+	ev := c.writeEv
+	if ev != 0 {
+		if err := windows.ResetEvent(ev); err != nil {
+			return 0, err
+		}
+	} else {
+		ev, err = windows.CreateEvent(nil, 1, 0, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer windows.CloseHandle(ev)
+	}
 
 	if c.beforeSubmit != nil {
 		c.beforeSubmit()
@@ -183,7 +208,15 @@ func (c *windowsPipeConn) Close() error {
 		c.cond.Wait()
 	}
 	c.handle = windows.InvalidHandle
+	readEv, writeEv := c.readEv, c.writeEv
+	c.readEv, c.writeEv = 0, 0
 	c.mu.Unlock()
+	if readEv != 0 {
+		_ = windows.CloseHandle(readEv)
+	}
+	if writeEv != 0 {
+		_ = windows.CloseHandle(writeEv)
+	}
 	return windows.CloseHandle(h)
 }
 

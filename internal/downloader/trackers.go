@@ -30,19 +30,25 @@ type trackerTiers struct {
 }
 
 func reconciledTiers(current [][]string, previous, configured trackerTiers, disabled []string) ([][]string, trackerTiers) {
-	drop := make(map[string]bool)
+	drop := make(map[string]bool, len(previous.user)+len(previous.remote)+len(previous.legacyBuiltin))
 	for _, tier := range [][]string{previous.user, previous.remote, previous.legacyBuiltin} {
 		for _, tracker := range tier {
 			drop[tracker] = true
 		}
 	}
-	excluded := make(map[string]bool)
-	for _, tracker := range disabled {
-		excluded[tracker] = true
+	var excluded map[string]bool
+	if len(disabled) > 0 {
+		excluded = make(map[string]bool, len(disabled))
+		for _, tracker := range disabled {
+			excluded[tracker] = true
+		}
 	}
-	var tiers [][]string
-	seen := make(map[string]bool)
+	tiers := make([][]string, 0, len(current)+2)
+	seen := make(map[string]bool, len(configured.user)+len(configured.remote)+len(current))
 	add := func(tier []string, skip map[string]bool) []string {
+		if len(tier) == 0 {
+			return nil
+		}
 		var clean []string
 		for _, tracker := range tier {
 			if skip[tracker] || tracker == "" || seen[tracker] {

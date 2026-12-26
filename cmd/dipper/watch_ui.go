@@ -301,8 +301,9 @@ func (s *State) watchRecordForFile(taskHash, folder, path string, singlePlayable
 		if rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, "")]; ok {
 			return rec, true
 		}
-		for _, d := range s.Downloads {
-			if strings.EqualFold(d.ID, taskHash) && (d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0) {
+		if idx, ok := s.downloadByHashIndex(taskHash); ok {
+			d := s.Downloads[idx]
+			if d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0 {
 				return core.WatchRecord{
 					TaskHash:     strings.ToLower(strings.TrimSpace(taskHash)),
 					PositionSec:  d.WatchPosSec,
@@ -320,6 +321,27 @@ func (s *State) watchRecordForFile(taskHash, folder, path string, singlePlayable
 	}
 	rec, ok := s.WatchByFile[watchFileLookupKey(taskHash, relKey)]
 	return rec, ok
+}
+
+func (s *State) downloadByHashIndex(taskHash string) (int, bool) {
+	if s.downloadLookup.byHash != nil {
+		if idx, ok := s.downloadLookup.byHash[taskHash]; ok && idx >= 0 && idx < len(s.Downloads) {
+			return idx, true
+		}
+		lower := strings.ToLower(taskHash)
+		if lower != taskHash {
+			if idx, ok := s.downloadLookup.byHash[lower]; ok && idx >= 0 && idx < len(s.Downloads) {
+				return idx, true
+			}
+		}
+		return -1, false
+	}
+	for i, d := range s.Downloads {
+		if strings.EqualFold(d.ID, taskHash) {
+			return i, true
+		}
+	}
+	return -1, false
 }
 
 func (s *State) isSinglePlayableTask(hash string) bool {
@@ -471,12 +493,7 @@ type playbackSnapshot struct {
 }
 
 func (s *State) snapshotPlaybackGroup(animeID, currentID, currentFolder string) playbackSnapshot {
-	snap := playbackSnapshot{
-		watchByFile: make(map[string]core.WatchRecord, len(s.WatchByFile)),
-	}
-	for k, rec := range s.WatchByFile {
-		snap.watchByFile[k] = rec
-	}
+	snap := playbackSnapshot{}
 	added := make(map[string]bool)
 	addDownload := func(d Download) {
 		norm := strings.ToLower(strings.TrimSpace(d.ID))
@@ -491,19 +508,6 @@ func (s *State) snapshotPlaybackGroup(animeID, currentID, currentFolder string) 
 			watchPosSec: d.WatchPosSec,
 			watchDurSec: d.WatchDurSec,
 		})
-		if d.Watched || d.WatchPosSec > 0 || d.WatchDurSec > 0 {
-			k := watchFileLookupKey(d.ID, "")
-			if _, ok := snap.watchByFile[k]; !ok {
-				snap.watchByFile[k] = core.WatchRecord{
-					TaskHash:     norm,
-					PositionSec:  d.WatchPosSec,
-					DurationSec:  d.WatchDurSec,
-					Watched:      d.Watched,
-					LastPlayedAt: d.LastPlayedAt,
-					CompletedAt:  d.CompletedAt,
-				}
-			}
-		}
 	}
 	if animeID != "" {
 		for _, idx := range s.libraryEpisodes(animeID) {
@@ -514,16 +518,43 @@ func (s *State) snapshotPlaybackGroup(animeID, currentID, currentFolder string) 
 		}
 	}
 	if currentID != "" && !added[strings.ToLower(strings.TrimSpace(currentID))] {
-		found := false
-		for _, d := range s.Downloads {
-			if strings.EqualFold(d.ID, currentID) {
-				addDownload(d)
-				found = true
-				break
+		if idx, ok := s.downloadByHashIndex(currentID); ok {
+			addDownload(s.Downloads[idx])
+		} else {
+			addDownload(Download{ID: currentID, Folder: currentFolder})
+		}
+	}
+	snap.watchByFile = make(map[string]core.WatchRecord, len(snap.items)*2)
+	if len(added) > 0 && len(s.WatchByFile) > 0 {
+		for k, rec := range s.WatchByFile {
+			hashKey := k
+			if sep := strings.IndexByte(k, '|'); sep >= 0 {
+				hashKey = k[:sep]
+			}
+			if added[hashKey] {
+				snap.watchByFile[k] = rec
 			}
 		}
-		if !found {
-			addDownload(Download{ID: currentID, Folder: currentFolder})
+	}
+	for _, item := range snap.items {
+		if item.watched || item.watchPosSec > 0 || item.watchDurSec > 0 {
+			k := watchFileLookupKey(item.id, "")
+			if _, ok := snap.watchByFile[k]; !ok {
+				norm := strings.ToLower(strings.TrimSpace(item.id))
+				var lastPlayed, completedAt time.Time
+				if idx, ok := s.downloadByHashIndex(item.id); ok {
+					lastPlayed = s.Downloads[idx].LastPlayedAt
+					completedAt = s.Downloads[idx].CompletedAt
+				}
+				snap.watchByFile[k] = core.WatchRecord{
+					TaskHash:     norm,
+					PositionSec:  item.watchPosSec,
+					DurationSec:  item.watchDurSec,
+					Watched:      item.watched,
+					LastPlayedAt: lastPlayed,
+					CompletedAt:  completedAt,
+				}
+			}
 		}
 	}
 	if s.FilesOpen && strings.EqualFold(s.FilesID, currentID) && len(s.Files) > 0 {
@@ -877,11 +908,8 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 		return
 	}
 	animeID := ""
-	for _, d := range s.Downloads {
-		if strings.EqualFold(d.ID, taskHash) {
-			animeID = d.AnimeID
-			break
-		}
+	if idx, ok := s.downloadByHashIndex(taskHash); ok {
+		animeID = s.Downloads[idx].AnimeID
 	}
 	groupSnap := s.snapshotPlaybackGroup(animeID, taskHash, folder)
 	relKey := watchRelativeFileKey(folder, path)
@@ -980,11 +1008,7 @@ func (s *State) setEpisodeWatched(index int, watched bool) {
 		if primaryKey := s.primaryFileKey(d.ID, d.Folder); primaryKey != "" {
 			targets = append(targets, core.WatchTarget{TaskHash: d.ID, FileKey: primaryKey})
 		}
-		if err := s.Core.SetWatchedTargets(s.Ctx, targets, watched); err != nil {
-			return err
-		}
-		s.refreshState()
-		return nil
+		return s.Core.SetWatchedTargets(s.Ctx, targets, watched)
 	}, notice)
 }
 
@@ -1212,7 +1236,10 @@ type followingListCache struct {
 }
 
 func (s *State) followingListSnapshot(watch watchSummaries) followingListCache {
-	query := normalize(strings.TrimSpace(s.FollowSearch))
+	query := ""
+	if s.FollowSearch != "" {
+		query = normalize(strings.TrimSpace(s.FollowSearch))
+	}
 	signature := followingListSignature(s, watch, query)
 	if s.followingListCache.ready && s.followingListCache.signature == signature {
 		return s.followingListCache

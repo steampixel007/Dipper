@@ -35,7 +35,9 @@ type catalogCacheFile struct {
 }
 
 type catalogDisk struct {
-	mu sync.Mutex
+	mu      sync.Mutex
+	lastDir string
+	seasons []catalogSnapshot
 }
 
 func readCatalogCache(dir string) (catalogCacheFile, bool) {
@@ -113,22 +115,34 @@ func (disk *catalogDisk) write(ctx context.Context, dir string, snapshot catalog
 	}
 	disk.mu.Lock()
 	defer disk.mu.Unlock()
-	removeStaleTemps(dir, ".catalog-", time.Hour)
 	var existing []catalogSnapshot
-	if cache, ok := readCatalogCache(dir); ok {
-		existing = cache.Seasons
+	if disk.lastDir == dir && disk.seasons != nil {
+		existing = disk.seasons
+	} else {
+		removeStaleTemps(dir, ".catalog-", time.Hour)
+		if cache, ok := readCatalogCache(dir); ok {
+			existing = cache.Seasons
+		}
 	}
+	merged := mergeCatalogSnapshots(existing, snapshot)
 	payload := catalogCacheFile{
 		Key:     snapshot.Key,
 		Rows:    snapshot.Rows,
-		Seasons: mergeCatalogSnapshots(existing, snapshot),
+		Seasons: merged,
 	}
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return
 	}
 	for len(data) > catalogSnapshotLimit && len(payload.Seasons) > 1 {
-		payload.Seasons = payload.Seasons[:len(payload.Seasons)-1]
+		nextLen := len(payload.Seasons) * catalogSnapshotLimit / len(data)
+		if nextLen >= len(payload.Seasons) {
+			nextLen = len(payload.Seasons) - 1
+		}
+		if nextLen < 1 {
+			nextLen = 1
+		}
+		payload.Seasons = payload.Seasons[:nextLen]
 		data, err = json.Marshal(payload)
 		if err != nil {
 			return
@@ -148,6 +162,9 @@ func (disk *catalogDisk) write(ctx context.Context, dir string, snapshot catalog
 		return
 	}
 	if ctx.Err() == nil {
-		_ = os.Rename(file.Name(), filepath.Join(dir, "catalog.json"))
+		if os.Rename(file.Name(), filepath.Join(dir, "catalog.json")) == nil {
+			disk.lastDir = dir
+			disk.seasons = payload.Seasons
+		}
 	}
 }

@@ -7,7 +7,26 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 )
+
+var (
+	linuxBootIDOnce sync.Once
+	linuxBootID     string
+	linuxBootIDErr  error
+)
+
+func readLinuxBootID() (string, error) {
+	linuxBootIDOnce.Do(func() {
+		boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+		if err != nil {
+			linuxBootIDErr = err
+			return
+		}
+		linuxBootID = strings.TrimSpace(string(boot))
+	})
+	return linuxBootID, linuxBootIDErr
+}
 
 func processIdentity(pid int) (string, error) {
 	body, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
@@ -28,11 +47,11 @@ func processIdentity(pid int) (string, error) {
 	if _, err := strconv.ParseUint(fields[19], 10, 64); err != nil {
 		return "", fmt.Errorf("invalid process start time: %w", err)
 	}
-	boot, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	boot, err := readLinuxBootID()
 	if err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(string(boot)) + ":" + fields[19], nil
+	return boot + ":" + fields[19], nil
 }
 
 func processImage(pid int) (string, error) {
