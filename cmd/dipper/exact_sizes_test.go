@@ -169,7 +169,8 @@ func TestDownloadSizeProjectionPreservesBytes(t *testing.T) {
 	}
 }
 
-func TestHistoryResourceProjectionPreservesBytes(t *testing.T) {
+func queuedHistoryUpdate(t *testing.T) (*State, func()) {
+	t.Helper()
 	html, err := os.ReadFile(filepath.Join("..", "..", "internal", "source", "testdata", "probe-b4063-g370-take65.html"))
 	if err != nil {
 		t.Fatal(err)
@@ -182,7 +183,7 @@ func TestHistoryResourceProjectionPreservesBytes(t *testing.T) {
 		}
 		_, _ = w.Write(html)
 	}))
-	defer server.Close()
+	t.Cleanup(server.Close)
 	s := uiFixture(t, "detail")
 	s.Source = source.New(server.URL)
 	s.Ctx = t.Context()
@@ -193,10 +194,29 @@ func TestHistoryResourceProjectionPreservesBytes(t *testing.T) {
 	s.refreshHistory()
 	select {
 	case update := <-updates:
-		update()
+		return s, update
 	case <-time.After(5 * time.Second):
 		t.Fatal("history projection did not complete")
+		return nil, nil
 	}
+}
+
+func TestCachedGroupDiscardsQueuedHistory(t *testing.T) {
+	s, update := queuedHistoryUpdate(t)
+	s.GroupIDs = []string{"370", "other"}
+	s.GroupCounts = []int{-1, 1}
+	s.GroupPreviews = [][]source.Resource{nil, {{ID: "current", Title: "Example - 01"}}}
+	s.setGroup(1)
+	s.loadGroupHistory(1)
+	update()
+	if s.HistoryLoading || len(s.History) != 1 || s.History[0].ID != "current" {
+		t.Fatal("an older history response replaced the cached group")
+	}
+}
+
+func TestHistoryResourceProjectionPreservesBytes(t *testing.T) {
+	s, update := queuedHistoryUpdate(t)
+	update()
 	s.historyCancel()
 	if s.HistoryError != "" || s.HistoryLoading || len(s.ResourceList) != 3 || len(s.History) != 3 {
 		t.Fatalf("history error=%q loading=%v resources=%d source=%d", s.HistoryError, s.HistoryLoading, len(s.ResourceList), len(s.History))

@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 	"github.com/steampixel007/Dipper/internal/core"
-	"github.com/steampixel007/Dipper/internal/source"
 )
 
 func groupRowKey(groupIDs []string, index int) string {
@@ -182,10 +181,6 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 		count = s.GroupCounts[idx]
 	}
 	truncated := count < 0
-	var previewRaw []source.Resource
-	if idx < len(s.GroupPreviews) {
-		previewRaw = s.GroupPreviews[idx]
-	}
 	data := s.groupPreviewData(idx)
 	var summaryParts []string
 	switch {
@@ -265,13 +260,12 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 				})
 			}
 
-			if len(previewRaw) > 0 {
-				previewResources := buildResources(previewRaw)
-				limit := min(3, len(previewResources))
+			if len(data.resources) > 0 {
+				limit := min(3, len(data.resources))
 				ui.Column(c).FillWidth().Gap(8).Children(func() {
 					ui.Text(c, "近期发布").FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.muted)
 					ui.Column(c).FillWidth().Gap(0).Children(func() {
-						for pos, res := range previewResources[:limit] {
+						for pos, res := range data.resources[:limit] {
 							if pos > 0 {
 								ui.Divider(c).Background(pal.line)
 							}

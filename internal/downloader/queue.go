@@ -1,7 +1,8 @@
 package downloader
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 	"time"
 )
 
@@ -42,10 +43,12 @@ func (e *Engine) orderedTasksLocked() []*entry {
 	for _, task := range e.tasks {
 		tasks = append(tasks, task)
 	}
-	sort.Slice(tasks, func(left, right int) bool {
-		return tasks[left].queueOrder < tasks[right].queueOrder
-	})
+	sortByQueueOrder(tasks)
 	return tasks
+}
+
+func sortByQueueOrder(tasks []*entry) {
+	slices.SortFunc(tasks, func(a, b *entry) int { return cmp.Compare(a.queueOrder, b.queueOrder) })
 }
 
 func (e *Engine) scheduleLocked(rotateIdle bool) {
@@ -53,7 +56,7 @@ func (e *Engine) scheduleLocked(rotateIdle bool) {
 		return
 	}
 	var incomplete []*entry
-	for _, task := range e.orderedTasksLocked() {
+	for _, task := range e.tasks {
 		switch {
 		case task.torrent == nil || task.err != nil || task.Policy.Paused || task.Policy.ManuallyStopped || task.Policy.AutoStopped:
 			task.setTransferLocked(transferWaiting)
@@ -63,6 +66,7 @@ func (e *Engine) scheduleLocked(rotateIdle bool) {
 			incomplete = append(incomplete, task)
 		}
 	}
+	sortByQueueOrder(incomplete)
 	slots := min(e.downloadLimit, len(incomplete))
 	if rotateIdle && len(incomplete) > slots {
 		waiting := len(incomplete) - slots

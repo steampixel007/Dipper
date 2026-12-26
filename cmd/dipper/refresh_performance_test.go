@@ -1,0 +1,209 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/downloader"
+	"github.com/steampixel007/Dipper/internal/source"
+)
+
+func largeGroupDetail(count int) source.Detail {
+	rows := make([]source.Resource, count)
+	for i := range rows {
+		id := fmt.Sprintf("%040x", i+1)
+		rows[i] = source.Resource{ID: id, Title: fmt.Sprintf("[字幕组] 星海旅记 - %03d [1080p][简日内嵌][HEVC][MKV]", i+1), Size: 480000000, Magnet: "magnet:?xt=urn:btih:" + id}
+	}
+	return source.Detail{Anime: source.Anime{ID: "anime", Title: "星海旅记"}, Groups: []source.Group{{ID: "group", Name: "字幕组", Count: count, Preview: rows}}}
+}
+
+func groupPickerFixture(count int) *State {
+	s := uiRenderFixture()
+	s.Page = "detail"
+	s.Group = -1
+	s.Subscriptions = nil
+	s.setResourceList(nil)
+	s.Checked = nil
+	s.Groups = []string{"字幕组"}
+	s.GroupIDs = []string{"group"}
+	s.GroupCounts = []int{count}
+	s.GroupPreviews = [][]source.Resource{largeGroupDetail(count).Groups[0].Preview}
+	s.precomputeGroupPreviews()
+	return s
+}
+
+func BenchmarkGroupPickerFrame(b *testing.B) {
+	uiTestImages.Do(loadTestImages)
+	s := groupPickerFixture(720)
+	tt := ui.NewTester(s.view, 1320, 860)
+	tt.Advance(500 * time.Millisecond)
+	if !tt.HasText("近期发布") {
+		b.Fatal("missing preview")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		tt.Frame()
+	}
+}
+
+func TestGroupPickerFrameWorkStaysBounded(t *testing.T) {
+	uiTestImages.Do(loadTestImages)
+	allocations := func(count int) float64 {
+		s := groupPickerFixture(count)
+		tt := newTestUI(t, s.view, 1320, 860)
+		tt.Advance(500 * time.Millisecond)
+		uiRequireText(t, tt, "近期发布", s.GroupPreviews[0][2].Title)
+		return testing.AllocsPerRun(3, tt.Frame)
+	}
+	small, large := allocations(12), allocations(240)
+	if large > 2*small {
+		t.Fatalf("showing three releases grew from %.0f to %.0f allocations", small, large)
+	}
+}
+
+func BenchmarkGroupHistory(b *testing.B) {
+	for _, count := range []int{120, 720} {
+		detail := largeGroupDetail(count)
+		b.Run(fmt.Sprintf("Open%d", count), func(b *testing.B) {
+			b.ReportAllocs()
+			for b.Loop() {
+				s := newState("")
+				s.applyDetail("anime", detail, "", "group")
+				if len(s.ResourceList) != count {
+					b.Fatal("missing releases")
+				}
+			}
+		})
+		b.Run(fmt.Sprintf("Revisit%d", count), func(b *testing.B) {
+			s := newState("")
+			s.applyDetail("anime", detail, "", "group")
+			b.ReportAllocs()
+			for b.Loop() {
+				s.loadGroupHistory(0)
+			}
+		})
+	}
+}
+
+func BenchmarkHistoryPlan(b *testing.B) {
+	s := newState("")
+	s.applyDetail("anime", largeGroupDetail(720), "", "group")
+	if len(s.planSubmission().Selected) != 720 {
+		b.Fatal("missing selection")
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		s.planSubmission()
+	}
+}
+
+func TestRevisitGroupReusesParsedReleases(t *testing.T) {
+	detail := largeGroupDetail(131)
+	s := newState("")
+	s.applyDetail("anime", detail, "", "group")
+	for i, r := range s.ResourceList {
+		if r.ID != detail.Groups[0].Preview[i].ID || r.Episode != fmt.Sprint(i+1) {
+			t.Fatalf("out of order at %d: %+v", i, r)
+		}
+	}
+	first := s.ResourceList[0]
+	s.loadGroupHistory(0)
+	if s.ResourceList[0].Version != first.Version {
+		t.Fatal("reopening a group parsed the same release version again")
+	}
+	next := largeGroupDetail(12)
+	next.Groups[0].Preview[0].Title = "[字幕组] 星海旅记 - 01 [720p]"
+	s.applyDetail("anime", next, "", "group")
+	if s.ResourceList[0].Version.Height != 720 || s.ResourceList[0].Episode != "1" {
+		t.Fatalf("stale release after detail refresh: %+v", s.ResourceList[0])
+	}
+}
+
+func progressRefreshFixture(t testing.TB, count int) *State {
+	t.Helper()
+	dir := t.TempDir()
+	engine := &resumeTestEngine{}
+	kernel, err := core.Open(filepath.Join(dir, "state.db"), core.Options{DownloadRoot: dir, DisableScheduler: true, Downloader: engine})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kernel.Close() })
+	for i := range count {
+		if err := kernel.RecordWatchProgress(context.Background(), fmt.Sprintf("%040x", i), "episode.mkv", 100, 1440, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newState(dir)
+	s.Core, s.Engine = kernel, engine
+	s.Update = func(fn func()) { fn() }
+	s.refreshState()
+	return s
+}
+
+func BenchmarkPlaybackRefresh(b *testing.B) {
+	s := progressRefreshFixture(b, 1000)
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		if err := s.Core.RecordWatchProgress(context.Background(), "playing", "episode.mkv", float64(i), 1440, false); err != nil {
+			b.Fatal(err)
+		}
+		s.refreshState()
+	}
+}
+
+func TestProgressRefreshSkipsUnrelatedWatchHistory(t *testing.T) {
+	s := progressRefreshFixture(t, 120)
+	allocs := testing.AllocsPerRun(3, func() {
+		if err := s.Core.RecordWatchProgress(context.Background(), "playing", "episode.mkv", 123, 1440, false); err != nil {
+			t.Fatal(err)
+		}
+		s.refreshState()
+	})
+	if len(s.WatchByFile) != 121 || s.WatchByFile[watchFileLookupKey("playing", "episode.mkv")].PositionSec != 123 {
+		t.Fatal("lost file progress")
+	}
+	if allocs > 400 {
+		t.Fatalf("one progress update with 120 unrelated files allocated %.0f times", allocs)
+	}
+}
+
+func activeLibraryFixture() (*State, [2][]downloader.Snapshot) {
+	s, first := transferProjectionFixture(1, 96)
+	for i := range s.Downloads {
+		s.Downloads[i].Episode = fmt.Sprint(i/2 + 1)
+		s.downloadBases[i].Episode = s.Downloads[i].Episode
+	}
+	second := append([]downloader.Snapshot(nil), first...)
+	second[0].DownloadSpeed = 250000
+	return s, [2][]downloader.Snapshot{first, second}
+}
+
+func BenchmarkActiveLibrary(b *testing.B) {
+	s, polls := activeLibraryFixture()
+	s.libraryProjectionFor("0")
+	b.ReportAllocs()
+	for i := 0; b.Loop(); i++ {
+		s.projectTransfers(polls[i%2])
+		s.libraryProjectionFor("0")
+	}
+}
+
+func TestLibraryReusesRowsUntilCompletion(t *testing.T) {
+	s, polls := activeLibraryFixture()
+	initial := s.libraryProjectionFor("0")
+	s.projectTransfers(polls[1])
+	current := s.libraryProjectionFor("0")
+	if &initial.rowDetails[0] != &current.rowDetails[0] {
+		t.Fatal("speed change rebuilt duplicate episode labels")
+	}
+	polls[0][0].Progress = 1
+	s.projectTransfers(polls[0])
+	if got := s.libraryProjectionFor("0"); got.completedCount != len(s.Downloads) || got.nextIndex != 0 {
+		t.Fatalf("missing completed episode: count=%d next=%d", got.completedCount, got.nextIndex)
+	}
+}

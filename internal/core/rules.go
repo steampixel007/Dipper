@@ -62,6 +62,9 @@ func MatchRelease(title string, version ReleaseVersion, rule Rule) MatchResult {
 }
 
 func matchTitle(title string, rule Rule) MatchResult {
+	if len(rule.All) == 0 && len(rule.None) == 0 && len(rule.Any) == 0 {
+		return MatchResult{true, "符合条件"}
+	}
 	title = Normalize(title)
 	rule = NormalizeRule(rule)
 	for _, w := range rule.All {
@@ -99,8 +102,9 @@ var episodePatterns = []*regexp.Regexp{
 }
 
 func ParseEpisode(title string) string {
+	title = Normalize(title)
 	for _, re := range episodePatterns {
-		if m := re.FindStringSubmatch(Normalize(title)); m != nil {
+		if m := re.FindStringSubmatch(title); m != nil {
 			v, err := strconv.ParseFloat(m[1], 64)
 			if err == nil {
 				return strconv.FormatFloat(v, 'f', -1, 64)

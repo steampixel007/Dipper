@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 )
@@ -108,7 +109,8 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 		selected[id] = true
 	}
 	known := map[string]bool{}
-	for _, r := range history {
+	matches := make([]MatchResult, len(history))
+	for i, r := range history {
 		key := resourceKey(r)
 		if key == "" {
 			return result, errors.New("history resource has no identity")
@@ -117,7 +119,8 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 			return result, fmt.Errorf("duplicate history resource: %s", key)
 		}
 		known[key] = true
-		if selected[key] && !Match(r.Title, rule).Matches {
+		matches[i] = Match(r.Title, rule)
+		if selected[key] && !matches[i].Matches {
 			return result, fmt.Errorf("selected resource does not match rule: %s", key)
 		}
 	}
@@ -138,9 +141,9 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 			return ErrExists
 		}
 		result = Subscription{ID: id, Anime: anime, Group: group, Rule: NormalizeRule(rule), Directory: animeDirectory(s, anime), Revision: 1, CreatedAt: c.opts.Now(), NextCheck: c.opts.Now().Add(c.opts.Interval), Items: map[string]Item{}}
-		for _, r := range history {
+		for i, r := range history {
 			key := resourceKey(r)
-			m := Match(r.Title, result.Rule)
+			m := matches[i]
 			item := Item{Resource: r, Read: true, Status: ItemExcluded, Reason: m.Reason}
 			item.Hash, _ = ResourceHash(r)
 			if m.Matches {
@@ -638,6 +641,10 @@ func (c *Core) recoverRemovals(ctx context.Context, force bool) {
 	if err != nil {
 		return
 	}
+	c.recoverTasks(ctx, tasks, force)
+}
+
+func (c *Core) recoverTasks(ctx context.Context, tasks []TaskRecord, force bool) {
 	for _, record := range tasks {
 		if !record.Removing {
 			continue
@@ -886,22 +893,20 @@ func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(Task
 	}
 	defer release()
 	if beforeRetry != nil {
-		tasks, err := c.ListTasks()
+		var record TaskRecord
+		err := c.readTablesTx(ctx, func(tx *sql.Tx) error {
+			var err error
+			record, err = taskByHash(ctx, tx, hash)
+			return err
+		})
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrTaskNotFound
+		}
 		if err != nil {
 			return err
 		}
-		found := false
-		for _, record := range tasks {
-			if record.Task.Hash == hash {
-				found = true
-				if err := beforeRetry(record); err != nil {
-					return err
-				}
-				break
-			}
-		}
-		if !found {
-			return ErrTaskNotFound
+		if err := beforeRetry(record); err != nil {
+			return err
 		}
 	}
 	err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
@@ -937,21 +942,61 @@ func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(Task
 		return err
 	}
 	defer c.signal()
-	return c.flushLocked(ctx, "", hash, false, true)
+	return c.flushLocked(ctx, "", hash, false, true, &deliverySnapshot{})
 }
 
 func (c *Core) flush(ctx context.Context, onlyID string, replay, force bool) error {
+	return c.flushFrom(ctx, onlyID, replay, force, &deliverySnapshot{})
+}
+
+func (c *Core) flushFrom(ctx context.Context, onlyID string, replay, force bool, snap *deliverySnapshot) error {
 	release, err := c.acquireDelivery(ctx)
 	if err != nil {
 		return err
 	}
 	defer release()
-	return c.flushLocked(ctx, onlyID, "", replay, force)
+	return c.flushLocked(ctx, onlyID, "", replay, force, snap)
 }
 
-func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay, force bool) error {
+// A delivery pass can reuse its own read-only state until a commit intervenes.
+type deliverySnapshot struct {
+	State
+	revision uint64
+}
+
+func (snap *deliverySnapshot) refresh(c *Core) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return ErrClosed
+	}
+	if snap.revision == c.revision {
+		return nil
+	}
+	state, err := c.snapshotLocked(false)
+	if err != nil {
+		return err
+	}
+	snap.State, snap.revision = state, c.revision
+	return nil
+}
+
+func (snap *deliverySnapshot) alreadyQueued(item Item) bool {
+	if !item.Explicit || item.Hash == "" || item.LastError != "" || !item.NextRetry.IsZero() {
+		return false
+	}
+	i, found := slices.BinarySearchFunc(snap.Tasks, item.Hash, func(r TaskRecord, hash string) int {
+		return strings.Compare(r.Task.Hash, hash)
+	})
+	return found && !snap.Tasks[i].Accepted && !snap.Tasks[i].NeedsManualRetry() && !snap.Tasks[i].Removing
+}
+
+func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay, force bool, snap *deliverySnapshot) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var errs []error
-	snap, err := c.Snapshot()
+	err := snap.refresh(c)
 	if err != nil {
 		return err
 	}
@@ -964,6 +1009,9 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				continue
 			}
 			if !force && item.Hash == "" && item.NextRetry.After(c.opts.Now()) {
+				continue
+			}
+			if snap.alreadyQueued(item) {
 				continue
 			}
 			hash := item.Hash
@@ -1032,7 +1080,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			}
 		}
 	}
-	snap, err = c.Snapshot()
+	err = snap.refresh(c)
 	if err != nil {
 		return err
 	}
@@ -1043,6 +1091,21 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				pendingHashes[item.Hash] = true
 			}
 		}
+	}
+	// Each acceptance still commits separately. Reuse the decoded state within
+	// this pass only while its revision matches under the transaction lock.
+	var state diskState
+	var stateRevision uint64
+	loadCurrent := func(tx *sql.Tx) error {
+		if stateRevision == c.revision {
+			return nil
+		}
+		current, err := loadState(ctx, tx)
+		if err != nil {
+			return err
+		}
+		state, stateRevision = current, c.revision
+		return nil
 	}
 	for _, record := range snap.Tasks {
 		if record.Removing || record.NeedsManualRetry() || (onlyHash != "" && record.Task.Hash != onlyHash) {
@@ -1070,12 +1133,15 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			deliveryCtx = ctx
 			cleanup = func() {}
 		} else {
-			err = c.readTx(ctx, func(_ *sql.Tx, s *diskState) error {
+			err = c.readTablesTx(ctx, func(tx *sql.Tx) error {
 				// A concurrent RemoveTask is draining this hash; do not admit it again.
 				if c.removing[record.Task.Hash] > 0 {
 					return nil
 				}
-				for _, sub := range s.Subscriptions {
+				if err := loadCurrent(tx); err != nil {
+					return err
+				}
+				for _, sub := range state.Subscriptions {
 					if sub.Paused || (onlyID != "" && sub.ID != onlyID) {
 						continue
 					}
@@ -1206,7 +1272,18 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			return saveTask(ctx, tx, latest)
 		}
 		if pendingHashes[task.Hash] {
-			err = c.transaction(deliveryCtx, updateTask)
+			err = c.writeTx(deliveryCtx, func(tx *sql.Tx) error {
+				if err := loadCurrent(tx); err != nil {
+					return err
+				}
+				if err := updateTask(tx, &state); err != nil {
+					return err
+				}
+				return saveState(deliveryCtx, tx, &state)
+			})
+			if err == nil {
+				stateRevision++
+			}
 		} else {
 			err = c.writeTx(deliveryCtx, func(tx *sql.Tx) error {
 				return updateTask(tx, nil)
@@ -1263,8 +1340,8 @@ func (c *Core) schedule() {
 		if c.ctx.Err() != nil {
 			return
 		}
-		snap, err := c.Snapshot()
-		if err != nil {
+		var snap deliverySnapshot
+		if err := snap.refresh(c); err != nil {
 			return
 		}
 		now := c.opts.Now()
@@ -1276,13 +1353,16 @@ func (c *Core) schedule() {
 				return
 			}
 		}
-		c.recoverRemovals(c.ctx, false)
-		_ = c.flush(c.ctx, "", false, false)
-		snap, err = c.Snapshot()
-		if err != nil {
+		if err := snap.refresh(c); err != nil {
+			return
+		}
+		c.recoverTasks(c.ctx, snap.Tasks, false)
+		_ = c.flushFrom(c.ctx, "", false, false, &snap)
+		if err := snap.refresh(c); err != nil {
 			return
 		}
 		delay := c.opts.Interval
+		activePending := make(map[string]bool)
 		for _, sub := range snap.Subscriptions {
 			if !sub.Paused {
 				d := sub.NextCheck.Sub(c.opts.Now())
@@ -1290,6 +1370,9 @@ func (c *Core) schedule() {
 					delay = d
 				}
 				for _, item := range sub.Items {
+					if item.Status == ItemPending && item.Hash != "" {
+						activePending[item.Hash] = true
+					}
 					if item.Status == ItemPending && item.Hash == "" && !item.NextRetry.IsZero() {
 						d := item.NextRetry.Sub(c.opts.Now())
 						if d < delay {
@@ -1304,19 +1387,7 @@ func (c *Core) schedule() {
 				continue
 			}
 			if r.LastError != "" {
-				active := r.Accepted || r.Independent
-				for _, sub := range snap.Subscriptions {
-					if sub.Paused {
-						continue
-					}
-					for _, item := range sub.Items {
-						if item.Hash == r.Task.Hash && item.Status == ItemPending {
-							active = true
-							break
-						}
-					}
-				}
-				if active {
+				if r.Accepted || r.Independent || activePending[r.Task.Hash] {
 					d := r.NextRetry.Sub(c.opts.Now())
 					if d < delay {
 						delay = d

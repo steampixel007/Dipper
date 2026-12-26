@@ -73,7 +73,7 @@ func queryWatchRecords(ctx context.Context, tx *sql.Tx, query string, args ...an
 	defer rows.Close()
 	var records []WatchRecord
 	for rows.Next() {
-		var b []byte
+		var b sql.RawBytes
 		if err := rows.Scan(&b); err != nil {
 			return nil, err
 		}
@@ -101,7 +101,8 @@ func (c *Core) RecordWatchProgress(ctx context.Context, taskHash, fileKey string
 		durationSec = 0
 	}
 	now := c.opts.Now()
-	return c.writeTx(ctx, func(tx *sql.Tx) error {
+	var progress WatchRecord
+	return c.commitTx(ctx, &progress, func(tx *sql.Tx) error {
 		rec, _, err := watchByKey(ctx, tx, hash, key)
 		if err != nil {
 			return err
@@ -117,6 +118,7 @@ func (c *Core) RecordWatchProgress(ctx context.Context, taskHash, fileKey string
 		} else if !rec.Watched {
 			rec.PositionSec = positionSec
 		}
+		progress = rec
 		return saveWatchRecord(ctx, tx, rec)
 	})
 }

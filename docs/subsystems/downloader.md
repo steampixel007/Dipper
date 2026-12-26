@@ -124,6 +124,9 @@ the existing stored order for older checkpoints. Waiting torrents may resolve
 metadata but cannot transfer payload. Completing, pausing, stopping, failing,
 or removing a task frees its slot. Resuming a paused or stopped task, or
 retrying a failed task, enters at the tail. Seeding uses no download slot.
+Each scheduling pass sorts only incomplete tasks eligible for a slot. The
+checkpoint still orders every task. `snapshot_performance_test.go` checks that
+a finished library needs no temporary queue allocation.
 
 A settings change takes effect immediately. Lowering the limit sends the
 newer downloads back to waiting with their pieces intact. If a waiting task

@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -747,6 +748,16 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 	s.DetailError = ""
 	go func() {
 		d, err := s.Source.Detail(ctx, id)
+		var previews []groupPreviewEntry
+		if err == nil {
+			previews = make([]groupPreviewEntry, len(d.Groups))
+			for i, group := range d.Groups {
+				if ctx.Err() != nil {
+					return
+				}
+				previews[i] = computeGroupPreviewEntry(group.Preview)
+			}
+		}
 		folder := ""
 		if err == nil && s.Core != nil {
 			folder, _ = s.Core.PreviewDirectory(core.Anime{ID: id, Title: d.Anime.Title})
@@ -761,12 +772,16 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 				return
 			}
 			s.cacheDetail(id, origin, d)
-			s.applyDetail(id, d, folder, groupID)
+			s.applyPreparedDetail(id, d, folder, groupID, previews)
 		})
 	}()
 }
 
 func (s *State) applyDetail(id string, d source.Detail, folder, previousGroupID string) {
+	s.applyPreparedDetail(id, d, folder, previousGroupID, nil)
+}
+
+func (s *State) applyPreparedDetail(id string, d source.Detail, folder, previousGroupID string, previews []groupPreviewEntry) {
 	a := fromAnime(d.Anime)
 	if old, ok := s.KnownAnime[id]; ok && a.Day < 0 {
 		a.Day = old.Day
@@ -793,7 +808,12 @@ func (s *State) applyDetail(id string, d source.Detail, folder, previousGroupID 
 		s.GroupCounts = append(s.GroupCounts, g.Count)
 		s.GroupPreviews = append(s.GroupPreviews, g.Preview)
 	}
-	s.precomputeGroupPreviews()
+	if previews == nil {
+		s.precomputeGroupPreviews()
+	} else {
+		s.groupPreviewCache = previews
+		s.altGroupCache = altGroupCache{}
+	}
 	if s.EditID != "" {
 		for _, sub := range s.Subscriptions {
 			if sub.ID == s.EditID {
@@ -839,11 +859,16 @@ func (s *State) loadGroupHistory(index int) {
 	if index < len(s.GroupPreviews) && index < len(s.GroupCounts) &&
 		s.GroupCounts[index] >= 0 && len(s.GroupPreviews[index]) == s.GroupCounts[index] &&
 		(s.GroupCounts[index] > 0 || s.GroupPreviews[index] != nil) {
+		if s.historyCancel != nil {
+			s.historyCancel()
+			s.historyCancel = nil
+			s.historyRevision++
+		}
 		s.setHistory(s.GroupPreviews[index])
 		return
 	}
 	if index < len(s.GroupPreviews) && len(s.GroupPreviews[index]) > 0 {
-		s.setPreviewHistory(s.GroupPreviews[index])
+		s.setPreviewHistory(s.groupPreviewData(index).resources)
 	}
 	s.refreshHistory()
 }
@@ -920,8 +945,15 @@ func (s *State) refreshHistory() {
 	}
 	go func() {
 		rows, err := s.Source.History(ctx, animeID, groupID)
+		if ctx.Err() != nil {
+			return
+		}
+		var preview groupPreviewEntry
+		if err == nil {
+			preview = computeGroupPreviewEntry(rows)
+		}
 		s.Update(func() {
-			if rev != s.historyRevision || s.AnimeID != animeID {
+			if rev != s.historyRevision || s.AnimeID != animeID || ctx.Err() != nil {
 				return
 			}
 			s.HistoryLoading = false
@@ -937,37 +969,63 @@ func (s *State) refreshHistory() {
 			if groupIndex >= 0 && groupIndex < len(s.GroupPreviews) {
 				s.GroupPreviews[groupIndex] = rows
 				s.invalidateGroupPreview(groupIndex)
+				if groupIndex < len(s.groupPreviewCache) {
+					s.groupPreviewCache[groupIndex] = preview
+				}
 			}
-			s.setHistory(rows)
+			s.publishHistory(rows, preview.resources)
 		})
 	}()
 }
 
 func buildResources(rows []source.Resource) []Resource {
-	list := make([]Resource, 0, len(rows))
-	for _, r := range rows {
-		version := core.ParseReleaseVersion(r.Title)
-		list = append(list, Resource{ID: r.ID, Title: r.Title, Published: r.Published, Episode: core.ParseEpisode(r.Title), Bytes: r.Size, MB: legacySizeMB(r.Size), Tokens: core.ReleaseTags(r.Title), Version: &version})
+	list := make([]Resource, len(rows))
+	workers := min(4, runtime.GOMAXPROCS(0), len(rows)/32)
+	if workers < 2 {
+		parseResources(list, rows)
+		return list
 	}
+	var wg sync.WaitGroup
+	for i := range workers {
+		start, end := i*len(rows)/workers, (i+1)*len(rows)/workers
+		wg.Go(func() { parseResources(list[start:end], rows[start:end]) })
+	}
+	wg.Wait()
 	return list
 }
 
-func (s *State) setPreviewHistory(rows []source.Resource) {
+func parseResources(list []Resource, rows []source.Resource) {
+	for i, r := range rows {
+		version := core.ParseReleaseVersion(r.Title)
+		list[i] = Resource{ID: r.ID, Title: r.Title, Published: r.Published, Episode: core.ParseEpisode(r.Title), Bytes: r.Size, MB: legacySizeMB(r.Size), Tokens: core.ReleaseTags(r.Title), Version: &version}
+	}
+}
+
+func (s *State) setPreviewHistory(resources []Resource) {
 	s.HistoryPreviewOnly = true
 	s.HistoryError = ""
 	s.History = nil
-	s.setResourceList(buildResources(rows))
+	s.historyHashes = nil
+	s.setResourceList(resources)
 	s.setupVersions()
 	s.initSelection()
 }
 
 func (s *State) setHistory(rows []source.Resource) {
+	if s.Group >= 0 && s.Group < len(s.groupPreviewCache) && s.groupPreviewCache[s.Group].matches(rows) {
+		s.publishHistory(rows, s.groupPreviewCache[s.Group].resources)
+		return
+	}
+	s.publishHistory(rows, buildResources(rows))
+}
+
+func (s *State) publishHistory(rows []source.Resource, resources []Resource) {
 	s.HistoryPreviewOnly = false
 	s.HistoryLoading = false
 	s.HistoryError = ""
 	s.History = rows
 	s.historyHashes = buildResourceHashes(coreResources(rows))
-	s.setResourceList(buildResources(rows))
+	s.setResourceList(resources)
 	s.setupVersions()
 	s.initSelection()
 	s.Notice = fmt.Sprintf("已加载 %d 条历史资源", len(rows))

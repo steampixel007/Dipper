@@ -460,11 +460,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			d.Folder = record.ConflictFolder
 		}
 		if w, ok := watchByTask[strings.ToLower(task.Hash)]; ok {
-			d.Watched = w.Watched
-			d.WatchPosSec = w.PositionSec
-			d.WatchDurSec = w.DurationSec
-			d.LastPlayedAt = w.LastPlayedAt
-			d.CompletedAt = w.CompletedAt
+			d.applyProgress(w)
 		}
 		s.downloadBases = append(s.downloadBases, d)
 	}
@@ -618,7 +614,7 @@ func (s *State) refreshState() {
 	// Collect and enqueue in order so a poll cannot overwrite a later action.
 	s.refreshMu.Lock()
 	defer s.refreshMu.Unlock()
-	state, revision, err := s.Core.SnapshotSince(s.refreshRevision)
+	refresh, err := s.Core.RefreshSince(s.refreshRevision)
 	if err != nil {
 		s.Update(func() { s.SaveError = err.Error() })
 		return
@@ -633,17 +629,51 @@ func (s *State) refreshState() {
 		snaps = s.Engine.Snapshot()
 		changed = !slices.Equal(s.refreshSnapshots, snaps)
 	}
-	if state == nil && !changed {
+	if refresh.Revision == s.refreshRevision && !changed {
 		return
 	}
-	s.refreshRevision, s.refreshSnapshots = revision, snaps
+	s.refreshRevision, s.refreshSnapshots = refresh.Revision, snaps
 	s.Update(func() {
-		if state != nil {
-			s.project(*state, snaps)
-		} else {
+		if refresh.State != nil {
+			s.project(*refresh.State, snaps)
+			return
+		}
+		if changed {
 			s.projectTransfers(snaps)
 		}
+		s.projectProgress(refresh.Progress)
 	})
+}
+
+func (d *Download) applyProgress(rec core.WatchRecord) {
+	d.Watched, d.WatchPosSec, d.WatchDurSec = rec.Watched, rec.PositionSec, rec.DurationSec
+	d.LastPlayedAt, d.CompletedAt = rec.LastPlayedAt, rec.CompletedAt
+}
+
+func (s *State) projectProgress(records []core.WatchRecord) {
+	watchedChanged := false
+	for _, rec := range records {
+		s.WatchByFile[watchFileLookupKey(rec.TaskHash, rec.FileKey)] = rec
+		if rec.FileKey != "" {
+			continue
+		}
+		index, ok := s.downloadLookup.byHash[rec.TaskHash]
+		if !ok {
+			index = slices.IndexFunc(s.Downloads, func(d Download) bool { return strings.EqualFold(d.ID, rec.TaskHash) })
+			if index < 0 {
+				continue
+			}
+		}
+		d := &s.Downloads[index]
+		watchedChanged = watchedChanged || d.Watched != rec.Watched
+		d.applyProgress(rec)
+		if s.libraryCache.animeID == d.AnimeID {
+			s.libraryCache = libraryProjection{}
+		}
+	}
+	if watchedChanged {
+		s.recomputeWatchSummaries()
+	}
 }
 
 func (s *State) targetFolder() string {

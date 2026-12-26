@@ -226,7 +226,6 @@ func (s *State) invalidateDownloadQueueCache() {
 	s.downloadQueueRevision++
 	s.downloadQueueCache = downloadQueueCache{}
 	s.downloadStatsCache = downloadStatsCache{}
-	s.libraryCache = libraryProjection{}
 }
 
 type downloadStatsCache struct {
@@ -296,7 +295,6 @@ func downloadStatsSignature(s *State) uint64 {
 type libraryProjection struct {
 	ready          bool
 	animeID        string
-	revision       uint64
 	watchRevision  uint64
 	signature      uint64
 	indices        []int
@@ -310,9 +308,8 @@ type libraryProjection struct {
 func (s *State) libraryProjectionFor(animeID string) libraryProjection {
 	cache := s.libraryCache
 	if s.downloadQueueRevision != 0 {
-		if cache.ready && cache.animeID == animeID &&
-			cache.revision == s.downloadQueueRevision &&
-			cache.watchRevision == s.watchSummaryRevision {
+		// Full projections and transfer completions also refresh watch summaries.
+		if cache.ready && cache.animeID == animeID && cache.watchRevision == s.watchSummaryRevision {
 			return cache
 		}
 	} else {
@@ -400,7 +397,6 @@ func (s *State) libraryProjectionFor(animeID string) libraryProjection {
 	proj := libraryProjection{
 		ready:          true,
 		animeID:        animeID,
-		revision:       s.downloadQueueRevision,
 		watchRevision:  s.watchSummaryRevision,
 		signature:      cache.signature,
 		indices:        indices,

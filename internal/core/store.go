@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,8 @@ type Core struct {
 	opts     Options
 	mu       sync.Mutex
 	revision uint64
+	// A player flush can write a file and its task in two consecutive commits.
+	progress [2]WatchRecord
 	// delivery is the single slot that serializes every admission and removal.
 	// A transaction that records or forgets a task holds it until the intent
 	// has been submitted, so a removal's finalize can never land between an
@@ -234,6 +237,10 @@ func (c *Core) readTx(ctx context.Context, fn func(*sql.Tx, *diskState) error) e
 }
 
 func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	return c.commitTx(ctx, nil, fn)
+}
+
+func (c *Core) commitTx(ctx context.Context, progress *WatchRecord, fn func(*sql.Tx) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -257,6 +264,11 @@ func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
 		return err
 	}
 	c.revision++
+	if progress == nil {
+		c.progress = [2]WatchRecord{}
+	} else {
+		c.progress[0], c.progress[1] = c.progress[1], *progress
+	}
 	return nil
 }
 
@@ -269,13 +281,17 @@ func (c *Core) transaction(ctx context.Context, fn func(*sql.Tx, *diskState) err
 		if err = fn(tx, &s); err != nil {
 			return err
 		}
-		body, err := json.Marshal(s)
-		if err != nil {
-			return err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body)
-		return err
+		return saveState(ctx, tx, &s)
 	})
+}
+
+func saveState(ctx context.Context, tx *sql.Tx, state *diskState) error {
+	body, err := json.Marshal(state)
+	if err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body)
+	return err
 }
 
 func taskByHash(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
@@ -305,7 +321,7 @@ func readTasks(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
 	defer rows.Close()
 	var tasks []TaskRecord
 	for rows.Next() {
-		var b []byte
+		var b sql.RawBytes
 		if err := rows.Scan(&b); err != nil {
 			return nil, err
 		}
@@ -321,7 +337,7 @@ func readTasks(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
 func (c *Core) Snapshot() (State, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return c.snapshotLocked()
+	return c.snapshotLocked(true)
 }
 
 // SnapshotSince returns nil when no transaction has committed since revision.
@@ -329,20 +345,48 @@ func (c *Core) Snapshot() (State, error) {
 func (c *Core) SnapshotSince(revision uint64) (*State, uint64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.snapshotSinceLocked(revision)
+}
+
+type Refresh struct {
+	Revision uint64
+	State    *State
+	Progress []WatchRecord
+}
+
+// RefreshSince returns ordered progress upserts when they cover every commit
+// since revision. All other changes require a complete, independent snapshot.
+func (c *Core) RefreshSince(revision uint64) (Refresh, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.closed && revision != 0 && revision < c.revision {
+		count := c.revision - revision
+		if count <= uint64(len(c.progress)) {
+			records := c.progress[len(c.progress)-int(count):]
+			if records[0].TaskHash != "" {
+				return Refresh{Revision: c.revision, Progress: slices.Clone(records)}, nil
+			}
+		}
+	}
+	state, next, err := c.snapshotSinceLocked(revision)
+	return Refresh{Revision: next, State: state}, err
+}
+
+func (c *Core) snapshotSinceLocked(revision uint64) (*State, uint64, error) {
 	if c.closed {
 		return nil, revision, ErrClosed
 	}
 	if revision == c.revision {
 		return nil, revision, nil
 	}
-	state, err := c.snapshotLocked()
+	state, err := c.snapshotLocked(true)
 	if err != nil {
 		return nil, revision, err
 	}
 	return &state, c.revision, nil
 }
 
-func (c *Core) snapshotLocked() (State, error) {
+func (c *Core) snapshotLocked(includeWatch bool) (State, error) {
 	var out State
 	if c.closed {
 		return out, ErrClosed
@@ -369,7 +413,9 @@ func (c *Core) snapshotLocked() (State, error) {
 		if err != nil {
 			return err
 		}
-		out.Watch, err = readWatchRecords(context.Background(), tx)
+		if includeWatch {
+			out.Watch, err = readWatchRecords(context.Background(), tx)
+		}
 		return err
 	}()
 	sort.Slice(out.Anime, func(i, j int) bool { return out.Anime[i].Anime.ID < out.Anime[j].Anime.ID })

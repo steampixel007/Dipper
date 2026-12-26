@@ -57,6 +57,11 @@ and skip the window update. With stable task membership, a transfer-only poll
 updates changed download rows through the existing task index. Speed changes
 keep the follow and watch summaries. Progress and status changes update the
 affected summaries and completion tracking.
+Playback-only refreshes apply the committed file and task records in order.
+Task progress invalidates the affected library's resume choice, and watched
+status changes refresh the follow counts. Transfer speed changes reuse the
+library's episode order and duplicate-version labels.
+
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
 for unchanged release titles. Resource sorting, rule matching, collision counts,
@@ -67,6 +72,13 @@ version labels and next-episode selection), browse catalog normalized titles and
 filtered views, subtitle-group preview summaries and alternative-language
 candidates, title samples, quick words, and word-popover rule match counts are
 cached until their underlying inputs change.
+The detail and history workers parse each group's releases before publishing
+the result. Large groups use up to four workers writing disjoint ranges in
+source order. The current anime's group picker, recent rows and selection
+share those releases. Selecting a cached group cancels an outstanding history
+request and discards queued results for the old selection.
+`refresh_performance_test.go` checks reuse, ordering and allocation growth.
+
 Publishing a new resource history invalidates its content signature. Preview
 and comparison rows reuse the formatted episode, size, and version labels
 until the matching or filter inputs change. Above 32 results, both views

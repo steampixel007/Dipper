@@ -142,6 +142,14 @@ item it:
    was selected explicitly;
 4. enqueues a `TaskRecord` if the item is still pending.
 
+An explicit item with a resolved hash, no retry state and an existing
+deliverable pending task has already completed these steps. A scheduler pass
+reuses its snapshot of subscriptions and tasks until a commit changes the
+revision. Delivery skips watch history. The pass checks the revision again
+under the transaction lock before reusing decoded subscription state after
+each `Ensure`. Each acceptance still commits independently.
+`delivery_performance_test.go` checks the commit count and edits during delivery.
+
 Then, for each task record not yet accepted, it calls `Downloader.Ensure` and
 writes the result back to the task and to every pending item sharing its hash.
 The downloader contract in `types.go` is the reason this can be retried:
@@ -215,6 +223,7 @@ RetryPending(ctx) error
 PreviewDirectory(anime) (string, error)
 Snapshot() (State, error)
 SnapshotSince(revision) (*State, uint64, error)
+RefreshSince(revision) (Refresh, error)
 GetSettings() (Settings, error)
 SetSettings(settings) error
 Subscriptions() ([]Subscription, error)
@@ -238,6 +247,12 @@ write transaction, including watch records; read-only queries and no-op writes
 do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
+
+`RefreshSince` also supports incremental playback updates. The core retains
+the last two consecutive progress writes so a file and its task mirror can
+reach the UI together. It returns a copy in commit order. Initial reads,
+gaps beyond that window and intervening writes of other kinds require a full
+snapshot. Failed transactions leave the revision and progress window intact.
 
 `WatchRecordsForTask` reads only the requested task's watch records in file-key
 order using the watch table's composite primary key.
