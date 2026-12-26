@@ -104,11 +104,21 @@ public-network downloads.
 
 ## Verification and boundaries
 
-`go test ./...`, `go vet ./...` and `gofmt -l cmd internal` are the checks; CI runs
-them on Windows, macOS and Linux. Acceptance criteria and how to prove a test
-catches a bug are in [code standards](code-standards.md). A Linux job also runs
-the suite under the race detector with cgo enabled, reaching the code paths the
-CGO-free platform checks never build.
+[Test and Build](../.github/workflows/check.yml) runs formatting, vet, tests,
+torrent regressions, builds and the MyGo tool check on Windows, macOS and Linux
+for every pull request and version release. A push to `main` verifies the merged
+commit on Linux. It runs all three platforms when Go dependencies, checkout
+attributes, build scripts or the check workflow change, or when the previous
+commit is unavailable. This also refreshes the default-branch Go caches that
+other pull requests can restore. See [code standards](code-standards.md) for
+local acceptance criteria.
+
+[Race Detector](../.github/workflows/race.yml) runs on pull requests except
+those limited to `docs/` and root Markdown files. It can also run manually
+from Actions. Three Linux jobs split the suite by top-level test name to
+parallelize `cmd/dipper`. Together they run `go test -race -count=1 -timeout 45m ./...`
+with cgo enabled, including the torrent SQLite piece completion path.
+Updating a pull request cancels its previous runs of both workflows.
 
 UI pixel tests render Chinese product copy using the host's text engine. Linux
 needs Chinese fonts as well as Pango/Cairo; on Debian/Ubuntu install

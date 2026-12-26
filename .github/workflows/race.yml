@@ -1,10 +1,29 @@
 name: Race Detector
 on:
-  push:
-    branches: [main]
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: race-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   race:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Split the slow cmd/dipper suite by top-level test name. The complement
+        # includes every other test, example and fuzz seed across all packages.
+        filter:
+          - '-run=^TestUI[A-D]'
+          - '-run=^TestUI[E-R]'
+          - '-skip=^TestUI[A-R]'
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     env:
@@ -22,4 +41,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends fonts-noto-cjk
       # The race detector needs cgo, which also exercises the sqlite piece
       # completion that the CGO_ENABLED=0 checks and builds never reach.
-      - run: go test -race -count=1 -timeout 45m ./...
+      - name: Run race detector
+        env:
+          FILTER: ${{ matrix.filter }}
+        run: go test -race -count=1 -timeout 45m "$FILTER" ./...
