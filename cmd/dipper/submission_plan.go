@@ -1,6 +1,9 @@
 package main
 
-import "github.com/steampixel007/Dipper/internal/core"
+import (
+	"github.com/steampixel007/Dipper/internal/core"
+	"github.com/steampixel007/Dipper/internal/source"
+)
 
 type submissionPlan struct {
 	Selected   []Resource
@@ -23,7 +26,7 @@ func (s *State) planSubmission() submissionPlan {
 	}
 	hashes := s.historyHashes
 	if hashes == nil && len(s.History) > 0 {
-		hashes = buildResourceHashes(coreResources(s.History))
+		hashes = buildResourceHashes(s.History)
 		s.historyHashes = hashes
 	}
 	var downloadLookup downloadLookup
@@ -91,14 +94,34 @@ func (s *State) planSubmission() submissionPlan {
 	return plan
 }
 
-func buildResourceHashes(resources []core.Resource) map[string]string {
+func buildResourceHashes(resources []source.Resource) map[string]string {
 	hashes := make(map[string]string, len(resources))
 	for _, resource := range resources {
-		if hash, err := core.ResourceHash(resource); err == nil {
+		if hash, err := core.ResourceHash(core.Resource{Magnet: resource.Magnet}); err == nil {
 			hashes[resource.ID] = hash
 		}
 	}
 	return hashes
+}
+
+// Preview matching checks IDs and display fields. A magnet can change independently.
+func (entry *groupPreviewEntry) historyHashes(rows []source.Resource) map[string]string {
+	if entry.hashes != nil {
+		for i := range rows {
+			if entry.magnets[i] != rows[i].Magnet {
+				entry.hashes = nil
+				break
+			}
+		}
+	}
+	if entry.hashes == nil {
+		entry.magnets = make([]string, len(rows))
+		for i := range rows {
+			entry.magnets[i] = rows[i].Magnet
+		}
+		entry.hashes = buildResourceHashes(rows)
+	}
+	return entry.hashes
 }
 
 func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
@@ -124,7 +147,7 @@ func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
 	if !needDownloadIdentity {
 		return hash
 	}
-	// Publishing immutable history resets the entire plan in setResourceList.
+	// Publishing history invalidates the plan even when only magnets change.
 	if !s.resourceListManaged {
 		hash = hashUint64(hash, uint64(len(s.History)))
 		for _, resource := range s.History {
@@ -132,10 +155,9 @@ func submissionPlanSignature(s *State, cache resourceListCache) uint64 {
 			hash = hashString(hash, resource.Magnet)
 		}
 	}
-	if s.downloadQueueRevision != 0 {
-		hash = hashUint64(hash, 1)
-		hash = hashUint64(hash, s.downloadQueueRevision)
-		return hash
+	// projectTransfers invalidates the plan on membership, completion or failure changes.
+	if s.downloadBases != nil {
+		return hashUint64(hash, 1)
 	}
 	hash = hashUint64(hash, 0)
 	hash = hashUint64(hash, uint64(len(s.Downloads)))

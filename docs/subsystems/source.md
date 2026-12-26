@@ -141,6 +141,12 @@ an `.episode-table` and no recommended anime cards returns an empty slice rather
 than an error; a missing or unrecognized structure returns `ErrStructure`, and a
 Cloudflare interstitial returns `ErrChallenge`.
 
+Episode rows read single text nodes directly and use goquery's full text
+extraction for nested markup. HTML and RSS reuse the validated HTTP URL to
+check the torrent filename against the episode ID. Simple magnet links have
+one literal `xt=urn:btih:` parameter. Encoded or multi-parameter links go
+through the standard URL query decoder.
+
 `document` guards one specific failure: the HTML parser repairs a truncated
 table, so a cut-off response would otherwise look like a legitimately short
 final history page. If an episode table is present but the body has no closing

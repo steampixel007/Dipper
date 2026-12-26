@@ -454,6 +454,43 @@ func TestFollowingListSnapshotReusesCacheAndInvalidates(t *testing.T) {
 	}
 }
 
+func TestRuleChangesReuseEpisodeOrder(t *testing.T) {
+	for _, managed := range []bool{false, true} {
+		s := versionComparisonFixture(240)
+		if managed {
+			s.setResourceList(s.ResourceList)
+		}
+		s.OnlyMatches = true
+		s.Rule = Rule{All: []string{"1080p"}}
+		first := s.resourceListSnapshot()
+		visible, duplicates, _ := s.previewResourceRows(false, nil)
+		if len(first.matching) != 480 || len(visible) != 480 || duplicates["1"] != 2 {
+			t.Fatal("expected two 1080p releases per episode")
+		}
+		s.Rule = Rule{All: []string{"720p"}}
+		second := s.resourceListSnapshot()
+		visible, duplicates, _ = s.previewResourceRows(false, nil)
+		if len(second.matching) != 240 || len(visible) != 240 || duplicates["1"] != 1 ||
+			visible[0].ID != "resource-2" || second.matches["resource-0"].ok {
+			t.Fatal("rule change retained stale matches or duplicate counts")
+		}
+		if &first.sorted[0] != &second.sorted[0] {
+			t.Fatalf("rule change sorted unchanged episodes again (managed=%t)", managed)
+		}
+		replacement := append([]Resource(nil), s.ResourceList...)
+		replacement[0].Episode = "241"
+		if managed {
+			s.setResourceList(replacement)
+		} else {
+			s.ResourceList[0] = replacement[0]
+		}
+		sorted := s.resourceListSnapshot().sorted
+		if sorted[0].ID != "resource-1" || sorted[len(sorted)-1].ID != "resource-0" {
+			t.Fatalf("changed episodes retained stale order (managed=%t)", managed)
+		}
+	}
+}
+
 func TestResourceListAndFilterReuseCache(t *testing.T) {
 	s := versionComparisonFixture(40)
 	first := s.resourceListSnapshot()

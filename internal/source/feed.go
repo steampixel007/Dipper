@@ -97,8 +97,8 @@ func (c *Client) Feed(ctx context.Context, animeID, groupID string) ([]Resource,
 				return nil, fmt.Errorf("%w: mismatched RSS episode link", ErrStructure)
 			}
 		}
-		torrent, err := absoluteURL(base, item.Enclosure.URL)
-		if err != nil || !torrentMatches(torrent, id) || item.Enclosure.Type != "application/x-bittorrent" {
+		torrent, err := episodeTorrentURL(base, item.Enclosure.URL, id)
+		if err != nil || item.Enclosure.Type != "application/x-bittorrent" {
 			return nil, fmt.Errorf("%w: missing or invalid RSS torrent enclosure", ErrStructure)
 		}
 		length := strings.TrimSpace(item.Enclosure.Length)

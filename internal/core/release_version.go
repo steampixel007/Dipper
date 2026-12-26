@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"regexp/syntax"
 	"strconv"
 	"strings"
 )
@@ -23,17 +24,67 @@ type ReleaseVersion struct {
 }
 
 type releaseLabel struct {
-	pattern *regexp.Regexp
-	value   string
-	meaning string
+	pattern  *regexp.Regexp
+	literals []string
+	value    string
+	meaning  string
 }
 
 func releaseLabels(labels ...[3]string) []releaseLabel {
 	result := make([]releaseLabel, 0, len(labels))
 	for _, label := range labels {
-		result = append(result, releaseLabel{regexp.MustCompile(label[0]), label[1], label[2]})
+		pattern := regexp.MustCompile(label[0])
+		expr, err := syntax.Parse(label[0], syntax.Perl)
+		if err != nil {
+			panic(err)
+		}
+		result = append(result, releaseLabel{pattern, requiredLiterals(expr), label[1], label[2]})
 	}
 	return result
+}
+
+// Every match must contain at least one of these literals. Derive them from
+// the expression so new aliases cannot silently get filtered out.
+func requiredLiterals(expr *syntax.Regexp) []string {
+	switch expr.Op {
+	case syntax.OpLiteral:
+		if expr.Flags&syntax.FoldCase == 0 {
+			return []string{string(expr.Rune)}
+		}
+	case syntax.OpConcat:
+		var best []string
+		for _, part := range expr.Sub {
+			words := requiredLiterals(part)
+			if len(words) > 0 && (len(best) == 0 || len(words[0]) > len(best[0])) {
+				best = words
+			}
+		}
+		return best
+	case syntax.OpAlternate:
+		var candidates []string
+		for _, branch := range expr.Sub {
+			words := requiredLiterals(branch)
+			if len(words) == 0 {
+				return nil
+			}
+			candidates = append(candidates, words...)
+		}
+		return candidates
+	}
+	return nil
+}
+
+func (label releaseLabel) possible(text string) bool {
+	for _, literal := range label.literals {
+		if strings.Contains(text, literal) {
+			return true
+		}
+	}
+	return len(label.literals) == 0
+}
+
+func (label releaseLabel) matches(text string) bool {
+	return label.possible(text) && label.pattern.MatchString(text)
 }
 
 var releaseVideo = releaseLabels(
@@ -104,7 +155,9 @@ var (
 var releasePrefixedEpisodeRange = regexp.MustCompile(`(?i)\bep?\s*\d{1,4}\s*[-~]\s*(?:ep?\s*)?\d{1,4}\b`)
 
 func releaseLanguage(text string) SubtitleLanguage {
-	text = releaseSizeGB.ReplaceAllString(text, " ")
+	if strings.Contains(text, "gb") {
+		text = releaseSizeGB.ReplaceAllString(text, " ")
+	}
 	if releaseNoChineseSubtitles.MatchString(text) {
 		return SubtitleUnknown
 	}
@@ -124,7 +177,7 @@ func releaseLanguage(text string) SubtitleLanguage {
 func singleReleaseLabel(text string, labels []releaseLabel) (string, bool) {
 	var value string
 	for _, label := range labels {
-		if !label.pattern.MatchString(text) {
+		if !label.matches(text) {
 			continue
 		}
 		if value != "" && value != label.value {
@@ -136,7 +189,10 @@ func singleReleaseLabel(text string, labels []releaseLabel) (string, bool) {
 }
 
 func ParseReleaseVersion(title string) ReleaseVersion {
-	text := releaseTextNormalizer.Replace(Normalize(title))
+	text := Normalize(title)
+	if strings.ContainsAny(text, "【】_") {
+		text = releaseTextNormalizer.Replace(text)
+	}
 	if prefix := releaseGroupPrefix.FindStringIndex(text); prefix != nil && prefix[1] < len(text) {
 		text = text[prefix[1]:]
 	}
@@ -144,8 +200,8 @@ func ParseReleaseVersion(title string) ReleaseVersion {
 	version.Language = releaseLanguage(text)
 	version.Collection = releaseCollection.MatchString(text) || releasePrefixedEpisodeRange.MatchString(text)
 	version.HDR = releaseHDR.MatchString(text)
-	for _, match := range releaseResolution.FindAllStringSubmatch(text, -1) {
-		height, _ := strconv.Atoi(match[1] + match[2])
+	for _, match := range releaseResolution.FindAllStringSubmatchIndex(text, -1) {
+		height := releaseNumber(text, match)
 		if version.Height != 0 && version.Height != height {
 			version.Ambiguous = true
 		}
@@ -157,8 +213,8 @@ func ParseReleaseVersion(title string) ReleaseVersion {
 		}
 		version.Height = 2160
 	}
-	for _, match := range releaseDepth.FindAllStringSubmatch(text, -1) {
-		depth, _ := strconv.Atoi(match[1] + match[2])
+	for _, match := range releaseDepth.FindAllStringSubmatchIndex(text, -1) {
+		depth := releaseNumber(text, match)
 		if version.BitDepth != 0 && version.BitDepth != depth {
 			version.Ambiguous = true
 		}
@@ -178,18 +234,28 @@ func ParseReleaseVersion(title string) ReleaseVersion {
 	}
 	version.Audio = releaseAudioValue(text)
 	for _, label := range releaseSource {
-		if label.pattern.MatchString(text) {
+		if label.matches(text) {
 			version.Source = label.value
 			break
 		}
 	}
 	for _, label := range releaseEdition {
-		if label.value != "修订" && label.pattern.MatchString(text) {
+		if label.value != "修订" && label.matches(text) {
 			version.Edition = label.value
 			break
 		}
 	}
 	return version
+}
+
+// Resolution and bit depth each have two mutually exclusive numeric captures.
+func releaseNumber(text string, match []int) int {
+	start, end := match[2], match[3]
+	if start < 0 {
+		start, end = match[4], match[5]
+	}
+	number, _ := strconv.Atoi(text[start:end])
+	return number
 }
 
 func ReleaseWordMeaning(word string) string {
@@ -213,7 +279,7 @@ func ReleaseWordMeaning(word string) string {
 	}
 	for _, labels := range [][]releaseLabel{releaseVideo, releaseAudio, releaseContainer, releaseSource, releaseSubtitleFormat, releaseEdition} {
 		for _, label := range labels {
-			if label.pattern.MatchString(text) {
+			if label.matches(text) {
 				return label.meaning
 			}
 		}
@@ -228,6 +294,9 @@ func releaseAudioValue(text string) string {
 	remaining := text
 	var values []string
 	for _, label := range releaseAudio {
+		if !label.possible(remaining) {
+			continue
+		}
 		matches := label.pattern.FindAllStringIndex(remaining, -1)
 		if len(matches) == 0 {
 			continue

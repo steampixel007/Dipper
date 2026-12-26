@@ -63,9 +63,11 @@ func TestReadOnlyPathsAndWatchWritesDoNotRewriteCoreState(t *testing.T) {
 		t.Fatalf("SnapshotSince(0): %v", err)
 	}
 
-	if got, err := c.getSubscription(ctx, sub.ID); err != nil || got.ID != sub.ID {
-		t.Fatalf("getSubscription: %+v, %v", got, err)
+	check, _, stop, err := c.beginCheck(ctx, sub.ID)
+	if err != nil || check.sub.ID != sub.ID {
+		t.Fatalf("beginCheck: %+v, %v", check.sub, err)
 	}
+	stop()
 	watchCtx, cleanup, err := c.watchSubscription(ctx, sub.ID, sub.Revision)
 	if err != nil || watchCtx == nil {
 		t.Fatalf("watchSubscription: %v", err)

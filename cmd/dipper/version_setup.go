@@ -222,6 +222,10 @@ func collectVersions(resources []Resource) ([]versionOption, int, int) {
 }
 
 func (s *State) setupVersions() {
+	s.setupVersionsFrom(nil)
+}
+
+func (s *State) setupVersionsFrom(preview *groupPreviewEntry) {
 	s.VersionSetup = !s.Backfill && !s.ViewResources
 	if !s.VersionSetup {
 		s.Rule.Version = nil
@@ -229,7 +233,13 @@ func (s *State) setupVersions() {
 		s.CollectionCount, s.UnclassifiedCount = 0, 0
 		return
 	}
-	s.Versions, s.CollectionCount, s.UnclassifiedCount = collectVersions(s.resources())
+	if preview != nil {
+		// Sorting follows the current preferences, not the preview's source order.
+		s.Versions = slices.Clone(preview.versions)
+		s.CollectionCount, s.UnclassifiedCount = preview.collections, preview.unclassified
+	} else {
+		s.Versions, s.CollectionCount, s.UnclassifiedCount = collectVersions(s.resources())
+	}
 	s.sortVersions()
 	if s.EditID != "" {
 		s.TitleSetup = s.Rule.Version == nil
@@ -499,6 +509,10 @@ type groupPreviewEntry struct {
 	summary      string
 	versions     []versionOption
 	episodeCount int
+	collections  int
+	unclassified int
+	magnets      []string
+	hashes       map[string]string
 }
 
 type altGroupCache struct {
@@ -542,8 +556,8 @@ func computeGroupPreviewEntry(preview []source.Resource) groupPreviewEntry {
 	}
 	resources := buildResources(preview)
 	entry.resources = resources
-	versions, _, _ := collectVersions(resources)
-	entry.versions = versions
+	entry.versions, entry.collections, entry.unclassified = collectVersions(resources)
+	versions := entry.versions
 	eps := map[string]bool{}
 	for _, r := range resources {
 		if r.Episode != "" {

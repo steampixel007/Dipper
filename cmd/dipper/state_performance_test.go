@@ -161,6 +161,78 @@ func TestProjectActiveTransferReusesUnchangedSummaries(t *testing.T) {
 	}
 }
 
+func TestQueueTicksKeepRowsAndRefreshGroupTotals(t *testing.T) {
+	s, initial := transferProjectionFixture(3, 4)
+	first := append([]downloader.Snapshot(nil), initial...)
+	first[0].TotalBytes, first[0].CompletedBytes = 100_000_000, 25_000_000
+	first[1].Progress, first[1].CompletedBytes = .25, 25
+	first[4].Progress, first[4].CompletedBytes = .5, 50
+	first[4].DownloadSpeed = 100_000
+	first[5].AutoStopped = true
+	s.projectTransfers(first)
+	s.DownloadFilter = downloadsDownloading
+	before := s.downloadQueueSnapshot("")
+	rows := s.downloadQueueRows(before)
+	stats := s.downloadStatsSnapshot()
+	summary := before.groups[0].summary
+	next := append([]downloader.Snapshot(nil), first...)
+	next[0].DownloadSpeed, next[0].UploadSpeed = 200_000, 500_000
+	next[0].Progress, next[0].CompletedBytes = .5, 50_000_000
+	next[1].CompletedBytes, next[1].Progress = 40, .4
+	s.projectTransfers(next)
+	after := s.downloadQueueSnapshot("")
+	updated := s.downloadStatsSnapshot()
+	if len(after.visible) != 3 || &after.visible[0] != &before.visible[0] ||
+		&s.downloadQueueRows(after)[0] != &rows[0] || &stats.historyIndices[0] != &updated.historyIndices[0] {
+		t.Fatal("speed and progress rebuilt queue rows or history")
+	}
+	group := after.groups[0]
+	if group.done != 50_000_040 || group.bytes != 100_000_100 || group.summary == summary ||
+		updated.totalDownSpeed != .3 || updated.totalUpSpeed != .5 {
+		t.Fatalf("stale group or speeds: %+v, %g down, %g up", group, updated.totalDownSpeed, updated.totalUpSpeed)
+	}
+	paused := append([]downloader.Snapshot(nil), next...)
+	paused[0].Paused, paused[0].DownloadSpeed = true, 0
+	s.projectTransfers(paused)
+	filtered := s.downloadQueueSnapshot("")
+	if len(filtered.visible) != 2 || filtered.visible[0] != 1 || filtered.resumable != 1 ||
+		filtered.stateCounts[downloadsPaused] != 1 || s.downloadStatsSnapshot().totalDownSpeed != .1 {
+		t.Fatal("paused task left stale queue membership, controls or speed")
+	}
+}
+
+func TestProgressRefreshKeepsDownloadHistory(t *testing.T) {
+	s, initial := transferProjectionFixture(12, 48)
+	first := append([]downloader.Snapshot(nil), initial...)
+	for i := 1; i < len(first); i++ {
+		first[i].AutoStopped = true
+	}
+	second := append([]downloader.Snapshot(nil), first...)
+	second[0].DownloadSpeed = 250000
+	second[0].Progress, second[0].CompletedBytes = .5, 50
+	s.projectTransfers(second)
+	s.downloadStatsSnapshot()
+	allocs := testing.AllocsPerRun(5, func() {
+		s.projectTransfers(first)
+		s.downloadStatsSnapshot()
+		s.projectTransfers(second)
+		s.downloadStatsSnapshot()
+	})
+	if allocs != 0 {
+		t.Errorf("two progress ticks with unchanged history allocated %.0f times", allocs)
+	}
+	stats := s.downloadStatsSnapshot()
+	if stats.totalDownSpeed != .25 || len(stats.historyIndices) != len(first)-1 || s.Subscriptions[0].Progress != 47.5/48 || s.Subscriptions[1].Progress != 1 {
+		t.Fatalf("speed=%g history=%d progress=%g,%g", stats.totalDownSpeed, len(stats.historyIndices), s.Subscriptions[0].Progress, s.Subscriptions[1].Progress)
+	}
+	first[48].Error = "disk error"
+	s.projectTransfers(first)
+	stats = s.downloadStatsSnapshot()
+	if stats.failedCount != 1 || stats.queuedCount != 2 || len(stats.historyIndices) != len(first)-2 || s.Subscriptions[1].Completed != 47 {
+		t.Fatalf("failed=%d queue=%d history=%d completed=%d", stats.failedCount, stats.queuedCount, len(stats.historyIndices), s.Subscriptions[1].Completed)
+	}
+}
+
 func TestUIVirtualDownloadQueueReachesLastGroup(t *testing.T) {
 	s := downloadQueueFixture(60, 2)
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})

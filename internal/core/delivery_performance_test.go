@@ -59,6 +59,105 @@ func BenchmarkIdleDelivery(b *testing.B) {
 	}
 }
 
+func TestKnownFeedOnlyCommitsCheckResult(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	id := SubscriptionID(anime.ID, group.ID)
+	c.opts.Feed = func(context.Context, string, string) ([]Resource, error) {
+		return []Resource{resource("0", 1, "[Test] Example - 01 [1080p].mkv")}, nil
+	}
+	var before deliverySnapshot
+	if err := before.refresh(c, false); err != nil {
+		t.Fatal(err)
+	}
+	counts := installWriteAuditTriggers(t, c)
+	if err := c.Check(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if state, tasks := counts(); state != 1 || tasks != 0 {
+		t.Errorf("known feed wrote state %d times and tasks %d times", state, tasks)
+	}
+	var after deliverySnapshot
+	if c.deliveryCache == nil {
+		t.Error("known feed discarded the delivery cache")
+	}
+	if err := after.refresh(c, false); err != nil {
+		t.Fatal(err)
+	}
+	sub := current(t, c, id)
+	if len(sub.Items) != 120 || sub.LastSuccess.IsZero() ||
+		!after.Subscriptions[0].NextCheck.Equal(sub.LastSuccess.Add(c.opts.Interval)) ||
+		!before.Subscriptions[0].NextCheck.IsZero() {
+		t.Fatalf("incorrect check deadlines: before %v after %v", before.Subscriptions[0].NextCheck, after.Subscriptions[0].NextCheck)
+	}
+	settings, err := c.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.UploadLimitBytes++
+	c.opts.Feed = func(context.Context, string, string) ([]Resource, error) {
+		return nil, c.SetSettings(settings)
+	}
+	if err := c.Check(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.GetSettings(); err != nil || got.UploadLimitBytes != settings.UploadLimitBytes {
+		t.Fatalf("check overwrote concurrent upload limit: %d, %v", got.UploadLimitBytes, err)
+	}
+}
+
+func TestIdleDeliverySkipsCompletedHistory(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	flush := func() {
+		if err := c.flush(ctx, "", false, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	flush()
+	if err := c.RecordWatchProgress(ctx, "playing", "", 12, 100, false); err != nil {
+		t.Fatal(err)
+	}
+	if allocs := testing.AllocsPerRun(5, flush); allocs > 12 {
+		t.Errorf("idle delivery with 120 accepted tasks allocated %.0f times", allocs)
+	}
+	dl := c.opts.Downloader.(*fakeDownloader)
+	if err := c.flush(ctx, "", true, true); err != nil || dl.count() != 120 {
+		t.Fatalf("startup replay submitted %d of 120 tasks: %v", dl.count(), err)
+	}
+	id := SubscriptionID(anime.ID, group.ID)
+	next := resource("new", 121, "Example - 121")
+	if _, err := c.DownloadExisting(ctx, id, []Resource{next}, []string{next.ID}); err != nil || dl.count() != 121 {
+		t.Fatalf("new intent after idle pass: %d submissions, %v", dl.count(), err)
+	}
+}
+
+func TestStartupReadsAcceptedTasksOnce(t *testing.T) {
+	const count = 120
+	// AllocsPerRun starts one fresh core for warmup and one for measurement.
+	cores := []*Core{deliveryFixture(t, count), deliveryFixture(t, count)}
+	replayCore := cores[1]
+	startup := testing.AllocsPerRun(1, func() {
+		c := cores[0]
+		cores = cores[1:]
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		c.wg.Wait()
+		if got := c.opts.Downloader.(*fakeDownloader).count(); got != count {
+			t.Fatalf("startup replay submitted %d of %d tasks", got, count)
+		}
+	})
+	replay := testing.AllocsPerRun(2, func() {
+		if err := replayCore.flush(t.Context(), "", true, true); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if startup > replay*1.25 {
+		t.Fatalf("startup allocated %.0f times for %d accepted tasks, a single replay allocated %.0f", startup, count, replay)
+	}
+}
+
 func BenchmarkCreateSeason(b *testing.B) {
 	var rows []Resource
 	var ids []string
@@ -127,6 +226,37 @@ func TestDeliveryPreservesInterveningEdits(t *testing.T) {
 	t.Fatal("a delivery overwrote an edit committed during Ensure")
 }
 
+func TestWatchChangesRefreshOnlyAffectedRecords(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	start, err := c.RefreshSince(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hash := fmt.Sprintf("%040x", 1)
+	targets := []WatchTarget{{TaskHash: hash}, {TaskHash: hash, FileKey: "episode.mkv"}}
+	changes, err := c.SetWatchedTargetsWithUndo(ctx, targets, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := c.RefreshSince(start.Revision)
+	if err != nil || marked.State != nil || len(marked.Progress) != 2 ||
+		!marked.Progress[0].Watched || marked.Progress[1].FileKey != "episode.mkv" {
+		t.Fatalf("expected two watch updates, got %d and full state %v: %v", len(marked.Progress), marked.State != nil, err)
+	}
+	if skipped, err := c.RestoreWatchedTargets(ctx, changes); err != nil || skipped != 0 {
+		t.Fatalf("undo skipped %d: %v", skipped, err)
+	}
+	if err := c.SetWatched(ctx, hash, "", true); err != nil {
+		t.Fatal(err)
+	}
+	updates, err := c.RefreshSince(marked.Revision)
+	if err != nil || updates.State != nil || len(updates.Progress) != 3 ||
+		!updates.Progress[0].Deleted || !updates.Progress[1].Deleted || updates.Progress[2].Deleted || !updates.Progress[2].Watched {
+		t.Fatalf("expected ordered undo and rewatch, got %+v: %v", updates.Progress, err)
+	}
+}
+
 func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
 	c := deliveryFixture(t, 0)
 	ctx := t.Context()
@@ -159,7 +289,7 @@ func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
 	if err != nil || full.State == nil || len(full.State.Watch) != 1 || full.State.Watch[0].PositionSec != 3 {
 		t.Fatalf("missed updates: %+v, %v", full, err)
 	}
-	if err := c.SetWatched(ctx, "other", "", true); err != nil {
+	if err := c.RecordTaskCompleted(ctx, []string{"other"}); err != nil {
 		t.Fatal(err)
 	}
 	record(4)

@@ -18,42 +18,27 @@ func ReleaseTags(title string) []string {
 			out = append(out, w)
 		}
 	}
-	for _, m := range resolutionPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
+	addMatches := func(pattern *regexp.Regexp) {
+		for _, word := range pattern.FindAllString(title, -1) {
+			add(word)
+		}
 	}
-	for _, m := range codecPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range containerPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range sourcePattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range streamingPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range subtitlePattern.FindAllStringSubmatch(title, -1) {
-		add(m[1] + m[2])
-	}
+	addMatches(resolutionPattern)
+	addMatches(codecPattern)
+	addMatches(containerPattern)
+	addMatches(sourcePattern)
+	addMatches(streamingPattern)
+	addMatches(subtitlePattern)
 	for _, m := range standaloneSubtitlePattern.FindAllStringSubmatch(title, -1) {
 		add(m[1])
 	}
 	for _, m := range cjkFlagsPattern.FindAllStringSubmatch(title, -1) {
 		add(m[1])
 	}
-	for _, m := range audioPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range hdrPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range flagsPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
-	for _, m := range collectionPattern.FindAllStringSubmatch(title, -1) {
-		add(m[1])
-	}
+	addMatches(audioPattern)
+	addMatches(hdrPattern)
+	addMatches(flagsPattern)
+	addMatches(collectionPattern)
 	return out
 }
 

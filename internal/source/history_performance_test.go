@@ -41,7 +41,7 @@ func TestParseCapturedHistoryAllocationBudget(t *testing.T) {
 			t.Fatalf("parse history: %d releases, %v", len(items), err)
 		}
 	})
-	if perRelease := allocs / 1522; perRelease > 58 {
-		t.Fatalf("history parser allocated %.1f times per release, want at most 58", perRelease)
+	if perRelease := allocs / 1522; perRelease > 35 {
+		t.Fatalf("history parser allocated %.1f times per release, want at most 35", perRelease)
 	}
 }

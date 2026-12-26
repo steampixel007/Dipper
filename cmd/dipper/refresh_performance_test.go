@@ -124,6 +124,54 @@ func TestRevisitGroupReusesParsedReleases(t *testing.T) {
 	}
 }
 
+func TestRevisitGroupSelectionWork(t *testing.T) {
+	s := newState("")
+	s.applyDetail("anime", largeGroupDetail(240), "", "group")
+	first := s.resourceListSnapshot()
+	allocs := testing.AllocsPerRun(5, func() { s.loadGroupHistory(0) })
+	if allocs > 180 {
+		t.Errorf("reopening 240 releases allocated %.0f times", allocs)
+	}
+	if got := s.planSubmission(); len(got.Selected) != 240 || len(got.New) != 240 {
+		t.Fatalf("reopened selection: %d selected, %d new", len(got.Selected), len(got.New))
+	}
+	if &first.sorted[0] != &s.resourceListSnapshot().sorted[0] {
+		t.Error("reopening an unchanged group sorted its releases again")
+	}
+	s.GroupPreviews[0][1].Magnet = s.GroupPreviews[0][0].Magnet
+	s.loadGroupHistory(0)
+	if got := s.planSubmission(); len(got.Selected) != 240 || len(got.New) != 239 {
+		t.Fatalf("changed magnet: %d selected, %d new", len(got.Selected), len(got.New))
+	}
+}
+
+func TestTransferRefreshUpdatesSubmissionPlan(t *testing.T) {
+	s, initial := transferProjectionFixture(1, 1)
+	detail := largeGroupDetail(120)
+	detail.Groups[0].Preview[0].Magnet = "magnet:?xt=urn:btih:" + initial[0].ID
+	s.applyDetail("anime", detail, "", "group")
+	first := s.planSubmission()
+	if first.Incomplete != 1 || len(first.New) != 119 {
+		t.Fatalf("initial selection: %d incomplete, %d new", first.Incomplete, len(first.New))
+	}
+	next := initial[0]
+	next.DownloadSpeed, next.Progress = 250000, .5
+	s.projectTransfers([]downloader.Snapshot{next})
+	if plan := s.planSubmission(); &plan.Selected[0] != &first.Selected[0] {
+		t.Error("speed and progress rebuilt the selection before completion")
+	}
+	next.Progress = 1
+	s.projectTransfers([]downloader.Snapshot{next})
+	if plan := s.planSubmission(); plan.Completed != 1 || plan.Incomplete != 0 {
+		t.Fatalf("completion: %d complete, %d incomplete", plan.Completed, plan.Incomplete)
+	}
+	next.Error = "disk error"
+	s.projectTransfers([]downloader.Snapshot{next})
+	if plan := s.planSubmission(); plan.Failed != 1 || plan.Completed != 0 {
+		t.Fatalf("failure: %d failed, %d complete", plan.Failed, plan.Completed)
+	}
+}
+
 func progressRefreshFixture(t testing.TB, count int) *State {
 	t.Helper()
 	dir := t.TempDir()
@@ -153,6 +201,53 @@ func BenchmarkPlaybackRefresh(b *testing.B) {
 			b.Fatal(err)
 		}
 		s.refreshState()
+	}
+}
+
+func TestWatchUpdatesRefreshFollowCounts(t *testing.T) {
+	s, _ := transferProjectionFixture(3, 4)
+	first := s.Downloads[1]
+	second := s.Downloads[4]
+	s.libraryProjectionFor(first.AnimeID)
+	updates := []core.WatchUpdate{
+		{WatchRecord: core.WatchRecord{TaskHash: first.ID, Watched: true}},
+		{WatchRecord: core.WatchRecord{TaskHash: second.ID, Watched: true}},
+	}
+	s.projectProgress(updates)
+	if s.Subscriptions[0].Unwatched != 2 || s.Subscriptions[1].Unwatched != 3 ||
+		s.watchSummaryTotalUnwatched != 9 || s.unwatchedDownloads(first.AnimeID) != 2 {
+		t.Fatal("batch marks left stale follow or library counts")
+	}
+	s.projectProgress([]core.WatchUpdate{{WatchRecord: core.WatchRecord{TaskHash: first.ID}, Deleted: true}})
+	if s.watchSummaryTotalUnwatched != 10 || s.Downloads[1].Watched || !s.Downloads[4].Watched ||
+		s.unwatchedDownloads(first.AnimeID) != 3 {
+		t.Fatal("undo failed to restore just the first follow")
+	}
+}
+
+func TestWatchBatchRefreshKeepsUnrelatedHistory(t *testing.T) {
+	s := progressRefreshFixture(t, 120)
+	ctx := t.Context()
+	targets := []core.WatchTarget{{TaskHash: "playing"}, {TaskHash: "playing", FileKey: "episode.mkv"}}
+	allocs := testing.AllocsPerRun(3, func() {
+		changes, err := s.Core.SetWatchedTargetsWithUndo(ctx, targets, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.refreshState()
+		if len(s.WatchByFile) != 122 || !s.WatchByFile[watchFileLookupKey("playing", "")].Watched {
+			t.Fatal("missing watch updates")
+		}
+		if _, err := s.Core.RestoreWatchedTargets(ctx, changes); err != nil {
+			t.Fatal(err)
+		}
+		s.refreshState()
+		if len(s.WatchByFile) != 120 {
+			t.Fatal("undo retained newly created records")
+		}
+	})
+	if allocs > 800 {
+		t.Fatalf("watch and undo with 120 unrelated files allocated %.0f times", allocs)
 	}
 }
 

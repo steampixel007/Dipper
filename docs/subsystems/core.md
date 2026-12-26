@@ -38,10 +38,11 @@ One SQLite file holds everything. Three tables:
 
 The database opens with `journal_mode=WAL`, `synchronous=FULL`, a 5000 ms
 `busy_timeout`, and `SetMaxOpenConns(1)`. **The single connection is load-bearing**:
-every mutation takes `c.mu` and runs either `c.transaction` (which loads
-`core_state`, applies the callback, and rewrites the whole `diskState` row) or
-`c.writeTx` (for mutations confined to `core_tasks` or `core_watch`, avoiding a
-`core_state` rewrite). Read-only paths use `c.readTx` or `c.readTablesTx`,
+every mutation takes `c.mu` through `commitTx`. The `transaction` helper loads
+`core_state`, applies the callback and rewrites the whole `diskState` row.
+Check results and delivery acknowledgments can reuse a private decoded state
+under the same lock when the core revision still matches. Task and watch
+writes alone skip the state rewrite. Read-only paths use `c.readTx` or `c.readTablesTx`,
 which roll back without committing or advancing the snapshot revision. Two
 connections would let two read-modify-write cycles interleave and lose one.
 
@@ -74,7 +75,9 @@ fields parsed from the title. Those fields form one signature, including
 unmarked fields. Equivalent spellings share a signature, and a missing or
 changed field can put a release outside that version. The resource preview
 reuses the cached parse of the title. Future RSS checks use the same parser
-and comparison.
+and comparison. At initialization the parser extracts required literals from
+label expressions. It can skip a regular expression only when every possible
+literal alternative is absent. Patterns without such a guarantee run normally.
 
 Follow checks skip newly discovered collections using the parsed `Collection`
 field, even if the saved rule matches them. A skipped collection is recorded
@@ -143,12 +146,18 @@ item it:
 4. enqueues a `TaskRecord` if the item is still pending.
 
 An explicit item with a resolved hash, no retry state and an existing
-deliverable pending task has already completed these steps. A scheduler pass
-reuses its snapshot of subscriptions and tasks until a commit changes the
-revision. Delivery skips watch history. The pass checks the revision again
-under the transaction lock before reusing decoded subscription state after
-each `Ensure`. Each acceptance still commits independently.
-`delivery_performance_test.go` checks the commit count and edits during delivery.
+deliverable pending task has already completed these steps. The scheduler
+retains subscription deadlines, revisions, pause state, pending items and
+tasks awaiting acceptance, retry or removal. Playback, marking and undo keep
+this snapshot valid. Checking an unchanged feed still retries pending work
+and records the result once. The new check deadline is published in a copy
+of the schedule after commit. Other successful commits invalidate it under `c.mu`.
+Startup recovery and replay share one read of all tasks, including accepted
+ones. A commit during recovery forces replay to refresh. Delivery skips watch
+history and checks the revision under the transaction lock before reusing
+decoded subscription state after each `Ensure`. Each acceptance still commits
+independently. `delivery_performance_test.go` checks idle passes, replay,
+new work, the commit count and edits during delivery.
 
 Then, for each task record not yet accepted, it calls `Downloader.Ensure` and
 writes the result back to the task and to every pending item sharing its hash.
@@ -248,9 +257,9 @@ do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
 
-`RefreshSince` also supports incremental playback updates. The core retains
-the last two consecutive progress writes so a file and its task mirror can
-reach the UI together. It returns a copy in commit order. Initial reads,
+`RefreshSince` retains the last two consecutive watch transactions, covering
+playback, manual marks, batches and undo. It returns a detached copy in commit
+order, including explicit deletions for records removed by undo. Initial reads,
 gaps beyond that window and intervening writes of other kinds require a full
 snapshot. Failed transactions leave the revision and progress window intact.
 
@@ -427,8 +436,8 @@ Points a change is expected to prove:
 
 ## Invariants a change must preserve
 
-- Every state mutation goes through `transaction` (when modifying `core_state`)
-  or `writeTx` (when modifying only `core_tasks` or `core_watch`). No direct
+- Every mutation goes through `commitTx`, directly or via `transaction`
+  or `writeTx`. No direct
   `db.Exec` outside `store.go`'s open path.
 - A write that a reader could observe half-done is not allowed: whenever
   `core_state` changes, the whole `diskState` is rewritten in one statement.

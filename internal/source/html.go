@@ -12,6 +12,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/andybalholm/cascadia"
+	"golang.org/x/net/html"
 )
 
 const maxDocumentBytes int64 = 64 << 20
@@ -75,20 +76,26 @@ func hasClosingTableTag(body []byte) bool {
 func clean(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 func absoluteURL(base *url.URL, raw string) (string, error) {
+	resolved, _, err := resolveHTTPURL(base, raw)
+	return resolved, err
+}
+
+func resolveHTTPURL(base *url.URL, raw string) (string, *url.URL, error) {
 	ref, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || strings.TrimSpace(raw) == "" {
-		return "", fmt.Errorf("%w: missing or invalid URL", ErrStructure)
+		return "", nil, fmt.Errorf("%w: missing or invalid URL", ErrStructure)
 	}
-	u := base.ResolveReference(ref)
-	if _, err := httpURL(u.String()); err != nil {
-		return "", fmt.Errorf("%w: %v", ErrStructure, err)
+	resolved := base.ResolveReference(ref).String()
+	u, err := httpURL(resolved)
+	if err != nil {
+		return "", nil, fmt.Errorf("%w: %v", ErrStructure, err)
 	}
-	return u.String(), nil
+	return resolved, u, nil
 }
 
 func idFromURL(raw, prefix string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || !strings.HasPrefix(strings.ToLower(u.Path), strings.ToLower(prefix)) {
+	if err != nil || len(u.Path) < len(prefix) || !strings.EqualFold(u.Path[:len(prefix)], prefix) {
 		return "", fmt.Errorf("%w: invalid %s link", ErrStructure, prefix)
 	}
 	return strings.TrimSuffix(u.Path[len(prefix):], "/"), nil
@@ -372,6 +379,16 @@ func containsHistory(items, previous []Resource) bool {
 	return true
 }
 
+func episodeText(cell *goquery.Selection) string {
+	if len(cell.Nodes) == 1 {
+		node := cell.Nodes[0]
+		if child := node.FirstChild; child != nil && child == node.LastChild && child.Type == html.TextNode {
+			return child.Data
+		}
+	}
+	return cell.Text()
+}
+
 func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error) {
 	if container.Length() != 1 || !container.IsMatcher(episodeTable) || container.FindMatcher(tableTag).Length() != 1 || container.FindMatcher(tableBody).Length() != 1 {
 		return nil, fmt.Errorf("%w: missing episode table", ErrStructure)
@@ -384,7 +401,7 @@ func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error)
 		link := row.FindMatcher(episodeLink)
 		id, err := idFromURL(link.AttrOr("href", ""), "/Home/Episode/")
 		id = strings.ToLower(id)
-		title := strings.TrimSpace(link.Text())
+		title := strings.TrimSpace(episodeText(link))
 		if err != nil || link.Length() != 1 || !hashID.MatchString(id) || title == "" || seen[id] {
 			parseErr = fmt.Errorf("%w: malformed or duplicate episode %q", ErrStructure, id)
 			return false
@@ -393,17 +410,16 @@ func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error)
 		if magnet == "" {
 			magnet = row.FindMatcher(magnetData).AttrOr("data-magnet", "")
 		}
-		m, magnetErr := url.Parse(magnet)
-		if magnetErr != nil || m.Scheme != "magnet" || !strings.EqualFold(m.Query().Get("xt"), "urn:btih:"+id) {
+		if !episodeMagnetMatches(magnet, id) {
 			parseErr = fmt.Errorf("%w: missing or mismatched episode magnet", ErrStructure)
 			return false
 		}
 		sizeCell := link.ClosestMatcher(episodeCell).Next()
-		sizeLabel := clean(sizeCell.Text())
+		sizeLabel := clean(episodeText(sizeCell))
 		size, sizeErr := parseSize(sizeLabel)
-		published := clean(sizeCell.Next().Text())
-		torrent, torrentErr := absoluteURL(base, row.FindMatcher(torrentLink).AttrOr("href", ""))
-		if sizeErr != nil || published == "" || torrentErr != nil || !torrentMatches(torrent, id) {
+		published := clean(episodeText(sizeCell.Next()))
+		torrent, torrentErr := episodeTorrentURL(base, row.FindMatcher(torrentLink).AttrOr("href", ""), id)
+		if sizeErr != nil || published == "" || torrentErr != nil {
 			parseErr = fmt.Errorf("%w: episode %s has invalid size %q, date %q or torrent %q", ErrStructure, id, sizeLabel, published, torrent)
 			return false
 		}
@@ -417,9 +433,27 @@ func parseTable(container *goquery.Selection, base *url.URL) ([]Resource, error)
 	return items, nil
 }
 
-func torrentMatches(raw, id string) bool {
+func episodeMagnetMatches(raw, id string) bool {
 	u, err := url.Parse(raw)
-	return err == nil && strings.HasSuffix(strings.ToLower(u.Path), "/"+id+".torrent")
+	if err != nil || u.Scheme != "magnet" {
+		return false
+	}
+	if hash, ok := strings.CutPrefix(u.RawQuery, "xt=urn:btih:"); ok && strings.EqualFold(hash, id) {
+		return true
+	}
+	return strings.EqualFold(u.Query().Get("xt"), "urn:btih:"+id)
+}
+
+func episodeTorrentURL(base *url.URL, raw, id string) (string, error) {
+	resolved, u, err := resolveHTTPURL(base, raw)
+	if err != nil {
+		return "", err
+	}
+	suffix := "/" + id + ".torrent"
+	if len(u.Path) < len(suffix) || !strings.EqualFold(u.Path[len(u.Path)-len(suffix):], suffix) {
+		return resolved, fmt.Errorf("%w: mismatched torrent path", ErrStructure)
+	}
+	return resolved, nil
 }
 
 func parseSize(text string) (int64, error) {

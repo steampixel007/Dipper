@@ -372,40 +372,31 @@ func (s *State) applyInMemoryWatch(hash, fileKey string, pos, dur float64, watch
 }
 
 func (s *State) recomputeWatchSummaries() {
-	summaries := make(watchSummaries, len(s.Subscriptions))
-	for _, sub := range s.Subscriptions {
-		summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
-	}
-	for _, d := range s.Downloads {
-		if !d.isCompleted() {
-			continue
-		}
-		summary, followed := summaries[d.AnimeID]
-		if !followed {
-			continue
-		}
-		summary.completed++
-		if d.Watched {
-			if d.Episode != "" {
-				if num, ok := episodeNumber(d.Episode); ok {
-					if summary.lastWatched == "" || num > summary.lastWatchedNum {
-						summary.lastWatchedNum = num
-						summary.lastWatched = d.Episode
-					}
-				} else if summary.lastWatched == "" {
-					summary.lastWatched = d.Episode
-				}
+	s.recomputeWatchSummariesFor(nil)
+}
+
+func (s *State) recomputeWatchSummariesFor(changed map[string]bool) {
+	summaries := s.watchSummaryCache
+	if changed == nil || !s.watchSummaryCacheReady || s.watchSummaryCacheRevision != s.watchSummaryRevision || s.downloadLookup.byAnime == nil {
+		changed = nil
+		summaries = s.collectWatchSummaries()
+	} else {
+		for id := range changed {
+			if _, followed := summaries[id]; !followed {
+				continue
 			}
-		} else {
-			summary.unwatched++
-			if d.CompletedAt.After(summary.lastCompletedAt) {
-				summary.lastCompletedAt = d.CompletedAt
+			summary := animeWatchSummary{lastWatchedNum: -1}
+			for _, index := range s.downloadLookup.byAnime[id] {
+				summary.add(s.Downloads[index])
 			}
+			summaries[id] = summary
 		}
-		summaries[d.AnimeID] = summary
 	}
 	for i := range s.Subscriptions {
 		sub := &s.Subscriptions[i]
+		if changed != nil && !changed[sub.AnimeID] {
+			continue
+		}
 		summary := summaries[sub.AnimeID]
 		sub.Unwatched = summary.unwatched
 		sub.LastCompletedAt = summary.lastCompletedAt
@@ -416,6 +407,44 @@ func (s *State) recomputeWatchSummaries() {
 	s.watchSummaryTotalUnwatched = summaries.totalUnwatchedEpisodes(s.Subscriptions)
 	s.watchSummaryCacheRevision = s.watchSummaryRevision
 	s.watchSummaryCacheReady = true
+}
+
+func (s *State) collectWatchSummaries() watchSummaries {
+	summaries := make(watchSummaries, len(s.Subscriptions))
+	for _, sub := range s.Subscriptions {
+		summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
+	}
+	for _, d := range s.Downloads {
+		if summary, followed := summaries[d.AnimeID]; followed {
+			summary.add(d)
+			summaries[d.AnimeID] = summary
+		}
+	}
+	return summaries
+}
+
+func (summary *animeWatchSummary) add(d Download) {
+	if !d.isCompleted() {
+		return
+	}
+	summary.completed++
+	if d.Watched {
+		if d.Episode != "" {
+			if num, ok := episodeNumber(d.Episode); ok {
+				if summary.lastWatched == "" || num > summary.lastWatchedNum {
+					summary.lastWatchedNum = num
+					summary.lastWatched = d.Episode
+				}
+			} else if summary.lastWatched == "" {
+				summary.lastWatched = d.Episode
+			}
+		}
+	} else {
+		summary.unwatched++
+		if d.CompletedAt.After(summary.lastCompletedAt) {
+			summary.lastCompletedAt = d.CompletedAt
+		}
+	}
 }
 
 type playbackTarget struct {
@@ -1162,30 +1191,7 @@ func (s *State) watchSummaries() watchSummaries {
 		return nil
 	}
 	if !s.watchSummaryCacheReady || s.watchSummaryCacheRevision != s.watchSummaryRevision {
-		summaries := make(watchSummaries, len(s.Subscriptions))
-		for _, sub := range s.Subscriptions {
-			summaries[sub.AnimeID] = animeWatchSummary{lastWatchedNum: -1}
-		}
-		for _, d := range s.Downloads {
-			summary, followed := summaries[d.AnimeID]
-			if !followed || !d.isCompleted() {
-				continue
-			}
-			summary.completed++
-			if !d.Watched {
-				summary.unwatched++
-			} else if d.Episode != "" {
-				if num, ok := episodeNumber(d.Episode); ok {
-					if summary.lastWatched == "" || num > summary.lastWatchedNum {
-						summary.lastWatchedNum = num
-						summary.lastWatched = d.Episode
-					}
-				} else if summary.lastWatched == "" {
-					summary.lastWatched = d.Episode
-				}
-			}
-			summaries[d.AnimeID] = summary
-		}
+		summaries := s.collectWatchSummaries()
 		s.watchSummaryCache = summaries
 		s.watchSummaryTotalUnwatched = summaries.totalUnwatchedEpisodes(s.Subscriptions)
 		s.watchSummaryCacheRevision = s.watchSummaryRevision

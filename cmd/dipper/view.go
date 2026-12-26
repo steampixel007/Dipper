@@ -2430,14 +2430,17 @@ func episodeLabel(episode string) string {
 
 type downloadLookup struct {
 	byHash, byResource map[string]int
+	byAnime            map[string][]int
 }
 
 func indexDownloads(downloads []Download) downloadLookup {
 	lookup := downloadLookup{
 		byHash:     make(map[string]int, len(downloads)),
 		byResource: make(map[string]int, len(downloads)),
+		byAnime:    make(map[string][]int),
 	}
 	for i, d := range downloads {
+		lookup.byAnime[d.AnimeID] = append(lookup.byAnime[d.AnimeID], i)
 		if _, exists := lookup.byHash[d.ID]; !exists {
 			lookup.byHash[d.ID] = i
 		}

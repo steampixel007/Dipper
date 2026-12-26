@@ -14,7 +14,7 @@ type corpusRelease struct {
 	anime, group, title string
 }
 
-func readReleaseCorpus(t *testing.T) []corpusRelease {
+func readReleaseCorpus(t testing.TB) []corpusRelease {
 	t.Helper()
 	file, err := os.Open("testdata/mikan-release-titles.tsv")
 	if err != nil {

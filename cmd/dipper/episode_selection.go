@@ -53,6 +53,10 @@ func (s *State) episodeChoices(matches []Resource) ([]Resource, map[string]Resou
 	cache := s.resourceListSnapshot()
 	useCache := len(matches) == len(cache.matching) && (len(matches) == 0 || &matches[0] == &cache.matching[0])
 	if useCache {
+		// With one release per known episode, checking a row cannot change the choices.
+		if cache.choicesReady && len(cache.byEpisode) == len(matches) {
+			return cache.choices, cache.byEpisode
+		}
 		signature := checkedResourcesSignature(cache.signature, cache.matching, s.Checked)
 		if cache.choicesReady && cache.choicesSignature == signature {
 			return cache.choices, cache.byEpisode
@@ -69,7 +73,7 @@ func (s *State) episodeChoices(matches []Resource) ([]Resource, map[string]Resou
 }
 
 func (s *State) computeEpisodeChoices(matches []Resource) ([]Resource, map[string]Resource) {
-	byEpisode := make(map[string]Resource)
+	byEpisode := make(map[string]Resource, len(matches))
 	for _, resource := range matches {
 		if resource.Episode == "" {
 			continue
@@ -80,6 +84,9 @@ func (s *State) computeEpisodeChoices(matches []Resource) ([]Resource, map[strin
 			(picked == currentPicked && s.preferredEpisodeRelease(resource, current)) {
 			byEpisode[resource.Episode] = resource
 		}
+	}
+	if len(byEpisode) == len(matches) {
+		return matches, byEpisode
 	}
 	choices := make([]Resource, 0, len(byEpisode))
 	for _, resource := range matches {
