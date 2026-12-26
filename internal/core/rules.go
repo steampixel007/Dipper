@@ -228,22 +228,27 @@ func formatEpisodeNumber(raw string) (string, bool) {
 	return strconv.FormatFloat(v, 'f', -1, 64), true
 }
 
-func scanEpisodeNumber(s string, pos int, maxIntDigits int) (int, bool) {
+func scanEpisodeNumber(s string, pos int, maxIntDigits int) (intEnd, fullEnd int, ok bool) {
 	n := len(s)
 	d := pos
 	for d < n && d-pos < maxIntDigits && s[d] >= '0' && s[d] <= '9' {
 		d++
 	}
 	if d == pos {
-		return pos, false
+		return pos, pos, false
 	}
+	intEnd = d
 	if d+1 < n && s[d] == '.' && s[d+1] >= '0' && s[d+1] <= '9' {
 		d++
 		for d < n && s[d] >= '0' && s[d] <= '9' {
 			d++
 		}
 	}
-	return d, true
+	return intEnd, d, true
+}
+
+func isEpisodePattern2Delim(c byte) bool {
+	return isRegexSpace(c) || c == ']' || c == ')' || c == '_' || c == '.' || c == '-'
 }
 
 // scanEpisodePattern2 matches (?:^|[\s\[(_-])(?:ep?|episode)\s*(\d{1,3}(?:\.\d+)?)(?:[\s\])_.-]|$).
@@ -277,16 +282,17 @@ func scanEpisodePattern2(title string) string {
 			for j < n && isRegexSpace(title[j]) {
 				j++
 			}
-			end, ok := scanEpisodeNumber(title, j, 3)
+			intEnd, fullEnd, ok := scanEpisodeNumber(title, j, 3)
 			if !ok {
 				continue
 			}
-			if end == n {
-				return title[j:end]
+			if fullEnd == n || isEpisodePattern2Delim(title[fullEnd]) {
+				return title[j:fullEnd]
 			}
-			next := title[end]
-			if isRegexSpace(next) || next == ']' || next == ')' || next == '_' || next == '.' || next == '-' {
-				return title[j:end]
+			// Backtrack over the optional fractional part when trailing text
+			// (such as ".1080p") is not a valid fractional-episode delimiter.
+			if fullEnd > intEnd {
+				return title[j:intEnd]
 			}
 		}
 	}
@@ -305,7 +311,7 @@ func scanEpisodePattern3(title string) string {
 		} else {
 			continue
 		}
-		end, ok := scanEpisodeNumber(title, start, 3)
+		_, end, ok := scanEpisodeNumber(title, start, 3)
 		if !ok {
 			continue
 		}

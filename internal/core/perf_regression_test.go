@@ -109,3 +109,22 @@ func TestResourceHashFallsBackForPercentEncodedMagnetKey(t *testing.T) {
 		}
 	}
 }
+
+func TestParseEpisodeBacktracksBeforeDotResolution(t *testing.T) {
+	cases := []struct {
+		title string
+		want  string
+	}{
+		{"Show EP01.1080p.mkv", "1"},
+		{"Show Episode 01.720p.mkv", "1"},
+		{"Show E12.2160p.HEVC.mkv", "12"},
+		{"Show EP01.5.1080p.mkv", "1.5"},
+		{"Show EP01.5", "1.5"},
+		{"Show EP01.50.mkv", "1.5"},
+	}
+	for _, tc := range cases {
+		if got := ParseEpisode(tc.title); got != tc.want {
+			t.Fatalf("ParseEpisode(%q) = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+}
