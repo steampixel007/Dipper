@@ -196,7 +196,11 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	s.Downloads = s.Downloads[2:3]
 	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(350 * time.Millisecond)
-	button := requireLayoutBound(t, tt, "删除", 1320, 860)
+	remove, ok := tt.AccessByRole(ui.RoleButton, "删除")
+	if !ok || !browseRectVisible(remove.Bounds) {
+		t.Fatal("未找到可见的删除按钮")
+	}
+	button := remove.Bounds
 	tt.Move(button.X+button.W/2, button.Y+button.H/2)
 	if err := tt.Click("删除"); err != nil {
 		t.Fatal(err)
@@ -206,11 +210,11 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	panel := s.removeDialogNav.lastPanelRect
 	m := &s.removePanelMotion
 	shown := m.shown.box
-	source := ui.Rect{
-		X: button.X - compactPaddingX, Y: button.Y - compactPaddingY,
-		W: button.W + 2*compactPaddingX, H: button.H + 2*compactPaddingY,
+	start := m.from.box
+	if start.X != button.X || start.Y != button.Y || start.X+start.W != button.X+button.W || start.Y+start.H != button.Y+button.H {
+		t.Fatalf("删除弹窗起点与按钮边界不一致，按钮为 %+v，起点为 %+v", button, start)
 	}
-	if m.from.box != source || shown.W <= source.W || shown.W >= panel.W || !tt.Focused("保留任务") {
+	if shown.W <= button.W || shown.W >= panel.W || !tt.Focused("保留任务") {
 		t.Fatalf("remove dialog did not grow from the task's own button: button=%+v start=%+v shown=%+v panel=%+v", button, m.from.box, shown, panel)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -296,13 +300,18 @@ func TestUISetupVersionChoicesMoveOutOfTheExpandedSection(t *testing.T) {
 	}
 	tt.Advance(300 * time.Millisecond)
 	tt.SetPreferences(ui.Preferences{ReduceMotion: true})
+	beforeFade := m.current.pieces[key].box
+	if !browseRectVisible(beforeFade) {
+		t.Fatal("切换至简体前未显示繁体版本")
+	}
 	if err := tt.Click("简体"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(64 * time.Millisecond)
 	tt.Frame()
-	if m.duration != gridReducedDuration || m.shown.pieces[key].box != end.box {
-		t.Fatalf("system-reduced filter should fade its exiting version in place: duration=%v painted=%+v prior=%+v", m.duration, m.shown.pieces[key].box, end.box)
+	fading := m.shown.pieces[key]
+	if m.duration != gridReducedDuration || fading.box != beforeFade || fading.opacity <= 0 || fading.opacity >= 1 {
+		t.Fatalf("减少动态效果时，繁体版本应原地淡出，时长为 %v，当前边界为 %+v，原边界为 %+v，不透明度为 %v", m.duration, fading.box, beforeFade, fading.opacity)
 	}
 }
 
