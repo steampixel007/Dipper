@@ -19,6 +19,13 @@ import (
 
 func savedHTTPTask(t *testing.T, url, folder string) (savedTask, []byte) {
 	t.Helper()
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := canonicalPath(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
 	info := metainfo.Info{Name: "video.mkv", PieceLength: 16 << 10, Length: 1, Pieces: make([]byte, 20)}
 	infoBytes, err := bencode.Marshal(info)
 	if err != nil {
@@ -29,7 +36,7 @@ func savedHTTPTask(t *testing.T, url, folder string) (savedTask, []byte) {
 	if err := mi.Write(&raw); err != nil {
 		t.Fatal(err)
 	}
-	return savedTask{Task: Task{ID: mi.HashInfoBytes().HexString(), TorrentURL: url, Folder: folder}}, raw.Bytes()
+	return savedTask{Task: Task{ID: mi.HashInfoBytes().HexString(), TorrentURL: url, Folder: canonical}}, raw.Bytes()
 }
 
 func TestBatchIntentOneCheckpointAndRollback(t *testing.T) {
