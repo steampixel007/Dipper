@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +23,22 @@ import (
 type engineAdapter struct{ engine *downloader.Engine }
 
 func (a engineAdapter) Ensure(t core.DownloadTask) error {
-	return a.engine.Ensure(downloader.Task{ID: t.Hash, Magnet: t.Resource.Magnet, TorrentURL: t.Resource.TorrentURL, Folder: t.Directory, Shared: t.SharedDirectory, Context: t.Context})
+	var prefetched *downloader.PrefetchedTorrent
+	if len(t.Torrent) > 0 || t.TorrentErr != nil {
+		prefetched = &downloader.PrefetchedTorrent{Data: t.Torrent, Err: t.TorrentErr}
+	}
+	return a.engine.Ensure(downloader.Task{
+		ID: t.Hash, Magnet: t.Resource.Magnet, TorrentURL: t.Resource.TorrentURL,
+		Folder: t.Directory, Shared: t.SharedDirectory,
+		Prefetched: prefetched, Context: t.Context,
+	})
+}
+
+func (a engineAdapter) PrefetchTorrent(ctx context.Context, t core.DownloadTask) ([]byte, error) {
+	return a.engine.PrefetchTorrent(ctx, downloader.Task{
+		ID: t.Hash, Magnet: t.Resource.Magnet, TorrentURL: t.Resource.TorrentURL,
+		Folder: t.Directory, Shared: t.SharedDirectory,
+	})
 }
 
 // Remove reports a task the engine no longer holds as removed, so recovery of
@@ -394,11 +410,8 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 	previousSubscriptions := s.Subscriptions
 	s.Subscriptions = make([]Subscription, 0, len(state.Subscriptions))
 	for _, sub := range state.Subscriptions {
-		check := "尚未检查"
-		if !sub.LastCheck.IsZero() {
-			check = sub.LastCheck.Local().Format("01-02 15:04:05")
-		}
-		v := Subscription{ID: sub.ID, AnimeID: sub.Anime.ID, GroupID: sub.Group.ID, GroupName: sub.Group.Name, Group: -1, Rule: uiRule(sub.Rule), Folder: sub.Directory, Paused: sub.Paused, LastCheck: check, LastError: sub.LastError, CheckFailed: sub.LastError != ""}
+		v := Subscription{ID: sub.ID, AnimeID: sub.Anime.ID, GroupID: sub.Group.ID, GroupName: sub.Group.Name, Group: -1, Rule: uiRule(sub.Rule), Folder: sub.Directory, Paused: sub.Paused}
+		v.applyCheck(sub.LastCheck, sub.LastError)
 		for key, item := range sub.Items {
 			if item.Status == core.ItemSkipped {
 				v.Skipped = append(v.Skipped, key)
@@ -689,8 +702,35 @@ func (s *State) refreshState() {
 		if changed {
 			s.projectTransfers(snaps)
 		}
+		s.projectChecks(refresh.Checks)
 		s.projectProgress(refresh.Progress)
 	})
+}
+
+func (sub *Subscription) applyCheck(checked time.Time, lastError string) {
+	sub.LastCheck = "尚未检查"
+	if !checked.IsZero() {
+		sub.LastCheck = checked.Local().Format("01-02 15:04:05")
+	}
+	sub.LastError, sub.CheckFailed = lastError, lastError != ""
+}
+
+func (s *State) projectChecks(updates []core.CheckUpdate) {
+	for _, update := range updates {
+		// Core snapshots and their UI projection are ordered by subscription ID.
+		i, found := slices.BinarySearchFunc(s.Subscriptions, update.ID, func(sub Subscription, id string) int {
+			return strings.Compare(sub.ID, id)
+		})
+		if !found {
+			continue
+		}
+		sub := &s.Subscriptions[i]
+		failed := sub.CheckFailed
+		sub.applyCheck(update.LastCheck, update.LastError)
+		if sub.CheckFailed != failed {
+			s.invalidateSubscriptionStatsCache()
+		}
+	}
 }
 
 func (d *Download) applyProgress(rec core.WatchRecord) {
@@ -1020,17 +1060,8 @@ func (s *State) retryFailedChecks() {
 			if err := s.Core.Check(s.Ctx, id); err != nil {
 				failures++
 				if unsavedError == "" {
-					snapshot, snapshotErr := s.Core.Snapshot()
-					saved := false
-					if snapshotErr == nil {
-						for _, sub := range snapshot.Subscriptions {
-							if sub.ID == id && sub.LastError == err.Error() {
-								saved = true
-								break
-							}
-						}
-					}
-					if !saved {
+					check, readErr := s.Core.CheckStatus(id)
+					if readErr != nil || check.LastError != err.Error() {
 						unsavedError = sourceLastErrorMessage(err.Error())
 					}
 				}
@@ -1294,16 +1325,7 @@ func (s *State) pauseDownloadGroup(animeID string) {
 	}
 	s.Notice = ""
 	s.runAction(func() error {
-		var firstErr error
-		failed := 0
-		for _, id := range ids {
-			if err := s.Engine.Pause(id); err != nil {
-				failed++
-				if firstErr == nil {
-					firstErr = err
-				}
-			}
-		}
+		failed, firstErr := s.batchDownloadIntent(ids, true)
 		if firstErr != nil {
 			return fmt.Errorf("已暂停 %d 个下载任务，另有 %d 个暂停未完全成功：%w", len(ids)-failed, failed, firstErr)
 		}
@@ -1327,19 +1349,47 @@ func (s *State) pauseAllDownloads(paused bool) {
 		}
 	}
 	s.runAction(func() error {
-		for _, id := range append(queued, ids...) {
-			var err error
-			if paused {
-				err = s.Engine.Pause(id)
-			} else {
-				err = s.Engine.Resume(id)
-			}
-			if err != nil {
-				return err
+		_, err := s.batchDownloadIntent(append(queued, ids...), paused)
+		return err
+	}, "下载状态已更新")
+}
+
+func (s *State) batchDownloadIntent(ids []string, paused bool) (int, error) {
+	if batch, ok := s.Engine.(interface {
+		BatchPause([]string) map[string]error
+		BatchResume([]string) map[string]error
+	}); ok {
+		var failures map[string]error
+		if paused {
+			failures = batch.BatchPause(ids)
+		} else {
+			failures = batch.BatchResume(ids)
+		}
+		var first error
+		for _, id := range ids {
+			if err := failures[id]; err != nil && first == nil {
+				first = err
 			}
 		}
-		return nil
-	}, "下载状态已更新")
+		return len(failures), first
+	}
+	var first error
+	failed := 0
+	for _, id := range ids {
+		var err error
+		if paused {
+			err = s.Engine.Pause(id)
+		} else {
+			err = s.Engine.Resume(id)
+		}
+		if err != nil {
+			failed++
+			if first == nil {
+				first = err
+			}
+		}
+	}
+	return failed, first
 }
 func (s *State) downloadSpeed() float64 {
 	return s.downloadStatsSnapshot().totalDownSpeed

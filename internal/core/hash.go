@@ -186,30 +186,35 @@ func resolveHash(ctx context.Context, r Resource) (string, error) {
 }
 
 func resolveHashWithClient(ctx context.Context, client *http.Client, r Resource) (string, error) {
+	hash, _, err := resolveResourceWithClient(ctx, client, r)
+	return hash, err
+}
+
+func resolveResourceWithClient(ctx context.Context, client *http.Client, r Resource) (string, []byte, error) {
 	if hash, err := ResourceHash(r); err == nil {
-		return hash, nil
+		return hash, nil, nil
 	}
 	if r.TorrentURL == "" {
-		return "", errors.New("resource has neither a valid magnet nor a torrent URL")
+		return "", nil, errors.New("resource has neither a valid magnet nor a torrent URL")
 	}
 	if client == nil {
 		client = torrentHTTPClient
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.TorrentURL, nil)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("torrent HTTP status %d", resp.StatusCode)
+		return "", nil, fmt.Errorf("torrent HTTP status %d", resp.StatusCode)
 	}
 	const maxTorrent = 8 << 20
 	if resp.ContentLength > maxTorrent {
-		return "", errors.New("torrent exceeds 8 MiB")
+		return "", nil, errors.New("torrent exceeds 8 MiB")
 	}
 	var buf bytes.Buffer
 	if resp.ContentLength > 0 {
@@ -220,13 +225,17 @@ func resolveHashWithClient(ctx context.Context, client *http.Client, r Resource)
 		buf.Grow(int(capHint))
 	}
 	if _, err := buf.ReadFrom(io.LimitReader(resp.Body, maxTorrent+1)); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	b := buf.Bytes()
 	if len(b) > maxTorrent {
-		return "", errors.New("torrent exceeds 8 MiB")
+		return "", nil, errors.New("torrent exceeds 8 MiB")
 	}
-	return torrentHash(b)
+	hash, err := torrentHash(b)
+	if err != nil {
+		return "", nil, err
+	}
+	return hash, b, nil
 }
 
 func torrentHash(b []byte) (string, error) {

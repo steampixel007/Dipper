@@ -15,8 +15,9 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 
 | File | Holds |
 | --- | --- |
-| `types.go` | `Anime`, `Group`, `Resource`, `Rule`, `Item`, `Subscription`, `TaskRecord`, `Options`, and the sentinel errors |
+| `types.go` | `Anime`, `Group`, `Resource`, `Rule`, `Item`, `Subscription`, `TaskRecord`, `Options`, `TorrentPrefetcher`, and the sentinel errors |
 | `store.go` | `Core`, SQLite open and schema, the in-memory `diskState`, transactions, directory naming |
+| `state_updates.go` | Incremental subscription check and item delivery updates (`core_state_updates`) and `RefreshSince` history |
 | `watch.go` | Per-task and per-file watch progress (`core_watch`), batch watched marking, and completion timestamps |
 | `engine.go` | `CreateSubscription`, `Check`, `DownloadExisting`, `UpdateRule`, `SetPaused`, `RemoveSubscription`, `RemoveTask`, `DeleteTask`, `ResetTask`, `RetryPending`, the scheduler and `flush` |
 | `rules.go` | `Normalize`, `NormalizeRule`, `Match`, `ParseEpisode`, `SuggestWords` |
@@ -28,10 +29,14 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 
 ## State
 
-One SQLite file holds everything. Three tables:
+One SQLite file holds everything. Four tables:
 
 - `core_state` — a single row, `id=1`, whose `body` is the whole `diskState`
   marshalled as JSON: settings, anime, subscriptions.
+- `core_state_updates` — incremental subscription check timestamps/errors (empty
+  `item_key`) and item delivery state updates (`(subscription_id, item_key)`),
+  folded into `diskState` on load and cleared whenever `core_state` is rewritten
+  in full.
 - `core_tasks` — one row per BT info hash, the delivery outbox.
 - `core_watch` — one row per `(task_hash, file_key)` storing playback position,
   duration, watched state, and first completion time (`WatchRecord`).
@@ -138,8 +143,9 @@ before calling `flush`, which takes it again. The lock order is always delivery,
 then `c.mu`; `c.mu` is never held while waiting for the slot. For each pending
 item it:
 
-1. resolves the hash if it has none, recording a failure on the item if that
-   fails;
+1. resolves the hash if it has none (overlapping up to four HTTP `.torrent`
+   reads across pending items and retaining the fetched bytes for admission),
+   recording a failure on the item if that fails;
 2. writes the hash and clears the error;
 3. copies the status from an earlier item with the same hash, unless the item
    was selected explicitly;
@@ -159,8 +165,13 @@ decoded subscription state after each `Ensure`. Each acceptance still commits
 independently. `delivery_performance_test.go` checks idle passes, replay,
 new work, the commit count and edits during delivery.
 
-Then, for each task record not yet accepted, it calls `Downloader.Ensure` and
-writes the result back to the task and to every pending item sharing its hash.
+Then, when the downloader implements `TorrentPrefetcher` and multiple unaccepted
+tasks carry HTTP torrent URLs without already-resolved bytes, `flush` prefetches
+their metadata with at most four concurrent requests under each task's
+cancellable delivery registration before admitting tasks sequentially in hash
+order. For each task record not yet accepted, it calls `Downloader.Ensure` and
+writes the result back to the task and to every pending item sharing its hash
+(persisting subscription item transitions incrementally to `core_state_updates`).
 The downloader contract in `types.go` is the reason this can be retried:
 `Ensure` must be idempotent by hash and must durably accept the task before
 returning nil. A permanent collision with a claimed or unowned file marks the
@@ -257,11 +268,14 @@ do not commit or bump the revision. Passing the current revision returns nil
 without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
 
-`RefreshSince` retains the last two consecutive watch transactions, covering
-playback, manual marks, batches and undo. It returns a detached copy in commit
-order, including explicit deletions for records removed by undo. Initial reads,
-gaps beyond that window and intervening writes of other kinds require a full
-snapshot. Failed transactions leave the revision and progress window intact.
+`RefreshSince` retains the last two consecutive watch transactions (covering
+playback, manual marks, batches and undo) together with the latest check status
+per subscription (`CheckUpdate`), even when feed checks land between watch
+commits. It returns detached copies in commit order, including explicit
+deletions for watch records removed by undo. Initial reads, gaps beyond that
+window and structural subscription/settings writes require a full snapshot.
+Failed transactions leave the revision and refresh history intact. `CheckStatus`
+reads one subscription's saved check fields without copying the full state.
 
 `WatchRecordsForTask` reads only the requested task's watch records in file-key
 order using the watch table's composite primary key.
@@ -439,8 +453,10 @@ Points a change is expected to prove:
 - Every mutation goes through `commitTx`, directly or via `transaction`
   or `writeTx`. No direct
   `db.Exec` outside `store.go`'s open path.
-- A write that a reader could observe half-done is not allowed: whenever
-  `core_state` changes, the whole `diskState` is rewritten in one statement.
+- A write that a reader could observe half-done is not allowed: structural
+  changes rewrite `core_state` and clear `core_state_updates` in one
+  transaction, while check-status and item-delivery transitions upsert
+  `core_state_updates` atomically inside `commitTx`.
 - `SetMaxOpenConns(1)` stays 1 unless the read-modify-write cycle is redesigned.
 - A failed read, parse or hash is recorded as unknown, never as empty.
 - A directory name is decided once per anime ID and never recomputed.

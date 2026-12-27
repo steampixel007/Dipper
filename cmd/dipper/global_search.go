@@ -89,7 +89,7 @@ type searchPosterLookup struct {
 func (s *State) syncSearchPoster() {
 	lookup := &s.searchPosters
 	id := lookup.next
-	if !s.GlobalSearchOpen || s.Source == nil || s.Ctx == nil || s.Ctx.Err() != nil ||
+	if !s.GlobalSearchOpen || s.GlobalSearchLoading || s.Source == nil || s.Ctx == nil || s.Ctx.Err() != nil ||
 		s.globalSearchPreview != nil && s.globalSearchPreview.loading {
 		id = ""
 	}
@@ -108,7 +108,7 @@ func (s *State) syncSearchPoster() {
 	lookup.cancel = cancel
 	client, origin, rev, update := s.Source, s.sourceOriginKey(), s.globalSearchRevision, s.Update
 	go func() {
-		raw, err := client.PosterURL(ctx, id)
+		metadata, err := client.Metadata(ctx, id)
 		update(func() {
 			if ctx.Err() != nil {
 				return
@@ -125,11 +125,12 @@ func (s *State) syncSearchPoster() {
 				lookup.failed[id] = true
 				return
 			}
+			s.cacheMetadata(id, origin, metadata)
 			anime, ok := s.KnownAnime[id]
 			if !ok || anime.Cover != "" {
 				return
 			}
-			anime.Cover = coverURL(raw)
+			anime.Cover = coverURL(metadata.Anime.Cover)
 			s.setKnownAnime(id, anime)
 			if entry, ok := s.searchCache.lookup(origin, s.GlobalSearchQuery, time.Now()); ok {
 				for i := range entry.Rows {
@@ -391,14 +392,27 @@ func (s *State) runGlobalSearch(forceRefresh bool) {
 	s.globalSearchCancel = cancel
 	client, dir, update := s.Source, s.Dir, s.Update
 	go func() {
-		rows, err := client.Search(ctx, trimmed)
+		rows, err := client.SearchProgress(ctx, trimmed, func(partial []source.Anime) {
+			update(func() {
+				if ctx.Err() != nil || rev != s.globalSearchRevision || !s.GlobalSearchLoading ||
+					origin != s.sourceOriginKey() || dir != s.Dir {
+					return
+				}
+				s.GlobalSearchResults = s.projectSearchAnime(partial)
+				s.searchMatches = searchMatchesCache{}
+			})
+		})
 		update(func() {
-			if rev != s.globalSearchRevision {
+			if ctx.Err() != nil || rev != s.globalSearchRevision || origin != s.sourceOriginKey() || dir != s.Dir {
 				return
 			}
 			s.globalSearchCancel = nil
 			s.GlobalSearchLoading = false
 			if err != nil {
+				s.GlobalSearchResults = nil
+				s.searchMatches = searchMatchesCache{}
+				s.clearGlobalSearchPreview()
+				s.globalSearchSelected = -1
 				s.GlobalSearchError = sourceErrorMessage(err)
 				return
 			}
@@ -440,6 +454,15 @@ func mergeKnownAnime(target, existing Anime, hasExisting bool) Anime {
 	return target
 }
 
+func (s *State) projectSearchAnime(rows []source.Anime) []Anime {
+	out := make([]Anime, 0, len(rows))
+	for _, row := range rows {
+		existing, ok := s.KnownAnime[row.ID]
+		out = append(out, mergeKnownAnime(fromAnime(row), existing, ok))
+	}
+	return out
+}
+
 func (s *State) materializeSearchAnime(rows []source.Anime) []Anime {
 	out := make([]Anime, 0, len(rows))
 	for _, row := range rows {
@@ -461,7 +484,9 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 	s.clearGlobalSearchPreview()
 	known, hasKnown := s.KnownAnime[anime.ID]
 	anime = mergeKnownAnime(anime, known, hasKnown)
-	s.setKnownAnime(anime.ID, anime)
+	if !s.GlobalSearchLoading {
+		s.setKnownAnime(anime.ID, anime)
+	}
 	preview := &globalSearchPreview{anime: anime}
 	s.globalSearchPreview = preview
 	if cached, ok := s.cachedDetail(anime.ID); ok {
@@ -469,6 +494,7 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 		preview.anime = mergeKnownAnime(preview.anime, cachedAnime, true)
 		preview.groups = slices.Clone(cached.Groups)
 		preview.loaded = true
+		s.setKnownAnime(anime.ID, preview.anime)
 		return
 	}
 	s.loadGlobalSearchPreview(preview)
@@ -483,14 +509,18 @@ func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
 		preview.cancel = nil
 	}
 	client, id := s.Source, preview.anime.ID
+	if preview.failed {
+		s.forgetMetadata(id)
+	}
 	origin := client.Origin()
 	ctx, cancel := context.WithCancel(s.Ctx)
+	metadata, hasMetadata := s.cachedMetadata(id)
 	preview.cancel = cancel
 	preview.loading, preview.failed = true, false
 	go func() {
-		result, err := client.Detail(ctx, id)
+		result, err := fetchDetail(ctx, client, id, metadata, hasMetadata)
 		s.Update(func() {
-			if ctx.Err() != nil || s.globalSearchPreview != preview {
+			if ctx.Err() != nil || s.globalSearchPreview != preview || origin != s.sourceOriginKey() {
 				return
 			}
 			cancel()
@@ -498,6 +528,7 @@ func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
 			preview.loading = false
 			preview.failed = err != nil
 			if err != nil {
+				s.forgetMetadata(id)
 				return
 			}
 			fetched := fromAnime(result.Anime)
@@ -1287,7 +1318,7 @@ func (s *State) globalSearchRemoteTrigger(c *ui.Context, trimmed string) {
 
 func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items []localSearchItem) {
 	pal := colors(c)
-	if s.GlobalSearchLoading {
+	if s.GlobalSearchLoading && len(items) == 0 {
 		ui.Row(c.Key("global-search-loading")).Padding(32, 12).Center().Gap(12).Children(func() {
 			loading.Blocks(c, loading.Options{Size: 20, Color: pal.muted}).Label("正在蜜柑全站搜索")
 			caption(c, fmt.Sprintf("正在蜜柑全站搜索「%s」…", trimmed))
@@ -1305,6 +1336,12 @@ func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items [
 		return
 	}
 	s.globalSearchRemoteHeader(c, len(items))
+	if s.GlobalSearchLoading {
+		ui.Row(c.Key("global-search-loading-more")).Padding(8, 12).Gap(8).AlignItems(ui.Center).Children(func() {
+			loading.Blocks(c, loading.Options{Size: 16, Color: pal.muted})
+			caption(c, "正在继续搜索…")
+		})
+	}
 	if len(items) == 0 {
 		ui.Column(c).Padding(28, 12).Center().Gap(8).Children(func() {
 			ui.Text(c, "没有找到相关番剧").FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
@@ -1330,7 +1367,7 @@ func (s *State) globalSearchRemoteHeader(c *ui.Context, count int) {
 		ui.Spacer(c)
 		compactQuiet(c, "global-search-refresh", "刷新", func() {
 			s.runGlobalSearch(true)
-		}).TextColor(pal.muted).Disabled(s.Source == nil)
+		}).TextColor(pal.muted).Disabled(s.Source == nil || s.GlobalSearchLoading)
 	})
 }
 

@@ -48,6 +48,13 @@ type Downloader interface {
 	Remove(hash string) error
 }
 
+// TorrentPrefetcher is optionally implemented by a Downloader that reads HTTP
+// torrent metadata during Ensure, allowing core to overlap bounded metadata
+// fetches before admitting tasks in deterministic order.
+type TorrentPrefetcher interface {
+	PrefetchTorrent(ctx context.Context, task DownloadTask) ([]byte, error)
+}
+
 type DownloadTask struct {
 	Hash            string
 	AnimeID         string
@@ -55,6 +62,8 @@ type DownloadTask struct {
 	Resource        Resource
 	Directory       string
 	SharedDirectory bool            `json:",omitempty"`
+	Torrent         []byte          `json:"-"`
+	TorrentErr      error           `json:"-"`
 	Context         context.Context `json:"-"`
 }
 

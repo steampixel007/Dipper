@@ -220,6 +220,10 @@ type State struct {
 	DetailReturn                                       string
 	detailCache                                        map[string]cachedDetail
 	detailCacheOrder                                   []string
+	metadataCache                                      map[string]cachedMetadata
+	metadataCacheOrder                                 []string
+	historyCache                                       map[historyKey]cachedHistory
+	historyCacheOrder                                  []historyKey
 	catalogRevision, detailRevision, historyRevision   uint64
 	catalogCancel, detailCancel, historyCancel         context.CancelFunc
 	catalogFromCache                                   bool

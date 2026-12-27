@@ -67,7 +67,37 @@ func (c *Client) Detail(ctx context.Context, animeID string) (Detail, error) {
 	if err != nil || len(result.Groups) == 0 {
 		return result, err
 	}
+	return c.detailWithMetadata(ctx, origin, result)
+}
 
+// DetailWithMetadata fills previews from previously validated metadata.
+func (c *Client) DetailWithMetadata(ctx context.Context, metadata Detail) (Detail, error) {
+	if !isNumericID(metadata.Anime.ID) || clean(metadata.Anime.Title) == "" || metadata.Groups == nil {
+		return Detail{}, fmt.Errorf("%w: invalid cached metadata", ErrStructure)
+	}
+	origin, err := c.target()
+	if err != nil {
+		return Detail{}, err
+	}
+	groups := make([]Group, len(metadata.Groups))
+	seen := make(map[string]bool, len(metadata.Groups))
+	for i, g := range metadata.Groups {
+		name := clean(g.Name)
+		if !isNumericID(g.ID) || name == "" || g.Count < 0 || seen[g.ID] {
+			return Detail{}, fmt.Errorf("%w: invalid cached subtitle group %q", ErrStructure, g.ID)
+		}
+		seen[g.ID] = true
+		groups[i] = Group{ID: g.ID, Name: name, Count: g.Count, Preview: []Resource{}}
+	}
+	metadata.Groups = groups
+	if len(metadata.Groups) == 0 {
+		return metadata, nil
+	}
+	return c.detailWithMetadata(ctx, origin, metadata)
+}
+
+func (c *Client) detailWithMetadata(ctx context.Context, origin *url.URL, result Detail) (Detail, error) {
+	animeID := result.Anime.ID
 	// A single recent page supplies the version picker without a request per group.
 	groups := make(map[string]*Group, len(result.Groups))
 	for i := range result.Groups {

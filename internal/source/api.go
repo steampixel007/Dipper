@@ -153,6 +153,11 @@ type searchHit struct {
 
 // Search groups matching releases by show. Unlinked releases have bangumiId 0.
 func (c *Client) Search(ctx context.Context, query string) ([]Anime, error) {
+	return c.SearchProgress(ctx, query, nil)
+}
+
+// SearchProgress reports validated page prefixes; only its return value is complete.
+func (c *Client) SearchProgress(ctx context.Context, query string, onPage func([]Anime)) ([]Anime, error) {
 	trimmed := strings.TrimSpace(query)
 	if trimmed == "" {
 		return nil, fmt.Errorf("mikan: empty search query")
@@ -182,6 +187,9 @@ func (c *Client) Search(ctx context.Context, query string) ([]Anime, error) {
 			seen[id] = true
 			items = append(items, Anime{ID: id, Title: title})
 		}
+		if onPage != nil && ctx.Err() == nil {
+			onPage(append([]Anime(nil), items...))
+		}
 		return nil
 	})
 	if err != nil {
@@ -200,16 +208,21 @@ type apiDetail struct {
 	}
 }
 
-// PosterURL resolves a search hit without requesting episode previews.
-func (c *Client) PosterURL(ctx context.Context, animeID string) (string, error) {
+// Metadata resolves a search hit without requesting episode previews.
+func (c *Client) Metadata(ctx context.Context, animeID string) (Detail, error) {
 	if !isNumericID(animeID) {
-		return "", fmt.Errorf("mikan: invalid anime ID")
+		return Detail{}, fmt.Errorf("mikan: invalid anime ID")
 	}
 	origin, err := c.target()
 	if err != nil {
-		return "", err
+		return Detail{}, err
 	}
-	detail, err := c.metadata(ctx, origin, animeID)
+	return c.metadata(ctx, origin, animeID)
+}
+
+// PosterURL resolves a search hit without requesting episode previews.
+func (c *Client) PosterURL(ctx context.Context, animeID string) (string, error) {
+	detail, err := c.Metadata(ctx, animeID)
 	if err != nil {
 		return "", err
 	}

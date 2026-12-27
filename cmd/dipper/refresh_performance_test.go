@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -264,6 +265,63 @@ func TestProgressRefreshSkipsUnrelatedWatchHistory(t *testing.T) {
 	}
 	if allocs > 400 {
 		t.Fatalf("one progress update with 120 unrelated files allocated %.0f times", allocs)
+	}
+}
+
+func TestFeedCheckRefreshKeepsLibraryAndUpdatesFailureCounts(t *testing.T) {
+	dir := t.TempDir()
+	hash := fmt.Sprintf("%040x", 1)
+	engine := &resumeTestEngine{snapshot: downloader.Snapshot{ID: hash}}
+	episode := core.Resource{ID: "one", Title: "Example - 01", Magnet: "magnet:?xt=urn:btih:" + hash}
+	var feedErr error
+	kernel, err := core.Open(filepath.Join(dir, "core.db"), core.Options{
+		DownloadRoot: dir, DisableScheduler: true, Downloader: engine,
+		Feed: func(context.Context, string, string) ([]core.Resource, error) {
+			return []core.Resource{episode}, feedErr
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = kernel.Close() })
+	ctx := t.Context()
+	for _, id := range []string{"b", "a"} {
+		if _, err := kernel.CreateSubscription(ctx, core.Anime{ID: id, Title: id}, core.Group{ID: "g"}, core.Rule{}, []core.Resource{episode}, []string{episode.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := newState(dir)
+	s.Core, s.Engine, s.Update = kernel, engine, func(fn func()) { fn() }
+	s.refreshState()
+	task := &s.Downloads[0]
+	if s.subscriptionStatsSnapshot().failedChecks != 0 {
+		t.Fatal("unexpected failure before first check")
+	}
+	id := s.Subscriptions[1].ID
+	feedErr = errors.New("offline")
+	if err := kernel.Check(ctx, id); !errors.Is(err, feedErr) {
+		t.Fatal(err)
+	}
+	if err := kernel.RecordWatchProgress(ctx, task.ID, "", 60, 1440, false); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshState()
+	if &s.Downloads[0] != task || task.WatchPosSec != 60 {
+		t.Fatal("checking a feed replaced the download list or dropped playback progress")
+	}
+	if s.subscriptionStatsSnapshot().failedChecks != 1 || s.Subscriptions[0].CheckFailed ||
+		s.Subscriptions[1].LastError != feedErr.Error() || s.followingListSnapshot(nil).ids[0] != id {
+		t.Fatal("failed check did not reach the correct follow, count and sort order")
+	}
+	feedErr = nil
+	if err := kernel.Check(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	s.refreshState()
+	if &s.Downloads[0] != task || s.subscriptionStatsSnapshot().failedChecks != 0 ||
+		s.Subscriptions[1].LastError != "" || s.Subscriptions[1].LastCheck == "尚未检查" ||
+		s.followingListSnapshot(nil).ids[0] == id {
+		t.Fatal("successful recheck left a stale failure, timestamp or order")
 	}
 }
 

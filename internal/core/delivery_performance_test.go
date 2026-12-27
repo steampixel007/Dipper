@@ -74,7 +74,7 @@ func TestKnownFeedOnlyCommitsCheckResult(t *testing.T) {
 	if err := c.Check(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	if state, tasks := counts(); state != 1 || tasks != 0 {
+	if state, tasks := counts(); state != 0 || tasks != 0 {
 		t.Errorf("known feed wrote state %d times and tasks %d times", state, tasks)
 	}
 	var after deliverySnapshot
@@ -83,6 +83,9 @@ func TestKnownFeedOnlyCommitsCheckResult(t *testing.T) {
 	}
 	if err := after.refresh(c, false); err != nil {
 		t.Fatal(err)
+	}
+	if after.revision != before.revision+1 {
+		t.Fatalf("known feed committed %d changes, want one check", after.revision-before.revision)
 	}
 	sub := current(t, c, id)
 	if len(sub.Items) != 120 || sub.LastSuccess.IsZero() ||

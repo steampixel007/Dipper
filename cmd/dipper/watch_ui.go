@@ -607,11 +607,38 @@ func (s *State) buildPlaybackRouter(snap playbackSnapshot, primaryPath string, p
 		seenPlaylist[key] = true
 		playlist = append(playlist, path)
 	}
+	var batchPaths [][]string
+	var batchErrs []error
+	batchIndices := make(map[string]int)
+	if batch, ok := s.Engine.(interface {
+		PlayableFilesBatch([]string) ([][]string, []error)
+	}); ok {
+		var ids []string
+		for _, item := range snap.items {
+			if strings.EqualFold(item.id, primary.taskHash) && len(primaryPlayable) > 0 {
+				continue
+			}
+			batchIndices[item.id] = len(ids)
+			ids = append(ids, item.id)
+		}
+		if len(ids) > 0 {
+			batchPaths, batchErrs = batch.PlayableFilesBatch(ids)
+		}
+	}
 
 	for _, item := range snap.items {
 		var files []string
 		if strings.EqualFold(item.id, primary.taskHash) && len(primaryPlayable) > 0 {
 			files = primaryPlayable
+		} else if index, ok := batchIndices[item.id]; ok {
+			if index >= len(batchPaths) || index >= len(batchErrs) || batchErrs[index] != nil {
+				continue
+			}
+			for _, f := range batchPaths[index] {
+				if isPlayableMedia(f) {
+					files = append(files, f)
+				}
+			}
 		} else if s.Engine != nil {
 			raw, err := s.Engine.PlayableFiles(item.id)
 			if err != nil {
