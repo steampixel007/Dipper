@@ -150,3 +150,35 @@ func TestDeliveryOverlapsMetadataAndPreservesQueueOrder(t *testing.T) {
 		})
 	}
 }
+
+func TestDeliveryPrefetchErrorFallsBackToMagnetWithoutDuplicateHTTP(t *testing.T) {
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer server.Close()
+	kernel, engine := deliveryEngine(t, nil)
+	var rows []core.Resource
+	var ids []string
+	for i := range 3 {
+		title := fmt.Sprintf("Fallback - %02d.mkv", i+1)
+		hash, _ := deliveryTorrent(t, title)
+		rows = append(rows, core.Resource{
+			ID:         fmt.Sprint(i),
+			Title:      title,
+			Magnet:     "magnet:?xt=urn:btih:" + hash,
+			TorrentURL: server.URL + "/" + hash,
+		})
+		ids = append(ids, fmt.Sprint(i))
+	}
+	if _, err := kernel.CreateSubscription(t.Context(), core.Anime{ID: "a", Title: "Fallback"}, core.Group{ID: "g"}, core.Rule{}, rows, ids); err != nil {
+		t.Fatalf("CreateSubscription failed on magnet fallback: %v", err)
+	}
+	if got := calls.Load(); got != int32(len(rows)) {
+		t.Fatalf("failed prefetch URLs were fetched %d times, want %d (once per release)", got, len(rows))
+	}
+	if snaps := engine.Snapshot(); len(snaps) != len(rows) {
+		t.Fatalf("admitted %d tasks, want %d", len(snaps), len(rows))
+	}
+}

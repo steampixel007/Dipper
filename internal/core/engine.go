@@ -1376,11 +1376,12 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 	var prefetchedErr map[string]error
 	if prefetcher, ok := c.opts.Downloader.(TorrentPrefetcher); ok {
 		type prefetchJob struct {
-			task    DownloadTask
-			ctx     context.Context
-			cleanup func()
-			data    []byte
-			err     error
+			task     DownloadTask
+			ctx      context.Context
+			cleanup  func()
+			data     []byte
+			err      error
+			canceled bool
 		}
 		var jobs []prefetchJob
 		checkNow := c.opts.Now()
@@ -1449,6 +1450,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 							}
 							job := &active[pos]
 							job.data, job.err = prefetcher.PrefetchTorrent(job.ctx, job.task)
+							job.canceled = job.ctx.Err() != nil
 							job.cleanup()
 						}
 					})
@@ -1460,7 +1462,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 							resolvedTorrents = make(map[string][]byte)
 						}
 						resolvedTorrents[job.task.Hash] = job.data
-					} else if job.err != nil && job.ctx.Err() == nil {
+					} else if job.err != nil && !job.canceled {
 						if prefetchedErr == nil {
 							prefetchedErr = make(map[string]error)
 						}
