@@ -33,8 +33,7 @@ type Core struct {
 	stateCache    *diskState
 	// Readers may still be using an earlier snapshot after we publish a new one.
 	deliveryCache *deliverySnapshot
-	// Keep two complete commits so a file and its task can arrive together.
-	progress [2][]WatchUpdate
+	updates       refreshHistory
 	// delivery is the single slot that serializes every admission and removal.
 	// A transaction that records or forgets a task holds it until the intent
 	// has been submitted, so a removal's finalize can never land between an
@@ -217,6 +216,10 @@ func Open(path string, opts Options) (*Core, error) {
 	c := &Core{db: db, opts: opts, ctx: ctx, cancel: cancel, delivery: make(chan struct{}, 1), closeDone: make(chan struct{}), wake: make(chan struct{}, 1), active: make(map[*subscriptionOperation]struct{}), removing: make(map[string]int), revision: 1, stateRevision: 1, httpClient: newTorrentHTTPClient()}
 	_, err = db.Exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;
 		CREATE TABLE IF NOT EXISTS core_state (id INTEGER PRIMARY KEY CHECK(id=1), body BLOB NOT NULL);
+		CREATE TABLE IF NOT EXISTS core_state_updates (
+			subscription_id TEXT NOT NULL, item_key TEXT NOT NULL, body BLOB NOT NULL,
+			PRIMARY KEY(subscription_id,item_key)
+		) WITHOUT ROWID;
 		CREATE TABLE IF NOT EXISTS core_tasks (hash TEXT PRIMARY KEY, body BLOB NOT NULL);
 		CREATE TABLE IF NOT EXISTS core_watch (task_hash TEXT NOT NULL, file_key TEXT NOT NULL, body BLOB NOT NULL, PRIMARY KEY(task_hash, file_key));
 		PRAGMA user_version=1;`)
@@ -284,11 +287,14 @@ func loadState(ctx context.Context, tx *sql.Tx) (diskState, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT body FROM core_state WHERE id=1`).Scan(&body); err != nil {
 		return state, err
 	}
-	err := json.Unmarshal(body, &state)
-	if err == nil {
-		normalizeLoadedState(&state)
+	if err := json.Unmarshal(body, &state); err != nil {
+		return state, err
 	}
-	return state, err
+	normalizeLoadedState(&state)
+	if err := loadStateUpdates(ctx, tx, &state); err != nil {
+		return diskState{}, fmt.Errorf("read subscription updates: %w", err)
+	}
+	return state, nil
 }
 
 func (c *Core) ensureStateLocked(ctx context.Context) (*diskState, error) {
@@ -396,11 +402,10 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 		c.stateCache = *changes.nextState
 		c.stateRevision++
 	}
+	c.updates.record(c.revision, changes)
 	if changes.progress != nil && len(*changes.progress) > 0 {
-		c.progress[0], c.progress[1] = c.progress[1], *changes.progress
 		return nil
 	}
-	c.progress = [2][]WatchUpdate{}
 	if changes.keepDeliveryCache {
 		return nil
 	}
@@ -443,7 +448,10 @@ func saveState(ctx context.Context, tx *sql.Tx, state *diskState) error {
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body)
+	if _, err := tx.ExecContext(ctx, `UPDATE core_state SET body=? WHERE id=1`, body); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `DELETE FROM core_state_updates`)
 	return err
 }
 
@@ -518,22 +526,17 @@ type Refresh struct {
 	Revision uint64
 	State    *State
 	Progress []WatchUpdate
+	Checks   []CheckUpdate
 }
 
-// RefreshSince returns ordered watch changes when they cover every commit
-// since revision. All other changes require a complete, independent snapshot.
+// RefreshSince returns ordered watch changes and the latest check per
+// subscription. Any gap or structural change requires a complete snapshot.
 func (c *Core) RefreshSince(revision uint64) (Refresh, error) {
 	c.mu.Lock()
-	if !c.closed && revision != 0 && revision < c.revision {
-		count := c.revision - revision
-		if count <= uint64(len(c.progress)) {
-			commits := c.progress[len(c.progress)-int(count):]
-			if len(commits[0]) > 0 {
-				res := Refresh{Revision: c.revision, Progress: slices.Concat(commits...)}
-				c.mu.Unlock()
-				return res, nil
-			}
-		}
+	if !c.closed && revision != 0 && revision < c.revision && revision >= c.updates.since {
+		res := c.updates.after(revision, c.revision)
+		c.mu.Unlock()
+		return res, nil
 	}
 	state, next, err := c.snapshotSinceLocked(revision)
 	c.mu.Unlock()

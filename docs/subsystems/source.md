@@ -125,8 +125,13 @@ the origin they started with, including when the user switches lines.
 - `/api/v1/search?q=...` returns releases. Search groups them by
   `bangumiId` in first-seen order across pages. Explicit ID zero means an
   unlinked release. Missing identifiers and missing titles for linked shows
-  are errors. For results without a known cover, the window calls `PosterURL`
-  for visible rows. This reads the show's metadata without fetching episodes.
+  are errors. `SearchProgress` can expose each validated page prefix while
+  later pages load. Only its successful return is a complete result eligible
+  for caching; an error discards the prefix. For results without a known cover,
+  the window reads `Metadata` for visible rows after search completes and
+  retains that validated response for `DetailWithMetadata`, which then fetches
+  only episode previews (falling back to a full `Detail` read if upstream
+  groups changed).
 - `/api/v1/bangumi/{id}` returns the title, cover, optional synopsis,
   premiere date, external links and subtitle groups. Only HTTP(S) external
   links without credentials are accepted. Premiere dates keep the existing
@@ -141,6 +146,13 @@ total, page size or cache key version invalidates a multi-page result.
 History rejects repeated release IDs, mismatched anime or group IDs, and
 inconsistent magnet, episode and torrent links. An interrupted read
 discards partial history.
+
+The window retains only successful, complete group histories in a per-origin
+LRU memory cache. It holds at most 12 groups of at most 4096 rows for 30
+minutes. An explicit refresh, pending RSS release absent from the cached rows,
+or source switch invalidates the corresponding entries; partial or failed
+histories never enter the cache. Submission remains gated on a verified
+complete history.
 
 The API's `hash` field matches the episode ID embedded in RSS links. The
 numeric release `id` belongs to a different namespace. Source IDs remain

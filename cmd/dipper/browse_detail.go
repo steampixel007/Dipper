@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"slices"
@@ -107,6 +108,12 @@ type cachedDetail struct {
 	detail source.Detail
 }
 
+type cachedMetadata struct {
+	origin string
+	at     time.Time
+	detail source.Detail
+}
+
 type browseDetail struct {
 	anime         Anime
 	groups        []source.Group
@@ -131,6 +138,80 @@ const detailCacheLimit = 64
 func (s *State) clearDetailCache() {
 	s.detailCache = nil
 	s.detailCacheOrder = nil
+	s.metadataCache = nil
+	s.metadataCacheOrder = nil
+	s.historyCache = nil
+	s.historyCacheOrder = nil
+}
+
+func (s *State) invalidateAnimeCaches(id string) {
+	delete(s.detailCache, id)
+	if i := slices.Index(s.detailCacheOrder, id); i >= 0 {
+		s.detailCacheOrder = append(s.detailCacheOrder[:i], s.detailCacheOrder[i+1:]...)
+	}
+	s.forgetMetadata(id)
+	origin := s.sourceOriginKey()
+	for i := len(s.historyCacheOrder) - 1; i >= 0; i-- {
+		key := s.historyCacheOrder[i]
+		if key.origin == origin && key.animeID == id {
+			delete(s.historyCache, key)
+			s.historyCacheOrder = append(s.historyCacheOrder[:i], s.historyCacheOrder[i+1:]...)
+			s.resetGroupHistoryPreview(key)
+		}
+	}
+}
+
+func (s *State) forgetMetadata(id string) {
+	delete(s.metadataCache, id)
+	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
+		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
+	}
+}
+
+func (s *State) cacheMetadata(id, origin string, detail source.Detail) {
+	if id == "" || origin != s.sourceOriginKey() {
+		return
+	}
+	if s.metadataCache == nil {
+		s.metadataCache = make(map[string]cachedMetadata)
+	}
+	detail.Groups = slices.Clone(detail.Groups)
+	s.metadataCache[id] = cachedMetadata{origin: origin, at: time.Now(), detail: detail}
+	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
+		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
+	}
+	s.metadataCacheOrder = append(s.metadataCacheOrder, id)
+	if len(s.metadataCacheOrder) > detailCacheLimit {
+		delete(s.metadataCache, s.metadataCacheOrder[0])
+		s.metadataCacheOrder = s.metadataCacheOrder[1:]
+	}
+}
+
+func (s *State) cachedMetadata(id string) (source.Detail, bool) {
+	entry, ok := s.metadataCache[id]
+	if !ok || entry.origin != s.sourceOriginKey() {
+		return source.Detail{}, false
+	}
+	if time.Since(entry.at) > 30*time.Minute {
+		s.forgetMetadata(id)
+		return source.Detail{}, false
+	}
+	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
+		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
+		s.metadataCacheOrder = append(s.metadataCacheOrder, id)
+	}
+	entry.detail.Groups = slices.Clone(entry.detail.Groups)
+	return entry.detail, true
+}
+
+func fetchDetail(ctx context.Context, client *source.Client, id string, metadata source.Detail, hasMetadata bool) (source.Detail, error) {
+	if hasMetadata {
+		detail, err := client.DetailWithMetadata(ctx, metadata)
+		if err == nil || !errors.Is(err, source.ErrStructure) || ctx.Err() != nil {
+			return detail, err
+		}
+	}
+	return client.Detail(ctx, id)
 }
 
 func (s *State) touchDetailCache(id string) {
@@ -226,14 +307,18 @@ func (s *State) loadBrowseSummary(detail *browseDetail) {
 		return
 	}
 	client, id := s.Source, detail.anime.ID
+	if detail.failed {
+		s.forgetMetadata(id)
+	}
 	origin := client.Origin()
 	ctx, cancel := context.WithCancel(s.Ctx)
+	metadata, hasMetadata := s.cachedMetadata(id)
 	detail.cancel = cancel
 	detail.loading, detail.failed = true, false
 	go func() {
-		result, err := client.Detail(ctx, id)
+		result, err := fetchDetail(ctx, client, id, metadata, hasMetadata)
 		s.Update(func() {
-			if ctx.Err() != nil || s.browseDetail != detail {
+			if ctx.Err() != nil || s.browseDetail != detail || origin != s.sourceOriginKey() {
 				return
 			}
 			cancel()
@@ -241,6 +326,7 @@ func (s *State) loadBrowseSummary(detail *browseDetail) {
 			detail.loading = false
 			detail.failed = err != nil
 			if err != nil {
+				s.forgetMetadata(id)
 				return
 			}
 			s.applyBrowseDetailResult(detail, origin, result)

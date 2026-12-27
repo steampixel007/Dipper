@@ -573,6 +573,9 @@ func (s *State) openFollowedResources(id, from string) {
 	s.prepareAnimeDetail(id, from)
 	for _, sub := range s.Subscriptions {
 		if sub.AnimeID == id {
+			if s.Source != nil && s.cachedGroupMissingNewTitles(sub) {
+				s.invalidateAnimeCaches(id)
+			}
 			s.EditID = sub.ID
 			s.Backfill = true
 			s.ViewResources = true
@@ -591,6 +594,9 @@ func (s *State) openAnimeGroup(id, groupID, from string) {
 	s.prepareAnimeDetail(id, from)
 	for _, sub := range s.Subscriptions {
 		if sub.AnimeID == id && sub.GroupID == groupID {
+			if s.Source != nil && s.cachedGroupMissingNewTitles(sub) {
+				s.invalidateAnimeCaches(id)
+			}
 			s.EditID = sub.ID
 			s.Backfill = true
 			s.ViewResources = true
@@ -642,6 +648,9 @@ func (s *State) viewSubscriptionResourcesWithMotion(id string, keyboard bool) {
 	if !ok {
 		return
 	}
+	if s.Source != nil && s.cachedGroupMissingNewTitles(sub) {
+		s.invalidateAnimeCaches(sub.AnimeID)
+	}
 	fromBrowseHero := s.Page == "episodes" && s.LibraryReturn == browseDetailReturn
 	s.prepareAnimeDetail(sub.AnimeID, "following")
 	s.followDetailNav = followDetailNavigation{
@@ -686,6 +695,7 @@ func (s *State) openLibraryFrom(id, from string) {
 }
 
 func (s *State) refreshDetail() {
+	s.invalidateAnimeCaches(s.AnimeID)
 	s.loadDetail(false)
 }
 
@@ -719,6 +729,8 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 	origin := s.Source.Origin()
 	ctx, cancel := context.WithCancel(s.Ctx)
 	s.detailCancel = cancel
+	var metadata source.Detail
+	var hasMetadata bool
 	if allowCache {
 		if cached, ok := s.cachedDetail(id); ok {
 			s.DetailLoading = false
@@ -733,7 +745,7 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 						return
 					}
 					s.Update(func() {
-						if rev != s.detailRevision || s.AnimeID != id {
+						if rev != s.detailRevision || s.AnimeID != id || origin != s.sourceOriginKey() {
 							return
 						}
 						s.ProposedFolder = folder
@@ -742,12 +754,13 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 			}
 			return
 		}
+		metadata, hasMetadata = s.cachedMetadata(id)
 	}
 	s.DetailLoading = true
 	s.GroupCountLoading = false
 	s.DetailError = ""
 	go func() {
-		d, err := s.Source.Detail(ctx, id)
+		d, err := fetchDetail(ctx, s.Source, id, metadata, hasMetadata)
 		var previews []groupPreviewEntry
 		if err == nil {
 			previews = make([]groupPreviewEntry, len(d.Groups))
@@ -763,11 +776,12 @@ func (s *State) loadDetailForGroup(allowCache bool, groupID string) {
 			folder, _ = s.Core.PreviewDirectory(core.Anime{ID: id, Title: d.Anime.Title})
 		}
 		s.Update(func() {
-			if rev != s.detailRevision || s.AnimeID != id {
+			if rev != s.detailRevision || s.AnimeID != id || origin != s.sourceOriginKey() {
 				return
 			}
 			s.DetailLoading = false
 			if err != nil {
+				s.forgetMetadata(id)
 				s.DetailError = sourceErrorMessage(err)
 				return
 			}
@@ -802,14 +816,40 @@ func (s *State) applyPreparedDetail(id string, d source.Detail, folder, previous
 	s.GroupIDs = nil
 	s.GroupCounts = nil
 	s.GroupPreviews = nil
-	for _, g := range d.Groups {
+	var hydratedPreviews []groupPreviewEntry
+	for i, g := range d.Groups {
+		count, previewRows := g.Count, g.Preview
+		if count < 0 {
+			if entry, ok := s.peekCachedHistory(id, g.ID); ok {
+				count = len(entry.rows)
+				previewRows = entry.rows
+				if previews != nil && i < len(previews) {
+					previews[i] = entry.preview
+				} else {
+					if hydratedPreviews == nil {
+						hydratedPreviews = make([]groupPreviewEntry, len(d.Groups))
+					}
+					hydratedPreviews[i] = entry.preview
+				}
+			}
+		}
 		s.Groups = append(s.Groups, g.Name)
 		s.GroupIDs = append(s.GroupIDs, g.ID)
-		s.GroupCounts = append(s.GroupCounts, g.Count)
-		s.GroupPreviews = append(s.GroupPreviews, g.Preview)
+		s.GroupCounts = append(s.GroupCounts, count)
+		s.GroupPreviews = append(s.GroupPreviews, previewRows)
 	}
 	if previews == nil {
-		s.precomputeGroupPreviews()
+		if hydratedPreviews == nil {
+			s.precomputeGroupPreviews()
+		} else {
+			for i, rows := range s.GroupPreviews {
+				if len(hydratedPreviews[i].resources) == 0 && len(rows) > 0 {
+					hydratedPreviews[i] = computeGroupPreviewEntry(rows)
+				}
+			}
+			s.groupPreviewCache = hydratedPreviews
+			s.altGroupCache = altGroupCache{}
+		}
 	} else {
 		s.groupPreviewCache = previews
 		s.altGroupCache = altGroupCache{}
@@ -856,14 +896,33 @@ func (s *State) loadGroupHistory(index int) {
 	if index < 0 || index >= len(s.GroupIDs) {
 		return
 	}
+	if entry, ok := s.cachedHistory(s.AnimeID, s.GroupIDs[index]); ok {
+		if s.historyCancel != nil {
+			s.historyCancel()
+			s.historyCancel = nil
+		}
+		s.historyRevision++
+		if index < len(s.GroupCounts) {
+			s.GroupCounts[index] = len(entry.rows)
+		}
+		if index < len(s.GroupPreviews) {
+			s.GroupPreviews[index] = entry.rows
+			s.invalidateGroupPreview(index)
+			if index < len(s.groupPreviewCache) {
+				s.groupPreviewCache[index] = entry.preview
+			}
+		}
+		s.publishHistory(entry.rows, &entry.preview)
+		return
+	}
 	if index < len(s.GroupPreviews) && index < len(s.GroupCounts) &&
 		s.GroupCounts[index] >= 0 && len(s.GroupPreviews[index]) == s.GroupCounts[index] &&
 		(s.GroupCounts[index] > 0 || s.GroupPreviews[index] != nil) {
 		if s.historyCancel != nil {
 			s.historyCancel()
 			s.historyCancel = nil
-			s.historyRevision++
 		}
+		s.historyRevision++
 		s.setHistory(s.GroupPreviews[index])
 		return
 	}
@@ -935,6 +994,8 @@ func (s *State) refreshHistory() {
 	s.historyRevision++
 	rev := s.historyRevision
 	animeID, groupID := s.AnimeID, s.GroupIDs[s.Group]
+	origin := s.sourceOriginKey()
+	s.forgetHistory(origin, animeID, groupID)
 	groupIndex := s.Group
 	s.HistoryLoading = true
 	s.HistoryError = ""
@@ -954,7 +1015,8 @@ func (s *State) refreshHistory() {
 			preview.historyHashes(rows)
 		}
 		s.Update(func() {
-			if rev != s.historyRevision || s.AnimeID != animeID || ctx.Err() != nil {
+			if rev != s.historyRevision || s.AnimeID != animeID || s.sourceOriginKey() != origin ||
+				s.Group < 0 || s.Group >= len(s.GroupIDs) || s.GroupIDs[s.Group] != groupID || ctx.Err() != nil {
 				return
 			}
 			s.HistoryLoading = false
@@ -964,10 +1026,11 @@ func (s *State) refreshHistory() {
 				s.HistoryError = sourceErrorMessage(err)
 				return
 			}
+			cached := s.cacheHistory(origin, animeID, groupID, rows, preview)
 			if groupIndex >= 0 && groupIndex < len(s.GroupCounts) {
 				s.GroupCounts[groupIndex] = len(rows)
 			}
-			if groupIndex >= 0 && groupIndex < len(s.GroupPreviews) {
+			if cached && groupIndex >= 0 && groupIndex < len(s.GroupPreviews) {
 				s.GroupPreviews[groupIndex] = rows
 				s.invalidateGroupPreview(groupIndex)
 				if groupIndex < len(s.groupPreviewCache) {

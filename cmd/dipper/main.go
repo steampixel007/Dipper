@@ -150,7 +150,7 @@ func main() {
 	trackersPath := filepath.Join(paths.DataDir, "trackers.json")
 	savedList := trackers.Load(trackersPath)
 	engine, err := downloader.New(downloader.Config{
-		DataDir: filepath.Join(paths.DataDir, "engine"), DownloadLimit: settings.DownloadLimit,
+		DataDir: filepath.Join(paths.DataDir, "engine"), DeferRestore: true, DownloadLimit: settings.DownloadLimit,
 		UploadLimit: settings.EffectiveUploadLimit(), SeedTarget: settings.EffectiveSeedDuration(),
 		RatioTarget: settings.EffectiveSeedRatio(), ExtraTrackers: settings.ActiveExtraTrackers(),
 		RemoteTrackers: activeAutomaticTrackers(savedList, settings.AutomaticTrackersDisabled), DisabledTrackers: settings.DisabledTrackers,
@@ -404,6 +404,7 @@ func main() {
 		s.refreshCatalog()
 		_ = os.WriteFile(filepath.Join(paths.DataDir, "ready"), []byte(version), 0644)
 		slog.Info("ready", "version", version)
+		engine.StartRestore()
 		go func() {
 			ticker := time.NewTicker(time.Second)
 			defer ticker.Stop()

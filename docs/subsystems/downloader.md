@@ -16,7 +16,9 @@ done its job. It implements `core.Downloader`, whose contract is in
 
 | File | Holds |
 | --- | --- |
-| `engine.go` | The engine, task registration, the client's configuration, progress sampling, pause and resume, manual stop, removal; file listing and playback candidates resolve through the task root (`os.Root`), never following reparse points out of it |
+| `engine.go` | The engine, task registration, `PrefetchTorrent`, `PlayableFilesBatch`, the client's configuration, progress sampling, pause and resume, manual stop, removal; file listing and playback candidates resolve through the task root (`os.Root`), never following reparse points out of it |
+| `batch_intent.go` | `BatchPause` and `BatchResume`: atomic single-checkpoint batch intent updates with rollback on save error |
+| `restore.go` | `Config.DeferRestore` and `StartRestore`: deferred post-window attachment of saved active tasks outside `e.mu` |
 | `storage.go` | `diskStorage`, `diskTorrent`, `diskPiece`: path safety and piece-to-file mapping |
 | `ownership.go` | Durable per-task file claims, shared-folder collision checks and per-file cleanup |
 | `safety_windows.go`, `safety_other.go` | Reparse-point and hard-link checks for payload files |
@@ -44,7 +46,17 @@ stop intent. The tracker list and URL parameters may differ between calls; a new
 magnet is still checked for identity. A repeat submission does not fetch a
 changed URL again just to check it.
 
-`Pause`, `Stop` and `Resume` change a task's durable intent. A manual stop is
+`Pause`, `Stop` and `Resume` change a task's durable intent (`BatchPause` and
+`BatchResume` apply the same transition across multiple IDs in a single
+checkpoint write, rolling back in-memory policy and queue order if the save
+fails). Resuming or starting a deferred restored task prepares and reads cached
+or HTTP metadata outside `e.mu`, guarded by a per-task start generation so an
+intervening `Pause`, `Stop`, `Remove` or `Close` cancels the start immediately.
+When `Config.DeferRestore` is enabled, `New` loads checkpoints and file claims
+without attaching active torrents until `StartRestore` runs in the background.
+`PlayableFilesBatch` resolves playable files across multiple tasks in one call,
+reusing verified `os.Root` handles and directory listings per shared folder
+while keeping per-task completion and ownership checks independent. A manual stop is
 allowed on a task that has not finished: it detaches the torrent, halts the
 payload, and keeps the verified pieces, so a later `Resume` continues instead of
 starting over. `Resume` clears both the pause and the manual stop.
@@ -67,8 +79,12 @@ instead of trusting them.
 
 When both a magnet and a torrent URL are given, metadata is fetched over HTTP
 first through a shared pooled HTTP client (`proxy.Func` and idle connection
-timeout, closed on `Engine.Close`), the two hashes are compared, and the
-trackers and explicit peers are merged. If the fetch fails it falls back to the
+timeout, closed on `Engine.Close`), or supplied ahead of time via
+`PrefetchTorrent` / `Task.Prefetched` so batch admissions overlap up to four
+HTTP metadata reads before sequential admission; the two hashes are compared, and the
+trackers and explicit peers are merged. When full metadata is present on
+admission, `Name` and `TotalBytes` populate immediately before the initial
+checkpoint. If the fetch fails it falls back to the
 magnet; an identity mismatch fails outright, and a cancelled context does not
 fall back. The metadata request has a 30-second timeout and a 16 MiB cap.
 

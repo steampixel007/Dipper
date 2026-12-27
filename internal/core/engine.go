@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -971,7 +973,7 @@ func (c *Core) finishCheck(ctx context.Context, check feedCheck, checkErr error)
 			sub.NextCheck = sub.LastCheck.Add(c.backoff(sub.Failures))
 		}
 		next.Subscriptions[id] = sub
-		if err := saveState(ctx, tx, &next); err != nil {
+		if err := saveStateUpdate(ctx, tx, id, "", sub.checkUpdate()); err != nil {
 			return err
 		}
 		published = &next
@@ -1202,12 +1204,31 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 	if err != nil {
 		return err
 	}
+	const maxConcurrentMetadata = 4
+	var resolvedTorrents map[string][]byte
 	now := c.opts.Now()
+
+	type pendingResolve struct {
+		sub        Subscription
+		key        string
+		item       Item
+		hash       string
+		data       []byte
+		watchErr   error
+		resolveErr error
+	}
+	var toResolve []pendingResolve
 	for _, sub := range snap.Subscriptions {
 		if sub.Paused || (onlyID != "" && sub.ID != onlyID) {
 			continue
 		}
-		for key, item := range sub.Items {
+		keys := make([]string, 0, len(sub.Items))
+		for key := range sub.Items {
+			keys = append(keys, key)
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			item := sub.Items[key]
 			if item.Status != ItemPending || (onlyHash != "" && item.Hash != onlyHash) {
 				continue
 			}
@@ -1217,70 +1238,112 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			if snap.alreadyQueued(item) {
 				continue
 			}
-			hash := item.Hash
-			var resolveErr error
-			if hash == "" {
-				resolveCtx, cleanup, watchErr := c.watchSubscription(ctx, sub.ID, sub.Revision)
-				if watchErr != nil {
-					errs = append(errs, watchErr)
-					continue
-				}
-				hash, resolveErr = resolveHashWithClient(resolveCtx, c.httpClient, item.Resource)
-				cleanup()
+			toResolve = append(toResolve, pendingResolve{sub: sub, key: key, item: item, hash: item.Hash})
+		}
+	}
+	var needHTTP []int
+	for i := range toResolve {
+		if toResolve[i].hash == "" {
+			if h, hashErr := ResourceHash(toResolve[i].item.Resource); hashErr == nil {
+				toResolve[i].hash = h
+			} else {
+				needHTTP = append(needHTTP, i)
 			}
-			if resolveErr != nil {
-				persistErr := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
-					current := s.Subscriptions[sub.ID]
-					if current.Paused || current.Revision != sub.Revision {
-						return ErrStale
+		}
+	}
+	runResolve := func(entry *pendingResolve) {
+		resolveCtx, cleanup, watchErr := c.watchSubscription(ctx, entry.sub.ID, entry.sub.Revision)
+		if watchErr != nil {
+			entry.watchErr = watchErr
+			return
+		}
+		entry.hash, entry.data, entry.resolveErr = resolveResourceWithClient(resolveCtx, c.httpClient, entry.item.Resource)
+		cleanup()
+	}
+	if len(needHTTP) == 1 {
+		runResolve(&toResolve[needHTTP[0]])
+	} else if len(needHTTP) > 1 {
+		workers := min(maxConcurrentMetadata, len(needHTTP))
+		var nextIdx atomic.Int32
+		var wg sync.WaitGroup
+		for range workers {
+			wg.Go(func() {
+				for {
+					pos := int(nextIdx.Add(1) - 1)
+					if pos >= len(needHTTP) {
+						return
 					}
-					v := current.Items[key]
-					v.Attempts++
-					v.LastError = resolveErr.Error()
-					v.Reason = v.LastError
-					v.NextRetry = c.opts.Now().Add(c.backoff(v.Attempts))
-					current.Items[key] = v
-					s.Subscriptions[sub.ID] = current
-					return nil
-				})
-				if persistErr != nil {
-					errs = append(errs, persistErr)
+					runResolve(&toResolve[needHTTP[pos]])
 				}
-				errs = append(errs, fmt.Errorf("%s: %w", key, resolveErr))
-				continue
-			}
-			err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+			})
+		}
+		wg.Wait()
+	}
+	for _, entry := range toResolve {
+		sub, key := entry.sub, entry.key
+		if entry.watchErr != nil {
+			errs = append(errs, entry.watchErr)
+			continue
+		}
+		if entry.resolveErr != nil {
+			persistErr := c.transaction(ctx, func(_ *sql.Tx, s *diskState) error {
 				current := s.Subscriptions[sub.ID]
 				if current.Paused || current.Revision != sub.Revision {
 					return ErrStale
 				}
 				v := current.Items[key]
-				if v.Status != ItemPending {
-					return errNoChange
-				}
-				v.Hash = hash
-				v.LastError = ""
-				v.NextRetry = time.Time{}
-				for _, old := range current.Items {
-					if !v.Explicit && old.Hash == hash && old.Status != ItemPending {
-						v.Status = old.Status
-						v.Read = old.Read
-						v.Reason = old.Reason
-						break
-					}
-				}
-				if v.Status == ItemPending {
-					if err := c.enqueue(ctx, tx, s, &current, &v); err != nil {
-						return err
-					}
-				}
+				v.Attempts++
+				v.LastError = entry.resolveErr.Error()
+				v.Reason = v.LastError
+				v.NextRetry = c.opts.Now().Add(c.backoff(v.Attempts))
 				current.Items[key] = v
 				s.Subscriptions[sub.ID] = current
 				return nil
 			})
-			if err != nil {
-				errs = append(errs, err)
+			if persistErr != nil {
+				errs = append(errs, persistErr)
 			}
+			errs = append(errs, fmt.Errorf("%s: %w", key, entry.resolveErr))
+			continue
+		}
+		hash := entry.hash
+		if len(entry.data) > 0 && hash != "" {
+			if resolvedTorrents == nil {
+				resolvedTorrents = make(map[string][]byte)
+			}
+			resolvedTorrents[hash] = entry.data
+		}
+		err = c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
+			current := s.Subscriptions[sub.ID]
+			if current.Paused || current.Revision != sub.Revision {
+				return ErrStale
+			}
+			v := current.Items[key]
+			if v.Status != ItemPending {
+				return errNoChange
+			}
+			v.Hash = hash
+			v.LastError = ""
+			v.NextRetry = time.Time{}
+			for _, old := range current.Items {
+				if !v.Explicit && old.Hash == hash && old.Status != ItemPending {
+					v.Status = old.Status
+					v.Read = old.Read
+					v.Reason = old.Reason
+					break
+				}
+			}
+			if v.Status == ItemPending {
+				if err := c.enqueue(ctx, tx, s, &current, &v); err != nil {
+					return err
+				}
+			}
+			current.Items[key] = v
+			s.Subscriptions[sub.ID] = current
+			return nil
+		})
+		if err != nil {
+			errs = append(errs, err)
 		}
 	}
 	err = snap.refresh(c, replay)
@@ -1309,6 +1372,107 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 		}
 		pendingByHash = buildPendingByHash(s)
 		indexStateRev = c.stateRevision
+	}
+	var prefetchedErr map[string]error
+	if prefetcher, ok := c.opts.Downloader.(TorrentPrefetcher); ok {
+		type prefetchJob struct {
+			task    DownloadTask
+			ctx     context.Context
+			cleanup func()
+			data    []byte
+			err     error
+		}
+		var jobs []prefetchJob
+		checkNow := c.opts.Now()
+		for _, record := range snap.Tasks {
+			if record.Accepted || record.Removing || record.NeedsManualRetry() || (onlyHash != "" && record.Task.Hash != onlyHash) {
+				continue
+			}
+			if !force && !record.NextRetry.IsZero() && record.NextRetry.After(checkNow) {
+				continue
+			}
+			if record.Task.Resource.TorrentURL == "" || len(resolvedTorrents[record.Task.Hash]) > 0 {
+				continue
+			}
+			jobs = append(jobs, prefetchJob{task: record.Task})
+		}
+		if len(jobs) >= 2 {
+			var active []prefetchJob
+			c.mu.Lock()
+			if !c.closed && ctx.Err() == nil {
+				var s *diskState
+				s, err = c.ensureStateLocked(ctx)
+				if err == nil {
+					ensurePendingIndexLocked(s)
+					for _, job := range jobs {
+						if c.removing[job.task.Hash] > 0 {
+							continue
+						}
+						for _, ref := range pendingByHash[job.task.Hash] {
+							if onlyID != "" && ref.subID != onlyID {
+								continue
+							}
+							sub, exists := s.Subscriptions[ref.subID]
+							if !exists || sub.Paused {
+								continue
+							}
+							if item, exists := sub.Items[ref.key]; exists && item.Hash == job.task.Hash && item.Status == ItemPending {
+								job.ctx, job.cleanup = c.registerTaskLocked(ctx, sub.ID, job.task.Hash)
+								break
+							}
+						}
+						if job.ctx == nil && onlyID == "" {
+							for _, record := range snap.Tasks {
+								if record.Task.Hash == job.task.Hash && record.Independent {
+									job.ctx, job.cleanup = c.registerTaskLocked(ctx, "", job.task.Hash)
+									break
+								}
+							}
+						}
+						if job.ctx != nil {
+							active = append(active, job)
+						}
+					}
+				}
+			}
+			c.mu.Unlock()
+			if len(active) >= 2 {
+				workers := min(maxConcurrentMetadata, len(active))
+				var nextIdx atomic.Int32
+				var wg sync.WaitGroup
+				for range workers {
+					wg.Go(func() {
+						for {
+							pos := int(nextIdx.Add(1) - 1)
+							if pos >= len(active) {
+								return
+							}
+							job := &active[pos]
+							job.data, job.err = prefetcher.PrefetchTorrent(job.ctx, job.task)
+							job.cleanup()
+						}
+					})
+				}
+				wg.Wait()
+				for _, job := range active {
+					if len(job.data) > 0 {
+						if resolvedTorrents == nil {
+							resolvedTorrents = make(map[string][]byte)
+						}
+						resolvedTorrents[job.task.Hash] = job.data
+					} else if job.err != nil && job.ctx.Err() == nil {
+						if prefetchedErr == nil {
+							prefetchedErr = make(map[string]error)
+						}
+						prefetchedErr[job.task.Hash] = job.err
+					}
+				}
+			} else {
+				for _, job := range active {
+					job.cleanup()
+				}
+			}
+		}
 	}
 	for _, record := range snap.Tasks {
 		if record.Removing || record.NeedsManualRetry() || (onlyHash != "" && record.Task.Hash != onlyHash) {
@@ -1383,6 +1547,11 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 		}
 		task := record.Task
 		task.Context = deliveryCtx
+		if data := resolvedTorrents[task.Hash]; len(data) > 0 {
+			task.Torrent = data
+		} else if pErr, failed := prefetchedErr[task.Hash]; failed {
+			task.TorrentErr = pErr
+		}
 		var submitErr error
 		if c.opts.Downloader == nil {
 			submitErr = errors.New("downloader is not configured")
@@ -1478,11 +1647,11 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 						item.LastError = ""
 						item.NextRetry = time.Time{}
 					}
+					if err := saveStateUpdate(deliveryCtx, tx, ref.subID, ref.key, item); err != nil {
+						return nil, err
+					}
 					sub.Items[ref.key] = item
 					next.Subscriptions[ref.subID] = sub
-				}
-				if err := saveState(deliveryCtx, tx, &next); err != nil {
-					return nil, err
 				}
 				nextPtr = &next
 			}

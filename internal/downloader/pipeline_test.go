@@ -12,7 +12,22 @@ import (
 type coreAdapter struct{ engine *Engine }
 
 func (a coreAdapter) Ensure(task core.DownloadTask) error {
-	return a.engine.Ensure(Task{ID: task.Hash, Magnet: task.Resource.Magnet, TorrentURL: task.Resource.TorrentURL, Folder: task.Directory, Shared: task.SharedDirectory, Context: task.Context})
+	var prefetched *PrefetchedTorrent
+	if len(task.Torrent) > 0 || task.TorrentErr != nil {
+		prefetched = &PrefetchedTorrent{Data: task.Torrent, Err: task.TorrentErr}
+	}
+	return a.engine.Ensure(Task{
+		ID: task.Hash, Magnet: task.Resource.Magnet, TorrentURL: task.Resource.TorrentURL,
+		Folder: task.Directory, Shared: task.SharedDirectory,
+		Prefetched: prefetched, Context: task.Context,
+	})
+}
+
+func (a coreAdapter) PrefetchTorrent(ctx context.Context, task core.DownloadTask) ([]byte, error) {
+	return a.engine.PrefetchTorrent(ctx, Task{
+		ID: task.Hash, Magnet: task.Resource.Magnet, TorrentURL: task.Resource.TorrentURL,
+		Folder: task.Directory, Shared: task.SharedDirectory,
+	})
 }
 
 func (a coreAdapter) Remove(hash string) error { return a.engine.Remove(hash) }

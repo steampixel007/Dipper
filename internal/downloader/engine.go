@@ -32,6 +32,7 @@ import (
 
 type Config struct {
 	DataDir       string
+	DeferRestore  bool
 	UploadLimit   int64 // Bytes per second; zero selects the default 1 MiB/s, negative means unlimited.
 	DownloadLimit int
 	// SeedTarget is the seeding-time stop target: positive minutes, or -1 to
@@ -51,13 +52,19 @@ type Config struct {
 	DisabledTrackers []string
 }
 
+type PrefetchedTorrent struct {
+	Data []byte
+	Err  error
+}
+
 type Task struct {
-	ID         string          `json:"id"`
-	Magnet     string          `json:"magnet,omitempty"`
-	TorrentURL string          `json:"torrent_url,omitempty"`
-	Folder     string          `json:"folder"`
-	Shared     bool            `json:"shared,omitempty"`
-	Context    context.Context `json:"-"`
+	ID         string             `json:"id"`
+	Magnet     string             `json:"magnet,omitempty"`
+	TorrentURL string             `json:"torrent_url,omitempty"`
+	Folder     string             `json:"folder"`
+	Shared     bool               `json:"shared,omitempty"`
+	Prefetched *PrefetchedTorrent `json:"-"`
+	Context    context.Context    `json:"-"`
 }
 
 type Snapshot struct {
@@ -143,6 +150,8 @@ type entry struct {
 	queueOrder      uint64
 	transfer        transferMode
 	idleDownload    time.Duration
+	startCancel     context.CancelFunc
+	startGeneration uint64
 }
 
 type Engine struct {
@@ -183,6 +192,8 @@ type Engine struct {
 	handleBudget       handleBudget
 	queueTail          uint64
 	httpClient         *http.Client
+	restoreOnce        sync.Once
+	restoreDone        chan struct{}
 }
 
 var torrentHTTPClient = newTorrentHTTPClient()
@@ -319,12 +330,14 @@ func newEngine(config Config, configure func(*torrent.ClientConfig)) (_ *Engine,
 	if err != nil {
 		return nil, fmt.Errorf("start BitTorrent client: %w", err)
 	}
-	for _, task := range e.tasks {
-		if task.Policy.Paused || task.Policy.ManuallyStopped || task.Policy.AutoStopped {
-			continue
-		}
-		if startErr := e.startLocked(task, e.ctx); startErr != nil {
-			task.err = startErr
+	if !config.DeferRestore {
+		for _, task := range e.orderedTasksLocked() {
+			if task.Policy.Paused || task.Policy.ManuallyStopped || task.Policy.AutoStopped {
+				continue
+			}
+			if startErr := e.startLocked(task, e.ctx); startErr != nil {
+				task.err = startErr
+			}
 		}
 	}
 	e.scheduleLocked(false)
@@ -399,6 +412,7 @@ func (e *Engine) Ensure(task Task) error {
 	stop := context.AfterFunc(e.ctx, cancel)
 	defer func() { stop(); cancel() }()
 	spec, err := sourceSpecWithClient(requestCtx, e.httpClient, task)
+	task.Prefetched = nil
 	if err != nil {
 		return err
 	}
@@ -472,6 +486,49 @@ func sameTask(a, b Task) error {
 	return nil
 }
 
+// PrefetchTorrent fetches raw HTTP torrent metadata outside the engine lock when
+// the task is not yet admitted, letting callers overlap bounded metadata reads
+// before sequential admission.
+func (e *Engine) PrefetchTorrent(ctx context.Context, task Task) ([]byte, error) {
+	if (task.Prefetched != nil && len(task.Prefetched.Data) > 0) || task.TorrentURL == "" {
+		if task.Prefetched != nil {
+			return task.Prefetched.Data, nil
+		}
+		return nil, nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	id := strings.TrimSpace(task.ID)
+	if id == "" || strings.TrimSpace(task.Folder) == "" {
+		return nil, nil
+	}
+	if task.Magnet != "" {
+		spec, err := sourceSpec(ctx, Task{Magnet: task.Magnet})
+		if err != nil || validateIdentity(id, spec) != nil {
+			return nil, nil
+		}
+	}
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil, ErrClosed
+	}
+	if e.tasks[id] != nil {
+		e.mu.Unlock()
+		return nil, nil
+	}
+	e.mu.Unlock()
+
+	requestCtx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(e.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	return fetchTorrentBytesWithClient(requestCtx, e.httpClient, task.TorrentURL)
+}
+
 func sourceSpec(ctx context.Context, task Task) (*torrent.TorrentSpec, error) {
 	return sourceSpecWithClient(ctx, torrentHTTPClient, task)
 }
@@ -487,11 +544,22 @@ func sourceSpecWithClient(ctx context.Context, client *http.Client, task Task) (
 			return nil, errors.New("magnet requires a v1 BT info hash")
 		}
 		magnet = spec
-		if task.TorrentURL == "" {
+		if task.Prefetched == nil && task.TorrentURL == "" {
 			return spec, nil
 		}
 	}
-	spec, err := fetchTorrentSpecWithClient(ctx, client, task.TorrentURL)
+	var (
+		spec *torrent.TorrentSpec
+		err  error
+	)
+	switch {
+	case task.Prefetched != nil && len(task.Prefetched.Data) > 0:
+		spec, err = decodeSpec(task.Prefetched.Data)
+	case task.Prefetched != nil && task.Prefetched.Err != nil:
+		err = task.Prefetched.Err
+	default:
+		spec, err = fetchTorrentSpecWithClient(ctx, client, task.TorrentURL)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -515,7 +583,7 @@ func fetchTorrentSpec(ctx context.Context, source string) (*torrent.TorrentSpec,
 	return fetchTorrentSpecWithClient(ctx, torrentHTTPClient, source)
 }
 
-func fetchTorrentSpecWithClient(ctx context.Context, client *http.Client, source string) (*torrent.TorrentSpec, error) {
+func fetchTorrentBytesWithClient(ctx context.Context, client *http.Client, source string) ([]byte, error) {
 	u, err := url.Parse(source)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") {
 		return nil, errors.New("an HTTP(S) torrent URL or magnet is required")
@@ -544,6 +612,14 @@ func fetchTorrentSpecWithClient(ctx context.Context, client *http.Client, source
 	if len(b) > maxMetainfo {
 		return nil, errors.New("torrent metadata exceeds 16 MiB")
 	}
+	return b, nil
+}
+
+func fetchTorrentSpecWithClient(ctx context.Context, client *http.Client, source string) (*torrent.TorrentSpec, error) {
+	b, err := fetchTorrentBytesWithClient(ctx, client, source)
+	if err != nil {
+		return nil, err
+	}
 	return decodeSpec(b)
 }
 
@@ -565,13 +641,21 @@ func (e *Engine) metadataPath(id string) string {
 }
 
 func (e *Engine) startLocked(j *entry, ctx context.Context) error {
-	if err := checkSavedFolder(j.Folder); err != nil {
+	spec, cachedTrackers, candidate, err := e.prepareStart(j.savedTask, ctx)
+	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(j.Folder, 0o755); err != nil {
-		return err
+	return e.addLocked(j, spec, e.cachedStartTrackersLocked(j.savedTask, spec, cachedTrackers, candidate))
+}
+
+func (e *Engine) prepareStart(saved savedTask, ctx context.Context) (*torrent.TorrentSpec, [][]string, bool, error) {
+	if err := checkSavedFolder(saved.Folder); err != nil {
+		return nil, nil, false, err
 	}
-	b, err := os.ReadFile(e.metadataPath(j.ID))
+	if err := os.MkdirAll(saved.Folder, 0o755); err != nil {
+		return nil, nil, false, err
+	}
+	b, err := os.ReadFile(e.metadataPath(saved.ID))
 	var spec *torrent.TorrentSpec
 	loadedFromCache := false
 	var cachedTrackers [][]string
@@ -580,23 +664,23 @@ func (e *Engine) startLocked(j *entry, ctx context.Context) error {
 		if err == nil {
 			loadedFromCache = true
 			cachedTrackers = spec.Trackers
-			previous := trackerTiers{user: j.AppliedExtra, remote: j.AppliedRemote, legacyBuiltin: j.AppliedBuiltin}
+			previous := trackerTiers{user: saved.AppliedExtra, remote: saved.AppliedRemote, legacyBuiltin: saved.AppliedBuiltin}
 			spec.Trackers, _ = reconciledTiers(spec.Trackers, previous, trackerTiers{}, nil)
 		}
 	} else if errors.Is(err, os.ErrNotExist) {
-		spec, err = sourceSpecWithClient(ctx, e.httpClient, j.Task)
+		spec, err = sourceSpecWithClient(ctx, e.httpClient, saved.Task)
 	}
 	if err != nil {
-		return err
+		return nil, nil, false, err
 	}
 	magnetAddedTrackers := false
-	if j.Magnet != "" {
-		magnet, parseErr := sourceSpec(ctx, Task{Magnet: j.Magnet})
+	if saved.Magnet != "" {
+		magnet, parseErr := sourceSpec(ctx, Task{Magnet: saved.Magnet})
 		if parseErr != nil {
-			return parseErr
+			return nil, nil, false, parseErr
 		}
 		if len(spec.InfoBytes) > 0 && (magnet.InfoHash != (metainfo.Hash{}) && magnet.InfoHash != spec.InfoHash || magnet.InfoHashV2.Ok && magnet.InfoHashV2 != spec.InfoHashV2) {
-			return errors.New("cached metadata does not match magnet")
+			return nil, nil, false, errors.New("cached metadata does not match magnet")
 		}
 		spec.PeerAddrs = append(spec.PeerAddrs, magnet.PeerAddrs...)
 		if len(magnet.Trackers) > 0 {
@@ -604,14 +688,18 @@ func (e *Engine) startLocked(j *entry, ctx context.Context) error {
 			spec.Trackers = append(spec.Trackers, magnet.Trackers...)
 		}
 	}
-	cacheTrackersIntact := loadedFromCache && !magnetAddedTrackers && len(j.AppliedBuiltin) == 0 && len(spec.InfoBytes) > 0
-	if cacheTrackersIntact {
-		nextTiers, nextInjected := e.trackerTiersLocked(spec.Trackers, trackerTiers{})
-		cacheTrackersIntact = slices.Equal(j.AppliedExtra, nextInjected.user) &&
-			slices.Equal(j.AppliedRemote, nextInjected.remote) &&
-			sameTrackerTiers(cachedTrackers, nextTiers)
+	candidate := loadedFromCache && !magnetAddedTrackers && len(saved.AppliedBuiltin) == 0 && len(spec.InfoBytes) > 0
+	return spec, cachedTrackers, candidate, nil
+}
+
+func (e *Engine) cachedStartTrackersLocked(saved savedTask, spec *torrent.TorrentSpec, cachedTrackers [][]string, candidate bool) bool {
+	if !candidate {
+		return false
 	}
-	return e.addLocked(j, spec, cacheTrackersIntact)
+	nextTiers, nextInjected := e.trackerTiersLocked(spec.Trackers, trackerTiers{})
+	return slices.Equal(saved.AppliedExtra, nextInjected.user) &&
+		slices.Equal(saved.AppliedRemote, nextInjected.remote) &&
+		sameTrackerTiers(cachedTrackers, nextTiers)
 }
 
 func sameTrackerTiers(a, b [][]string) bool {
@@ -670,6 +758,9 @@ func (e *Engine) addLocked(j *entry, spec *torrent.TorrentSpec, metadataAlreadyS
 		return failure.err
 	}
 	j.torrent, j.storage, j.err, j.requested, j.hasInfo = t, store, nil, false, false
+	if t.Info() != nil {
+		j.Name, j.TotalBytes, j.hasInfo = t.Name(), t.Length(), true
+	}
 	j.metadataSaved = metadataAlreadySaved && t.Info() != nil
 	j.appliedTrackers = injected
 	oldHash := j.InfoHash
@@ -837,6 +928,33 @@ func (e *Engine) DeleteUnownedConflictAndResume(id, folder, path string) error {
 func (e *Engine) Stop(id string) error { return e.changeIntent(id, "stop") }
 
 func (e *Engine) changeIntent(id, action string) error {
+	if action == "resume" {
+		e.mu.Lock()
+		if e.closed {
+			e.mu.Unlock()
+			return ErrClosed
+		}
+		j := e.tasks[id]
+		if j == nil {
+			e.mu.Unlock()
+			return ErrNotFound
+		}
+		e.sampleLocked(j, e.now(), e.awake(), e.isOnlineLocked())
+		old, oldOrder := j.Policy, j.queueOrder
+		if old.Paused || old.ManuallyStopped || j.err != nil {
+			e.enqueueLocked(j)
+		}
+		j.Policy.Paused, j.Policy.ManuallyStopped = false, false
+		if err := e.saveLocked(); err != nil {
+			j.Policy, j.queueOrder = old, oldOrder
+			e.mu.Unlock()
+			return err
+		}
+		j.err = nil
+		e.scheduleLocked(false)
+		e.mu.Unlock()
+		return e.startTask(id)
+	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closed {
@@ -855,8 +973,10 @@ func (e *Engine) changeIntentLocked(j *entry, action string) error {
 	old, oldOrder := j.Policy, j.queueOrder
 	switch action {
 	case "pause":
+		e.cancelStartLocked(j)
 		j.Policy.Paused = true
 	case "stop":
+		e.cancelStartLocked(j)
 		j.Policy.ManuallyStopped = true
 	case "resume":
 		if old.Paused || old.ManuallyStopped || j.err != nil {
@@ -939,6 +1059,7 @@ func (e *Engine) Remove(id string) error {
 		}
 		return ErrNotFound
 	}
+	e.cancelStartLocked(j)
 	detachErr := e.detachLocked(j)
 	defer e.scheduleLocked(false)
 	if err := e.restoreClaim(j); err != nil && !ignorableRestoreClaim(j, err) {
@@ -1361,6 +1482,23 @@ func (e *Engine) PlayableFiles(id string) ([]string, error) {
 	return paths, nil
 }
 
+// PlayableFilesBatch resolves independent tasks in one call, sharing path checks
+// for tasks in the same folder. Results and errors correspond to ids by index.
+func (e *Engine) PlayableFilesBatch(ids []string) ([][]string, []error) {
+	files, errs := e.downloadFilesBatch(ids)
+	paths := make([][]string, len(ids))
+	for i, taskFiles := range files {
+		if errs[i] != nil {
+			continue
+		}
+		paths[i] = make([]string, 0, len(taskFiles))
+		for _, file := range taskFiles {
+			paths[i] = append(paths[i], file.Path)
+		}
+	}
+	return paths, errs
+}
+
 // DownloadFiles lists the files of a finished task with their on-disk sizes,
 // so the UI can show what an episode pack contains. Files on disk are never
 // the source of truth: an unfinished task has none, and a partial file is
@@ -1424,6 +1562,105 @@ func (e *Engine) downloadFiles(id string) ([]DownloadedFile, error) {
 	}
 	sortDownloadedFiles(result)
 	return result, nil
+}
+
+type playableBatchTask struct {
+	task       Task
+	store      *diskStorage
+	hasTorrent bool
+	verified   map[string]bool
+	complete   bool
+}
+
+func (e *Engine) downloadFilesBatch(ids []string) ([][]DownloadedFile, []error) {
+	results := make([][]DownloadedFile, len(ids))
+	errs := make([]error, len(ids))
+	jobs := make([]playableBatchTask, len(ids))
+	e.mu.Lock()
+	for i, id := range ids {
+		if e.closed {
+			errs[i] = ErrClosed
+			continue
+		}
+		j := e.tasks[id]
+		if j == nil {
+			errs[i] = ErrNotFound
+			continue
+		}
+		if !j.Complete {
+			continue
+		}
+		job := playableBatchTask{task: j.Task, store: j.storage, hasTorrent: j.torrent != nil, complete: true}
+		if j.torrent != nil && j.torrent.Info() != nil {
+			tFiles := j.torrent.Files()
+			job.verified = make(map[string]bool, len(tFiles))
+			for _, file := range tFiles {
+				job.verified[filepath.Clean(filepath.FromSlash(file.Path()))] = file.BytesCompleted() >= file.Length()
+			}
+		}
+		jobs[i] = job
+	}
+	e.mu.Unlock()
+
+	groups := make(map[string][]int)
+	var folders []string
+	for i, job := range jobs {
+		if !job.complete {
+			continue
+		}
+		if _, ok := groups[job.task.Folder]; !ok {
+			folders = append(folders, job.task.Folder)
+		}
+		groups[job.task.Folder] = append(groups[job.task.Folder], i)
+	}
+	for _, folder := range folders {
+		e.resolvePlayableFolder(folder, groups[folder], jobs, results, errs)
+	}
+	return results, errs
+}
+
+func (e *Engine) resolvePlayableFolder(folder string, indices []int, jobs []playableBatchTask, results [][]DownloadedFile, errs []error) {
+	claims := make([][]ownedFile, len(indices))
+	hasFiles := false
+	for n, i := range indices {
+		job := jobs[i]
+		if job.store != nil {
+			_ = job.store.releaseWriters()
+		}
+		files, err := e.ownership.files(job.task)
+		if err != nil {
+			errs[i] = err
+			continue
+		}
+		claims[n] = files
+		hasFiles = hasFiles || len(files) > 0
+	}
+	if !hasFiles {
+		return
+	}
+	root, err := checkedRoot(folder)
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	cache := make(dirNameCache)
+	for n, i := range indices {
+		if errs[i] != nil {
+			continue
+		}
+		job := jobs[i]
+		result := make([]DownloadedFile, 0, len(claims[n]))
+		for _, file := range claims[n] {
+			if job.hasTorrent && !job.verified[file.Path] {
+				continue
+			}
+			if path, size, ok := existingFileWithSizeCached(root, folder, file.Path, cache); ok && size == file.Length {
+				result = append(result, DownloadedFile{Path: path, Size: size})
+			}
+		}
+		sortDownloadedFiles(result)
+		results[i] = result
+	}
 }
 
 func existingFileWithSize(folder, torrentPath string) (string, int64, bool) {
@@ -1585,11 +1822,18 @@ func (e *Engine) Close() error {
 	e.mu.Lock()
 	if e.closed {
 		err := e.closeErr
+		restoreDone := e.restoreDone
 		e.mu.Unlock()
 		<-e.done
+		if restoreDone != nil {
+			<-restoreDone
+		}
 		return err
 	}
 	e.closed = true
+	for _, j := range e.tasks {
+		e.cancelStartLocked(j)
+	}
 	var errs []error
 	now, awake, online := e.now(), e.awake(), e.isOnlineLocked()
 	for _, j := range e.tasks {
@@ -1605,6 +1849,9 @@ func (e *Engine) Close() error {
 	err := e.closeErr
 	e.mu.Unlock()
 	<-e.done
+	if e.restoreDone != nil {
+		<-e.restoreDone
+	}
 	return err
 }
 
@@ -1770,6 +2017,7 @@ const (
 func sameSavedTaskCore(a, b *savedTask) bool {
 	at, bt := a.Task, b.Task
 	at.Context, bt.Context = nil, nil
+	at.Prefetched, bt.Prefetched = nil, nil
 	return at == bt &&
 		a.Policy.Paused == b.Policy.Paused &&
 		a.Policy.ManuallyStopped == b.Policy.ManuallyStopped &&

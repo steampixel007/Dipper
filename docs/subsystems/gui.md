@@ -28,7 +28,7 @@ components, and interaction conventions are specified in
 | `grid_motion.go` | Poster-grid reflow (including wide split-drawer sync) and directional weekday transitions for browse and following |
 | `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
-| `source_ui.go` | The bridge to `source`: catalog, detail, history, covers |
+| `source_ui.go`, `history_cache.go` | The bridge to `source`: catalog, detail, bounded per-origin complete history LRU, covers |
 | `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
 | `covers.go`, `cover_disk.go` | Cover demand, decoding, and memory and disk caches |
 | `appearance.go` | Light/dark neutral palettes, accent tokens, control theme, and motion curves |
@@ -64,10 +64,16 @@ queue membership, failure state or task order changes also rebuild history.
 Submission plans survive transfer updates until the task list, completion
 or failure state changes.
 Playback, marking and undo apply committed file and task changes in order,
-removing records deleted by undo. Only affected anime need a new watch summary.
+removing records deleted by undo, while routine feed checks update only each
+checked subscription's timestamp and failure state through `RefreshSince`. Only
+affected anime need a new watch summary.
 Task progress invalidates the affected library's resume choice, and watched
 status changes refresh the follow counts. Transfer speed changes reuse the
-library's episode order and duplicate-version labels.
+library's episode order and duplicate-version labels. Startup opens the window
+with `DeferRestore` and triggers `StartRestore` once ready; full-anime playlist
+building uses `PlayableFilesBatch` to share directory scans across episodes in a
+shared fansub folder, and batch pause/resume uses `BatchPause` / `BatchResume`
+to persist one checkpoint.
 
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
@@ -519,19 +525,27 @@ opens a centered global search overlay (`global_search.go`) backed by
 followed anime, the active season, cached historical seasons in `catalog.json`,
 and previously searched anime in `search-cache.json`. Pressing Enter or
 clicking `搜全站` / `在蜜柑全站搜索「…」` queries Mikan's `/api/v1/search`
-endpoint (reusing fresh origin-scoped cached results within 24 hours unless
-`刷新` is clicked), drops stale responses via `globalSearchRevision` /
+endpoint via `SearchProgress` (displaying validated page prefixes promptly
+without mutating `KnownAnime` or `searchCache` until all pages succeed, and
+reusing fresh origin-scoped cached results within 24 hours unless `刷新` is
+clicked), drops stale responses via `globalSearchRevision` /
 `globalSearchCancel`, and previews the selected anime inside the same overlay
 (as a split right pane on wide windows, or a single-pane drill-in with
 `返回搜索结果` on narrow windows and enlarged text). Search results reuse known
-covers. Visible remote results with missing covers resolve one poster URL at
-a time through the metadata endpoint and save it to the search cache. Scrolling,
+covers. Once search pagination finishes, visible remote results with missing
+covers resolve one poster URL at a time through `Metadata`, retain that
+validated metadata in `metadataCache` per origin so a subsequent preview or
+detail load fetches only episode previews via `DetailWithMetadata`, and save the
+cover to the search cache. Scrolling,
 changing the query or closing the dialog can withdraw the request. Opening a
 preview takes priority. The preview reuses
 `detailCache` per origin and shows cover, broadcast metadata, synopsis,
 clickable subtitle-group chips, and external links; choosing `选择观看版本`, a
 subtitle group, `进入剧集库`, or `查看资源` closes the overlay and navigates
-directly without re-fetching cached detail, returning to the originating page on
+directly without re-fetching cached detail, while complete validated group
+histories are retained per origin in `historyCache` (up to 12 groups of 4,096
+rows for 30 minutes, invalidated on explicit refresh, source route switch, or
+missing pending RSS releases), returning to the originating page on
 Back. Escape steps back from narrow drill-in or dismisses the overlay, and
 `Ctrl+K` / `⌘K` toggles it closed.
 The browse page uses MyGo's SearchField (`筛选本季番剧`): typing or clearing resets the
