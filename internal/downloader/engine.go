@@ -973,10 +973,8 @@ func (e *Engine) changeIntentLocked(j *entry, action string) error {
 	old, oldOrder := j.Policy, j.queueOrder
 	switch action {
 	case "pause":
-		e.cancelStartLocked(j)
 		j.Policy.Paused = true
 	case "stop":
-		e.cancelStartLocked(j)
 		j.Policy.ManuallyStopped = true
 	case "resume":
 		if old.Paused || old.ManuallyStopped || j.err != nil {
@@ -989,6 +987,7 @@ func (e *Engine) changeIntentLocked(j *entry, action string) error {
 		return err
 	}
 	if action != "resume" {
+		e.cancelStartLocked(j)
 		beforeDetach := j.savedTask
 		detachErr := e.detachLocked(j)
 		var saveErr error
