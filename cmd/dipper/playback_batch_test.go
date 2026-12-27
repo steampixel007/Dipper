@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 type playlistBatchEngine struct {
@@ -28,6 +30,54 @@ func (e *playlistBatchEngine) PlayableFilesBatch(ids []string) ([][]string, []er
 		paths[i], errs[i] = e.batchFiles[id], e.batchErrors[id]
 	}
 	return paths, errs
+}
+
+func TestMarkWatchedBatchSharesFileLookupAndUndo(t *testing.T) {
+	for _, persisted := range []bool{false, true} {
+		folder := t.TempDir()
+		eng := &playlistBatchEngine{
+			batchFiles: map[string][]string{
+				"single": {filepath.Join(folder, "one.mkv"), filepath.Join(folder, "one.ass")},
+				"pack":   {filepath.Join(folder, "notes.txt"), filepath.Join(folder, "two.mkv"), filepath.Join(folder, "three.mkv")},
+			},
+			batchErrors: map[string]error{"missing": errors.New("missing files")},
+		}
+		s := newState(folder)
+		s.Ctx, s.Engine = t.Context(), eng
+		if persisted {
+			kernel, err := core.Open(filepath.Join(folder, "core.db"), core.Options{DownloadRoot: folder, DisableScheduler: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = kernel.Close() })
+			s.Core = kernel
+			s.Update = func(fn func()) { fn() }
+			s.refreshState()
+		}
+		updates := make(chan func(), 4)
+		s.Update = func(fn func()) { updates <- fn }
+		s.Downloads = []Download{
+			{ID: "single", AnimeID: "a", Progress: 1, Folder: folder},
+			{ID: "missing", AnimeID: "a", Progress: 1, Folder: folder},
+			{ID: "pack", AnimeID: "a", Progress: 1, Folder: folder},
+			{ID: "partial", AnimeID: "a", Progress: .5},
+		}
+		s.WatchByFile = make(map[string]core.WatchRecord)
+		s.markAllWatched("a")
+		awaitVersionState(t, updates, func() bool { return !s.Busy })
+		if !reflect.DeepEqual(eng.requested, []string{"single", "missing", "pack"}) || eng.singleCalls != 0 {
+			t.Fatalf("persisted=%v: batch=%v individual lookups=%d", persisted, eng.requested, eng.singleCalls)
+		}
+		if len(s.WatchByFile) != 4 || !s.WatchByFile["pack|two.mkv"].Watched ||
+			!s.WatchByFile["single|"].Watched || !s.WatchByFile["missing|"].Watched || !s.WatchByFile["pack|"].Watched || s.undoAction == nil {
+			t.Fatalf("persisted=%v: batch lost task or primary-file state: %+v, %s", persisted, s.WatchByFile, s.SaveError)
+		}
+		s.undoAction()
+		awaitVersionState(t, updates, func() bool { return !s.Busy })
+		if len(s.WatchByFile) != 0 || s.Downloads[2].Watched {
+			t.Fatalf("persisted=%v: undo left batch marks: %+v", persisted, s.WatchByFile)
+		}
+	}
 }
 
 func TestPlaybackRouterUsesBatchAndKeepsPartialPlaylist(t *testing.T) {

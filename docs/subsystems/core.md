@@ -45,9 +45,12 @@ The database opens with `journal_mode=WAL`, `synchronous=FULL`, a 5000 ms
 `busy_timeout`, and `SetMaxOpenConns(1)`. **The single connection is load-bearing**:
 every mutation takes `c.mu` through `commitTx`. The `transaction` helper loads
 `core_state`, applies the callback and rewrites the whole `diskState` row.
-Check results and delivery acknowledgments can reuse a private decoded state
-under the same lock when the core revision still matches. Task and watch
-writes alone skip the state rewrite. Read-only paths use `c.readTx` or `c.readTablesTx`,
+Resolution, delivery, deletion, reset and retry stage changes to existing
+subscription items in `core_state_updates` alongside the corresponding task
+writes. After SQLite commits, the core replaces those items in its private
+cache under the same lock. Snapshots and undo records own separate item maps.
+Adding resources or assigning a new group directory still requires a full
+checkpoint. Read-only paths use `c.readTx` or `c.readTablesTx`,
 which roll back without committing or advancing the snapshot revision. Two
 connections would let two read-modify-write cycles interleave and lose one.
 
@@ -154,9 +157,10 @@ item it:
 An explicit item with a resolved hash, no retry state and an existing
 deliverable pending task has already completed these steps. The scheduler
 retains subscription deadlines, revisions, pause state, pending items and
-tasks awaiting acceptance, retry or removal. Playback, marking and undo keep
-this snapshot valid. Checking an unchanged feed still retries pending work
-and records the result once. The new check deadline is published in a copy
+tasks awaiting acceptance, retry or removal. Watch changes, including first
+completion timestamps, keep this snapshot valid. Checking an unchanged feed
+still retries pending work and records the result once. The new check
+deadline is published in a copy
 of the schedule after commit. Other successful commits invalidate it under `c.mu`.
 Startup recovery and replay share one read of all tasks, including accepted
 ones. A commit during recovery forces replay to refresh. Delivery skips watch
@@ -269,9 +273,10 @@ without querying SQLite. Settings, anime directories, subscriptions and
 outbox task records are durable.
 
 `RefreshSince` retains the last two consecutive watch transactions (covering
-playback, manual marks, batches and undo) together with the latest check status
-per subscription (`CheckUpdate`), even when feed checks land between watch
-commits. It returns detached copies in commit order, including explicit
+playback, first completion timestamps, manual marks, batches and undo)
+together with the latest check status per subscription (`CheckUpdate`), even
+when feed checks land between watch commits. It returns detached copies in
+commit order, including explicit
 deletions for watch records removed by undo. Initial reads, gaps beyond that
 window and structural subscription/settings writes require a full snapshot.
 Failed transactions leave the revision and refresh history intact. `CheckStatus`

@@ -236,16 +236,21 @@ func (s *State) primaryFileKey(hash, folder string) string {
 	if err != nil {
 		return ""
 	}
-	var playable []string
+	return primaryVideoKey(folder, files)
+}
+
+func primaryVideoKey(folder string, files []string) string {
+	var first string
 	for _, f := range files {
-		if isPlayableMedia(f) {
-			playable = append(playable, f)
+		if !isPlayableMedia(f) {
+			continue
 		}
+		if first != "" {
+			return watchRelativeFileKey(folder, first)
+		}
+		first = f
 	}
-	if len(playable) <= 1 {
-		return ""
-	}
-	return watchRelativeFileKey(folder, playable[0])
+	return ""
 }
 
 func (s *State) shouldMirrorToTask(hash, folder, fileKey string) bool {
@@ -426,7 +431,10 @@ func (s *State) recomputeWatchSummariesFor(changed map[string]bool) {
 	}
 	s.watchSummaryRevision++
 	s.watchSummaryCache = summaries
-	s.watchSummaryTotalUnwatched = summaries.totalUnwatchedEpisodes(s.Subscriptions)
+	s.watchSummaryTotalUnwatched = 0
+	for _, summary := range summaries {
+		s.watchSummaryTotalUnwatched += summary.unwatched
+	}
 	s.watchSummaryCacheRevision = s.watchSummaryRevision
 	s.watchSummaryCacheReady = true
 }
@@ -585,6 +593,10 @@ func canonicalDirContains(dir, file string) bool {
 	return fileKey == dirKey || strings.HasPrefix(fileKey, dirKey+"/")
 }
 
+type playableBatchEngine interface {
+	PlayableFilesBatch([]string) ([][]string, []error)
+}
+
 func (s *State) buildPlaybackRouter(snap playbackSnapshot, primaryPath string, primary playbackTarget, primaryPlayable []string) (*playbackRouter, []string) {
 	router := &playbackRouter{
 		state:      s,
@@ -610,9 +622,7 @@ func (s *State) buildPlaybackRouter(snap playbackSnapshot, primaryPath string, p
 	var batchPaths [][]string
 	var batchErrs []error
 	batchIndices := make(map[string]int)
-	if batch, ok := s.Engine.(interface {
-		PlayableFilesBatch([]string) ([][]string, []error)
-	}); ok {
+	if batch, ok := s.Engine.(playableBatchEngine); ok {
 		var ids []string
 		for _, item := range snap.items {
 			if strings.EqualFold(item.id, primary.taskHash) && len(primaryPlayable) > 0 {
@@ -1071,19 +1081,17 @@ func (s *State) markWatchedUpTo(animeID, targetID string) {
 		return
 	}
 	indices := s.libraryEpisodes(animeID)
-	var hashes []string
-	var matchedIndices []int
+	var items []watchBatchItem
 	for _, idx := range indices {
 		d := s.Downloads[idx]
 		if d.isCompleted() && !d.Watched {
-			hashes = append(hashes, d.ID)
-			matchedIndices = append(matchedIndices, idx)
+			items = append(items, watchBatchItem{index: idx, hash: d.ID, folder: d.Folder})
 		}
 		if d.ID == targetID {
 			break
 		}
 	}
-	s.applyWatchedBatch(hashes, matchedIndices, watchText.markedWatched)
+	s.applyWatchedBatch(items, watchText.markedWatched)
 }
 
 func (s *State) markAllWatched(animeID string) {
@@ -1097,8 +1105,7 @@ func (s *State) markAllWatched(animeID string) {
 			followed[sub.AnimeID] = true
 		}
 	}
-	var hashes []string
-	var matchedIndices []int
+	var items []watchBatchItem
 	for idx, d := range s.Downloads {
 		if animeID != "" {
 			if d.AnimeID != animeID {
@@ -1108,35 +1115,48 @@ func (s *State) markAllWatched(animeID string) {
 			continue
 		}
 		if d.isCompleted() && !d.Watched {
-			hashes = append(hashes, d.ID)
-			matchedIndices = append(matchedIndices, idx)
+			items = append(items, watchBatchItem{index: idx, hash: d.ID, folder: d.Folder})
 		}
 	}
-	s.applyWatchedBatch(hashes, matchedIndices, watchText.markedAllWatched)
+	s.applyWatchedBatch(items, watchText.markedAllWatched)
 }
 
-func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string) {
-	if len(hashes) == 0 {
+type watchBatchItem struct {
+	index                    int
+	hash, folder, primaryKey string
+}
+
+func (s *State) resolveWatchBatch(items []watchBatchItem) {
+	batch, ok := s.Engine.(playableBatchEngine)
+	if !ok {
+		for i, item := range items {
+			items[i].primaryKey = s.primaryFileKey(item.hash, item.folder)
+		}
 		return
 	}
-	type batchItem struct {
-		index  int
-		hash   string
-		folder string
+	ids := make([]string, len(items))
+	for i, item := range items {
+		ids[i] = item.hash
 	}
-	items := make([]batchItem, 0, len(indices))
-	for _, idx := range indices {
-		if idx >= 0 && idx < len(s.Downloads) {
-			items = append(items, batchItem{index: idx, hash: s.Downloads[idx].ID, folder: s.Downloads[idx].Folder})
+	paths, errs := batch.PlayableFilesBatch(ids)
+	for i, item := range items {
+		if i < len(paths) && i < len(errs) && errs[i] == nil {
+			items[i].primaryKey = primaryVideoKey(item.folder, paths[i])
 		}
 	}
+}
+
+func (s *State) applyWatchedBatch(items []watchBatchItem, notice string) {
+	if len(items) == 0 {
+		return
+	}
 	if s.Core == nil {
+		s.resolveWatchBatch(items)
 		var changes []core.WatchChange
 		for _, item := range items {
-			primaryKey := s.primaryFileKey(item.hash, item.folder)
 			keys := []string{""}
-			if primaryKey != "" {
-				keys = append(keys, primaryKey)
+			if item.primaryKey != "" {
+				keys = append(keys, item.primaryKey)
 			}
 			for _, key := range keys {
 				lookup := watchFileLookupKey(item.hash, key)
@@ -1158,11 +1178,12 @@ func (s *State) applyWatchedBatch(hashes []string, indices []int, notice string)
 		return
 	}
 	s.runUndoableAction(func() (func() (string, error), error) {
+		s.resolveWatchBatch(items)
 		targets := make([]core.WatchTarget, 0, len(items)*2)
 		for _, item := range items {
 			targets = append(targets, core.WatchTarget{TaskHash: item.hash})
-			if primaryKey := s.primaryFileKey(item.hash, item.folder); primaryKey != "" {
-				targets = append(targets, core.WatchTarget{TaskHash: item.hash, FileKey: primaryKey})
+			if item.primaryKey != "" {
+				targets = append(targets, core.WatchTarget{TaskHash: item.hash, FileKey: item.primaryKey})
 			}
 		}
 		changes, err := s.Core.SetWatchedTargetsWithUndo(s.Ctx, targets, true)

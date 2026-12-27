@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 )
@@ -54,6 +56,50 @@ func BenchmarkIdleDelivery(b *testing.B) {
 				if err := c.flush(context.Background(), "", false, false); err != nil {
 					b.Fatal(err)
 				}
+			}
+		})
+	}
+}
+
+func BenchmarkLibraryChanges(b *testing.B) {
+	const size = 1200
+	for _, action := range []string{"CompleteAndRefresh", "DeleteTask"} {
+		b.Run(action, func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			var c *Core
+			var revision uint64
+			for i := 0; b.Loop(); i++ {
+				if i%size == 0 {
+					b.StopTimer()
+					if c != nil {
+						if err := c.Close(); err != nil {
+							b.Fatal(err)
+						}
+					}
+					c = deliveryFixture(b, size)
+					initial, err := c.RefreshSince(0)
+					if err != nil {
+						b.Fatal(err)
+					}
+					revision = initial.Revision
+					b.StartTimer()
+				}
+				hash := fmt.Sprintf("%040x", i%size+1)
+				if action == "DeleteTask" {
+					if err := c.DeleteTask(ctx, hash); err != nil {
+						b.Fatal(err)
+					}
+					continue
+				}
+				if err := c.RecordTaskCompleted(ctx, []string{hash}); err != nil {
+					b.Fatal(err)
+				}
+				update, err := c.RefreshSince(revision)
+				if err != nil || update.Revision == revision {
+					b.Fatalf("completion refresh: revision %d, %v", update.Revision, err)
+				}
+				revision = update.Revision
 			}
 		})
 	}
@@ -162,17 +208,44 @@ func TestStartupReadsAcceptedTasksOnce(t *testing.T) {
 }
 
 func BenchmarkCreateSeason(b *testing.B) {
+	for _, size := range []int{48, 240} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			benchmarkCreateSeason(b, size, 0, "")
+		})
+	}
+	b.Run("TorrentOnly", func(b *testing.B) {
+		benchmarkCreateSeason(b, 24, 1200, torrentTestServer(b))
+	})
+}
+
+func torrentTestServer(t testing.TB) string {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/offline" {
+			http.Error(w, "offline", http.StatusServiceUnavailable)
+			return
+		}
+		name := r.URL.Path[1:] + ".mkv"
+		fmt.Fprintf(w, "d4:infod6:lengthi1e4:name%d:%see", len(name), name)
+	}))
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
+func benchmarkCreateSeason(b *testing.B, size, history int, origin string) {
 	var rows []Resource
 	var ids []string
-	for i := range 48 {
+	for i := range size {
 		r := resource(fmt.Sprint(i), i+1, fmt.Sprintf("[Group] Example - %02d [1080p].mkv", i+1))
+		if origin != "" {
+			r.Magnet, r.TorrentURL = "", origin+"/"+r.ID
+		}
 		rows = append(rows, r)
 		ids = append(ids, r.ID)
 	}
 	b.ReportAllocs()
 	for b.Loop() {
 		b.StopTimer()
-		c := deliveryFixture(b, 0)
+		c := deliveryFixture(b, history)
 		b.StartTimer()
 		_, err := c.CreateSubscription(context.Background(), Anime{ID: "new", Title: "Example"}, group, Rule{}, rows, ids)
 		if err != nil {
@@ -295,9 +368,12 @@ func TestProgressRefreshRequiresContiguousCommits(t *testing.T) {
 	if err := c.RecordTaskCompleted(ctx, []string{"other"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := c.SetPaused(ctx, SubscriptionID(anime.ID, group.ID), true); err != nil {
+		t.Fatal(err)
+	}
 	record(4)
 	mixed, err := c.RefreshSince(full.Revision)
-	if err != nil || mixed.State == nil || len(mixed.State.Watch) != 2 {
+	if err != nil || mixed.State == nil || len(mixed.State.Watch) != 2 || !mixed.State.Subscriptions[0].Paused {
 		t.Fatalf("missed intervening change: %+v, %v", mixed, err)
 	}
 	if err := c.Close(); err != nil {

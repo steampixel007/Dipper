@@ -368,10 +368,10 @@ func (c *Core) writeTx(ctx context.Context, fn func(*sql.Tx) error) error {
 // The zero value invalidates both projections. Publish narrower changes only
 // after SQLite has committed, while readers are still excluded.
 type commitChanges struct {
-	progress          *[]WatchUpdate
-	checked           *Subscription
-	nextState         **diskState
-	keepDeliveryCache bool
+	progress  *[]WatchUpdate
+	checked   *Subscription
+	nextState **diskState
+	items     *itemUpdates
 }
 
 func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql.Tx) error) error {
@@ -402,11 +402,14 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 		c.stateCache = *changes.nextState
 		c.stateRevision++
 	}
+	if changes.items != nil && len(*changes.items) > 0 {
+		for _, update := range *changes.items {
+			c.stateCache.Subscriptions[update.subID].Items[update.key] = update.item
+		}
+		c.stateRevision++
+	}
 	c.updates.record(c.revision, changes)
 	if changes.progress != nil && len(*changes.progress) > 0 {
-		return nil
-	}
-	if changes.keepDeliveryCache {
 		return nil
 	}
 	if changes.checked != nil && c.deliveryCache != nil {

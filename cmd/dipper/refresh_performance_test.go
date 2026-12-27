@@ -205,6 +205,22 @@ func BenchmarkPlaybackRefresh(b *testing.B) {
 	}
 }
 
+func TestCompletionRefreshReordersUnwatchedFollows(t *testing.T) {
+	s, _ := transferProjectionFixture(2, 2)
+	first, second := s.Downloads[1], s.Downloads[2]
+	old := time.Unix(1000, 0)
+	recent := old.Add(time.Minute)
+	s.projectProgress([]core.WatchUpdate{{WatchRecord: core.WatchRecord{TaskHash: first.ID, CompletedAt: old}}})
+	if s.followingListSnapshot(s.watchSummaries()).ids[0] != first.AnimeID {
+		t.Fatal("first completion did not lead the list")
+	}
+	s.projectProgress([]core.WatchUpdate{{WatchRecord: core.WatchRecord{TaskHash: second.ID, CompletedAt: recent}}})
+	if !s.Subscriptions[1].LastCompletedAt.Equal(recent) || s.followingListSnapshot(s.watchSummaries()).ids[0] != second.AnimeID ||
+		!s.WatchByFile[watchFileLookupKey(second.ID, "")].CompletedAt.Equal(recent) || s.watchSummaryTotalUnwatched != 3 {
+		t.Fatal("completion timestamp left stale follow order or watch counts")
+	}
+}
+
 func TestWatchUpdatesRefreshFollowCounts(t *testing.T) {
 	s, _ := transferProjectionFixture(3, 4)
 	first := s.Downloads[1]
