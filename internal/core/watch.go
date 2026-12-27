@@ -385,9 +385,8 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 		return nil
 	}
 	now := c.opts.Now()
-	return c.commitTx(ctx, commitChanges{keepDeliveryCache: true}, func(tx *sql.Tx) error {
-		seen := make(map[string]struct{}, len(taskHashes))
-		changed := false
+	var progress []WatchUpdate
+	return c.commitTx(ctx, commitChanges{progress: &progress}, func(tx *sql.Tx) error {
 		if len(taskHashes) == 1 {
 			hash := strings.ToLower(strings.TrimSpace(taskHashes[0]))
 			if hash == "" {
@@ -401,6 +400,7 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 				return errNoChange
 			}
 			rec.CompletedAt = now
+			progress = []WatchUpdate{{WatchRecord: rec}}
 			return saveWatchRecord(ctx, tx, rec)
 		}
 		selStmt, err := tx.PrepareContext(ctx, `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`)
@@ -414,6 +414,7 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 				upStmt.Close()
 			}
 		}()
+		seen := make(map[string]struct{}, len(taskHashes))
 		for _, raw := range taskHashes {
 			hash := strings.ToLower(strings.TrimSpace(raw))
 			if hash == "" {
@@ -440,9 +441,9 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 			if err := saveWatchRecordStmt(ctx, upStmt, rec); err != nil {
 				return err
 			}
-			changed = true
+			progress = append(progress, WatchUpdate{WatchRecord: rec})
 		}
-		if !changed {
+		if len(progress) == 0 {
 			return errNoChange
 		}
 		return nil

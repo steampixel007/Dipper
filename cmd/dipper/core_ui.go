@@ -520,8 +520,9 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	sameOrder := sameTransferOrder(previous, snapshots)
 	watchChanged, completionChanged, historyChanged := !sameOrder, !sameOrder, !sameOrder
 	queueChanged := false
+	var changedAnime map[string]bool
 	if sameOrder {
-		changedAnime := make(map[string]bool)
+		changedAnime = make(map[string]bool)
 		for i := range snapshots {
 			if snapshots[i] == previous[i] {
 				continue
@@ -536,7 +537,8 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 			statusChanged := downloadState(old) != downloadState(current)
 			progressChanged := old.Progress != current.Progress ||
 				old.CompletedBytes != current.CompletedBytes || old.Bytes != current.Bytes
-			if progressChanged || statusChanged {
+			completedChanged := old.isCompleted() != current.isCompleted()
+			if progressChanged || statusChanged || completedChanged {
 				changedAnime[current.AnimeID] = true
 			}
 			queueChanged = queueChanged || statusChanged || old.Folder != current.Folder
@@ -547,7 +549,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 				s.downloadStatsCache.updateSpeeds(old, current)
 			}
 			historyChanged = historyChanged || old.Failed != current.Failed || downloadInQueue(old) != downloadInQueue(current)
-			watchChanged = watchChanged || old.isCompleted() != current.isCompleted()
+			watchChanged = watchChanged || completedChanged
 			completionChanged = completionChanged || watchChanged || old.Failed != current.Failed
 		}
 		if len(changedAnime) > 0 {
@@ -569,7 +571,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	}
 	s.projectedSnapshots = snapshots
 	if watchChanged {
-		s.recomputeWatchSummaries()
+		s.recomputeWatchSummariesFor(changedAnime)
 	}
 	if completionChanged {
 		s.resourceListCache.planReady = false
@@ -759,7 +761,7 @@ func (s *State) projectProgress(updates []core.WatchUpdate) {
 			}
 		}
 		d := &s.Downloads[index]
-		if d.Watched != rec.Watched {
+		if d.Watched != rec.Watched || !d.CompletedAt.Equal(rec.CompletedAt) {
 			changed[d.AnimeID] = true
 		}
 		d.applyProgress(rec)

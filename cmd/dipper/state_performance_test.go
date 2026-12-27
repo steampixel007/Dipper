@@ -116,13 +116,17 @@ func transferProjectionFixture(animeCount, episodes int) (*State, []downloader.S
 }
 
 func BenchmarkProjectActiveTransfer(b *testing.B) {
-	for _, name := range []string{"Speed", "Progress"} {
+	for _, name := range []string{"Speed", "Progress", "Completion"} {
 		b.Run(name, func(b *testing.B) {
 			s, first := transferProjectionFixture(120, 48)
+			s.NotifyDownloadComplete = false
 			second := append([]downloader.Snapshot(nil), first...)
 			second[0].DownloadSpeed = 250000
-			if name == "Progress" {
+			switch name {
+			case "Progress":
 				second[0].Progress, second[0].CompletedBytes = .5, 50
+			case "Completion":
+				second[0].Progress, second[0].CompletedBytes = 1, 100
 			}
 			b.ReportAllocs()
 			polls := [2][]downloader.Snapshot{first, second}
@@ -130,6 +134,31 @@ func BenchmarkProjectActiveTransfer(b *testing.B) {
 				s.projectTransfers(polls[i%2])
 			}
 		})
+	}
+}
+
+func TestCompletionOnlyRebuildsAffectedWatchSummaries(t *testing.T) {
+	s, first := transferProjectionFixture(120, 48)
+	s.NotifyDownloadComplete = false
+	second := append([]downloader.Snapshot(nil), first...)
+	second[0].Progress, second[0].CompletedBytes = 1, 100
+	second[48].Error = "unavailable"
+	allocs := testing.AllocsPerRun(5, func() {
+		s.projectTransfers(second)
+		s.projectTransfers(first)
+	})
+	if allocs > 8 {
+		t.Errorf("completion and restart rebuilt watch summaries across the library: %g allocations", allocs)
+	}
+	s.projectTransfers(second)
+	if s.Subscriptions[0].Unwatched != 48 || s.Subscriptions[1].Unwatched != 47 ||
+		s.watchSummaryTotalUnwatched != len(first)-1 || !s.knownCompletion[first[0].ID] {
+		t.Fatal("simultaneous completion and failure left stale counts or completion history")
+	}
+	s.projectTransfers(first)
+	if s.Subscriptions[0].Unwatched != 47 || s.Subscriptions[1].Unwatched != 48 ||
+		s.watchSummaryTotalUnwatched != len(first)-1 || s.knownCompletion[first[0].ID] {
+		t.Fatal("restart and recovery left stale counts or completion history")
 	}
 }
 

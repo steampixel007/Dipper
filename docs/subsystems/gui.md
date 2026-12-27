@@ -66,14 +66,17 @@ or failure state changes.
 Playback, marking and undo apply committed file and task changes in order,
 removing records deleted by undo, while routine feed checks update only each
 checked subscription's timestamp and failure state through `RefreshSince`. Only
-affected anime need a new watch summary.
+affected anime need a new watch summary when a transfer completes or restarts.
+First completion timestamps arrive through the same watch updates and refresh
+the ordering of unwatched follows even when their counts stay the same.
 Task progress invalidates the affected library's resume choice, and watched
 status changes refresh the follow counts. Transfer speed changes reuse the
 library's episode order and duplicate-version labels. Startup opens the window
-with `DeferRestore` and triggers `StartRestore` once ready; full-anime playlist
-building uses `PlayableFilesBatch` to share directory scans across episodes in a
-shared fansub folder, and batch pause/resume uses `BatchPause` / `BatchResume`
-to persist one checkpoint.
+with `DeferRestore` and triggers `StartRestore` once ready. Full-anime playlists
+and batch watched marks use `PlayableFilesBatch` to share directory scans across
+episodes in a fansub folder. Marking a multi-video task also marks its first
+video. A lookup failure leaves the task mark and other episodes intact.
+Batch pause/resume uses `BatchPause` / `BatchResume` to persist one checkpoint.
 
 Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused

@@ -38,6 +38,23 @@ func (c *Core) CheckStatus(id string) (CheckUpdate, error) {
 	return result, err
 }
 
+type itemUpdate struct {
+	subID, key string
+	item       Item
+}
+
+// The cache is private to c.mu. Stage replacements until the task and all
+// matching items have committed, so a rollback leaves every reader untouched.
+type itemUpdates []itemUpdate
+
+func (updates *itemUpdates) save(ctx context.Context, tx *sql.Tx, id, key string, item Item) error {
+	if err := saveStateUpdate(ctx, tx, id, key, item); err != nil {
+		return err
+	}
+	*updates = append(*updates, itemUpdate{subID: id, key: key, item: item})
+	return nil
+}
+
 // Resource keys are non-empty. The empty key stores the latest check for the
 // subscription. A full checkpoint folds in and clears both kinds atomically.
 func saveStateUpdate(ctx context.Context, tx *sql.Tx, id, key string, value any) error {
