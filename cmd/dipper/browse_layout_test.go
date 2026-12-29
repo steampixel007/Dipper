@@ -96,6 +96,16 @@ func TestUIBrowseFiltersShareOneCompactBand(t *testing.T) {
 	}
 }
 
+func TestUIBrowseYearFitsAlongsideDetail(t *testing.T) {
+	state := uiFixture(t, "browse")
+	tt := newTestUI(t, state.view, 1320, 860)
+	uiClick(t, tt, "查看 "+state.Catalog[0].Title)
+	year := requireLayoutBound(t, tt, state.Year, 1320, 860)
+	if width, _ := ui.ShapeText(state.Year, ui.Font{Family: uiFontFamily, Size: float32(textControl), Weight: 500}, 0).Size(); year.W < width {
+		t.Fatalf("split view gives the year %.1f DIP for %.1f DIP of text", year.W, width)
+	}
+}
+
 func TestUIBrowseControlsStayInsideAtDoubleTextScale(t *testing.T) {
 	state := uiFixture(t, "browse")
 	tester := newTestUIWith(t, state.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})

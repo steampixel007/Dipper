@@ -51,12 +51,54 @@ func (e *groupPauseTestEngine) Pause(id string) error {
 	return nil
 }
 
+func TestBatchButtonReservesWidthAtLargeText(t *testing.T) {
+	for _, pause := range []bool{true, false} {
+		t.Run(fmt.Sprint(pause), func(t *testing.T) {
+			s := uiFixture(t, "downloads")
+			s.Downloads = s.Downloads[:1]
+			s.Downloads[0].Paused = !pause
+			for i := 1; i < 120; i++ {
+				d := s.Downloads[0]
+				d.ID = fmt.Sprint(i)
+				s.Downloads = append(s.Downloads, d)
+			}
+			s.Engine = &batchResumeTestEngine{}
+			updates := make(chan func(), 4)
+			s.Update = func(fn func()) { updates <- fn }
+			tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
+			label, pending := "暂停全部下载（120）", "暂停中"
+			if !pause {
+				label, pending = "继续全部下载（120）", "恢复中"
+			}
+			before := requireLayoutBound(t, tt, "已停止", 1040, 720)
+			uiClick(t, tt, label)
+			uiRequireText(t, tt, pending)
+			during := requireLayoutBound(t, tt, "已停止", 1040, 720)
+			finishSubmission(t, s, updates)
+			tt.Frame()
+			after := requireLayoutBound(t, tt, "已停止", 1040, 720)
+			if before.Y != during.Y || before.Y != after.Y {
+				t.Fatalf("batch feedback moved filters: %.1f -> %.1f -> %.1f", before.Y, during.Y, after.Y)
+			}
+		})
+	}
+}
+
+func TestFilteredDownloadsShowBatchScope(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.DownloadSearch = s.Downloads[0].Title
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiRequireText(t, tt, "1 个下载任务", "暂停全部下载（2）", "暂停本番剧（2）")
+	uiClick(t, tt, "下载分组操作 "+s.anime(s.AnimeID).Title)
+	uiRequireText(t, tt, "批量删除（3）")
+}
+
 func TestUIBatchPauseDownloadGroup(t *testing.T) {
 	for _, name := range []string{"keyboard", "failure"} {
 		t.Run(name, func(t *testing.T) {
 			base := &removalTestEngine{}
 			s, tt, sub, running, updates := removalFixture(t, base)
-			const label = "批量暂停 删除任务"
+			const label = "暂停本番剧（2） 删除任务"
 			queued := removalResource("搜索隐藏的排队任务", strings.Repeat("01", 20))
 			paused := removalResource("选择这个番剧", strings.Repeat("02", 20))
 			sharing := removalResource("已完成并分享", strings.Repeat("03", 20))
@@ -118,7 +160,7 @@ func TestUIBatchPauseDownloadGroup(t *testing.T) {
 				if !strings.Contains(s.SaveError, "已暂停 1 个下载任务，另有 1 个暂停未完全成功") || !strings.Contains(s.SaveError, "fixture pause error") || s.Notice != "" {
 					t.Fatalf("partial failure result: notice=%q error=%q", s.Notice, s.SaveError)
 				}
-				if _, ok := tt.Find(label); !ok {
+				if _, ok := tt.Find("暂停本番剧（1） 删除任务"); !ok {
 					t.Fatal("remaining queued task cannot be paused")
 				}
 				return
@@ -129,7 +171,7 @@ func TestUIBatchPauseDownloadGroup(t *testing.T) {
 			if s.SaveError != "" || s.Notice != "已暂停 2 个下载任务" || !engine.transfers[queued.ID].Paused {
 				t.Fatalf("batch pause result: notice=%q error=%q", s.Notice, s.SaveError)
 			}
-			if _, ok := tt.Find(label); ok {
+			if tt.HasText("暂停本番剧") {
 				t.Fatal("fully paused group still offers batch pause")
 			}
 		})
@@ -232,9 +274,14 @@ func TestUIDownloadTransferActionChangesIntentOnce(t *testing.T) {
 			s.project(state, engine.Snapshot())
 			tt := newTestUI(t, s.view, 1320, 860)
 			uiClick(t, tt, tc.button)
+			progress := "恢复中"
+			if tc.wantPaused {
+				progress = "暂停中"
+			}
+			uiRequireText(t, tt, progress)
 			deadline := time.NewTimer(5 * time.Second)
 			defer deadline.Stop()
-			for s.Notice != "下载状态已更新" {
+			for s.Busy {
 				select {
 				case update := <-updates:
 					update()
@@ -242,8 +289,12 @@ func TestUIDownloadTransferActionChangesIntentOnce(t *testing.T) {
 					t.Fatalf("download action did not finish: error=%q", s.SaveError)
 				}
 			}
-			if s.SaveError != "" {
-				t.Fatalf("download action failed: %s", s.SaveError)
+			notice := "已恢复下载"
+			if tc.wantPaused {
+				notice = "已暂停下载"
+			}
+			if s.SaveError != "" || s.Notice != notice {
+				t.Fatalf("download action: notice=%q error=%q", s.Notice, s.SaveError)
 			}
 			engine.mu.Lock()
 			commands := append([]string(nil), engine.commands...)

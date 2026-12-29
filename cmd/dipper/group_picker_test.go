@@ -4,7 +4,56 @@ import (
 	"maps"
 	"reflect"
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
+
+func TestGroupChangeKeyboardReturnsToVersion(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	s.setupVersions()
+	tt := newTestUI(t, s.view, 1040, 720)
+	uiClick(t, tt, "更换")
+	tt.Key(0, ui.KeyEscape)
+	if s.ChoosingGroup || s.Page != "detail" || !tt.Focused("更换") {
+		t.Fatal("Escape did not return from group selection to the version control")
+	}
+	uiClick(t, tt, "更换")
+	tt.Key(s.backShortcut())
+	if s.ChoosingGroup || s.Page != "detail" || !tt.Focused("更换") {
+		t.Fatal("Back left the version setup while choosing a group")
+	}
+}
+
+func TestGroupChangeCannotSubmitPreviousSelection(t *testing.T) {
+	s, engine, updates, _ := submissionFixture(t, false)
+	s.Groups = append(s.Groups, "其他字幕组")
+	s.GroupIDs = append(s.GroupIDs, "other")
+	s.GroupCounts = append(s.GroupCounts, 1)
+	s.DownloadExistingChoice = true
+	s.setupVersions()
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiRequireText(t, tt, "下载并追番")
+	uiClick(t, tt, "更换")
+	uiClick(t, tt, "搜索字幕组")
+	tt.Type("其他")
+	uiRequireText(t, tt, "找到 1 / 2 个字幕组")
+	if tt.HasText("下载并追番") {
+		t.Error("the picker still offers to download the previous group")
+	}
+	s.commit()
+	finishSubmission(t, s, updates)
+	if len(submissionSnapshot(t, s).Subscriptions) != 0 || len(engine.submittedIDs()) != 0 {
+		t.Fatal("the picker submitted the previous group")
+	}
+	uiClick(t, tt, "返回")
+	uiClick(t, tt, "下载并追番")
+	finishSubmission(t, s, updates)
+	subs := submissionSnapshot(t, s).Subscriptions
+	if len(subs) != 1 || subs[0].Group.ID != "submission-group" {
+		t.Fatalf("cancel did not restore the original choice: %+v", subs)
+	}
+}
 
 func TestUIGroupSearchSelectsOriginalSourceGroup(t *testing.T) {
 	for _, appearance := range []string{appearanceLight, appearanceDark} {

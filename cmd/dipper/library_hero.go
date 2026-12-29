@@ -166,7 +166,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 					newBtn = compactQuiet(c, "library-new-"+sub.ID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
 						s.viewSubscriptionResourcesWithMotion(sub.ID, newBtn.FocusVisible())
 						s.OnlyNew = true
-					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
+					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.exclusiveBusy())
 				}
 				proj := s.libraryProjectionFor(sub.AnimeID)
 				completedCount := proj.completedCount
@@ -207,27 +207,9 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				ctaRow := ui.Row(c.Key(ctaKey)).Wrap().AlignItems(ui.Center).Gap(12).Transition(s.collapseShiftTransition(c))
 				s.applyReducedReveal(c, ctaKey, ctaRow)
 				ctaRow.Children(func() {
-					continueBtn := ui.ButtonBase(c.Key("library-continue-"+sub.ID)).Label(btnLabel).
-						MinHeight(buttonHeight(c)).Padding(controlPaddingY, controlPaddingX).Radius(radiusControl).
-						Center().Background(pal.accent).TextColor(pal.accentText).
-						FontSize(textSize(c, textControl)).FontWeight(500).Cursor(ui.CursorPointer).Disabled(s.Busy)
-					if !s.Busy {
-						if continueBtn.Pressed() {
-							continueBtn.Background(pal.accentPressed)
-						} else if continueBtn.Hovered() {
-							continueBtn.Background(pal.accentHover)
-						}
-					}
-					tactile(continueBtn).Children(func() {
-						ui.Text(c, btnLabel).SingleLine().ContentTransition(ui.ContentTransition{Animation: &contentMotion})
+					primaryControl(c, "library-continue-"+sub.ID).Label(btnLabel).Disabled(s.taskBusy(nextEp.ID)).Children(func() {
+						ui.Text(c, s.taskLabel(nextEp.ID, playAction, btnLabel)).SingleLine().ContentTransition(ui.ContentTransition{Animation: &contentMotion})
 					}).OnClick(func() { s.playDownload(nextIdx) })
-					var markAllBtn ui.Element
-					markAllBtn = quiet(c, "library-mark-all-watched-"+sub.ID, watchText.markAllWatched, func() {
-						if markAllBtn.FocusVisible() {
-							s.libraryPoster.focusBack = true
-						}
-						s.markAllWatched(sub.AnimeID)
-					}).Disabled(s.Busy)
 				})
 			} else {
 				s.clearReducedReveal(ctaKey)
@@ -279,7 +261,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 		folder := sub.Folder
 		var more ui.Element
 		ui.Row(c).AlignItems(ui.Center).Gap(4).Shrink(0).Children(func() {
-			folderDisabled := s.Busy || folder == "" || s.OpenFolder == nil
+			folderDisabled := s.exclusiveBusy() || folder == "" || s.OpenFolder == nil
 			folderBtn := ui.ButtonBase(c.Key("library-open-folder-"+sub.ID)).
 				Label("打开文件夹").Tooltip("打开番剧文件夹").
 				MinHeight(rowActionHeight(c)).Padding(8, 12, 8, 8).Gap(4).
@@ -298,8 +280,13 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			})
 			more = iconButton(c, "library-menu", "更多操作", "more", nil)
 		})
+		canMarkAll := s.unwatchedDownloads(sub.AnimeID) > 0
 		if more.Clicked() {
 			s.LibraryMenuOpen = !s.LibraryMenuOpen
+			if s.LibraryMenuOpen {
+				// A progress callback must never move 取消追番 under the pointer.
+				s.libraryMenuShowsMarkAll = canMarkAll
+			}
 		}
 		pauseLabel := "暂停追番"
 		if sub.Paused {
@@ -309,7 +296,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			{
 				Key:      "folder",
 				Label:    "打开番剧文件夹",
-				Disabled: s.Busy || folder == "" || s.OpenFolder == nil,
+				Disabled: s.exclusiveBusy() || folder == "" || s.OpenFolder == nil,
 				Action: func() {
 					if s.OpenFolder != nil {
 						s.OpenFolder(folder)
@@ -319,7 +306,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			{
 				Key:      "downloads",
 				Label:    "查看下载任务",
-				Disabled: s.Busy,
+				Disabled: s.exclusiveBusy(),
 				Action: func() {
 					s.DownloadFilter = downloadsAll
 					s.DownloadSearch = anime.Title
@@ -331,7 +318,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			{
 				Key:      "history",
 				Label:    "查看下载记录",
-				Disabled: s.Busy,
+				Disabled: s.exclusiveBusy(),
 				Action: func() {
 					s.enterPage("downloads")
 					s.openDownloadHistory(false, false)
@@ -342,13 +329,13 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			{
 				Key:      "view-resources",
 				Label:    "查看资源",
-				Disabled: s.Busy,
+				Disabled: s.exclusiveBusy(),
 				Action:   func() { s.viewSubscriptionResourcesWithMotion(sub.ID, more.FocusVisible()) },
 			},
 			{
 				Key:      "edit",
 				Label:    "修改条件",
-				Disabled: s.Busy,
+				Disabled: s.exclusiveBusy(),
 				Action:   func() { s.editSubscriptionWithMotion(sub.ID, more.FocusVisible()) },
 			},
 			{
@@ -366,20 +353,28 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			{
 				Key:      "files-group",
 				Label:    "文件与记录",
-				Disabled: s.Busy,
+				Disabled: s.exclusiveBusy(),
 				Submenu:  fileItems,
 			},
-			{Key: "sep-cancel", Separator: true},
-			{
+		}
+		if s.libraryMenuShowsMarkAll {
+			menuItems = append(menuItems, cascadingMenuItem{
+				Key:      "mark-all-watched",
+				Label:    watchText.markAllWatched,
+				Disabled: s.Busy || !canMarkAll,
+				Action:   func() { s.markAllWatched(sub.AnimeID) },
+			})
+		}
+		menuItems = append(menuItems,
+			cascadingMenuItem{Key: "sep-cancel", Separator: true},
+			cascadingMenuItem{
 				Key:      "cancel",
 				Label:    "取消追番",
 				Disabled: s.Busy,
 				Danger:   true,
-				Action: func() {
-					s.removeSubscription(sub.ID)
-				},
+				Action:   func() { s.removeSubscription(sub.ID) },
 			},
-		}
+		)
 		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), s.windowResized, menuItems)
 	})
 }

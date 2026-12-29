@@ -795,6 +795,7 @@ func (s *State) commit() {
 		return
 	}
 	s.Busy = true
+	s.pendingActionKey, s.pendingActionText = followButtonKey, "正在提交…"
 	s.WordOpen, s.Suggestions = false, false
 	s.SaveError = ""
 	s.Notice = "正在提交，请稍候。"
@@ -835,6 +836,7 @@ func (s *State) commit() {
 		s.refreshState()
 		s.Update(func() {
 			s.Busy = false
+			s.pendingActionKey, s.pendingActionText = "", ""
 			if err != nil && !saved {
 				s.SaveError = "追番保存失败：" + err.Error()
 				if backfill {
@@ -1092,25 +1094,108 @@ func (s *State) retryFailedChecks() {
 	}()
 }
 
+const (
+	followButtonKey = "start-follow"
+	allDownloadsKey = "pause-all"
+)
+
+func batchButtonKey(group *downloadQueueGroup) string {
+	if group == nil {
+		return allDownloadsKey
+	}
+	return "pause-group-" + group.animeID
+}
+
+type taskAction string
+
+const (
+	transferAction    taskAction = "pause"
+	retryAction       taskAction = "retry"
+	stopSharingAction taskAction = "stop-seed"
+	playAction        taskAction = "play"
+)
+
+func (a taskAction) key(id string) string {
+	return string(a) + "-" + id
+}
+
+type pendingTaskAction struct {
+	kind taskAction
+	text string
+}
+
+// Busy also protects window shutdown and operations that replace the task list.
+// Independent task controls only need to exclude work on the same transfer.
+func (s *State) exclusiveBusy() bool {
+	return s.Busy && len(s.pendingTasks) == 0
+}
+
+func (s *State) taskBusy(id string) bool {
+	_, pending := s.pendingTasks[id]
+	return pending || s.exclusiveBusy()
+}
+
+func (s *State) taskLabel(id string, kind taskAction, label string) string {
+	if pending := s.pendingTasks[id]; pending.kind == kind {
+		return pending.text
+	}
+	return label
+}
+
+func (s *State) runTaskAction(id string, kind taskAction, pending string, action func() error, message string) {
+	if s.taskBusy(id) {
+		return
+	}
+	if s.pendingTasks == nil {
+		s.pendingTasks = make(map[string]pendingTaskAction)
+	}
+	s.pendingTasks[id] = pendingTaskAction{kind: kind, text: pending}
+	s.dispatchAction(id, action, message)
+}
+
 func (s *State) runAction(action func() error, message string) {
+	s.runButtonAction("", "", action, message)
+}
+
+func (s *State) actionLabel(key, label string) string {
+	if key == s.pendingActionKey {
+		return s.pendingActionText
+	}
+	return label
+}
+
+func (s *State) runButtonAction(key, pending string, action func() error, message string) {
 	if s.Busy {
 		return
+	}
+	s.pendingActionKey, s.pendingActionText = key, pending
+	s.dispatchAction("", action, message)
+}
+
+func (s *State) dispatchAction(taskID string, action func() error, message string) {
+	if !s.Busy {
+		s.SaveError = ""
 	}
 	s.Busy = true
 	go func() {
 		err := action()
 		s.refreshState()
 		s.Update(func() {
-			s.Busy = false
+			delete(s.pendingTasks, taskID)
+			s.Busy = len(s.pendingTasks) > 0
+			s.pendingActionKey, s.pendingActionText = "", ""
 			if err != nil {
-				s.SaveError = err.Error()
+				if s.SaveError != "" {
+					s.SaveError += "\n"
+				}
+				s.SaveError += err.Error()
 			} else {
-				s.SaveError = ""
 				s.Notice = message
 			}
 		})
 	}()
 }
+
 func (s *State) revealDownload(index int) {
 	if s.Busy || index < 0 || index >= len(s.Downloads) {
 		return
@@ -1185,26 +1270,23 @@ func (s *State) pauseDownload(index int) {
 		return
 	}
 	d := s.Downloads[index]
-	s.runAction(func() error {
-		if d.Paused || d.Stopped {
-			return s.Engine.Resume(d.ID)
-		}
-		return s.Engine.Pause(d.ID)
-	}, "下载状态已更新")
+	if d.Paused || d.Stopped {
+		s.runTaskAction(d.ID, transferAction, "恢复中", func() error { return s.Engine.Resume(d.ID) }, "已恢复下载")
+		return
+	}
+	s.runTaskAction(d.ID, transferAction, "暂停中", func() error { return s.Engine.Pause(d.ID) }, "已暂停下载")
 }
+
 func (s *State) retryDownload(index int) {
 	if s.Engine == nil || index < 0 || index >= len(s.Downloads) {
 		return
 	}
 	download := s.Downloads[index]
-	if download.NeedsManualRetry {
-		s.runAction(func() error {
-			return s.Core.RetryTask(s.Ctx, download.ID)
-		}, "已重试下载")
-		return
-	}
 	id := download.ID
-	s.runAction(func() error {
+	s.runTaskAction(id, retryAction, "重试中", func() error {
+		if download.NeedsManualRetry {
+			return s.Core.RetryTask(s.Ctx, id)
+		}
 		err := s.Engine.Resume(id)
 		if err == downloader.ErrNotFound {
 			return s.Core.RetryPending(s.Ctx)
@@ -1222,7 +1304,7 @@ func (s *State) deleteConflictAndRetry(download Download) {
 	if !ok || !download.UnownedFile || download.ConflictPath == "" {
 		return
 	}
-	s.runAction(func() error {
+	s.runTaskAction(download.ID, retryAction, "处理中", func() error {
 		var err error
 		if download.NeedsManualRetry {
 			err = s.Core.RetryTaskAfterDeletingConflict(s.Ctx, download.ID, download.Folder, download.ConflictPath, func(task core.DownloadTask, path string) error {
@@ -1246,7 +1328,7 @@ func (s *State) stopDownload(index int) {
 		return
 	}
 	id := s.Downloads[index].ID
-	s.runAction(func() error { return s.Engine.Stop(id) }, "已停止分享")
+	s.runTaskAction(id, stopSharingAction, "停止中", func() error { return s.Engine.Stop(id) }, "已停止分享")
 }
 
 // removeDownload drops a task for good: the engine deletes the transfer and
@@ -1304,56 +1386,48 @@ func (s *State) removeDownloadTask(id string, redownload bool) error {
 	})
 }
 
-func (s *State) pauseDownloadGroup(animeID string) {
+func (s *State) changeDownloadBatch(group *downloadQueueGroup, pause bool) {
 	if s.Engine == nil || s.Busy {
 		return
 	}
-	var queued, running []string
+	var queued, ids []string
 	for _, d := range s.Downloads {
+		if group != nil && d.AnimeID != group.animeID {
+			continue
+		}
+		if !pause {
+			if downloadCanResume(d) {
+				ids = append(ids, d.ID)
+			}
+			continue
+		}
 		state := downloadState(d)
-		if d.AnimeID != animeID || !downloadCanPause(state) {
+		if !downloadCanPause(state) {
 			continue
 		}
 		if state == downloadsQueued {
 			queued = append(queued, d.ID)
 		} else {
-			running = append(running, d.ID)
+			ids = append(ids, d.ID)
 		}
 	}
 	// Pause waiting tasks before a freed slot lets them start transferring.
-	ids := append(queued, running...)
+	ids = append(queued, ids...)
 	if len(ids) == 0 {
 		return
 	}
+	verb := "暂停"
+	if !pause {
+		verb = "恢复"
+	}
 	s.Notice = ""
-	s.runAction(func() error {
-		failed, firstErr := s.batchDownloadIntent(ids, true)
-		if firstErr != nil {
-			return fmt.Errorf("已暂停 %d 个下载任务，另有 %d 个暂停未完全成功：%w", len(ids)-failed, failed, firstErr)
+	s.runButtonAction(batchButtonKey(group), verb+"中", func() error {
+		failed, err := s.batchDownloadIntent(ids, pause)
+		if err != nil {
+			return fmt.Errorf("已%s %d 个下载任务，另有 %d 个%s未完全成功：%w", verb, len(ids)-failed, failed, verb, err)
 		}
 		return nil
-	}, fmt.Sprintf("已暂停 %d 个下载任务", len(ids)))
-}
-
-func (s *State) pauseAllDownloads(paused bool) {
-	if s.Engine == nil {
-		return
-	}
-	var queued, ids []string
-	for _, d := range s.Downloads {
-		switch {
-		case paused && downloadState(d) == downloadsQueued:
-			queued = append(queued, d.ID)
-		case paused && downloadState(d) == downloadsDownloading:
-			ids = append(ids, d.ID)
-		case !paused && downloadInQueue(d) && !d.Failed && (d.Paused || (d.Stopped && d.Progress < 1)):
-			ids = append(ids, d.ID)
-		}
-	}
-	s.runAction(func() error {
-		_, err := s.batchDownloadIntent(append(queued, ids...), paused)
-		return err
-	}, "下载状态已更新")
+	}, fmt.Sprintf("已%s %d 个下载任务", verb, len(ids)))
 }
 
 func (s *State) batchDownloadIntent(ids []string, paused bool) (int, error) {

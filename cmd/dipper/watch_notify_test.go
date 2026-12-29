@@ -47,6 +47,7 @@ func TestUIEpisodeLibraryWatchProgressAndContinuePlay(t *testing.T) {
 
 	// Clicking the hero primary CTA resumes episode 2 at 754 seconds via mpv.
 	uiClick(t, tt, "继续观看 第 2 集 · 12:34")
+	uiRequireText(t, tt, "打开中")
 	drainUpdates := func() {
 		deadline := time.NewTimer(3 * time.Second)
 		defer deadline.Stop()
@@ -79,6 +80,7 @@ func TestUIEpisodeLibraryWatchProgressAndContinuePlay(t *testing.T) {
 	uiRequireText(t, tt, "未看 1 集", "观看 第 3 集")
 
 	// Clicking 全部标为已看 marks episode 3 watched and displays 已追平.
+	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, "全部标为已看")
 	tt.Frame()
 	uiRequireText(t, tt, "已追平")
@@ -137,6 +139,7 @@ func TestUIBatchWatchUndoRestoresResumePosition(t *testing.T) {
 	s.LibraryID = s.Subscriptions[0].ID
 	s.Downloads = []Download{{ID: "resume", AnimeID: s.AnimeID, Episode: "01", Progress: 1, WatchPosSec: 420, WatchDurSec: 1440}}
 	tt := newTestUI(t, s.view, 1320, 860)
+	uiClick(t, tt, "更多操作")
 	uiClick(t, tt, watchText.markAllWatched)
 	uiClick(t, tt, "撤销")
 	if d := s.Downloads[0]; d.Watched || d.WatchPosSec != 420 || d.WatchDurSec != 1440 {

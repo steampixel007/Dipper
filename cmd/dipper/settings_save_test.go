@@ -22,7 +22,9 @@ func TestUIProxyCustomDraftKeepsActiveSettingsUntilSave(t *testing.T) {
 	s.Core = kernel
 	tt := newTestUI(t, s.view, 1040, 720)
 	uiScrollTo(t, tt, "自定义")
+	uiRequireText(t, tt, "测试连接")
 	uiClick(t, tt, "自定义")
+	uiRequireText(t, tt, "测试连接", "保存代理")
 	if s.SaveError != "" {
 		t.Fatalf("opening the custom editor raised a save error: %s", s.SaveError)
 	}

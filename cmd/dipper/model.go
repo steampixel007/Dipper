@@ -208,11 +208,14 @@ type State struct {
 	refreshSnapshots                                   []downloader.Snapshot
 	KnownAnime                                         map[string]Anime
 	SourceLoading, DetailLoading, HistoryLoading, Busy bool
+	pendingActionKey, pendingActionText                string
+	pendingTasks                                       map[string]pendingTaskAction
 	SourceError, DetailError, HistoryError             string
 	EditID                                             string
 	LibraryID                                          string
 	LibraryReturn                                      string
 	LibraryMenuOpen                                    bool
+	libraryMenuShowsMarkAll                            bool
 	libraryPoster                                      libraryPosterNavigation
 	ProposedFolder                                     string
 	Backfill                                           bool
@@ -309,6 +312,7 @@ type State struct {
 	ManualVersion                   bool
 	UnclassifiedCount               int
 	CollectionCount                 int
+	versionOptionsOpen              bool
 	ShowAllVersions                 bool
 	ShowEpisodeDetails              bool
 	ShowOriginalTitles              bool

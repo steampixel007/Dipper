@@ -31,7 +31,7 @@ func (s *State) syncToasts(c *ui.Context) {
 		text := s.Notice
 		s.toastNoticeText, s.toastNoticeUndo = text, noticeHasUndo
 		timeout := toastNoticeDuration
-		if s.Busy || noticeHasUndo {
+		if s.exclusiveBusy() || noticeHasUndo {
 			timeout = -1
 		}
 		actionLabel := ""

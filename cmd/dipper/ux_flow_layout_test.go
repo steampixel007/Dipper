@@ -118,7 +118,7 @@ func TestUXDownloadsLargeTextKeepsGroupTitleReadable(t *testing.T) {
 	}
 	uiClick(t, tt, batch)
 	requireLayoutBound(t, tt, "确认删除 3 个任务和文件", 1040, 720)
-	uiClick(t, tt, "保留任务")
+	uiClick(t, tt, "取消")
 }
 
 func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
@@ -136,7 +136,7 @@ func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
 	s.Downloads[0].Title = strings.Repeat("超长的番剧标题和版本名称 ", 4) + "Long Latin Release Name 1080p HEVC"
 	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
-	for _, action := range []string{"保留任务", "确认删除并重新下载", "确认删除任务和文件"} {
+	for _, action := range []string{"取消", "确认删除并重新下载", "确认删除任务和文件"} {
 		bounds, ok := tt.Find(action)
 		if !ok {
 			t.Fatalf("missing %q; texts=%q", action, tt.Texts())
@@ -145,7 +145,7 @@ func TestUXRemoveDialogLargeTextKeepsAllDestructiveActions(t *testing.T) {
 			t.Fatalf("%q is outside the dialog viewport: %+v", action, bounds)
 		}
 	}
-	uiClick(t, tt, "保留任务")
+	uiClick(t, tt, "取消")
 	if s.RemovePrompt {
 		t.Fatal("cancelling the delete dialog did not keep the task")
 	}

@@ -186,14 +186,17 @@ func (s *State) detectPlayer() player.Detected {
 	return detected
 }
 
-func (s *State) launchExternalPlayer(target player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+func (s *State) playerLauncher() func(player.Detected, player.LaunchOptions) (*player.Session, error) {
 	if s.LaunchPlayer != nil {
-		return s.LaunchPlayer(target, opts)
+		return s.LaunchPlayer
 	}
 	if s.PlayerManager == nil {
 		s.PlayerManager = player.NewManager()
 	}
-	return s.PlayerManager.Launch(s.Ctx, target, opts)
+	manager, ctx := s.PlayerManager, s.Ctx
+	return func(target player.Detected, opts player.LaunchOptions) (*player.Session, error) {
+		return manager.Launch(ctx, target, opts)
+	}
 }
 
 func (s *State) flushActivePlayers() {
@@ -850,14 +853,19 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 		return
 	}
 	d := s.Downloads[index]
+	if s.taskBusy(d.ID) {
+		return
+	}
+	playFile := s.PlayFile
 	watchSnap := s.watchSnapshotForTask(d.ID)
 	groupSnap := s.snapshotPlaybackGroup(d.AnimeID, d.ID, d.Folder)
 	target := s.detectPlayer()
+	launch := s.playerLauncher()
 	notice := watchText.openedDefault
 	if target.Kind != player.KindNone {
 		notice = watchText.openedMPV
 	}
-	s.runAction(func() error {
+	s.runTaskAction(d.ID, playAction, "打开中", func() error {
 		files, err := s.Engine.PlayableFiles(d.ID)
 		if err != nil {
 			return err
@@ -902,7 +910,7 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 				isPrimary:      true,
 			}
 			router, playlist := s.buildPlaybackRouter(groupSnap, videoPath, primary, playable)
-			_, err := s.launchExternalPlayer(target, player.LaunchOptions{
+			_, err := launch(target, player.LaunchOptions{
 				FilePath:      videoPath,
 				ResumeSec:     resumeSec,
 				Playlist:      playlist,
@@ -911,10 +919,10 @@ func (s *State) playDownloadWithOptions(index int, fromStart bool) {
 			})
 			return err
 		}
-		if s.PlayFile == nil {
+		if playFile == nil {
 			return errors.New("未配置播放器")
 		}
-		if err := s.PlayFile(videoPath); err != nil {
+		if err := playFile(videoPath); err != nil {
 			return err
 		}
 		s.recordWatchProgress(d.ID, d.Folder, writeKey, 0, d.WatchDurSec, true)
@@ -937,10 +945,11 @@ func watchRecordFromSnapshot(watchByFile map[string]core.WatchRecord, taskHash, 
 }
 
 func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool) {
-	if s.Busy {
+	if s.taskBusy(taskHash) {
 		return
 	}
 	target := s.detectPlayer()
+	launch := s.playerLauncher()
 	if target.Kind == player.KindNone && s.PlayFile == nil {
 		return
 	}
@@ -950,12 +959,13 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 	}
 	groupSnap := s.snapshotPlaybackGroup(animeID, taskHash, folder)
 	relKey := watchRelativeFileKey(folder, path)
+	revision := s.filesRevision
 	playFile := s.PlayFile
 	notice := watchText.openedDefault
 	if target.Kind != player.KindNone {
 		notice = watchText.openedMPV
 	}
-	s.runAction(func() error {
+	s.runTaskAction(taskHash, playAction, "打开中", func() error {
 		var playable []string
 		if len(groupSnap.dialogFiles) > 0 {
 			playable = groupSnap.dialogFiles
@@ -990,7 +1000,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 				isPrimary:      isPrimary,
 			}
 			router, playlist := s.buildPlaybackRouter(groupSnap, path, primary, playable)
-			if _, err := s.launchExternalPlayer(target, player.LaunchOptions{
+			if _, err := launch(target, player.LaunchOptions{
 				FilePath:      path,
 				ResumeSec:     resumeSec,
 				Playlist:      playlist,
@@ -998,7 +1008,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 				OnProgress:    router.onProgress,
 			}); err != nil {
 				s.Update(func() {
-					if s.FilesOpen && s.FilesError == "" {
+					if s.FilesOpen && s.filesRevision == revision && s.FilesID == taskHash && s.FilesError == "" {
 						s.FilesError = err.Error()
 					}
 				})
@@ -1008,7 +1018,7 @@ func (s *State) playFileFromDialog(taskHash, folder, path string, fromStart bool
 		}
 		if err := playFile(path); err != nil {
 			s.Update(func() {
-				if s.FilesOpen && s.FilesError == "" {
+				if s.FilesOpen && s.filesRevision == revision && s.FilesID == taskHash && s.FilesError == "" {
 					s.FilesError = err.Error()
 				}
 			})

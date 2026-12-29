@@ -32,6 +32,10 @@ func (s *State) proxySettings(c *ui.Context) {
 	custom := proxyModes[s.ProxyMode] == proxy.ModeCustom
 	disabled := s.Busy || s.ProxyTesting
 	clearFeedback := func() { s.ProxyFeedback = "" }
+	testLabel := "测试连接"
+	if s.ProxyTesting {
+		testLabel = "测试中…"
+	}
 	proxyTestTransition := ui.ElementTransition{Duration: -1}
 	if !s.windowResized && !s.reducedMotion(c) {
 		proxyTestTransition = ui.ElementTransition{
@@ -49,7 +53,7 @@ func (s *State) proxySettings(c *ui.Context) {
 			})
 			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 				if !custom {
-					compactSecondary(c, "test-proxy", "测试", s.testProxy).
+					secondary(c, "test-proxy", testLabel, s.testProxy).
 						Disabled(disabled || s.Source == nil).
 						Transition(proxyTestTransition)
 				}
@@ -74,10 +78,10 @@ func (s *State) proxySettings(c *ui.Context) {
 					ui.TextInput(c.Key("proxy-password"), &s.proxyPassword).Label("代理密码").Placeholder("密码（可选）").Password().
 						Grow(1).MinWidth(120).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).
 						OnChange(clearFeedback).OnSubmit(s.saveProxy).Disabled(disabled)
-					compactSecondary(c, "test-proxy-custom", "测试", s.testProxy).
+					secondary(c, "test-proxy-custom", testLabel, s.testProxy).
 						Disabled(disabled || s.Source == nil || strings.TrimSpace(s.ProxyURL) == "").
 						Transition(proxyTestTransition)
-					secondary(c, "save-proxy", "保存", s.saveProxy).Label("保存代理").Disabled(disabled)
+					primary(c, "save-proxy", "保存代理", s.saveProxy).Disabled(disabled)
 				})
 			})
 			s.applyReducedReveal(c, "proxy-custom-panel", panel)

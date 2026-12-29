@@ -175,7 +175,7 @@ func TestUIEpisodeLibraryRecoveryResumesOnce(t *testing.T) {
 				engine.snapshot.Error = "transfer interrupted"
 			}
 			s, tt, updates := uxRecoveryFixture(t, engine)
-			button, notice := "继续", "下载状态已更新"
+			button, notice := "继续", "已恢复下载"
 			if tc.failed {
 				button, notice = "重试", "已重试下载"
 			}
@@ -255,7 +255,7 @@ func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
 		t.Fatalf("open-folder action opened %q, want %q", opened, folder)
 	}
 	uiRequireText(t, tt, "处理文件冲突", "删除冲突文件后无法恢复。")
-	uiClick(t, tt, "保留任务")
+	uiClick(t, tt, "取消")
 	if body, err := os.ReadFile(file); err != nil || string(body) != "old file" {
 		t.Fatalf("opening or cancelling confirmation deleted the file: %q, %v", body, err)
 	}
@@ -287,6 +287,22 @@ func TestUIEpisodeLibraryFileConflictOffersRecoveryActions(t *testing.T) {
 	}
 }
 
+func TestConflictRetryIsSeparateFromDeletion(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	fileConflictRenderFixture(s)
+	tt := newTestUI(t, s.view, 1040, 720)
+	uiClick(t, tt, "处理文件冲突 "+s.Downloads[0].ID)
+	remove := requireLayoutBound(t, tt, "确认删除冲突文件并重新下载", 1040, 720)
+	retry := requireLayoutBound(t, tt, "重试", 1040, 720)
+	if remove.Y+remove.H >= retry.Y {
+		t.Fatal("permanent file deletion shares the retry row")
+	}
+	uiClick(t, tt, "取消")
+	if s.RemovePrompt || !s.Downloads[0].Failed {
+		t.Fatal("cancelling changed the conflicting task")
+	}
+}
+
 func TestUIFileConflictActionsAtLargeText(t *testing.T) {
 	for _, page := range []string{"episodes", "downloads"} {
 		t.Run(page, func(t *testing.T) {
@@ -313,7 +329,7 @@ func TestUIFileConflictActionsAtLargeText(t *testing.T) {
 				t.Fatalf("open-folder action selected %q", opened)
 			}
 			uiScrollTo(t, tt, "确认删除冲突文件并重新下载")
-			uiClick(t, tt, "保留任务")
+			uiClick(t, tt, "取消")
 			uiScrollTo(t, tt, entryLabel)
 			uiClick(t, tt, entryLabel)
 			if !s.RemovePrompt || s.RemoveID != engine.snapshot.ID {
@@ -450,6 +466,11 @@ func TestUIEpisodeLibraryRecoveryBusyAndError(t *testing.T) {
 			if !s.Busy {
 				t.Fatal("in-flight recovery did not guard the interface")
 			}
+			progress := "恢复中"
+			if failed {
+				progress = "重试中"
+			}
+			uiRequireText(t, tt, progress)
 			uiClick(t, tt, button)
 			engine.mu.Lock()
 			calls = len(engine.commands)
@@ -571,7 +592,7 @@ func TestUIRemoveExplicitFilesConfirmationAndSafeCancel(t *testing.T) {
 	if !ok || !textOK || text.X < action.X || text.X+text.W > action.X+action.W+1 {
 		t.Fatalf("explicit files action truncates at 200%% text: action=%+v text=%+v", action, text)
 	}
-	uiClick(t, tt, "保留任务")
+	uiClick(t, tt, "取消")
 	if s.RemovePrompt || len(fileEngine.removed) != 0 {
 		t.Fatal("cancel dispatched deletion or retained the dialog")
 	}

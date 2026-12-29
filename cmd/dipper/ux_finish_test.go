@@ -78,10 +78,10 @@ func TestUXRemoveDialogExplainsFilesAndKeepsSafeAction(t *testing.T) {
 	tt := newTestUIWith(t, s.view, 1040, 720, ui.TesterOptions{Preferences: ui.Preferences{TextScale: 2, ReduceMotion: true}})
 
 	uiRequireText(t, tt, "删除任务和文件？", "已下载文件会一并删除，无法恢复。")
-	for _, action := range []string{"保留任务", "确认删除并重新下载", "确认删除任务和文件"} {
+	for _, action := range []string{"取消", "确认删除并重新下载", "确认删除任务和文件"} {
 		uiScrollTo(t, tt, action)
 	}
-	uiClick(t, tt, "保留任务")
+	uiClick(t, tt, "取消")
 	if s.RemovePrompt {
 		t.Fatal("keeping the task left the confirmation dialog open")
 	}

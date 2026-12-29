@@ -529,6 +529,7 @@ func (s *State) prepareAnimeDetail(id, from string) {
 	s.ManualVersion = false
 	s.UnclassifiedCount = 0
 	s.CollectionCount = 0
+	s.versionOptionsOpen = false
 	s.ShowAllVersions = false
 	s.showVersionTechnical = false
 	s.ShowEpisodeDetails = false
@@ -970,6 +971,7 @@ func (s *State) setGroup(index int) {
 	s.TitleManualInput = false
 	s.TitleShowAllSamples = false
 	s.ManualVersion = false
+	s.versionOptionsOpen = false
 	s.ShowAllVersions = false
 	s.showVersionTechnical = false
 	s.ShowEpisodeDetails = false

@@ -145,7 +145,7 @@ func TestUIDownloadsSharingOnlyHasNoBatchDownloadAction(t *testing.T) {
 	s.Downloads = s.Downloads[2:3]
 	tt := newTestUI(t, s.view, 1320, 860)
 	for _, label := range []string{"暂停全部下载", "继续全部下载"} {
-		if _, ok := tt.Find(label); ok {
+		if tt.HasText(label) {
 			t.Fatalf("sharing-only page offers an inapplicable %q action", label)
 		}
 	}
@@ -174,7 +174,7 @@ func TestUIDownloadsFinishedSharingCanBeManagedFromLibrary(t *testing.T) {
 				t.Fatalf("opening management changed tasks: tasks=%+v calls=%d error=%v", tasks, engine.calls, err)
 			}
 			if action == "cancel" {
-				uiClick(t, tester, "保留任务")
+				uiClick(t, tester, "取消")
 				if state.RemovePrompt || state.Busy {
 					t.Fatal("cancel kept the removal dialog or started work")
 				}

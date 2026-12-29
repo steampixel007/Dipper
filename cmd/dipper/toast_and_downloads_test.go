@@ -97,6 +97,19 @@ func TestUIGlobalToastVisibleAcrossPagesWithoutShiftingLayout(t *testing.T) {
 	})
 }
 
+func TestTransferTargetsMatchLibraryHeight(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	s.ReduceEffects = false
+	s.Downloads[0].Paused = true
+	tt := newTestUI(t, s.view, 1320, 860)
+	tt.Advance(time.Second)
+	for _, key := range []string{"pause-render-download-1", "pause-render-download-2", "stop-seed-render-download-3"} {
+		if hit := s.downloadListMotion.current.hits[key]; hit.H < 44 {
+			t.Errorf("%s has a %.0f DIP target, want at least 44", key, hit.H)
+		}
+	}
+}
+
 func TestUIDownloadsHierarchyAndAlwaysVisibleTransferActions(t *testing.T) {
 	t.Run("episode_and_version_lead_above_single_line_raw_title", func(t *testing.T) {
 		for _, appearance := range []string{appearanceLight, appearanceDark} {
