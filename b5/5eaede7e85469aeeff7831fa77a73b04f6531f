@@ -1,0 +1,53 @@
+internal/core/delivery_performance_test.go
+  s_72fb5a2c5dda5b::t_69504cf6b7ac65 37
+  s_72fb5a2c5dda5b::t_45c98269aaed3c 68-78,81-85,88-89,91-104,110,112-140,155-160
+  s_72fb5a2c5dda5b::t_086ce7e4b860d7 192-199
+  s_72fb5a2c5dda5b::t_8520f49f5f8a6d 67,79-80,90,105-109,111,141-154
+  s_72fb5a2c5dda5b::t_fe26bd87cd68f1 86-87,186-188,211-268,270
+  s_72fb5a2c5dda5b::t_9c370d74d58327 397,410-412
+  s_72fb5a2c5dda5b::t_25ba3b8e414d1f 64-66,161,178-185,189-191,200-210,269,271-272
+  s_72fb5a2c5dda5b::t_8b27983b391432 162-177
+internal/core/engine.go
+  s_72fb5a2c5dda5b::t_b072f856dfcc17 459,1131
+  s_72fb5a2c5dda5b::t_e2ad31463e762c 254,364,495,564,613,711,730,1009,1024,1569
+  s_72fb5a2c5dda5b::t_69504cf6b7ac65 280,371,388,467,500,569,616,664,737,1053,1148,1633
+  s_72fb5a2c5dda5b::t_9c370d74d58327 276,384,1138
+internal/core/release_performance_test.go
+  s_72fb5a2c5dda5b::t_f217f0e3b1ecf2 32-34,36-38,40-47
+  s_72fb5a2c5dda5b::t_5549dd67c84732 35,39
+internal/core/release_version.go
+  s_72fb5a2c5dda5b::t_1a821fbd050677 58-62,491,498-504,508,513,540
+  s_72fb5a2c5dda5b::t_65b69bd713df39 63-66
+internal/core/store.go
+  s_72fb5a2c5dda5b::t_e2ad31463e762c 466-477,538
+  s_72fb5a2c5dda5b::t_69504cf6b7ac65 495,497,502,507-514,518-519,521-524,526,528-532,540-546,550-561,563-564,569-572,581-582,745
+  s_72fb5a2c5dda5b::t_eb502e47163968 482,487-494,597-598,603-604,713,716
+  s_72fb5a2c5dda5b::t_b072f856dfcc17 34-35,415-417,515,517,520,525,527,533-537,539,547-549,562,565-568,576-578,704,708,710-712,714,744,858
+  s_72fb5a2c5dda5b::t_0598f06a01ec12 516
+  s_72fb5a2c5dda5b::t_9c370d74d58327 573-575,579-580,584-591,596,600,853
+  s_72fb5a2c5dda5b::t_8574cd3735294d 496
+internal/core/watch.go
+  s_72fb5a2c5dda5b::t_b072f856dfcc17 50-64
+  s_72fb5a2c5dda5b::t_eb502e47163968 66-73,84,90,97-100,105-106
+docs/subsystems/core.md
+  s_72fb5a2c5dda5b::t_8518599236fcc8 57-65,98-101
+internal/core/group_directory_test.go
+  s_72fb5a2c5dda5b::t_69504cf6b7ac65 156
+  s_72fb5a2c5dda5b::t_e2ad31463e762c 147
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b55eaede7e85469aeeff7831fa77a73b04f6531f",
+  "prompts": {},
+  "sessions": {
+    "s_72fb5a2c5dda5b": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bd0d-8b6d-73a0-8c45-dd5c87df8588",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
