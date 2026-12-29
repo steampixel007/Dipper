@@ -1,0 +1,19 @@
+cmd/dipper/toast_and_downloads_test.go
+  s_c82f925b92105e::t_51495fb77ca160 119-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "541e9e4c7a207f1656cc0dccbe5f59c7cdcc1ad2",
+  "prompts": {},
+  "sessions": {
+    "s_c82f925b92105e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c223-111a-7aa0-8f41-8f1402d4deaf",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
