@@ -47,8 +47,30 @@ func saveWatchRecord(ctx context.Context, tx *sql.Tx, rec WatchRecord) error {
 	return err
 }
 
+func compareWatch(record WatchRecord, key WatchTarget) int {
+	if record.TaskHash != key.TaskHash {
+		return strings.Compare(record.TaskHash, key.TaskHash)
+	}
+	return strings.Compare(record.FileKey, key.FileKey)
+}
+
+func queryWatch(ctx context.Context, tx *sql.Tx, key WatchTarget) (WatchRecord, error) {
+	record, exists, err := watchByKey(ctx, tx, key.TaskHash, key.FileKey)
+	if err == nil && !exists {
+		return WatchRecord{}, sql.ErrNoRows
+	}
+	return record, err
+}
+
 func readWatchRecords(ctx context.Context, tx *sql.Tx) ([]WatchRecord, error) {
-	return queryWatchRecords(ctx, tx, `SELECT body FROM core_watch ORDER BY task_hash, file_key`)
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM core_watch`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, nil
+	}
+	return queryWatchRecords(ctx, tx, count, `SELECT body FROM core_watch ORDER BY task_hash, file_key`)
 }
 
 func (c *Core) WatchRecordsForTask(ctx context.Context, taskHash string) ([]WatchRecord, error) {
@@ -59,29 +81,31 @@ func (c *Core) WatchRecordsForTask(ctx context.Context, taskHash string) ([]Watc
 	var records []WatchRecord
 	err = c.readTablesTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		records, err = queryWatchRecords(ctx, tx, `SELECT body FROM core_watch WHERE task_hash=? ORDER BY file_key`, hash)
+		records, err = queryWatchRecords(ctx, tx, 0, `SELECT body FROM core_watch WHERE task_hash=? ORDER BY file_key`, hash)
 		return err
 	})
 	return records, err
 }
 
-func queryWatchRecords(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]WatchRecord, error) {
+func queryWatchRecords(ctx context.Context, tx *sql.Tx, count int, query string, args ...any) ([]WatchRecord, error) {
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var records []WatchRecord
+	if count > 0 {
+		records = make([]WatchRecord, 0, count)
+	}
+	var b sql.RawBytes
 	for rows.Next() {
-		var b sql.RawBytes
 		if err := rows.Scan(&b); err != nil {
 			return nil, err
 		}
-		var rec WatchRecord
-		if err := json.Unmarshal(b, &rec); err != nil {
+		records = append(records, WatchRecord{})
+		if err := json.Unmarshal(b, &records[len(records)-1]); err != nil {
 			return nil, err
 		}
-		records = append(records, rec)
 	}
 	return records, rows.Err()
 }

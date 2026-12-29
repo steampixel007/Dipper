@@ -55,7 +55,15 @@ func requiredLiterals(expr *syntax.Regexp) []string {
 		var best []string
 		for _, part := range expr.Sub {
 			words := requiredLiterals(part)
-			if len(words) > 0 && (len(best) == 0 || len(words[0]) > len(best[0])) {
+			// Prefer a mandatory prefix like "bd" over common alternatives
+			// like "720", "1080" and "2160" in the same branch.
+			if len(words) == 0 {
+				continue
+			}
+			if len(words) == 1 && len(words[0]) >= 2 {
+				return words
+			}
+			if len(best) == 0 || len(words[0]) > len(best[0]) {
 				best = words
 			}
 		}
@@ -480,25 +488,29 @@ func scanReleaseResolutions(text string) (height int, ambiguous bool) {
 }
 
 func releaseLanguage(text string) SubtitleLanguage {
-	if strings.Contains(text, "gb") {
+	if strings.Contains(text, "gb") && releaseSizeGB.MatchString(text) {
 		text = releaseSizeGB.ReplaceAllString(text, " ")
 	}
 	if (strings.Contains(text, "无") || strings.Contains(text, "無") || strings.Contains(text, "生肉")) &&
 		releaseNoChineseSubtitles.MatchString(text) {
 		return SubtitleUnknown
 	}
-	hasTradChar := strings.Contains(text, "繁")
-	hasSimpChar := strings.Contains(text, "简") || strings.Contains(text, "簡")
-	if hasTradChar && hasSimpChar && releaseLanguageBoth.MatchString(text) {
+	trad := strings.Index(text, "繁")
+	simp := strings.Index(text, "简")
+	if alt := strings.Index(text, "簡"); alt >= 0 && (simp < 0 || alt < simp) {
+		simp = alt
+	}
+	// These expressions start at a script marker or its opening bracket.
+	if trad >= 0 && simp >= 0 && releaseLanguageBoth.MatchString(text[max(0, min(simp, trad)-1):]) {
 		return SubtitleSimplified | SubtitleTraditional
 	}
 	var language SubtitleLanguage
-	if (hasSimpChar && releaseLanguageSimple.MatchString(text)) ||
+	if (simp >= 0 && releaseLanguageSimple.MatchString(text[max(0, simp-1):])) ||
 		((strings.Contains(text, "zh") || strings.Contains(text, "chs") || strings.Contains(text, "gb")) && releaseLanguageASCII.MatchString(text)) ||
 		(strings.Contains(text, "sc") && releaseSimplifiedShort.MatchString(text)) {
 		language |= SubtitleSimplified
 	}
-	if (hasTradChar && releaseLanguageTraditional.MatchString(text)) ||
+	if (trad >= 0 && releaseLanguageTraditional.MatchString(text[max(0, trad-1):])) ||
 		(strings.Contains(text, "tc") && releaseTraditionalShort.MatchString(text) && !releaseCamera.MatchString(text)) ||
 		((strings.Contains(text, "zh") || strings.Contains(text, "cht") || strings.Contains(text, "big")) && releaseTraditionalASCII.MatchString(text)) {
 		language |= SubtitleTraditional
@@ -525,7 +537,7 @@ func ParseReleaseVersion(title string) ReleaseVersion {
 }
 
 func parseReleaseVersionNormalized(text string) ReleaseVersion {
-	if strings.ContainsAny(text, "【】_") {
+	if strings.Contains(text, "_") || strings.Contains(text, "【") || strings.Contains(text, "】") {
 		text = releaseTextNormalizer.Replace(text)
 	}
 	text = stripLeadingGroupPrefix(text)

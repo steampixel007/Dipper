@@ -54,6 +54,15 @@ checkpoint. Read-only paths use `c.readTx` or `c.readTablesTx`,
 which roll back without committing or advancing the snapshot revision. Two
 connections would let two read-modify-write cycles interleave and lose one.
 
+Full snapshots reuse ordered task and watch rows under `c.mu`. Task writes
+invalidate their hashes before executing, so even a rollback forces a fresh
+read. Watch commits invalidate the affected task/file keys. Only read
+transactions refill these caches. A small change reloads the affected keys
+and merges them in primary-key order. More than 64 keys or one quarter of
+the cached rows triggers a full scan. Snapshots, task lists and startup
+replay copy the slices before releasing the lock. This trades resident
+memory for less decoding when the library changes.
+
 `diskState` keeps subscriptions in a map keyed by subscription ID and anime in a
 map keyed by anime ID. A `Subscription.Items` map is keyed by the resource's
 identity (`resourceKey`), not by position.
@@ -86,6 +95,10 @@ reuses the cached parse of the title. Future RSS checks use the same parser
 and comparison. At initialization the parser extracts required literals from
 label expressions. It can skip a regular expression only when every possible
 literal alternative is absent. Patterns without such a guarantee run normally.
+When several literals qualify, a required prefix such as `bd` can rule out
+a source label even if the title contains a common resolution like `1080`.
+Script-specific subtitle expressions start scanning at the first possible
+marker, including the preceding byte for an opening bracket.
 
 Follow checks skip newly discovered collections using the parsed `Collection`
 field, even if the saved rule matches them. A skipped collection is recorded

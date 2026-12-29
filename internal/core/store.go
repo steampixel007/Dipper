@@ -31,6 +31,8 @@ type Core struct {
 	revision      uint64
 	stateRevision uint64
 	stateCache    *diskState
+	tasks         rowCache[string, TaskRecord]
+	watch         rowCache[WatchTarget, WatchRecord]
 	// Readers may still be using an earlier snapshot after we publish a new one.
 	deliveryCache *deliverySnapshot
 	updates       refreshHistory
@@ -410,6 +412,9 @@ func (c *Core) commitTx(ctx context.Context, changes commitChanges, fn func(*sql
 	}
 	c.updates.record(c.revision, changes)
 	if changes.progress != nil && len(*changes.progress) > 0 {
+		for _, update := range *changes.progress {
+			c.watch.invalidate(WatchTarget{TaskHash: update.TaskHash, FileKey: update.FileKey})
+		}
 		return nil
 	}
 	if changes.checked != nil && c.deliveryCache != nil {
@@ -458,42 +463,147 @@ func saveState(ctx context.Context, tx *sql.Tx, state *diskState) error {
 	return err
 }
 
-func taskByHash(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
+func (c *Core) taskByHash(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
+	if _, dirty := c.tasks.dirty[hash]; c.tasks.rows != nil && !dirty {
+		i, found := slices.BinarySearchFunc(c.tasks.rows, hash, compareTaskHash)
+		if !found {
+			return TaskRecord{}, sql.ErrNoRows
+		}
+		return c.tasks.rows[i], nil
+	}
+	return queryTask(ctx, tx, hash)
+}
+
+func queryTask(ctx context.Context, tx *sql.Tx, hash string) (TaskRecord, error) {
 	var body []byte
 	var r TaskRecord
 	err := tx.QueryRowContext(ctx, `SELECT body FROM core_tasks WHERE hash=?`, hash).Scan(&body)
 	if err == nil {
-		err = json.Unmarshal(body, &r)
+		err = decodeTask(hash, body, &r)
 	}
 	return r, err
 }
 
-func saveTask(ctx context.Context, tx *sql.Tx, r TaskRecord) error {
+func decodeTask(hash string, body []byte, record *TaskRecord) error {
+	if err := json.Unmarshal(body, record); err != nil {
+		return err
+	}
+	if record.Task.Hash != hash {
+		return fmt.Errorf("invalid task hash for %q", hash)
+	}
+	return nil
+}
+
+func (c *Core) saveTask(ctx context.Context, tx *sql.Tx, r TaskRecord) error {
 	body, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
+	c.tasks.invalidate(r.Task.Hash)
 	_, err = tx.ExecContext(ctx, `INSERT INTO core_tasks(hash,body) VALUES(?,?) ON CONFLICT(hash) DO UPDATE SET body=excluded.body`, r.Task.Hash, body)
 	return err
 }
 
+func (c *Core) deleteTask(ctx context.Context, tx *sql.Tx, hash string) error {
+	c.tasks.invalidate(hash)
+	_, err := tx.ExecContext(ctx, `DELETE FROM core_tasks WHERE hash=?`, hash)
+	return err
+}
+
+// Only read transactions refill the cache. Invalidating even on rollback is
+// safe: the next read sees the last committed row, including JSON defaults.
+type rowCache[K comparable, R any] struct {
+	rows  []R
+	dirty map[K]struct{}
+}
+
+func (cache *rowCache[K, R]) invalidate(key K) {
+	if cache.rows == nil {
+		return
+	}
+	if cache.dirty == nil {
+		cache.dirty = make(map[K]struct{})
+	}
+	cache.dirty[key] = struct{}{}
+}
+
+// The returned rows are borrowed under c.mu. Snapshots escaping the lock
+// must own their slices. Large batches use one ordered scan instead of
+// repeatedly moving the tail of the slice on insert and delete.
+func (cache *rowCache[K, R]) load(ctx context.Context, tx *sql.Tx,
+	all func(context.Context, *sql.Tx) ([]R, error),
+	one func(context.Context, *sql.Tx, K) (R, error),
+	compare func(R, K) int,
+) ([]R, error) {
+	if cache.rows == nil || len(cache.dirty) > min(64, len(cache.rows)/4) {
+		rows, err := all(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		cache.rows = rows
+		cache.dirty = nil
+		return rows, nil
+	}
+	for key := range cache.dirty {
+		record, err := one(ctx, tx, key)
+		i, found := slices.BinarySearchFunc(cache.rows, key, compare)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			if found {
+				cache.rows = slices.Delete(cache.rows, i, i+1)
+			}
+		case err != nil:
+			return nil, err
+		case found:
+			cache.rows[i] = record
+		default:
+			cache.rows = slices.Insert(cache.rows, i, record)
+		}
+		delete(cache.dirty, key)
+	}
+	return cache.rows, nil
+}
+
+func (c *Core) tasksLocked(tx *sql.Tx) ([]TaskRecord, error) {
+	return c.tasks.load(context.Background(), tx, readTasks, queryTask, compareTaskHash)
+}
+
+func compareTaskHash(record TaskRecord, hash string) int {
+	return strings.Compare(record.Task.Hash, hash)
+}
+
+// Writers may see uncommitted changes, so only borrow a clean cache.
+func (c *Core) tasksInWriteTx(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
+	if c.tasks.rows != nil && len(c.tasks.dirty) == 0 {
+		return c.tasks.rows, nil
+	}
+	return readTasks(ctx, tx)
+}
+
 func readTasks(ctx context.Context, tx *sql.Tx) ([]TaskRecord, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT body FROM core_tasks ORDER BY hash`)
+	var count int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM core_tasks`).Scan(&count); err != nil {
+		return nil, err
+	}
+	if count == 0 {
+		return nil, nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT hash,body FROM core_tasks ORDER BY hash`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var tasks []TaskRecord
+	tasks := make([]TaskRecord, 0, count)
+	var hash string
+	var b sql.RawBytes
 	for rows.Next() {
-		var b sql.RawBytes
-		if err := rows.Scan(&b); err != nil {
+		if err := rows.Scan(&hash, &b); err != nil {
 			return nil, err
 		}
-		var r TaskRecord
-		if err := json.Unmarshal(b, &r); err != nil {
+		tasks = append(tasks, TaskRecord{})
+		if err := decodeTask(hash, b, &tasks[len(tasks)-1]); err != nil {
 			return nil, err
 		}
-		tasks = append(tasks, r)
 	}
 	return tasks, rows.Err()
 }
@@ -591,14 +701,19 @@ func (c *Core) snapshotLocked(includeWatch bool) (State, error) {
 	for _, sub := range s.Subscriptions {
 		out.Subscriptions = append(out.Subscriptions, cloneSubscription(sub))
 	}
-	out.Tasks, err = readTasks(context.Background(), tx)
+	tasks, err := c.tasksLocked(tx)
 	if err != nil {
 		return out, err
 	}
+	out.Tasks = slices.Clone(tasks)
 	if includeWatch {
-		out.Watch, err = readWatchRecords(context.Background(), tx)
+		records, err := c.watch.load(context.Background(), tx, readWatchRecords, queryWatch, compareWatch)
+		if err != nil {
+			return out, err
+		}
+		out.Watch = slices.Clone(records)
 	}
-	return out, err
+	return out, nil
 }
 
 func (c *Core) GetSettings() (Settings, error) {
@@ -626,8 +741,8 @@ func (c *Core) Subscriptions() ([]Subscription, error) {
 func (c *Core) ListTasks() ([]TaskRecord, error) {
 	var out []TaskRecord
 	err := c.readTablesTx(context.Background(), func(tx *sql.Tx) error {
-		var err error
-		out, err = readTasks(context.Background(), tx)
+		tasks, err := c.tasksLocked(tx)
+		out = slices.Clone(tasks)
 		return err
 	})
 	return out, err
@@ -735,12 +850,12 @@ func animeDirectory(s *diskState, a Anime) string {
 	return dir
 }
 
-func groupDirectory(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subscription) (string, error) {
+func (c *Core) groupDirectory(ctx context.Context, tx *sql.Tx, s *diskState, sub *Subscription) (string, error) {
 	anime := s.Anime[sub.Anime.ID]
 	if dir := anime.GroupDirectories[sub.Group.ID]; dir != "" {
 		return dir, nil
 	}
-	tasks, err := readTasks(ctx, tx)
+	tasks, err := c.tasksInWriteTx(ctx, tx)
 	if err != nil {
 		return "", err
 	}
