@@ -98,14 +98,26 @@ func TestUIGlobalToastVisibleAcrossPagesWithoutShiftingLayout(t *testing.T) {
 }
 
 func TestTransferTargetsMatchLibraryHeight(t *testing.T) {
-	s := uiFixture(t, "downloads")
-	s.ReduceEffects = false
-	s.Downloads[0].Paused = true
-	tt := newTestUI(t, s.view, 1320, 860)
-	tt.Advance(time.Second)
-	for _, key := range []string{"pause-render-download-1", "pause-render-download-2", "stop-seed-render-download-3"} {
-		if hit := s.downloadListMotion.current.hits[key]; hit.H < 44 {
-			t.Errorf("%s has a %.0f DIP target, want at least 44", key, hit.H)
+	for _, tc := range []struct {
+		label    string
+		progress float64
+		paused   bool
+		failed   bool
+	}{
+		{label: "继续", progress: .43, paused: true},
+		{label: "暂停", progress: .43},
+		{label: "停止分享", progress: 1},
+		{label: "重试", failed: true},
+	} {
+		// Keep the target fully visible regardless of platform font metrics.
+		s := uiFixture(t, "downloads")
+		s.Downloads = s.Downloads[:1]
+		d := &s.Downloads[0]
+		d.Progress, d.Paused, d.Failed = tc.progress, tc.paused, tc.failed
+		tt := newTestUI(t, s.view, 1040, 720)
+		button, ok := tt.AccessByRole(ui.RoleButton, tc.label)
+		if !ok || button.Bounds.H < 44 {
+			t.Errorf("%s has a %.0f DIP target, want at least 44", tc.label, button.Bounds.H)
 		}
 	}
 }
