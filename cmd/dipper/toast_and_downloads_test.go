@@ -116,8 +116,13 @@ func TestTransferTargetsMatchLibraryHeight(t *testing.T) {
 		d.Progress, d.Paused, d.Failed = tc.progress, tc.paused, tc.failed
 		tt := newTestUI(t, s.view, 1040, 720)
 		button, ok := tt.AccessByRole(ui.RoleButton, tc.label)
-		if !ok || button.Bounds.H < 44 {
-			t.Errorf("%s has a %.0f DIP target, want at least 44", tc.label, button.Bounds.H)
+		if !ok {
+			t.Fatalf("missing transfer button %q", tc.label)
+		}
+		// MyGo subtracts float32 screen coordinates to get the visual height.
+		const tolerance = 0.001
+		if button.Bounds.H < 44-tolerance {
+			t.Errorf("%s has a %.6f DIP target, want at least 44", tc.label, button.Bounds.H)
 		}
 	}
 }
