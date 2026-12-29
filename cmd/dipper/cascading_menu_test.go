@@ -53,8 +53,8 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 			t.Fatal("clicking library menu trigger did not open cascading menu")
 		}
 		subTrigger := requireLayoutBound(t, tt, "文件与记录", 1320, 860)
-		cancelItem := requireLayoutBound(t, tt, "取消追番", 1320, 860)
-		return s, tt, subTrigger, cancelItem
+		nextItem := requireLayoutBound(t, tt, watchText.markAllWatched, 1320, 860)
+		return s, tt, subTrigger, nextItem
 	}
 
 	t.Run("open_close_delays_with_reduced_motion", func(t *testing.T) {
@@ -101,7 +101,7 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 	})
 
 	t.Run("safe_triangle_protection", func(t *testing.T) {
-		_, tt, subTrigger, cancelItem := openHeroMenu(t, true)
+		_, tt, subTrigger, nextItem := openHeroMenu(t, true)
 		subLabel := "打开番剧文件夹"
 
 		// Click opens submenu immediately (no 120 ms wait).
@@ -113,34 +113,34 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 		if subItem.X < subTrigger.X {
 			dir = -1
 		}
-		// Start on the far side of subTrigger so diagonal step across cancelItem moves toward submenu.
+		// Start on the far side of subTrigger so diagonal step across nextItem moves toward submenu.
 		startX := subTrigger.X + subTrigger.W/2 - dir*40
 		tt.Move(startX, subTrigger.Y+subTrigger.H/2)
 		tt.Frame()
 
-		// Step diagonally onto cancelItem (below subTrigger) moving toward submenu edge:
+		// Step diagonally onto nextItem (below subTrigger) moving toward submenu edge:
 		// inside the safe triangle -> submenu MUST stay open!
 		diagX := startX + dir*90
-		diagY := cancelItem.Y + cancelItem.H/2
+		diagY := nextItem.Y + nextItem.H/2
 		tt.Move(diagX, diagY)
 		tt.Advance(40 * time.Millisecond)
 		if _, ok := tt.Find(subLabel); !ok {
 			t.Fatal("moving diagonally inside safe triangle closed submenu prematurely")
 		}
 
-		// Stopping inside parent menu on cancelItem for > 120 ms lets cancelItem take over.
+		// Stopping inside parent menu on nextItem for > 120 ms lets nextItem take over.
 		tt.Advance(140 * time.Millisecond)
 		if err := tt.Click(subLabel); err == nil {
 			t.Fatal("stopping inside parent menu past open delay did not hand over to hovered item")
 		}
 
-		// Re-open submenu and move AWAY from submenu (outside safe triangle) onto cancelItem:
+		// Re-open submenu and move AWAY from submenu (outside safe triangle) onto nextItem:
 		// must yield immediately!
 		tt.ClickAt(subTrigger.X+subTrigger.W/2, subTrigger.Y+subTrigger.H/2)
 		requireLayoutBound(t, tt, subLabel, 1320, 860)
 		tt.Move(subTrigger.X+subTrigger.W/2, subTrigger.Y+subTrigger.H/2)
 		tt.Frame()
-		tt.Move(subTrigger.X+subTrigger.W/2-dir*30, cancelItem.Y+cancelItem.H/2)
+		tt.Move(subTrigger.X+subTrigger.W/2-dir*30, nextItem.Y+nextItem.H/2)
 		tt.Frame()
 		if err := tt.Click(subLabel); err == nil {
 			t.Fatal("moving outside safe triangle onto sibling did not close submenu immediately")
@@ -206,6 +206,87 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 			t.Fatal("second Escape did not close the parent menu and restore the trigger's focus")
 		}
 	})
+}
+
+func TestLibraryMenuKeepsTargetsAcrossWatchUpdates(t *testing.T) {
+	for _, input := range []string{"pointer", "keyboard"} {
+		t.Run(input, func(t *testing.T) {
+			s := uiFixture(t, "episodes")
+			s.LibraryID = s.Subscriptions[0].ID
+			s.Update = func(update func()) { update() }
+			tt := newTestUI(t, s.view, 1320, 860)
+			uiClick(t, tt, "更多操作")
+			mark := requireLayoutBound(t, tt, watchText.markAllWatched, 1320, 860)
+			cancel := requireLayoutBound(t, tt, "取消追番", 1320, 860)
+			x, y := mark.X+mark.W/2, mark.Y+mark.H/2
+			if input == "pointer" {
+				tt.Move(x, y)
+			} else {
+				tt.Key(0, ui.KeyUp)
+				if !tt.Focused("取消追番") {
+					t.Fatal("could not select the last item")
+				}
+			}
+			d := s.Downloads[2]
+			s.recordWatchProgress(d.ID, d.Folder, "", 0, 1440, true)
+			tt.Frame()
+			tt.Advance(300 * time.Millisecond)
+			if current, _ := tt.Find("取消追番"); current != cancel {
+				t.Fatalf("watch progress moved cancel from %+v to %+v", cancel, current)
+			}
+			if input == "pointer" {
+				tt.ClickAt(x, y)
+				if len(s.Subscriptions) != 2 || s.undoNotice != "" {
+					t.Fatal("the former mark-all target dispatched a different action")
+				}
+			} else {
+				tt.Key(0, ui.KeyRight)
+				if !tt.Focused("取消追番") {
+					t.Fatal("last item lost focus after the watch update")
+				}
+				tt.Key(0, ui.KeyUp)
+				if !tt.Focused("文件与记录") {
+					t.Fatal("the unavailable mark-all action is still selectable")
+				}
+			}
+			if s.LibraryMenuOpen {
+				tt.Key(0, ui.KeyEscape)
+			}
+			tt.Advance(300 * time.Millisecond)
+			uiClick(t, tt, "更多操作")
+			if tt.HasText(watchText.markAllWatched) {
+				t.Fatal("reopening the menu retained an obsolete action")
+			}
+		})
+	}
+}
+
+func TestCascadingMenuTracksReorderedKeys(t *testing.T) {
+	items := []cascadingMenuItem{
+		{Key: "first", Label: "First"},
+		{Key: "files", Label: "Files", Submenu: []cascadingMenuItem{{Key: "folder", Label: "Folder"}}},
+		{Key: "last", Label: "Last"},
+	}
+	open := true
+	tt := newTestUI(t, func(c *ui.Context) {
+		anchor := ui.Button(c.Key("trigger"), "Menu")
+		cascadingMenu(c, "menu", anchor, &open, true, false, items)
+	}, 640, 480)
+	for i := 0; i < len(items) && !tt.Focused("Files"); i++ {
+		tt.Key(0, ui.KeyDown)
+	}
+	items = items[1:]
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	if !tt.Focused("Folder") {
+		t.Fatal("right arrow did not open the reordered Files submenu")
+	}
+	items = items[1:]
+	tt.Frame()
+	tt.Key(0, ui.KeyRight)
+	if !tt.Focused("Last") {
+		t.Fatal("removing the active submenu did not restore a valid target")
+	}
 }
 
 func TestUICascadingMenuKeepsFlippedAnchorAndStableHitTargets(t *testing.T) {

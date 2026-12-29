@@ -24,11 +24,52 @@ type versionTestRelease struct {
 	size  int
 }
 
+func TestMissingLanguageRecoveryKeepsVersionsExpanded(t *testing.T) {
+	for _, tc := range []struct{ name, label string }{{"all", "查看全部语言"}, {"simplified", "简体"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := uiFixture(t, "detail")
+			s.Subscriptions, s.Downloads = nil, nil
+			s.VersionLanguage = core.SubtitleTraditional
+			s.setupVersions()
+			tt := newTestUI(t, s.view, 1320, 860)
+			uiRequireText(t, tt, "查看全部语言")
+			uiClick(t, tt, tc.label)
+			if !tt.HasText("720p · 简体中文") || !tt.HasText("1080p · 简体中文") || !tt.HasText("收起选项") {
+				t.Fatal("language recovery hid the alternate versions")
+			}
+			uiClick(t, tt, "省空间")
+			uiClick(t, tt, "收起选项")
+			if !tt.HasText("调整版本") || tt.HasText("省空间") || s.Rule.Version == nil || s.Rule.Version.Height != 720 {
+				t.Fatal("explicit collapse did not keep the chosen preference")
+			}
+		})
+	}
+}
+
+func TestVersionSummaryKeepsChosenVersion(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	s.setupVersions()
+	tt := newTestUI(t, s.view, 1040, 720)
+	if tt.HasText("720p") || tt.HasText("省空间") {
+		t.Fatal("the initial recommendation still shows other versions and preferences")
+	}
+	uiRequireText(t, tt, "1080p · 简体中文", "下载并追番")
+	uiClick(t, tt, "调整版本")
+	uiClick(t, tt, "720p · 简体中文")
+	uiClick(t, tt, "收起选项")
+	uiRequireText(t, tt, "720p · 简体中文", "下载并追番")
+	if s.Rule.Version == nil || s.Rule.Version.Height != 720 || tt.HasText("1080p") || tt.HasText("省空间") {
+		t.Fatal("collapsing the options lost the manual selection")
+	}
+}
+
 func TestUIVersionTechnicalDetailsDisclosure(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Subscriptions, s.Downloads = nil, nil
 	s.setupVersions()
 	tt := newTestUI(t, s.view, 1320, 1000)
+	uiClick(t, tt, "调整版本")
 	var technical []string
 	for _, version := range s.Versions {
 		if label := versionTechLabel(version.ReleaseVersion); label != "" {
@@ -215,6 +256,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 				width = 960
 			}
 			tt := newTestUI(t, s.view, width, 1000)
+			uiClick(t, tt, "调整版本")
 			var expected []string
 			if mode == "recommended" {
 				uiClick(t, tt, "简体")

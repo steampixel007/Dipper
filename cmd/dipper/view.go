@@ -151,23 +151,17 @@ func (s *State) disclosureToggle(c *ui.Context, key, text, accessLabel string, o
 }
 
 func secondary(c *ui.Context, key, label string, action func()) ui.Element {
-	pal := colors(c)
-	b := tactile(ui.Button(c.Key(key), label)).
-		MinHeight(buttonHeight(c)).
-		Radius(radiusControl).
-		Padding(controlPaddingY, controlPaddingX).
-		Gap(controlGap).
-		FontSize(textSize(c, textControl)).
-		FontWeight(500).
-		Background(pal.surface).
-		Border(1, pal.controlBorder).
-		TextColor(pal.ink).
-		OnClick(action)
-	applyControlShadow(c, b)
-	if b.Hovered() {
-		b.Background(pal.surfaceHover).BorderColor(pal.controlBorderHover)
-	}
-	return b
+	return compactSecondary(c, key, label, action).
+		MinHeight(buttonHeight(c)).Radius(radiusControl).Padding(controlPaddingY, controlPaddingX)
+}
+
+func rowAction(c *ui.Context, key, label string, action func()) ui.Element {
+	return compactSecondary(c, key, label, action).
+		MinHeight(rowActionHeight(c)).MinWidth(88).Radius(radiusControl).Shrink(0)
+}
+
+func destructive(c *ui.Context, key, label string, action func()) ui.Element {
+	return secondary(c, key, label, action).TextColor(colors(c).errorInk)
 }
 
 func compactSecondary(c *ui.Context, key, label string, action func()) ui.Element {
@@ -189,15 +183,53 @@ func compactSecondary(c *ui.Context, key, label string, action func()) ui.Elemen
 	return b
 }
 
-func primary(c *ui.Context, key, label string, action func()) ui.Element {
-	return tactile(ui.PrimaryButton(c.Key(key), label)).
+func primaryControl(c *ui.Context, key string) ui.Element {
+	return tactile(ui.PrimaryButton(c.Key(key), "")).
 		MinHeight(buttonHeight(c)).
 		Radius(radiusControl).
 		Padding(controlPaddingY, controlPaddingX).
 		Gap(controlGap).
+		Center().
 		FontSize(textSize(c, textControl)).
-		FontWeight(500).
-		OnClick(action)
+		FontWeight(500)
+}
+
+func primary(c *ui.Context, key, label string, action func()) ui.Element {
+	return primaryControl(c, key).Children(func() {
+		ui.Text(c, label).SingleLine()
+	}).OnClick(action)
+}
+
+func (s *State) backButton(c *ui.Context, key, label string, escape bool, leave func(bool)) ui.Element {
+	pal := colors(c)
+	back := ui.ButtonBase(c.Key(key)).Label(label).
+		MinHeight(buttonHeight(c)).Padding(8, 12, 8, 4).Gap(controlGap).AlignItems(ui.Center).Radius(radiusSmall).
+		FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
+	s.applyBackKeyShortcuts(back, escape)
+	if back.Hovered() || back.FocusVisible() {
+		back.Background(pal.chrome).TextColor(pal.ink)
+	}
+	return tactile(back).Children(func() {
+		icon(c, "back")
+		ui.Text(c, label)
+	}).OnClick(func() { leave(back.FocusVisible()) })
+}
+
+func (s *State) detailBackButton(c *ui.Context) ui.Element {
+	label := "返回番剧列表"
+	switch s.DetailReturn {
+	case "following":
+		label = "返回我的追番"
+	case "downloads":
+		label = "返回下载"
+	case "settings":
+		label = "返回设置"
+	case browseDetailReturn:
+		label = "返回番剧详情"
+	}
+	back := s.backButton(c, "back-browse", label, false, s.leaveDetail)
+	s.focusDetailBack(back)
+	return back
 }
 
 func iconButton(c *ui.Context, key, label, name string, action func()) ui.Element {
@@ -574,7 +606,12 @@ func (s *State) view(c *ui.Context) {
 			}
 		}
 		if s.Page == "detail" || s.Page == "episodes" || (s.Page == "downloads" && s.DownloadHistory) {
+			changingGroup := s.Page == "detail" && s.ChoosingGroup && s.hasGroup()
 			goBack := func() {
+				if changingGroup {
+					s.closeDetailGroupPicker(true)
+					return
+				}
 				switch s.Page {
 				case "detail":
 					s.leaveDetail(true)
@@ -588,7 +625,7 @@ func (s *State) view(c *ui.Context) {
 			}
 			backMod, backKey := s.backShortcut()
 			c.OnShortcut(backMod, backKey, goBack)
-			if (s.Page == "episodes" && !s.LibraryMenuOpen) || (s.Page == "downloads" && s.DownloadHistory) {
+			if changingGroup || (s.Page == "episodes" && !s.LibraryMenuOpen) || (s.Page == "downloads" && s.DownloadHistory) {
 				c.OnShortcut(0, ui.KeyEscape, goBack)
 			}
 		}
@@ -1266,7 +1303,6 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 	segPadX := float32(12)
 	rowGap := float32(8)
 	if split {
-		yearWidth = max(float32(80), textSize(c, textControl)*5.6)
 		segPadX = 8
 		rowGap = 4
 	} else if windowWidth <= 1080 {
@@ -1771,28 +1807,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 	fromPoster = fromPoster && nav.fromNewResources && nav.animeID == a.ID
 	ui.Column(c).FillWidth().Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			backLabel := "返回番剧列表"
-			if s.DetailReturn == "following" {
-				backLabel = "返回我的追番"
-			} else if s.DetailReturn == "downloads" {
-				backLabel = "返回下载"
-			} else if s.DetailReturn == "settings" {
-				backLabel = "返回设置"
-			} else if s.DetailReturn == browseDetailReturn {
-				backLabel = "返回番剧详情"
-			}
-			back := ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
-				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
-				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
-			s.applyBackKeyShortcuts(back, false)
-			if back.Hovered() {
-				back.Background(pal.chrome).TextColor(pal.ink)
-			}
-			tactile(back).Children(func() {
-				icon(c, "back")
-				ui.Text(c, backLabel)
-			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
-			s.focusDetailBack(back)
+			s.detailBackButton(c)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			coverBox := ui.Box(c.Key("resources-cover-" + a.ID)).Radius(coverRadius).
@@ -1840,7 +1855,7 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 						s.OnlyNew = false
 						s.detailStepNav = detailStepNavigation{animeID: a.ID}
 						s.requestDetailStepFocus("group-picker", reselect.FocusVisible())
-					}).TextColor(pal.accentInk).Disabled(s.Busy)
+					}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
 				})
 			})
 		})
@@ -1852,28 +1867,7 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
 	ui.Column(c).Padding(20, pageInsetX(c), 16).Gap(16).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			backLabel := "返回番剧列表"
-			if s.DetailReturn == "following" {
-				backLabel = "返回我的追番"
-			} else if s.DetailReturn == "downloads" {
-				backLabel = "返回下载"
-			} else if s.DetailReturn == "settings" {
-				backLabel = "返回设置"
-			} else if s.DetailReturn == browseDetailReturn {
-				backLabel = "返回番剧详情"
-			}
-			back := ui.ButtonBase(c.Key("back-browse")).Label(backLabel).
-				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
-				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
-			s.applyBackKeyShortcuts(back, false)
-			if back.Hovered() {
-				back.Background(pal.chrome).TextColor(pal.ink)
-			}
-			tactile(back).Children(func() {
-				icon(c, "back")
-				ui.Text(c, backLabel)
-			}).OnClick(func() { s.leaveDetail(back.FocusVisible()) })
-			s.focusDetailBack(back)
+			s.detailBackButton(c)
 		})
 		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
 			coverBox := ui.Box(c.Key("detail-cover-" + a.ID)).Radius(coverRadius).
@@ -1910,7 +1904,7 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 							s.WordOpen = false
 							s.Rule = Rule{}
 							s.OnlyNew = false
-						}).TextColor(pal.accentInk).Disabled(s.Busy)
+						}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
 					})
 				case s.Backfill:
 					statusPill(c, "下载已有资源", pal.accentInk, pal.accentWash).AlignSelf(ui.Start)
@@ -1931,7 +1925,7 @@ func (s *State) detailGroups(c *ui.Context) {
 		s.clearReducedReveal("detail-group-picker")
 		s.clearReducedReveal("detail-group-selected")
 		ui.Text(c, s.DetailError).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-		compactSecondary(c, "retry-detail", "重试加载字幕组", s.refreshDetail).Disabled(s.Busy)
+		compactSecondary(c, "retry-detail", "重试加载字幕组", s.refreshDetail).Disabled(s.exclusiveBusy())
 	} else if !s.hasGroup() || s.ChoosingGroup {
 		s.clearReducedReveal("detail-group-selected")
 		picker := ui.Column(c.Key("detail-group-picker")).FillWidth().Gap(12).Transition(s.collapseShiftTransition(c)).Children(func() {
@@ -1947,7 +1941,7 @@ func (s *State) detailGroups(c *ui.Context) {
 				var changeBtn ui.Element
 				changeBtn = compactQuiet(c, "change-group", "更换", func() {
 					s.openDetailGroupPicker(changeBtn.FocusVisible())
-				}).TextColor(pal.accentInk).Disabled(s.Busy)
+				}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
 				s.consumeDetailStepFocus("group-return", changeBtn)
 			}
 		})
@@ -2681,12 +2675,12 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 				}
 				if d.Progress >= 1 && !d.Failed {
 					intentGroupIn(c, row, viewport, working, func() {
-						compactQuiet(c, "play-resource-"+r.ID, "播放", func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.Busy)
+						compactQuiet(c, "play-resource-"+r.ID, s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
 						compactQuiet(c, "open-resource-folder-"+r.ID, "打开文件夹", func() {
 							if s.OpenFolder != nil {
 								s.OpenFolder(d.Folder)
 							}
-						}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.Busy || s.OpenFolder == nil)
+						}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
 					})
 				}
 			}
@@ -2760,16 +2754,22 @@ func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, id
 		caption(c, "已有任务")
 	}
 	if d.Progress >= 1 && !d.Failed {
-		compactQuiet(c, "play-resource-"+r.ID, "播放", func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.Busy)
+		compactQuiet(c, "play-resource-"+r.ID, s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
 		compactQuiet(c, "open-resource-folder-"+r.ID, "打开文件夹", func() {
 			if s.OpenFolder != nil {
 				s.OpenFolder(d.Folder)
 			}
-		}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.Busy || s.OpenFolder == nil)
+		}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
 	}
 }
 
 func (s *State) detailFooter(c *ui.Context, embedded bool) {
+	focused := s.focusedVersionSetup()
+	pickingFirstGroup := s.Group < 0 && !s.DetailLoading && s.DetailError == "" && s.hasSelectableGroup()
+	if pickingFirstGroup || (s.ChoosingGroup && focused) {
+		return
+	}
+	changingGroup := s.ChoosingGroup && s.hasGroup()
 	pal := colors(c)
 	var plan submissionPlan
 	if s.detailPreviewReady() {
@@ -2777,7 +2777,6 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 	}
 	resources := plan.New
 	_, height := c.Size()
-	focused := s.focusedVersionSetup()
 	centeredWidth := float32(0)
 	if focused {
 		centeredWidth = 760
@@ -2848,14 +2847,12 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 									}
 								}
 							}
-							if !s.detailReady() {
-								switch {
-								case s.HistoryLoading && s.HistoryPreviewOnly:
+							if changingGroup {
+								title = "当前字幕组：" + s.Groups[s.Group]
+							} else if !s.detailReady() {
+								title = "请先加载字幕组和资源"
+								if s.HistoryLoading && s.HistoryPreviewOnly {
 									title = "正在加载完整剧集…"
-								case !s.DetailLoading && s.DetailError == "" && !s.GroupCountLoading && s.Group < 0 && s.hasSelectableGroup():
-									title = "请先选择一个字幕组"
-								default:
-									title = "请先加载字幕组和资源"
 								}
 							} else if !s.canSaveDetailRule() {
 								title = "选好版本后即可追番"
@@ -2877,6 +2874,13 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 						}
 						mono(caption(c, "保存到："+s.targetFolder()))
 					})
+					if changingGroup {
+						var cancel ui.Element
+						cancel = secondary(c, "cancel-choose-group", "取消更换", func() {
+							s.closeDetailGroupPicker(cancel.FocusVisible())
+						})
+						return
+					}
 					label := "下载并追番"
 					if len(resources) == 0 {
 						label = "开启自动追番"
@@ -2887,40 +2891,27 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 					if s.Backfill {
 						label = "下载选中资源"
 					}
-					if s.Busy {
-						label = "正在提交…"
-					}
+					label = s.actionLabel(followButtonKey, label)
 					if plan.Failed > 0 {
-						quiet(c, "submission-recovery", "查看失败任务并重试", func() {
+						quiet(c, "submission-recovery", "查看失败任务", func() {
 							s.WordOpen, s.Suggestions = false, false
 							s.DownloadFilter = downloadsFailed
 							s.DownloadSearch = ""
 							s.DownloadScroll = ui.ScrollState{}
 							s.downloadQueueList = ui.ListState{}
 							s.enterPage("downloads")
-						}).Disabled(s.Busy)
+						}).Disabled(s.exclusiveBusy())
 					}
 					if s.Editing {
 						compactQuiet(c, "begin-backfill", "下载已有资源", s.beginBackfill).TextColor(pal.accentInk).Disabled(!s.detailReady() || s.Busy)
 					}
 					disabled := !s.canSaveDetailRule() || s.Busy || (s.Backfill && len(resources) == 0)
-					cta := ui.ButtonBase(c.Key("start-follow")).
-						Label(label).
-						MinHeight(buttonHeight(c)).
-						MinWidth(136).
-						Radius(radiusControl).
-						Padding(8, controlPaddingX).
-						Center().
-						Background(pal.accent).
-						TextColor(pal.accentText).
-						Cursor(ui.CursorPointer).
-						Disabled(disabled)
+					cta := primaryControl(c, followButtonKey).Label(label).MinWidth(136).
+						Padding(8, controlPaddingX).Disabled(disabled)
 					if disabled {
 						cta.Opacity(0.45)
-					} else if cta.Hovered() {
-						cta.Background(pal.accentHover)
 					}
-					tactile(cta).Children(func() {
+					cta.Children(func() {
 						ui.Text(c, label).
 							FontSize(textSize(c, textControl)).FontWeight(600).LineHeight(1.5).
 							ContentTransition(s.contentTextTransition(c))
@@ -2957,10 +2948,10 @@ func (s *State) openDownloadGroupRemoval(animeID, key string, button ui.Element)
 
 func (s *State) fileConflictAction(c *ui.Context, download Download, key string) ui.Element {
 	var button ui.Element
-	button = secondary(c, key, "处理文件冲突", func() {
+	button = rowAction(c, key, s.taskLabel(download.ID, retryAction, "处理文件冲突"), func() {
 		s.beginModalDialog(&s.removeDialogNav, key, button.Bounds(), button.FocusVisible())
 		s.RemovePrompt, s.RemoveID = true, download.ID
-	}).Label("处理文件冲突 " + download.ID).Disabled(s.Busy)
+	}).Label("处理文件冲突 " + download.ID).Disabled(s.taskBusy(download.ID))
 	if s.removeDialogNav.triggerKey == key && button.InView() && !button.IsDisabled() {
 		s.removePanelMotion.returnTo = button.Bounds()
 		s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, key, button)
@@ -2988,6 +2979,7 @@ func (s *State) removeDialog(c *ui.Context) {
 		measured = measuredModalPanel{motion: &s.removePanelMotion, pointerDuration: panelMotion.Spring.Duration, keyboardDuration: libraryKeyboardMotion.Spring.Duration}
 	}
 	manualRetry := batch == nil && (d.NeedsManualRetry || d.TransferConflict)
+	canDeleteConflict := manualRetry && d.UnownedFile && d.ConflictPath != ""
 	pal := colors(c)
 	dismiss := func() {
 		s.RemovePrompt, s.RemoveID, s.removeGroup = false, "", nil
@@ -3014,63 +3006,66 @@ func (s *State) removeDialog(c *ui.Context) {
 			heading(c, s.anime(animeID).Title)
 			ui.Column(c).Gap(8).Children(func() {
 				ui.Text(c, detail).FontSize(textSize(c, textBody)).TextColor(pal.ink).LineHeight(1.5)
-				if manualRetry {
-					if d.UnownedFile && d.ConflictPath != "" {
-						ui.Text(c, "删除冲突文件后无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-					}
-					if d.Error != "" && d.ConflictPath == "" {
-						caption(c, d.Error)
-					}
-					if d.Folder != "" {
-						caption(c, "保存位置："+d.Folder)
-						secondary(c, "open-conflict-folder", "打开保存文件夹", func() {
-							s.OpenFolder(d.Folder)
-						}).AlignSelf(ui.Start).Disabled(s.Busy || s.OpenFolder == nil)
-					}
-				}
-				if manualRetry && d.UnownedFile && d.ConflictPath != "" {
-					ui.Text(c, "冲突文件："+d.ConflictPath).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
-				} else if !manualRetry {
+				if !manualRetry {
 					ui.Text(c, "已下载文件会一并删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					return
+				}
+				if d.Error != "" && d.ConflictPath == "" {
+					caption(c, d.Error)
+				}
+				if d.Folder != "" {
+					caption(c, "保存位置："+d.Folder)
+					secondary(c, "open-conflict-folder", "打开保存文件夹", func() {
+						s.OpenFolder(d.Folder)
+					}).AlignSelf(ui.Start).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
+				}
+				if canDeleteConflict {
+					ui.Text(c, "冲突文件："+d.ConflictPath).FontSize(textSize(c, textMeta)).TextColor(pal.ink).LineHeight(1.5)
 				}
 			})
-		}, func() {
-			keepBtn := secondary(c, "keep-download", "保留任务", dismiss)
-			s.focusModalInitial(&s.removeDialogNav, keepBtn)
-			if batch != nil {
-				label := fmt.Sprintf("删除 %d 个任务和文件", len(batch.ids))
-				secondary(c, "confirm-remove-download-group", label, func() {
-					s.downloadReflowKeyboard = s.removeDialogNav.keyboard
-					dismiss()
-					s.removeDownloadGroup(batch)
-				}).Label("确认" + label).TextColor(pal.errorInk).Disabled(s.Busy)
-				return
+			if canDeleteConflict {
+				ui.Column(c).FillWidth().Gap(8).Children(func() {
+					ui.Text(c, "删除冲突文件后无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					destructive(c, "redownload-after-conflict", "删除并重新下载", func() {
+						dismiss()
+						s.deleteConflictAndRetry(d)
+					}).Label("确认删除冲突文件并重新下载").AlignSelf(ui.Start).Disabled(s.Busy)
+				})
 			}
+		}, func() {
 			if manualRetry {
 				secondary(c, "keep-existing-file", "保留文件，移除任务", func() {
 					dismiss()
 					s.removeDownload(d.ID, false)
-				}).Label("保留文件，移除任务").Disabled(s.Busy)
-				if d.UnownedFile && d.ConflictPath != "" {
-					secondary(c, "redownload-after-conflict", "删除并重新下载", func() {
-						dismiss()
-						s.deleteConflictAndRetry(d)
-					}).Label("确认删除冲突文件并重新下载").TextColor(pal.errorInk).Disabled(s.Busy)
-				}
-				secondary(c, "retry-file-conflict", "重试", func() {
+				}).Disabled(s.Busy)
+				ui.Spacer(c)
+			}
+			keepBtn := quiet(c, "keep-download", "取消", dismiss).Label("取消")
+			s.focusModalInitial(&s.removeDialogNav, keepBtn)
+			if batch != nil {
+				label := fmt.Sprintf("删除 %d 个任务和文件", len(batch.ids))
+				destructive(c, "confirm-remove-download-group", label, func() {
+					s.downloadReflowKeyboard = s.removeDialogNav.keyboard
 					dismiss()
-					s.retryDownload(index)
-				}).Label("重试").Disabled(s.Busy)
+					s.removeDownloadGroup(batch)
+				}).Label("确认" + label).Disabled(s.Busy)
 				return
 			}
-			secondary(c, "confirm-redownload", "删除并重新下载", func() {
+			if manualRetry {
+				primary(c, "retry-file-conflict", "重试", func() {
+					dismiss()
+					s.retryDownload(index)
+				}).Label("重试").Disabled(s.taskBusy(d.ID))
+				return
+			}
+			destructive(c, "confirm-redownload", "删除并重新下载", func() {
 				dismiss()
 				s.removeDownload(d.ID, true)
 			}).Label("确认删除并重新下载").Disabled(s.Busy)
-			secondary(c, "confirm-remove-download", "删除任务和文件", func() {
+			destructive(c, "confirm-remove-download", "删除任务和文件", func() {
 				dismiss()
 				s.removeDownload(d.ID, false)
-			}).Label("确认删除任务和文件").TextColor(pal.errorInk).Disabled(s.Busy)
+			}).Label("确认删除任务和文件").Disabled(s.Busy)
 		}, measured.motion != nil && measured.motion.managed)
 	}, measured)
 }
@@ -3416,12 +3411,12 @@ func (s *State) followTileRef(c *ui.Context, sub *Subscription, width float32, w
 					var newBtn ui.Element
 					newBtn = compactQuiet(c, "open-new-"+subID, fmt.Sprintf("新资源 %d 条", sub.NewCount), func() {
 						openResources(newBtn.FocusVisible())
-					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.Busy)
+					}).Label(fmt.Sprintf("新资源 %d 条 %s", sub.NewCount, sub.GroupName)).TextColor(pal.warningInk).Background(pal.warningWash).Padding(4, 8).Disabled(s.exclusiveBusy())
 					s.followGridMotion.measureAction(newBtn, subID)
 					if s.followDetailNav.subID == subID && s.followDetailNav.fromNewResources {
 						s.followDetailNav.newResources = newBtn
 					}
-					if !s.Busy {
+					if !s.exclusiveBusy() {
 						openNew = func() { openResources(false) }
 					}
 				}
@@ -3573,19 +3568,8 @@ func (s *State) library(c *ui.Context) {
 			case "settings":
 				backLabel = "返回设置"
 			}
-			back := ui.ButtonBase(c.Key("back-following")).Label(backLabel).
-				MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusSmall).
-				FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.muted).Cursor(ui.CursorPointer)
-			s.applyBackKeyShortcuts(back, !s.LibraryMenuOpen)
-			if back.Hovered() {
-				back.Background(pal.chrome).TextColor(pal.ink)
-			}
-			tactile(back).Children(func() {
-				icon(c, "back")
-				ui.Text(c, backLabel)
-			}).OnClick(func() { s.leaveLibrary(back.FocusVisible()) })
-			backBtn = back
-			s.focusLibraryBack(back)
+			backBtn = s.backButton(c, "back-following", backLabel, !s.LibraryMenuOpen, s.leaveLibrary)
+			s.focusLibraryBack(backBtn)
 		})
 	}
 	renderHeader := func(embedded bool) {
@@ -3669,16 +3653,17 @@ const episodeMenuPrefix = "episode-menu-"
 func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight float32, open *bool) {
 	download := s.Downloads[index]
 	pal := colors(c)
+	busy := s.taskBusy(download.ID)
 	key := episodeMenuPrefix + download.ID
-	if s.Busy {
+	if busy {
 		*open = false
 	}
 	menu := ui.MenuBase(c.Key(key), open)
 	trigger := menu.Trigger.Label("剧集操作 "+download.ID).Tooltip("查看文件、在文件夹中显示、删除或重新下载").
 		MinHeight(actionHeight).Padding(8, 12, 8, 8).Gap(4).
 		AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
-		TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
-	if !s.Busy && (*open || trigger.Hovered()) {
+		TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(busy)
+	if !busy && (*open || trigger.Hovered()) {
 		trigger.Background(pal.accentWash).TextColor(pal.ink)
 	}
 	tactile(trigger).Children(func() {
@@ -3692,13 +3677,13 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 	revealDisabled := s.Busy || (s.RevealFile == nil && s.OpenFolder == nil) || (s.Engine == nil && download.Folder == "")
 	items := make([]cascadingMenuItem, 0, 8)
 	if download.hasResumePoint() {
-		items = append(items, cascadingMenuItem{Key: "play-from-start", Label: watchText.playFromStart, Disabled: s.Busy, Action: func() { s.playDownloadFromStart(index) }})
+		items = append(items, cascadingMenuItem{Key: "play-from-start", Label: watchText.playFromStart, Disabled: busy, Action: func() { s.playDownloadFromStart(index) }})
 	}
 	items = append(items,
 		cascadingMenuItem{Key: "watched", Label: watchedLabel, Disabled: s.Busy, Action: func() { s.setEpisodeWatched(index, !download.Watched) }},
 		cascadingMenuItem{Key: "watched-up-to", Label: watchText.markWatchedUpTo, Disabled: s.Busy, Action: func() { s.markWatchedUpTo(download.AnimeID, download.ID) }},
 		cascadingMenuItem{Key: "files-divider", Separator: true},
-		cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: s.Busy, ActionFrom: func(item ui.Element) {
+		cascadingMenuItem{Key: "files", Label: "查看文件", Disabled: busy, ActionFrom: func(item ui.Element) {
 			s.beginModalDialog(&s.filesDialogNav, key, item.Bounds(), item.FocusVisible() || trigger.FocusVisible())
 			s.openFiles(index)
 		}},
@@ -3720,11 +3705,15 @@ func (s *State) episodeManagementMenu(c *ui.Context, index int, actionHeight flo
 
 func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, detail string) {
 	download := s.Downloads[index]
+	busy := s.taskBusy(download.ID)
 	pal := colors(c)
 	row := ui.Row(c.Key("episode-"+download.ID)).AlignItems(ui.Center).Gap(12).Padding(16, 12).Radius(radiusControl).Transition(reorderRowTransition(s.windowResized))
 	menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
 	if row.Hovered() || *menuOpen {
 		row.Background(pal.chrome)
+	}
+	if download.isCompleted() && !busy && !*menuOpen {
+		row.Cursor(ui.CursorPointer).OnClick(func() { s.playDownload(index) })
 	}
 	row.Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
@@ -3810,14 +3799,14 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 		switch {
 		case download.Failed:
 			if download.NeedsManualRetry || download.TransferConflict {
-				s.fileConflictAction(c, download, "remove-conflict-episode-"+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0)
+				s.fileConflictAction(c, download, "remove-conflict-episode-"+download.ID)
 			} else {
-				secondary(c, "retry-episode-"+download.ID, "重试", func() { s.retryDownload(index) }).
-					Label("重试 "+download.ID).MinHeight(actionHeight).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+				rowAction(c, "retry-episode-"+download.ID, s.taskLabel(download.ID, retryAction, "重试"), func() { s.retryDownload(index) }).
+					Label("重试 " + download.ID).Disabled(busy)
 			}
 		case download.Progress < 1 && (download.Paused || download.Stopped):
-			secondary(c, "resume-episode-"+download.ID, "继续", func() { s.pauseDownload(index) }).
-				Label("继续 "+download.ID).MinHeight(actionHeight).MinWidth(88).Padding(8, 16).Shrink(0).Disabled(s.Busy)
+			rowAction(c, "resume-episode-"+download.ID, s.taskLabel(download.ID, transferAction, "继续"), func() { s.pauseDownload(index) }).
+				Label("继续 " + download.ID).Disabled(busy)
 		case download.Progress >= 1:
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Shrink(0).Children(func() {
 				intentGroupIn(c, row, viewport, *menuOpen, func() {
@@ -3835,11 +3824,11 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 					MinHeight(actionHeight).MinWidth(88).Padding(8, 16, 8, 12).Gap(4).
 					AlignItems(ui.Center).Justify(ui.Center).Radius(radiusControl).
 					Background(pal.accentWash).TextColor(pal.ink).
-					Cursor(ui.CursorPointer).Disabled(s.Busy)
+					Cursor(ui.CursorPointer).Disabled(busy)
 				if download.Watched {
 					playBtn.TextColor(pal.muted)
 				}
-				if !s.Busy {
+				if !busy {
 					switch {
 					case playBtn.Pressed():
 						playBtn.Background(pal.accentPressed).TextColor(pal.accentText)
@@ -3851,7 +3840,7 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 				}
 				tactile(playBtn).Children(func() {
 					icon(c, "play")
-					ui.Text(c, playText).FontSize(textSize(c, textControl)).FontWeight(500).SingleLine().
+					ui.Text(c, s.taskLabel(download.ID, playAction, playText)).FontSize(textSize(c, textControl)).FontWeight(500).SingleLine().
 						ContentTransition(ui.ContentTransition{Animation: &contentMotion})
 				}).OnClick(func() { s.playDownload(index) })
 			})
@@ -3905,6 +3894,10 @@ func downloadState(d Download) DownloadFilter {
 
 func downloadInQueue(d Download) bool {
 	return d.Failed || !(d.Progress >= 1 && d.Stopped)
+}
+
+func downloadCanResume(d Download) bool {
+	return downloadInQueue(d) && !d.Failed && (d.Paused || d.Stopped && d.Progress < 1)
 }
 
 func downloadCanPause(state DownloadFilter) bool {
@@ -4372,6 +4365,25 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 	})
 }
 
+func (s *State) batchButton(c *ui.Context, key, label string, action func()) ui.Element {
+	text := s.actionLabel(key, label)
+	var button ui.Element
+	if key == allDownloadsKey {
+		button = compactSecondary(c, key, text, action).MinHeight(buttonHeight(c)).Radius(radiusControl)
+	} else {
+		button = compactQuiet(c, key, text, action)
+	}
+	if text != label {
+		font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
+		width, _ := ui.ShapeText(label, font, 0).Size()
+		if key == allDownloadsKey {
+			width += 2
+		}
+		button.MinWidth(width + 2*compactPaddingX).Center()
+	}
+	return button.Disabled(s.Busy)
+}
+
 func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap float32, queue downloadQueueCache, bodyTransition ui.ElementTransition, returnDetailBtn, search *ui.Element) {
 	pal := colors(c)
 	listMotion := &s.downloadListMotion
@@ -4384,7 +4396,6 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 		query := queue.query
 		visible := queue.visible
 		stateCounts := queue.stateCounts
-		pausableGroups := queue.pausableGroups
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 			sf := applyControlShadow(c, ui.SearchField(c.Key("download-search"), &s.DownloadSearch)).Label("搜索下载").Placeholder("搜索番剧或任务").Width(240).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).OnChange(func() {
 				s.DownloadScroll = ui.ScrollState{}
@@ -4400,11 +4411,13 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 			}
 			ui.Spacer(c)
 			if queued > 0 && (active > 0 || resumable > 0) {
-				pauseLabel := "暂停全部下载"
+				pauseLabel := fmt.Sprintf("暂停全部下载（%d）", active)
 				if active == 0 {
-					pauseLabel = "继续全部下载"
+					pauseLabel = fmt.Sprintf("继续全部下载（%d）", resumable)
 				}
-				compactQuiet(c, "pause-all", pauseLabel, func() { s.pauseAllDownloads(active > 0) }).Disabled(s.Busy)
+				s.batchButton(c, allDownloadsKey, pauseLabel, func() {
+					s.changeDownloadBatch(nil, active > 0)
+				})
 			}
 		})
 		if queued > 0 {
@@ -4571,7 +4584,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 						}
 						header := ui.Column(c.Key(fmt.Sprintf("download-group-header-%s-f%d", group.animeID, s.DownloadFilter))).Gap(4).Background(pal.canvas)
 						menuOpen := ui.Local(header, rowMenuOpenKey{}, func() bool { return false })
-						if s.Busy {
+						if s.exclusiveBusy() {
 							*menuOpen = false
 						}
 						var chevronAngle float32
@@ -4581,19 +4594,22 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 						}
 						header.Children(func() {
 							actions := func() {
-								if pausableGroups[group.animeID] {
+								counts := queue.batchByAnimeID[group.animeID]
+								if counts.pausable > 0 {
+									label := fmt.Sprintf("暂停本番剧（%d）", counts.pausable)
 									var pauseBtn ui.Element
-									pauseBtn = compactQuiet(c, "pause-group-"+group.animeID, "批量暂停", func() {
+									key := batchButtonKey(&group)
+									pauseBtn = s.batchButton(c, key, label, func() {
 										if pauseBtn.FocusVisible() && search.Valid() {
 											search.Focus(ui.FocusOptions{PreventScroll: true})
 										}
-										s.pauseDownloadGroup(group.animeID)
-									}).Label("批量暂停 " + s.anime(group.animeID).Title).Disabled(s.Busy)
+										s.changeDownloadBatch(&group, true)
+									}).Label(label + " " + s.anime(group.animeID).Title).Tooltip("包含筛选和搜索隐藏的任务")
 								}
 								menuKey := "remove-group-menu-" + group.animeID
 								menu := ui.MenuBase(c.Key(menuKey), menuOpen)
 								trigger := menu.Trigger.Label("下载分组操作 "+s.anime(group.animeID).Title).Tooltip("更多操作").
-									Size(iconButtonSize, iconButtonSize).Center().Radius(radiusControl).TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.Busy)
+									Size(iconButtonSize, iconButtonSize).Center().Radius(radiusControl).TextColor(pal.muted).Cursor(ui.CursorPointer).Disabled(s.exclusiveBusy())
 								if trigger.Hovered() || *menuOpen {
 									trigger.Background(pal.chrome).TextColor(pal.ink)
 								}
@@ -4610,7 +4626,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 										}
 										s.openFollowedResources(group.animeID, "downloads")
 									}},
-									{Key: "remove", Label: "批量删除", AccessLabel: "批量删除 " + s.anime(group.animeID).Title, Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
+									{Key: "remove", Label: fmt.Sprintf("批量删除（%d）", counts.total), AccessLabel: "批量删除 " + s.anime(group.animeID).Title, Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
 										s.openDownloadGroupRemoval(group.animeID, menuKey, item)
 									}},
 								}
@@ -4706,7 +4722,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							line := ui.Divider(c.Key("download-sep-" + d.ID)).Background(pal.line).Transition(rowMotion)
 							listMotion.capture("separator-"+d.ID, group.animeID, line, nil)
 						}
-						row := ui.Column(c.Key("download-"+d.ID)).Padding(12, 12).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
+						row := ui.Column(c.Key("download-"+d.ID)).Padding(12, 12, 4).Gap(8).Radius(radiusControl).Background(pal.canvas).Transition(rowMotion)
 						listMotion.capture("task-"+d.ID, group.animeID, row, nil)
 						if row.Hovered() {
 							row.Background(pal.chrome)
@@ -4780,25 +4796,27 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 								}
 								tabular(caption(c, speeds))
 							}
+							busy := s.taskBusy(d.ID)
 							button := func(key, label string, run func()) ui.Element {
 								control := compactQuiet(c, key, label, run)
 								listMotion.bindAction(key, control, run)
 								return control
 							}
-							primaryButton := func(key, label string, run func()) ui.Element {
-								control := compactSecondary(c, key, label, run).Padding(4, 12)
+							primaryButton := func(kind taskAction, label string, run func()) ui.Element {
+								key := kind.key(d.ID)
+								control := rowAction(c, key, s.taskLabel(d.ID, kind, label), run)
 								listMotion.bindAction(key, control, run)
 								return control
 							}
 							secondaryActions := func() {
 								if d.Progress >= 1 && !d.Failed {
-									button("play-"+d.ID, "播放", func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(s.Busy)
+									button(playAction.key(d.ID), s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).TextColor(pal.accentInk).Disabled(busy)
 									var filesBtn ui.Element
 									filesKey := "files-" + d.ID
 									filesBtn = button(filesKey, "查看文件", func() {
 										s.beginModalDialog(&s.filesDialogNav, filesKey, filesBtn.Bounds(), filesBtn.FocusVisible())
 										s.openFiles(idx)
-									}).Disabled(s.Busy)
+									}).Disabled(busy)
 									s.trackFilesPanelTrigger(filesKey, filesBtn)
 									s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, filesKey, filesBtn)
 								}
@@ -4827,19 +4845,19 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 										s.fileConflictAction(c, d, "remove-conflict-"+d.ID)
 										return
 									}
-									primaryButton("retry-"+d.ID, "重试", func() { s.retryDownload(idx) }).TextColor(pal.warningInk).Disabled(s.Busy)
+									primaryButton(retryAction, "重试", func() { s.retryDownload(idx) }).TextColor(pal.warningInk).Disabled(busy)
 									return
 								}
 								if d.Paused || (d.Stopped && d.Progress < 1) {
-									primaryButton("pause-"+d.ID, "继续", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+									primaryButton(transferAction, "继续", func() { s.pauseDownload(idx) }).Disabled(busy)
 								} else if d.Progress < 1 {
-									primaryButton("pause-"+d.ID, "暂停", func() { s.pauseDownload(idx) }).Disabled(s.Busy)
+									primaryButton(transferAction, "暂停", func() { s.pauseDownload(idx) }).Disabled(busy)
 								} else if !d.Stopped {
 									var stop ui.Element
-									stop = primaryButton("stop-seed-"+d.ID, "停止分享", func() {
+									stop = primaryButton(stopSharingAction, "停止分享", func() {
 										s.downloadReflowKeyboard = stop.FocusVisible()
 										s.stopDownload(idx)
-									}).Disabled(s.Busy)
+									}).Disabled(busy)
 								}
 							}
 							actionRow := func() {
@@ -5043,6 +5061,7 @@ func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32,
 						caption(c, episodeLabel(d.Episode))
 					}
 					ui.Spacer(c)
+					busy := s.taskBusy(d.ID)
 					menuKey := downloadHistoryMenuPrefix + d.ID
 					var menuTrigger ui.Element
 					menuTrigger = s.compactRowActionMenu(
@@ -5051,16 +5070,16 @@ func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32,
 						"管理",
 						"下载记录操作 "+d.ID,
 						menuOpen,
-						s.Busy,
+						busy,
 						ui.AnchorBottomEnd,
 						ui.AnchorTopEnd,
 						[]cascadingMenuItem{
-							{Key: "files", Label: "查看文件", Disabled: s.Busy, ActionFrom: func(item ui.Element) {
+							{Key: "files", Label: "查看文件", Disabled: busy, ActionFrom: func(item ui.Element) {
 								s.beginModalDialog(&s.filesDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
 								s.openFiles(idx)
 							}},
-							{Key: "play", Label: "播放", Disabled: s.Busy, Action: func() { s.playDownload(idx) }},
-							{Key: "open-folder", Label: "打开文件夹", Disabled: s.Busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
+							{Key: "play", Label: "播放", Disabled: busy, Action: func() { s.playDownload(idx) }},
+							{Key: "open-folder", Label: "打开文件夹", Disabled: busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
 							{Key: "remove-divider", Separator: true},
 							{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
 								s.beginModalDialog(&s.removeDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
@@ -5360,7 +5379,7 @@ func (s *State) filesDialog(c *ui.Context) {
 								copyBtn.TextColor(pal.accentInk)
 							}
 							if isPlayableMedia(f.Path) {
-								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFileFromDialog(d.ID, d.Folder, f.Path, false) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk).Disabled(s.Busy)
+								compactQuiet(c, "play-file-"+name, "播放此文件", func() { s.playFileFromDialog(d.ID, d.Folder, f.Path, false) }).Label("播放此文件 " + f.Path).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
 							}
 						})
 					}

@@ -42,6 +42,11 @@ type downloadQueueGroup struct {
 	overflow     bool
 }
 
+type downloadBatchCounts struct {
+	pausable int
+	total    int
+}
+
 type downloadQueueCache struct {
 	signature      uint64
 	revision       uint64
@@ -50,7 +55,7 @@ type downloadQueueCache struct {
 	visible        []int
 	ids            []string
 	stateCounts    map[DownloadFilter]int
-	pausableGroups map[string]bool
+	batchByAnimeID map[string]downloadBatchCounts
 	groups         []downloadQueueGroup
 	byAnime        map[string]int
 	dirtyGroups    []int
@@ -84,7 +89,7 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 		query:          query,
 		filter:         s.DownloadFilter,
 		stateCounts:    make(map[DownloadFilter]int),
-		pausableGroups: make(map[string]bool),
+		batchByAnimeID: make(map[string]downloadBatchCounts),
 	}
 	if s.downloadQueueRevision != 0 {
 		cache.revision = s.downloadQueueRevision
@@ -103,13 +108,16 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 			continue
 		}
 		cache.queued++
+		counts := cache.batchByAnimeID[d.AnimeID]
+		counts.total++
 		state := downloadState(d)
 		cache.stateCounts[state]++
 		if downloadCanPause(state) {
 			cache.active++
-			cache.pausableGroups[d.AnimeID] = true
+			counts.pausable++
 		}
-		if !d.Failed && (d.Paused || d.Stopped && d.Progress < 1) {
+		cache.batchByAnimeID[d.AnimeID] = counts
+		if downloadCanResume(d) {
 			cache.resumable++
 		}
 		if s.downloadMatches(d) && s.downloadSearchesQuery(d, query) {

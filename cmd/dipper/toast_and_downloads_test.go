@@ -97,6 +97,36 @@ func TestUIGlobalToastVisibleAcrossPagesWithoutShiftingLayout(t *testing.T) {
 	})
 }
 
+func TestTransferTargetsMatchLibraryHeight(t *testing.T) {
+	for _, tc := range []struct {
+		label    string
+		progress float64
+		paused   bool
+		failed   bool
+	}{
+		{label: "继续", progress: .43, paused: true},
+		{label: "暂停", progress: .43},
+		{label: "停止分享", progress: 1},
+		{label: "重试", failed: true},
+	} {
+		// Keep the target fully visible regardless of platform font metrics.
+		s := uiFixture(t, "downloads")
+		s.Downloads = s.Downloads[:1]
+		d := &s.Downloads[0]
+		d.Progress, d.Paused, d.Failed = tc.progress, tc.paused, tc.failed
+		tt := newTestUI(t, s.view, 1040, 720)
+		button, ok := tt.AccessByRole(ui.RoleButton, tc.label)
+		if !ok {
+			t.Fatalf("missing transfer button %q", tc.label)
+		}
+		// MyGo subtracts float32 screen coordinates to get the visual height.
+		const tolerance = 0.001
+		if button.Bounds.H < 44-tolerance {
+			t.Errorf("%s has a %.6f DIP target, want at least 44", tc.label, button.Bounds.H)
+		}
+	}
+}
+
 func TestUIDownloadsHierarchyAndAlwaysVisibleTransferActions(t *testing.T) {
 	t.Run("episode_and_version_lead_above_single_line_raw_title", func(t *testing.T) {
 		for _, appearance := range []string{appearanceLight, appearanceDark} {

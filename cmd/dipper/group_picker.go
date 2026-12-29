@@ -67,7 +67,7 @@ func (s *State) groupPicker(c *ui.Context) {
 	}
 	motion.sync(c, s.viewFrame, query, 0, keys, duration, 0, s.reducedMotion(c), s.windowResized)
 	if len(s.Groups) > 1 || s.GroupSearch != "" {
-		search := applyControlShadow(c, ui.SearchField(c.Key("group-search"), &s.GroupSearch)).Label("搜索字幕组").Placeholder("输入字幕组名称").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).Disabled(s.Busy)
+		search := applyControlShadow(c, ui.SearchField(c.Key("group-search"), &s.GroupSearch)).Label("搜索字幕组").Placeholder("输入字幕组名称").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).Disabled(s.exclusiveBusy())
 		s.consumeDetailStepFocus("group-picker", search)
 		if query == "" {
 			tabular(caption(c, fmt.Sprintf("%d 个字幕组", len(s.Groups))))
@@ -152,7 +152,7 @@ func (s *State) groupPicker(c *ui.Context) {
 				}).OnClick(func() {
 					s.chooseGroup(idx)
 					s.requestDetailStepFocus("group-return", button.FocusVisible())
-				}).Disabled(s.Busy || idx >= len(s.GroupIDs) || s.GroupIDs[idx] == "")
+				}).Disabled(s.exclusiveBusy() || idx >= len(s.GroupIDs) || s.GroupIDs[idx] == "")
 				if matchPos == 0 {
 					s.consumeDetailStepFocus("group-picker", button)
 				}
@@ -199,7 +199,7 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 	if data.summary != "" {
 		summaryParts = append(summaryParts, data.summary)
 	}
-	disabled := s.Busy || idx >= len(s.GroupIDs) || s.GroupIDs[idx] == ""
+	disabled := s.exclusiveBusy() || idx >= len(s.GroupIDs) || s.GroupIDs[idx] == ""
 
 	renderBody := func() {
 		ui.Column(c.Key("group-preview-pane")).FillWidth().Gap(20).Children(func() {
@@ -215,8 +215,10 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 					})
 					tabular(caption(c, strings.Join(summaryParts, " · ")))
 				})
-				compactSecondary(c, "confirm-preview-group", "选择此字幕组", func() {
+				var confirm ui.Element
+				confirm = primary(c, "confirm-preview-group", "选择此字幕组", func() {
 					s.chooseGroup(idx)
+					s.requestDetailStepFocus("group-return", confirm.FocusVisible())
 				}).Disabled(disabled)
 			})
 

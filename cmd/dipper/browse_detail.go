@@ -542,7 +542,7 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 												Tooltip("查看「"+g.Name+"」的资源").
 												Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
 												FontSize(textSize(c, textMeta)).FontWeight(500).
-												Disabled(s.Busy)
+												Disabled(s.exclusiveBusy())
 											if followedGroup {
 												btn.Background(pal.accentWash).Border(1, pal.outline).TextColor(pal.accentInk)
 											} else {

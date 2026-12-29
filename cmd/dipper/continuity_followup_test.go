@@ -214,7 +214,7 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	if start.X != button.X || start.Y != button.Y || start.X+start.W != button.X+button.W || start.Y+start.H != button.Y+button.H {
 		t.Fatalf("删除弹窗起点与按钮边界不一致，按钮为 %+v，起点为 %+v", button, start)
 	}
-	if shown.W <= button.W || shown.W >= panel.W || !tt.Focused("保留任务") {
+	if shown.W <= button.W || shown.W >= panel.W || !tt.Focused("取消") {
 		t.Fatalf("remove dialog did not grow from the task's own button: button=%+v start=%+v shown=%+v panel=%+v", button, m.from.box, shown, panel)
 	}
 	tt.Key(0, ui.KeyEscape)
@@ -225,7 +225,7 @@ func TestUIRemoveDialogGrowsFromTheTaskButtonAndReopens(t *testing.T) {
 	tt.Frame()
 	closing := m.shown.box
 	tt.Key(0, ui.KeyEnter)
-	if m.from.box != closing || !tt.Focused("保留任务") {
+	if m.from.box != closing || !tt.Focused("取消") {
 		t.Fatalf("reopening did not start at the closing frame: %+v want %+v", m.from.box, closing)
 	}
 }
@@ -276,6 +276,7 @@ func TestUISetupVersionChoicesMoveOutOfTheExpandedSection(t *testing.T) {
 		s.Versions = append(s.Versions, versionOption{ReleaseVersion: version, count: 1, episodes: 1, typicalBytes: int64(height) * 1024 * 1024})
 	}
 	s.applyRecommendedVersion()
+	s.versionOptionsOpen = true
 	s.ShowAllVersions = true
 	tt := ui.NewTesterWith(s.view, 1320, 1080, ui.TesterOptions{Dark: true})
 	tt.Advance(350 * time.Millisecond)
@@ -504,7 +505,7 @@ func TestUIHistoryRemovalPanelUsesTheMenuItemAndReturnsFocus(t *testing.T) {
 		m := &s.removePanelMotion
 		source := m.from.box
 		if !source.Contains(item.X+item.W/2, item.Y+item.H/2) ||
-			m.shown.box.W <= source.W || !tt.Focused("保留任务") {
+			m.shown.box.W <= source.W || !tt.Focused("取消") {
 			t.Fatalf("confirmation did not grow from the menu item or focus the safe action: item=%+v source=%+v shown=%+v", item, source, m.shown.box)
 		}
 	}

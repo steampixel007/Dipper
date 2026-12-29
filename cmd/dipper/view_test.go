@@ -354,7 +354,11 @@ func TestUIBusyBlocksSaveAndFollow(t *testing.T) {
 					t.Fatal("busy edit entered backfill")
 				}
 			}
-			uiClick(t, tt, "正在提交…")
+			label := "下载并追番"
+			if editing {
+				label = "保存追番条件"
+			}
+			uiClick(t, tt, label)
 			if !s.Busy || s.SaveError != "" || s.Page != "detail" {
 				t.Fatal("busy action changed state")
 			}
@@ -901,8 +905,8 @@ func TestUIDownloadsOfferPauseDeleteAndKeepTaskDismissal(t *testing.T) {
 		t.Fatal("UI changed download state without an engine")
 	}
 	uiClick(t, tt, "删除")
-	uiRequireText(t, tt, "删除任务和文件？", "保留任务", "删除并重新下载", "删除任务和文件")
-	uiClick(t, tt, "保留任务")
+	uiRequireText(t, tt, "删除任务和文件？", "取消", "删除并重新下载", "删除任务和文件")
+	uiClick(t, tt, "取消")
 	if s.RemovePrompt {
 		t.Fatal("keep must dismiss the dialog")
 	}
@@ -1039,7 +1043,7 @@ func TestUIActionsDelegateInsteadOfChangingFixtureState(t *testing.T) {
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
 	tt := newTestUI(t, s.view, 1320, 860)
-	uiClick(t, tt, "暂停全部下载")
+	uiClick(t, tt, "暂停全部下载（1）")
 	uiClick(t, tt, "暂停")
 	uiClick(t, tt, "重试")
 	uiScrollTo(t, tt, "停止分享")
@@ -1181,6 +1185,7 @@ func TestUIDownloadPlayButtonOpensFirstVideo(t *testing.T) {
 		t.Fatal("a finished download must offer 播放")
 	}
 	uiClick(t, tt, "播放")
+	uiRequireText(t, tt, "打开中")
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	for s.Busy {
@@ -1193,6 +1198,10 @@ func TestUIDownloadPlayButtonOpensFirstVideo(t *testing.T) {
 	}
 	if played != "C:\\Downloads\\Dipper\\episode.mkv" {
 		t.Fatalf("played %q, want the first video file", played)
+	}
+	tt.Frame()
+	if tt.HasText("打开中") {
+		t.Fatal("the player launch indicator remained after playback started")
 	}
 	if _, ok := tt.Find("播放"); !ok {
 		t.Fatal("播放 must stay visible after playing")
@@ -1710,8 +1719,8 @@ func TestUIDownloadsPauseAllIgnoresStoppedTransfers(t *testing.T) {
 	updates := make(chan func(), 4)
 	s.Update = func(fn func()) { updates <- fn }
 	tt := newTestUI(t, s.view, 1320, 860)
-	uiRequireText(t, tt, "继续全部下载")
-	uiClick(t, tt, "继续全部下载")
+	uiRequireText(t, tt, "继续全部下载（1）")
+	uiClick(t, tt, "继续全部下载（1）")
 	deadline := time.NewTimer(5 * time.Second)
 	defer deadline.Stop()
 	for {

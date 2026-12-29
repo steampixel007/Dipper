@@ -34,7 +34,7 @@ func TestUIDownloadsFinishedAfterUnfollowCanBeManagedFromHistory(t *testing.T) {
 			uiClick(t, tester, "删除或重新下载")
 			uiRequireText(t, tester, "删除任务和文件？")
 			if action == "cancel" {
-				uiClick(t, tester, "保留任务")
+				uiClick(t, tester, "取消")
 				tasks, err := state.Core.ListTasks()
 				if err != nil || len(tasks) != 1 || len(engine.Snapshot()) != 1 || state.Busy {
 					t.Fatalf("cancel changed retained tasks: tasks=%+v error=%v", tasks, err)

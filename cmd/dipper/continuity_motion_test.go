@@ -2785,6 +2785,7 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 
 	t.Run("step_navigation_directional_interrupt_and_focus_handoff", func(t *testing.T) {
 		s := newFocusedDetailState(t)
+		s.versionOptionsOpen = true
 		tt := newTestUI(t, s.view, 1280, 900)
 
 		if s.detailStepNav.lastStep != detailStepVersionCard || s.detailStepNav.dir != 0 {
@@ -2918,6 +2919,7 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 
 	t.Run("version_reorder_and_rule_chips_position_continuity", func(t *testing.T) {
 		s := newFocusedDetailState(t)
+		s.versionOptionsOpen = true
 		tt := newTestUI(t, s.view, 1280, 900)
 
 		labelFor := func(opt versionOption, rec bool) string {
@@ -3155,6 +3157,7 @@ func TestUITopbarScrollTitleCollapseContinuity(t *testing.T) {
 		s.ReduceEffects = false
 		s.VersionSetup = true
 		s.ChoosingGroup = false
+		s.versionOptionsOpen = true
 		s.ShowAllVersions = true
 		s.ShowEpisodeDetails = true
 		for i := 1; i <= 12; i++ {
@@ -7727,8 +7730,8 @@ func TestUIEpisodeRemoveDialogHandoffAndCompactMenus(t *testing.T) {
 		if !m.managed || m.duration == 0 {
 			t.Fatalf("expected episode remove dialog to use attachedPanelMotion: managed=%v duration=%v", m.managed, m.duration)
 		}
-		if !tt.Focused("保留任务") {
-			t.Fatal("expected focus to move to safe initial action 保留任务")
+		if !tt.Focused("取消") {
+			t.Fatal("expected focus to move to safe initial action 取消")
 		}
 		// Advance mid-flight: dialog grows from menu item without a competing menu closing overlay.
 		tt.Advance(60 * time.Millisecond)
@@ -8118,23 +8121,22 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 		tt.UseScreenReader()
 		tt.Advance(350 * time.Millisecond)
 
-		ctaBtnRect := requireLayoutBound(t, tt, watchText.markAllWatched, 1280, 860)
+		ctaBtnRect := requireLayoutBound(t, tt, "继续观看 第 1 集 · 7:00", 1280, 860)
 		ep1Before := requireLayoutBound(t, tt, "播放 ep-1", 1280, 860)
 
-		// Focus 全部标为已看 via Tab and activate with Enter.
-		focused := false
-		for step := 0; step < 40; step++ {
+		for step := 0; step < 40 && !tt.Focused("更多操作"); step++ {
 			tt.Key(0, ui.KeyTab)
-			if tt.Focused(watchText.markAllWatched) {
-				focused = true
-				break
-			}
-		}
-		if !focused {
-			t.Fatal("could not focus 全部标为已看 via Tab")
 		}
 		tt.Key(0, ui.KeyEnter)
-		if !tt.Focused("撤销") && !tt.Focused("返回我的追番") {
+		tt.Advance(300 * time.Millisecond)
+		for step := 0; step < 8 && !tt.Focused(watchText.markAllWatched); step++ {
+			tt.Key(0, ui.KeyDown)
+		}
+		if !tt.Focused(watchText.markAllWatched) {
+			t.Fatal("could not focus 全部标为已看 in the library menu")
+		}
+		tt.Key(0, ui.KeyEnter)
+		if !tt.Focused("撤销") && !tt.Focused("更多操作") {
 			t.Fatal("expected keyboard 全部标为已看 to hand focus to a surviving control")
 		}
 
@@ -8341,6 +8343,7 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		s.TitleSetup = false
 		s.TitleManualInput = false
 		s.TitleTemplateID = ""
+		s.versionOptionsOpen = true
 		s.ShowAllVersions = false
 		s.ShowEpisodeDetails = false
 		s.ShowOriginalTitles = false

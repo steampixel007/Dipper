@@ -290,7 +290,7 @@ func TestUXSubmissionExistingFailuresHaveRecovery(t *testing.T) {
 	if s.Busy || len(engine.submittedIDs()) != 0 {
 		t.Fatal("existing-only backfill submitted")
 	}
-	uiClick(t, tt, "查看失败任务并重试")
+	uiClick(t, tt, "查看失败任务")
 	if s.Page != "downloads" || s.DownloadFilter != downloadsFailed {
 		t.Fatalf("recovery did not open failed downloads: page=%s filter=%d", s.Page, s.DownloadFilter)
 	}

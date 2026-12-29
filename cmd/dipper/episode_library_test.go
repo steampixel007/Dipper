@@ -380,6 +380,48 @@ func TestUIEpisodeLibraryRestoresFocusWithoutScrolling(t *testing.T) {
 	}
 }
 
+func TestLibraryRowPlaysOnlyCompletedEpisodes(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	s.Downloads[2].Episode = "03"
+	s.Engine = &playTestEngine{files: []string{filepath.Join(s.Root, "03.mkv")}}
+	updates := make(chan func(), 8)
+	s.Update = func(fn func()) { updates <- fn }
+	played := 0
+	s.PlayFile = func(string) error { played++; return nil }
+	tt := newTestUI(t, s.view, 1320, 860)
+	clickRow := func(label string) {
+		b := requireLayoutBound(t, tt, label, 1320, 860)
+		tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		finishSubmission(t, s, updates)
+		tt.Frame()
+	}
+	clickRow("第 1 集")
+	uiClick(t, tt, "剧集操作 "+s.Downloads[2].ID)
+	finishSubmission(t, s, updates)
+	if played != 0 || !tt.HasText("查看文件") {
+		t.Fatal("an incomplete row or the management button started playback")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(300 * time.Millisecond)
+	clickRow("第 3 集")
+	if played != 1 {
+		t.Fatalf("clicking a completed episode title launched %d players", played)
+	}
+}
+
+func TestLibraryBatchActionLivesInMenu(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	tt := newTestUI(t, s.view, 1320, 860)
+	if tt.HasText(watchText.markAllWatched) {
+		t.Fatal("batch mark still sits next to playback")
+	}
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, watchText.markAllWatched)
+	uiRequireText(t, tt, watchText.caughtUp, "撤销")
+}
+
 func TestUIEpisodeLibraryListsAndPlaysEpisodes(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID

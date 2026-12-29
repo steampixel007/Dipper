@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +38,7 @@ type cascadingMenuState struct {
 	keyNavigation  bool
 	focusPending   bool
 	activeIdx      int
+	activeKey      string
 	openSubIdx     int
 	drawnSubIdx    int
 	drawnSubActive int
@@ -63,6 +65,7 @@ func (st *cascadingMenuState) reset() {
 	st.keyNavigation = false
 	st.focusPending = false
 	st.activeIdx = -1
+	st.activeKey = ""
 	st.openSubIdx = -1
 	st.drawnSubIdx = -1
 	st.drawnSubActive = -1
@@ -290,6 +293,14 @@ func stepMenuItem(items []cascadingMenuItem, cur, delta int) int {
 	return cur
 }
 
+func (st *cascadingMenuState) selectItem(items []cascadingMenuItem, index int) {
+	if index < 0 || index >= len(items) {
+		st.activeIdx, st.activeKey = -1, ""
+		return
+	}
+	st.activeIdx, st.activeKey = index, items[index].Key
+}
+
 func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuItem, ptr ui.Point, overWin bool) {
 	now := c.Now()
 	prevPtr := st.lastPtr
@@ -336,7 +347,7 @@ func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuI
 		case overOpenItem:
 			st.triAnchor = ptr
 			st.hasTriAnchor = true
-			st.activeIdx = st.openSubIdx
+			st.selectItem(items, st.openSubIdx)
 			st.pendingCloseAt = time.Time{}
 			st.pendingOpenIdx = -1
 			st.pendingOpenAt = time.Time{}
@@ -356,7 +367,7 @@ func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuI
 					c.After(remaining)
 				}
 			} else {
-				st.activeIdx = hoveredIdx
+				st.selectItem(items, hoveredIdx)
 				st.openSubIdx = -1
 				st.subActiveIdx = -1
 				st.focusLevel = 0
@@ -392,7 +403,7 @@ func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuI
 			}
 		}
 	} else if overWin && hoveredIdx >= 0 && !items[hoveredIdx].Disabled && !items[hoveredIdx].Separator {
-		st.activeIdx = hoveredIdx
+		st.selectItem(items, hoveredIdx)
 		if len(items[hoveredIdx].Submenu) > 0 {
 			if st.pendingOpenIdx != hoveredIdx {
 				st.pendingOpenIdx = hoveredIdx
@@ -444,7 +455,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		st.keyNavigation = st.keyboard
 		st.focusPending = true
 		if st.keyboard {
-			st.activeIdx = firstEnabledMenuItem(items)
+			st.selectItem(items, firstEnabledMenuItem(items))
 		}
 	} else if !*open && anchor.Clicked() {
 		st.keyboard = anchor.FocusVisible()
@@ -481,7 +492,8 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		}
 	}
 	openSub := func(idx int, keyboard bool) {
-		st.activeIdx, st.openSubIdx = idx, idx
+		st.selectItem(items, idx)
+		st.openSubIdx = idx
 		st.pendingOpenIdx = -1
 		st.pendingOpenAt, st.pendingCloseAt = time.Time{}, time.Time{}
 		st.subKeyboard = keyboard
@@ -493,22 +505,34 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 	}
 	leaveSub := func() {
 		if st.openSubIdx >= 0 {
-			st.activeIdx = st.openSubIdx
+			st.selectItem(items, st.openSubIdx)
 			st.subKeyboard = true
 			st.keyNavigation, st.focusPending = true, true
 			closeSub()
 		}
 	}
 	if *open {
+		if i := st.activeIdx; i >= 0 && (i >= len(items) || items[i].Key != st.activeKey || items[i].Disabled) {
+			index := slices.IndexFunc(items, func(item cascadingMenuItem) bool {
+				return item.Key == st.activeKey && !item.Disabled && !item.Separator
+			})
+			if index < 0 && st.keyNavigation {
+				index = firstEnabledMenuItem(items)
+			}
+			closeSub()
+			st.drawnSubIdx = -1
+			st.selectItem(items, index)
+			st.focusPending = st.keyNavigation
+		}
 		move := func(dir int) {
 			st.keyNavigation, st.focusPending = true, true
 			st.pendingOpenIdx = -1
 			st.pendingOpenAt, st.pendingCloseAt = time.Time{}, time.Time{}
-			if st.focusLevel == 1 && st.openSubIdx >= 0 {
+			if st.focusLevel == 1 && st.openSubIdx >= 0 && st.openSubIdx < len(items) {
 				st.subActiveIdx = stepMenuItem(items[st.openSubIdx].Submenu, st.subActiveIdx, dir)
 				return
 			}
-			st.activeIdx = stepMenuItem(items, st.activeIdx, dir)
+			st.selectItem(items, stepMenuItem(items, st.activeIdx, dir))
 			if st.openSubIdx >= 0 && st.activeIdx != st.openSubIdx {
 				closeSub()
 			}
@@ -516,7 +540,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 		c.OnWindowShortcut(0, ui.KeyDown, func() { move(1) })
 		c.OnWindowShortcut(0, ui.KeyUp, func() { move(-1) })
 		c.OnWindowShortcut(0, ui.KeyRight, func() {
-			if st.focusLevel == 0 && st.activeIdx >= 0 {
+			if st.focusLevel == 0 && st.activeIdx >= 0 && st.activeIdx < len(items) {
 				it := items[st.activeIdx]
 				if !it.Disabled && len(it.Submenu) > 0 {
 					openSub(st.activeIdx, true)
@@ -573,7 +597,7 @@ func cascadingMenu(c *ui.Context, key string, anchor ui.Element, open *bool, red
 					row := cascadingMenuRow(c, key+"-item-"+item.Key, item)
 					if *open {
 						if row.Hovered() && !st.keyNavigation && !item.Disabled && st.openSubIdx < 0 {
-							st.activeIdx = idx
+							st.selectItem(items, idx)
 						}
 						if row.Clicked() {
 							if len(item.Submenu) == 0 {

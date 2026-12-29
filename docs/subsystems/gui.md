@@ -136,7 +136,10 @@ recovery instructions and a single 处理文件冲突 entry. The same panel pres
 the saved location, folder access, retry and removal while preserving the
 existing conflicting file. Deletion and retry is available for unowned files
 only when their physical location is verified. The panel explains permanent
-deletion and the ownership distinction before the action is offered.
+deletion and the ownership distinction before the action is offered. The
+permanent delete action sits beside its warning in the scrollable body.
+The footer keeps 保留文件，移除任务, 取消 and 重试 available at large text
+sizes. Keyboard focus starts on 取消.
 
 ## Visual system
 
@@ -408,9 +411,17 @@ in place and uses the current queue layout on return. The real controls keep the
 and receive focus on navigation. If the entry disappears, return settles
 immediately and restores focus to the Downloads sidebar control. Reduced motion
 uses the existing `150 ms` in-place fade, and resizing settles directly.
-Batch download controls appear only when there is a download to pause or a task
-to resume. Batch pause
-also pauses queued tasks, which have their own 排队中 filter and badge.
+Batch controls show the number of eligible tasks across the entire queue
+or the selected anime, including tasks hidden by search and filters.
+Batch pause includes queued tasks, which have their own 排队中 filter and badge.
+The queue and library share transfer buttons at least 44 DIP tall.
+Pending pause, resume, retry, stop-sharing and playback actions are keyed by
+task ID across the queue, library, resource list and file dialog. Other tasks
+can proceed while a request is in flight. Each completion clears its own
+indicator and preserves errors from overlapping requests. Batch changes,
+deletion, subscription writes and shutdown stay unavailable while tasks are busy.
+Batch buttons reserve the width of the action and count while showing progress
+so the toolbar and filters stay in place at large text sizes.
 Settings → Download accepts a whole number from 1 to 10 for simultaneous
 tasks and defaults to 3. Enter or Save applies a valid count independently
 of the transfer limits and Tracker settings.
@@ -455,8 +466,12 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   sparse one-off releases, grades compatibility without rejecting untagged MP4
   or HEVC/MKV-only groups, falls back gracefully when sizes are unknown, and
   warns when non-revision same-episode releases collide under one signature.
-  Version rows prioritize resolution, language, episode coverage and typical
-  size. Technical fields are disclosed on request, on compatibility priority,
+  The initial summary shows the selected version and its episode coverage.
+  调整版本 reveals language, priority, alternative versions and original-title
+  rules. Changing language or priority and using 查看全部语言 after a missing
+  language keep the options expanded. 收起选项 keeps the user's selection
+  and any collision warning visible.
+  Technical fields are disclosed on request, on compatibility priority,
   or automatically for rows with the same primary labels.
   The initial download selects one matching release per recognized episode,
   preferring explicit revisions then the later publish date, with repetitive
@@ -581,8 +596,13 @@ then unwatched episode counts when healthy, and falls back to the follow count
 when all completed episodes are watched.
 
 The episode library header displays a primary `继续观看 第 N 集 · mm:ss` or
-`观看 第 N 集` action beside `全部标为已看` while unwatched episodes remain, and
-shows `已追平` once caught up. Completed rows mark unwatched episodes with a
+`观看 第 N 集` action while unwatched episodes remain, and shows `已追平` once
+caught up. The header's 更多操作 menu decides whether to show 全部标为已看
+when it opens. A playback update can disable that item in place so 取消追番
+keeps its original target until the menu closes. Keyboard navigation tracks
+the item key across changes to the menu. Clicking a completed row starts the same playback as its
+play button. The management menu handles clicks independently.
+Completed rows mark unwatched episodes with a
 neutral dot (and a slim resume bar when mid-episode), dim watched rows, and
 offer `从头播放`, `标为已看 / 标为未看`, and `标记至此已看` in the `管理`
 menu. Settings adds `播放与续播` (`auto`, `mpv`, `system` plus optional custom
@@ -630,7 +650,7 @@ transfers have known sizes and measured speeds: the leftover bytes of every
 running transfer divided by their combined speed, reusing the row-level
 estimate's wording.
 Each group header also offers 打开番剧文件夹 for the anime's download directory, so a
-collapsed group still reaches its files. 批量暂停 pauses that anime's queued and
+collapsed group still reaches its files. 暂停本番剧 pauses that anime's queued and
 downloading tasks, including those hidden by search or a status filter. It is
 available in a collapsed group whenever it has eligible tasks. A failed pause
 is reported after the remaining tasks have been attempted. 批量删除 in the same
@@ -780,8 +800,10 @@ When no group is explicitly active yet and candidate groups exist, the picker
 highlights the recommended group on the left (with `tnum`-aligned resource
 counts and hover/selected row anchors), displays its resource summary, version
 preview, recent releases, and a `选择此字幕组` action immediately on the right
-without mutating `State.Group`, and prompts `请先选择一个字幕组` in the
-disabled footer rather than claiming groups are unloaded. Known complete counts are shown as resource counts; a truncated or absent
+without mutating `State.Group`. The picker hides the subscription action and
+blocks submission of the previous group. Escape and the platform back
+shortcut cancel a group change and return focus to 更换.
+Known complete counts are shown as resource counts; a truncated or absent
 count offers the release history without claiming a total. A new anime clears
 the search. Picker cards mark a group the
 anime already follows with a 正在追 badge. `group_picker_test.go` and
@@ -792,7 +814,7 @@ Search remains clearable if a later source refresh leaves zero or one group.
 
 The proxy card shows the active connection mode. Selecting 自定义 opens an
 address and optional credentials editor. Save applies the draft and stores
-it in the local database. 测试 probes the source origin with a separate
+it in the local database. 测试连接 probes the source origin with a separate
 transport configured for the current selection. Test feedback and the
 in-flight flag are per-run state.
 
