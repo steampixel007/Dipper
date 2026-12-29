@@ -144,7 +144,7 @@ func TestLegacyTaskDirectorySurvivesReplayAndIndependentReset(t *testing.T) {
 	}
 	legacyDirectory := filepath.Join(sub.Directory, hash)
 	if err := kernel.transaction(context.Background(), func(transaction *sql.Tx, state *diskState) error {
-		record, err := taskByHash(context.Background(), transaction, hash)
+		record, err := kernel.taskByHash(context.Background(), transaction, hash)
 		if err != nil {
 			return err
 		}
@@ -153,7 +153,7 @@ func TestLegacyTaskDirectorySurvivesReplayAndIndependentReset(t *testing.T) {
 		animeRecord := state.Anime[anime.ID]
 		animeRecord.GroupDirectories = nil
 		state.Anime[anime.ID] = animeRecord
-		return saveTask(context.Background(), transaction, record)
+		return kernel.saveTask(context.Background(), transaction, record)
 	}); err != nil {
 		t.Fatal(err)
 	}

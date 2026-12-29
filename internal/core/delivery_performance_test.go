@@ -34,7 +34,7 @@ func deliveryFixture(t testing.TB, count int) *Core {
 			}
 			sub.Items[r.ID] = Item{Hash: hash, Resource: r, Status: ItemDownloaded, Read: true}
 			task := DownloadTask{Hash: hash, SubscriptionID: sub.ID, AnimeID: anime.ID, Resource: r, Directory: dir}
-			if err := saveTask(ctx, tx, TaskRecord{Task: task, Accepted: true}); err != nil {
+			if err := c.saveTask(ctx, tx, TaskRecord{Task: task, Accepted: true}); err != nil {
 				return err
 			}
 		}
@@ -59,6 +59,215 @@ func BenchmarkIdleDelivery(b *testing.B) {
 			}
 		})
 	}
+}
+
+func BenchmarkTaskLibrary(b *testing.B) {
+	for _, size := range []int{120, 1200, 5760} {
+		b.Run(fmt.Sprint(size), func(b *testing.B) {
+			for _, action := range []string{"Snapshot", "WithWatch", "ProgressAndSnapshot", "DeleteAndRefresh"} {
+				b.Run(action, func(b *testing.B) {
+					benchmarkTaskLibrary(b, size, action)
+				})
+			}
+		})
+	}
+}
+
+func benchmarkTaskLibrary(b *testing.B, size int, action string) {
+	ctx := b.Context()
+	var c *Core
+	withWatch := action == "WithWatch" || action == "ProgressAndSnapshot"
+	hash := fmt.Sprintf("%040x", 17)
+	for i := 0; b.Loop(); i++ {
+		if i == 0 || (action == "DeleteAndRefresh" && i%size == 0) {
+			b.StopTimer()
+			if c != nil {
+				if err := c.Close(); err != nil {
+					b.Fatal(err)
+				}
+			}
+			c = deliveryFixture(b, size)
+			if withWatch {
+				addWatchHistory(b, c, size)
+			}
+			if _, err := c.Snapshot(); err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+		}
+		want := size
+		if action == "DeleteAndRefresh" {
+			want -= i%size + 1
+			if err := c.DeleteTask(ctx, fmt.Sprintf("%040x", i%size+1)); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if action == "ProgressAndSnapshot" {
+			if err := c.RecordWatchProgress(ctx, hash, "", float64(i), 1200, false); err != nil {
+				b.Fatal(err)
+			}
+		}
+		state, err := c.Snapshot()
+		if err != nil || len(state.Tasks) != want || (withWatch && len(state.Watch) != size) {
+			b.Fatalf("snapshot: %d tasks, %d watch records, %v", len(state.Tasks), len(state.Watch), err)
+		}
+	}
+}
+
+func addWatchHistory(t testing.TB, c *Core, size int) {
+	t.Helper()
+	hashes := make([]string, size)
+	for i := range hashes {
+		hashes[i] = fmt.Sprintf("%040x", i+1)
+	}
+	if err := c.RecordTaskCompleted(t.Context(), hashes); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWatchSnapshotReusesUnchangedHistory(t *testing.T) {
+	c := deliveryFixture(t, 0)
+	addWatchHistory(t, c, 240)
+	hash := fmt.Sprintf("%040x", 1)
+	allocs := testing.AllocsPerRun(3, func() {
+		state, err := c.Snapshot()
+		if err != nil || len(state.Watch) != 240 || state.Watch[0].TaskHash != hash || state.Watch[0].CompletedAt.IsZero() {
+			t.Fatalf("incorrect watch history: %d entries, %v", len(state.Watch), err)
+		}
+		state.Watch[0] = WatchRecord{}
+	})
+	if allocs > 100 {
+		t.Fatalf("reading 240 unchanged watch records allocated %.0f times", allocs)
+	}
+	position := 0.0
+	allocs = testing.AllocsPerRun(3, func() {
+		position++
+		if err := c.RecordWatchProgress(t.Context(), hash, "", position, 1200, false); err != nil {
+			t.Fatal(err)
+		}
+		state, err := c.Snapshot()
+		if err != nil || len(state.Watch) != 240 || state.Watch[0].PositionSec != position {
+			t.Fatalf("lost progress at %.0f seconds: %v", position, err)
+		}
+	})
+	if allocs > 300 {
+		t.Fatalf("updating one of 240 watch records allocated %.0f times", allocs)
+	}
+	if err := c.SetWatched(t.Context(), hash, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := c.Snapshot(); err != nil || len(state.Watch) != 240 || !state.Watch[0].Watched || state.Watch[0].CompletedAt.IsZero() {
+		t.Fatalf("missing watched mark or original completion: %v", err)
+	}
+	targets := []WatchTarget{{TaskHash: hash, FileKey: "b.mkv"}, {TaskHash: hash, FileKey: "a.mkv"}}
+	changes, err := c.SetWatchedTargetsWithUndo(t.Context(), targets, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, err := c.Snapshot()
+	if err != nil || len(marked.Watch) != 242 || marked.Watch[1].FileKey != "a.mkv" || marked.Watch[2].FileKey != "b.mkv" {
+		t.Fatalf("incorrect file order after marking: %d records, %v", len(marked.Watch), err)
+	}
+	if skipped, err := c.RestoreWatchedTargets(t.Context(), changes); err != nil || skipped != 0 {
+		t.Fatalf("undo skipped %d tasks: %v", skipped, err)
+	}
+	restored, err := c.Snapshot()
+	if err != nil || len(restored.Watch) != 240 || restored.Watch[1].TaskHash == hash || marked.Watch[1].FileKey != "a.mkv" {
+		t.Fatalf("incorrect file history after undo: %d records, %v", len(restored.Watch), err)
+	}
+}
+
+func TestTaskListReusesUnchangedRecords(t *testing.T) {
+	c := deliveryFixture(t, 240)
+	ctx := t.Context()
+	before, err := c.ListTasks()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before) != 240 {
+		t.Fatalf("initial list: %d tasks", len(before))
+	}
+	first := before[0]
+	before[0].Task.Directory = "changed by reader"
+	err = c.RemoveTask(ctx, before[1].Task.Hash, false, func() (bool, error) {
+		during, err := c.ListTasks()
+		if err != nil || len(during) != 240 || !during[1].Removing {
+			t.Fatalf("missing removal intent: %d tasks, %v", len(during), err)
+		}
+		return true, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	allocs := testing.AllocsPerRun(3, func() {
+		got, err := c.ListTasks()
+		if err != nil || len(got) != 239 || got[0].Task.Directory != first.Task.Directory ||
+			got[1].Task.Hash != before[2].Task.Hash || got[238].Task.Hash != before[239].Task.Hash {
+			t.Fatalf("incorrect ordered list after delete: %d tasks, %v", len(got), err)
+		}
+	})
+	if allocs > 100 {
+		t.Fatalf("listing 239 unchanged tasks allocated %.0f times", allocs)
+	}
+}
+
+func TestTaskListTracksCommittedChanges(t *testing.T) {
+	c := deliveryFixture(t, 120)
+	ctx := t.Context()
+	initial, err := c.Snapshot()
+	if err != nil || len(initial.Tasks) != 120 {
+		t.Fatalf("initial snapshot: %d tasks, %v", len(initial.Tasks), err)
+	}
+	task := initial.Tasks[10]
+	hash := task.Task.Hash
+	cancel := errors.New("rollback")
+	err = c.writeTx(ctx, func(tx *sql.Tx) error {
+		task.LastError = "not committed"
+		if err := c.saveTask(ctx, tx, task); err != nil {
+			return err
+		}
+		return cancel
+	})
+	if !errors.Is(err, cancel) {
+		t.Fatal(err)
+	}
+	check := func(want int) {
+		t.Helper()
+		got, err := c.ListTasks()
+		if err != nil || len(got) != want {
+			t.Fatalf("list: %d tasks, want %d, %v", len(got), want, err)
+		}
+		for i, record := range got {
+			if record.Task.Hash != fmt.Sprintf("%040x", i+1) || !record.Accepted || record.Removing || record.LastError != "" {
+				t.Fatalf("unexpected task at %d: %+v", i, record)
+			}
+		}
+	}
+	check(120)
+	if err := c.ResetTask(ctx, hash); err != nil {
+		t.Fatal(err)
+	}
+	if list, err := c.ListTasks(); err != nil || len(list) != 119 || list[10].Task.Hash != initial.Tasks[11].Task.Hash {
+		t.Fatalf("after reset: %d tasks, %v", len(list), err)
+	}
+	if err := c.RetryPending(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(120)
+	if initial.Tasks[10].Task.Hash != hash || initial.Tasks[10].Attempts != 0 {
+		t.Fatal("reset changed the previous snapshot")
+	}
+	var rows []Resource
+	var ids []string
+	for i := 121; i <= 200; i++ {
+		id := fmt.Sprint(i)
+		rows = append(rows, resource(id, i, "Example - "+id))
+		ids = append(ids, id)
+	}
+	if _, err := c.DownloadExisting(ctx, SubscriptionID(anime.ID, group.ID), rows, ids); err != nil {
+		t.Fatal(err)
+	}
+	check(200)
 }
 
 func BenchmarkLibraryChanges(b *testing.B) {
@@ -185,7 +394,7 @@ func TestStartupReadsAcceptedTasksOnce(t *testing.T) {
 	const count = 120
 	// AllocsPerRun starts one fresh core for warmup and one for measurement.
 	cores := []*Core{deliveryFixture(t, count), deliveryFixture(t, count)}
-	replayCore := cores[1]
+	replays := []*Core{deliveryFixture(t, count), deliveryFixture(t, count), deliveryFixture(t, count)}
 	startup := testing.AllocsPerRun(1, func() {
 		c := cores[0]
 		cores = cores[1:]
@@ -198,6 +407,9 @@ func TestStartupReadsAcceptedTasksOnce(t *testing.T) {
 		}
 	})
 	replay := testing.AllocsPerRun(2, func() {
+		// Compare cold reads on both paths, including the warmup run.
+		replayCore := replays[0]
+		replays = replays[1:]
 		if err := replayCore.flush(t.Context(), "", true, true); err != nil {
 			t.Fatal(err)
 		}
