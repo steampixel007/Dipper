@@ -1,0 +1,19 @@
+docs/releases/v0.4.2.md
+  s_01daba495bf0a6::t_524973899de336 1-15
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1687178893e399f81ec0c7843745067036523bf6",
+  "prompts": {},
+  "sessions": {
+    "s_01daba495bf0a6": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c706-f8ab-7761-851c-f1a9e8028733",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
