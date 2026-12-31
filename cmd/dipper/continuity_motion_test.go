@@ -5494,7 +5494,8 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 	t.Run("year_select_unfolds_staggers_items_glides_highlight_and_rotates_chevron", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
-		s.Year, s.Season = "2025", "春"
+		years := catalogYears()
+		s.Year, s.Season = years[1], "春"
 		tt := ui.NewTester(s.view, 1320, 860)
 		tt.UseScreenReader()
 		tt.Advance(350 * time.Millisecond)
@@ -5509,23 +5510,23 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 		if !tt.FramePending() {
 			t.Fatal("expected gliding select open to schedule animation frames")
 		}
-		optFirst := requireLayoutBound(t, tt, catalogYears()[0], 1320, 860)
-		optLate := requireLayoutBound(t, tt, catalogYears()[len(catalogYears())-1], 1320, 860)
-
-		// At 90 ms the first item has started revealing while the late item is still staggered behind.
-		tt.Advance(90 * time.Millisecond)
-		midImg := cloneImage(tt.Image())
-		firstDiff := countDiffPixels(midImg, closedImg, optFirst, 10)
-		lateDiff := countDiffPixels(midImg, closedImg, optLate, 10)
-		if firstDiff < 12 {
-			t.Fatalf("expected first select option to be visible at 90ms, got %d diff pixels", firstDiff)
+		// The last year moves down over different artwork each January. Sample
+		// text ink at the current bounds of two visible, unselected rows.
+		optionInk := func(year string) int {
+			t.Helper()
+			rect := requireLayoutBound(t, tt, year, 1320, 860)
+			return countColorNearPixels(tt.Image(), rect, lightPalette.ink, 480)
 		}
-		if lateDiff >= firstDiff {
-			t.Fatalf("expected staggered 25ms item reveal (firstDiff=%d > lateDiff=%d)", firstDiff, lateDiff)
+		tt.Advance(90 * time.Millisecond)
+		if first, fourth := optionInk(years[0]), optionInk(years[3]); first < 12 || fourth != 0 {
+			t.Fatalf("expected only the first of the sampled years to be visible at 90ms: first=%d fourth=%d", first, fourth)
 		}
 
 		// Settle open state and verify chevron rotated visually relative to closed state.
 		tt.Advance(360 * time.Millisecond)
+		if fourth := optionInk(years[3]); fourth < 12 {
+			t.Fatalf("fourth year did not appear after the stagger: ink=%d", fourth)
+		}
 		openImg := cloneImage(tt.Image())
 		if chevDiff := countDiffPixels(openImg, closedImg, chevronBox, 12); chevDiff < 4 {
 			t.Fatalf("expected select chevron to rotate on open, got %d diff pixels in %+v", chevDiff, chevronBox)
