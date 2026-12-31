@@ -189,7 +189,7 @@ func matchNormalizedTitle(title string, rule Rule) MatchResult {
 func (r Rule) Match(title string) MatchResult { return Match(title, r) }
 
 var episodePatterns = []*regexp.Regexp{
-	regexp.MustCompile(`第\s*(\d{1,3}(?:\.\d+)?)\s*[集话話]`),
+	regexp.MustCompile(`第\s*(\d{1,4}(?:\.\d+)?)(?:\(\d{1,4}\))?\s*[集话話]`),
 	regexp.MustCompile(`\bs\d{1,2}[\s._-]*e\s*p?\s*(\d{1,4}(?:\.\d+)?)(?:v\d+)?\b`),
 }
 
@@ -251,7 +251,7 @@ func isEpisodePattern2Delim(c byte) bool {
 	return isRegexSpace(c) || c == ']' || c == ')' || c == '_' || c == '.' || c == '-'
 }
 
-// scanEpisodePattern2 matches (?:^|[\s\[(_-])(?:ep?|episode)\s*(\d{1,3}(?:\.\d+)?)(?:[\s\])_.-]|$).
+// scanEpisodePattern2 matches (?:^|[\s\[(_-])(?:ep?|episode)\s*(\d{1,4}(?:\.\d+)?)(?:[\s\])_.-]|$).
 func scanEpisodePattern2(title string) string {
 	n := len(title)
 	for i := 0; i < n; i++ {
@@ -282,7 +282,7 @@ func scanEpisodePattern2(title string) string {
 			for j < n && isRegexSpace(title[j]) {
 				j++
 			}
-			intEnd, fullEnd, ok := scanEpisodeNumber(title, j, 3)
+			intEnd, fullEnd, ok := scanEpisodeNumber(title, j, 4)
 			if !ok {
 				continue
 			}
@@ -299,7 +299,7 @@ func scanEpisodePattern2(title string) string {
 	return ""
 }
 
-// scanEpisodePattern3 matches (?:\s-\s|\[)(\d{1,3}(?:\.\d+)?)(?:v\d+)?(?:[\s\]]|$).
+// scanEpisodePattern3 matches (?:\s-\s|\[)(\d{1,4}(?:\.\d+)?)(?:v\d+)?(?:[\s\]]|$).
 func scanEpisodePattern3(title string) string {
 	n := len(title)
 	for i := 0; i < n; i++ {
@@ -311,9 +311,16 @@ func scanEpisodePattern3(title string) string {
 		} else {
 			continue
 		}
-		_, end, ok := scanEpisodeNumber(title, start, 3)
+		intEnd, end, ok := scanEpisodeNumber(title, start, 4)
 		if !ok {
 			continue
+		}
+		// Four bare digits can also be a release year or a resolution.
+		if intEnd-start == 4 {
+			number := title[start:intEnd]
+			if (number >= "1900" && number <= "2099") || knownResolutionHeight(number) != 0 {
+				continue
+			}
 		}
 		after := end
 		if after+1 < n && title[after] == 'v' && title[after+1] >= '0' && title[after+1] <= '9' {

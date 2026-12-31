@@ -375,8 +375,8 @@ func (s *State) focusedTitleSamplePicker(c *ui.Context) {
 								caption(c, fmt.Sprintf("同类约 %d 集", item.episodes))
 							} else if !s.TitleShowAllSamples && item.count > 1 {
 								caption(c, fmt.Sprintf("同类 %d 条", item.count))
-							} else if item.Episode != "" {
-								caption(c, episodeLabel(item.Episode))
+							} else if label := releaseLabel(item.Episode, item.Title); label != "" {
+								caption(c, label)
 							}
 							if bytes := sizeBytes(item.Bytes, item.MB); bytes > 0 {
 								caption(c, byteSizeText(bytes))

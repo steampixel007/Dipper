@@ -8,6 +8,74 @@ import (
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
+func TestUIMovieReleaseLabels(t *testing.T) {
+	s, engine, updates, _ := submissionFixture(t, false)
+	s.VersionSetup = true
+	const title = "[Prejudice-Studio] 剧场版「BanG Dream! Ave Mujica prima aurora」"
+	const quality = " [Bilibili WEB-DL 1080P AVC 8Bit AAC MP4][简体内嵌]"
+	rows := []source.Resource{
+		{ID: "guide", Title: title + "观影礼仪讲座剧场" + quality},
+		{ID: "greeting", Title: title + "特别舞台问候" + quality},
+		{ID: "film", Title: title + " 剧场版「BANG DREAM! AVE MUJICA PRIMA AURORA」 [Movie][Bilibili 1080P WEB-DL AVC 8Bit AAC MP4][简体内嵌]"},
+	}
+	for i := range rows {
+		rows[i].Magnet = fmt.Sprintf("magnet:?xt=urn:btih:%040x", i+1)
+	}
+	rows[0].Size, rows[1].Size, rows[2].Size = 13_740_000, 959_660_000, 700_030_000
+	s.setHistory(rows)
+	if got := s.planSubmission().IDs; !slices.Equal(got, []string{"film"}) {
+		t.Fatalf("default movie selection = %v, want only the feature", got)
+	}
+	tt := newTestUI(t, s.view, 1320, 1000)
+	uiClick(t, tt, "自选集数 / 查看明细 (3) ▾")
+	for _, label := range []string{"观影礼仪讲座", "特别舞台问候", "剧场版正片"} {
+		if !slices.Contains(tt.Texts(), label) {
+			t.Errorf("missing movie row label %q", label)
+		}
+	}
+	if tt.HasText("未识别集数") {
+		t.Fatal("movie release was presented as an unknown episode")
+	}
+	uiClick(t, tt, "选择 greeting")
+	uiClick(t, tt, "下载并追番")
+	finishSubmission(t, s, updates)
+	if got := engine.submittedIDs(); !slices.Equal(got, []string{"greeting", "film"}) {
+		t.Fatalf("submitted %v, want the feature and the selected greeting", got)
+	}
+}
+
+func TestMovieDefaultVersion(t *testing.T) {
+	s, _, _, _ := submissionFixture(t, false)
+	s.setHistory([]source.Resource{
+		{ID: "trailer", Title: "[组] 剧场版 星海旅记 [PV][2160P][简体]"},
+		{ID: "unknown", Title: "[组] 剧场版 星海旅记 [1080P][简体]"},
+		{ID: "bundle", Title: "[组] 剧场版 星海旅记 [Movie+SP][1080P][简体]"},
+	})
+	if got := s.planSubmission().IDs; !slices.Equal(got, []string{"bundle"}) {
+		t.Fatalf("recommended selection = %v, want feature with extras", got)
+	}
+	s.setDownloadExisting(true)
+	if got := s.planSubmission().IDs; !slices.Equal(got, []string{"unknown", "bundle"}) {
+		t.Fatalf("explicit select all = %v", got)
+	}
+}
+
+func TestUIMovieLibraryLabels(t *testing.T) {
+	s := uiFixture(t, "episodes")
+	s.LibraryID = s.Subscriptions[0].ID
+	s.Downloads = []Download{
+		{ID: "film", AnimeID: s.AnimeID, Title: "[组] 劇場版 星海旅记 [本編][1080p]", Progress: 1},
+		{ID: "greeting", AnimeID: s.AnimeID, Title: "[组] 劇場版 星海旅记 特別舞台問候", Progress: 1},
+		{ID: "guide", AnimeID: s.AnimeID, Title: "[组] 星海旅记 [Movie] 觀影禮儀講座", Progress: 1},
+		{ID: "episode", AnimeID: s.AnimeID, Title: "[组] 星海旅记 [03][剧场版联动]", Episode: "3", Progress: 1, Watched: true},
+	}
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiRequireText(t, tt, "观看 剧场版正片", "第 3 集", "特别舞台问候", "观影礼仪讲座")
+	if tt.HasText("未识别集数") {
+		t.Fatal("library rendered a movie release with an unknown episode label")
+	}
+}
+
 func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 	state, engine, updates, _ := submissionFixture(t, false)
 	state.VersionSetup = true
@@ -27,7 +95,8 @@ func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 		rows[index].Magnet = fmt.Sprintf("magnet:?xt=urn:btih:%040x", index+1)
 	}
 	state.setHistory(rows)
-	defaults := []string{"revision", "second-newer", "unknown-one", "unknown-two"}
+	defaults := []string{"revision", "second-newer"}
+	all := []string{"revision", "second-newer", "unknown-one", "unknown-two"}
 	requireSelection := func(want ...string) {
 		t.Helper()
 		if got := state.planSubmission().IDs; !slices.Equal(got, want) {
@@ -43,7 +112,7 @@ func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 	uiClick(t, tester, "仅追后续更新")
 	requireSelection()
 	uiClick(t, tester, "下载全部 4 个资源")
-	requireSelection(defaults...)
+	requireSelection(all...)
 
 	uiClick(t, tester, "自选集数 / 查看明细 (4) ▾")
 	// Unknown-episode rows show their original title automatically; recognized
@@ -60,7 +129,7 @@ func TestVersionSetupOneReleasePerEpisode(t *testing.T) {
 	uiClick(t, tester, "全选符合条件的集数")
 	requireSelection()
 	uiClick(t, tester, "全选符合条件的集数")
-	requireSelection(defaults...)
+	requireSelection(all...)
 	state.OnlyMatches = false
 	tester.Frame()
 	if tester.HasText(original) {

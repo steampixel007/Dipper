@@ -91,7 +91,7 @@ func TestUIEpisodeFixtureKeepsReleaseNumbers(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID
 	s.Downloads = append(s.Downloads, Download{
-		ID: "render-download-unknown", AnimeID: s.AnimeID, Title: "[回归测试组甲] 星海旅记 [1080p][特典].mkv",
+		ID: "render-download-unknown", AnimeID: s.AnimeID, Title: "[回归测试组甲] 星海旅记 [1080p].mkv",
 		Folder: s.Downloads[0].Folder, MB: 120, Progress: 1,
 	})
 	tt := newTestUI(t, s.view, 1320, 860)

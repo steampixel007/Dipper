@@ -473,8 +473,13 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   and any collision warning visible.
   Technical fields are disclosed on request, on compatibility priority,
   or automatically for rows with the same primary labels.
-  The initial download selects one matching release per recognized episode,
-  preferring explicit revisions then the later publish date, with repetitive
+  Within the selected language, versions containing episodes or confirmed
+  features rank ahead of versions with only manual choices. Typical sizes
+  exclude standalone extras and unknown releases. The initial download selects
+  confirmed features (including bundled extras) and one release per recognized
+  episode, preferring explicit revisions then the later publish date. Users
+  can add extras and unknown releases individually or select all matches.
+  The list keeps repetitive
   original filenames hidden by default behind a `显示原标题` toggle while
   unknown-episode rows and episode comparisons show titles automatically;
   toggling `显示原标题` or expanding `展开更多版本` animates row titles and
@@ -726,8 +731,10 @@ episode's file in the OS file manager, falling back to its folder), and a
 separated danger-styled 删除或重新下载 item. Failed, paused, and stopped
 transfers offer recovery in the same action area. The hero and episode menus
 share panel and item geometry, a neutral pointer and keyboard highlight, and
-danger text colors. Releases without a parsed
-episode number sort last, labeled 未识别集数. The library is reached
+danger text colors. Releases without a parsed episode number sort last.
+The preview, downloads and library use the movie or extra label when
+available, preserving the original title and independent selection of each
+release. Other unnumbered library rows show 未识别集数. The library is reached
 from the follow tile and stays per-run state: it follows one subscription ID,
 and rule editing or release picking stay on the resource view reached through
 查看资源.

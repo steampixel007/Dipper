@@ -933,7 +933,9 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 		}
 		normRule := NormalizeRule(current.Rule)
 		var byHash map[string]Item
-		for _, r := range resources {
+		var pairs []Resource
+		var covered map[int]bool
+		add := func(r Resource) error {
 			hash, _ := ResourceHash(r)
 			key := r.ID
 			if key == "" {
@@ -947,7 +949,7 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 				return errors.New("feed resource has no identity")
 			}
 			if _, known := current.Items[key]; known {
-				continue
+				return nil
 			}
 			var alias *Item
 			if hash != "" {
@@ -969,37 +971,63 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 			if alias != nil {
 				alias.Resource = r
 				current.Items[key] = *alias
-				continue
+				return nil
 			}
 			normTitle := Normalize(r.Title)
-			version := parseReleaseVersionNormalized(normTitle)
+			version, episodes := parseReleaseNormalized(normTitle)
+			if episodes.doubleEpisode() {
+				// RSS can list the pair before its two individual releases.
+				if covered == nil {
+					pairs = append(pairs, r)
+					return nil
+				}
+				version.Collection = covered[episodes.first] && covered[episodes.last]
+			}
 			if version.Collection {
 				item := Item{Resource: r, Hash: hash, Read: true, Status: ItemSkipped, Reason: "自动跳过合集"}
 				current.Items[key] = item
 				if byHash != nil && hash != "" {
 					byHash[hash] = item
 				}
-				continue
+				return nil
 			}
-			var m MatchResult
-			if normRule.Version != nil && version != *normRule.Version {
-				m = MatchResult{false, "标题标注的版本不同"}
-			} else if len(normRule.All) == 0 && len(normRule.None) == 0 && len(normRule.Any) == 0 {
-				m = MatchResult{true, "符合条件"}
-			} else {
-				m = matchNormalizedTitle(normTitle, normRule)
-			}
-			item := Item{Resource: r, Hash: hash, Read: !m.Matches, Status: ItemExcluded, Reason: m.Reason}
+			m := matchReleaseWithNormalizedRule(normTitle, version, normRule)
+			item := Item{Resource: r, Hash: hash, Read: true, Status: ItemExcluded, Reason: m.Reason}
 			if m.Matches {
-				item.Status = ItemPending
-				item.Reason = "等待提交下载"
+				content := ParseReleaseContent(normTitle)
+				if content.Automatic() || (episodes.doubleEpisode() && content.Label == "") {
+					item.Status, item.Read = ItemPending, false
+					item.Reason = "等待提交下载"
+				} else {
+					item.Status = ItemSkipped
+					item.Reason = "待手动选择"
+				}
+			}
+			if item.Status == ItemPending {
 				if err := c.enqueueWithHint(ctx, tx, s, &current, &item, hash != ""); err != nil {
 					return err
+				}
+				if episodes.doubleEpisode() && item.Status != ItemSkipped {
+					covered[episodes.first], covered[episodes.last] = true, true
 				}
 			}
 			current.Items[key] = item
 			if byHash != nil && hash != "" {
 				byHash[hash] = item
+			}
+			return nil
+		}
+		for _, r := range resources {
+			if err := add(r); err != nil {
+				return err
+			}
+		}
+		if len(pairs) > 0 {
+			covered = coveredEpisodes(current.Items, normRule)
+			for _, r := range pairs {
+				if err := add(r); err != nil {
+					return err
+				}
 			}
 		}
 		s.Subscriptions[id] = current

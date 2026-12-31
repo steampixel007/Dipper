@@ -459,7 +459,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 		r := task.Resource
 		episode, ok := s.parsedEpisodes[r.Title]
 		if !ok {
-			episode = core.ParseEpisode(r.Title)
+			episode = core.ParseReleaseContent(r.Title).Episode
 		}
 		episodes[r.Title] = episode
 		if versionSummaries != nil {

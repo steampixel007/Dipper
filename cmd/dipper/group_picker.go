@@ -258,7 +258,7 @@ func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 							}
 							ui.Column(c).FillWidth().Gap(4).Padding(12, 0).Children(func() {
 								ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-									tabular(ui.Text(c, episodeLabel(res.Episode))).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
+									tabular(ui.Text(c, releaseLabelOrUnknown(res.Episode, res.Title))).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
 									ui.Spacer(c)
 									if res.Published != "" {
 										tabular(caption(c, res.Published))

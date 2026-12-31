@@ -33,6 +33,7 @@ func TestGroupChangeCannotSubmitPreviousSelection(t *testing.T) {
 	s.DownloadExistingChoice = true
 	s.setupVersions()
 	tt := newTestUI(t, s.view, 1320, 860)
+	uiClick(t, tt, "下载全部 8 个资源")
 	uiRequireText(t, tt, "下载并追番")
 	uiClick(t, tt, "更换")
 	uiClick(t, tt, "搜索字幕组")

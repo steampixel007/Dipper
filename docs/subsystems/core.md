@@ -22,6 +22,7 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 | `engine.go` | `CreateSubscription`, `Check`, `DownloadExisting`, `UpdateRule`, `SetPaused`, `RemoveSubscription`, `RemoveTask`, `DeleteTask`, `ResetTask`, `RetryPending`, the scheduler and `flush` |
 | `rules.go` | `Normalize`, `NormalizeRule`, `Match`, `ParseEpisode`, `SuggestWords` |
 | `release_version.go` | Normalized version fields and explanations for literal release-title terms |
+| `release_episodes.go` | Episode ranges, collection labels, episode coverage for automatic checks and movie labels |
 | `tags.go` | `ReleaseTags`: recognized resolution, codec, container, source, audio, subtitle (compound and standalone), version and collection (合集/全集) labels; every emitted word is a literal substring of the title |
 | `hash.go` | `ResourceHash`, `resolveHash`, the bencode reader that derives a torrent's v1 info hash |
 | `download_root.go`, `video_*.go` | The default download root per platform |
@@ -100,10 +101,15 @@ a source label even if the title contains a common resolution like `1080`.
 Script-specific subtitle expressions start scanning at the first possible
 marker, including the preceding byte for an opening bracket.
 
-Follow checks skip newly discovered collections using the parsed `Collection`
-field, even if the saved rule matches them. A skipped collection is recorded
-as read without creating a download task. Explicitly selected existing
-resources can still include collections, including through `DownloadExisting`.
+The preview groups ranges and explicit batch labels as collections. Follow
+checks skip batches and ranges of three or more episodes, marking them read
+without a download task. An unlabelled pair of consecutive episodes can match
+the single-episode version and keyword rule. Singles in the same feed are
+processed first. If pending or accepted items in the subscription already
+cover both episodes under the current version and keyword rules, the pair
+is skipped. Manual downloads outside those rules do not count. If either
+episode is missing, the whole pair can be downloaded. Explicit selections,
+including `DownloadExisting`, can still request a collection.
 
 `Match` also normalizes the title and the keyword rule, then applies three
 groups in order:
@@ -118,8 +124,18 @@ script and punctuation differences outside that range keep their literal
 meaning. This matters for a Chinese catalog where `简` and `繁` are different
 words, not spelling variants.
 
-`ParseEpisode`, `SuggestWords` and `ReleaseTags` are for the window, not for matching. An
-episode number is never part of identity.
+`ParseEpisode` supplies single episode numbers for the window and for checking
+pair coverage. `SuggestWords` and `ReleaseTags` are for the window. An episode
+number is never part of resource identity.
+
+`ParseReleaseContent` identifies numbered episodes, marked features, features
+bundled with extras, and standalone extras. Extra markers take precedence
+over a number or movie title. An incidental mention of a next-episode
+preview in a subtitle note preserves the numbered episode. A film title alone gets the generic 剧场版
+label. The initial selection and later checks automatically take matching
+episodes and confirmed features, including bundled extras. Standalone extras
+and unclassified releases require a manual selection. Follow checks record
+them as read and skipped. These decisions apply to newly discovered items.
 
 `testdata/mikan-release-titles.tsv` contains 2,709 distinct release titles
 across 18 Mikan anime pages and 59 source group IDs. It combines 1,194

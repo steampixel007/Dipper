@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -127,11 +126,7 @@ func (s *State) enqueueDownloadNotification(d Download) {
 		}
 		s.notifyBatches[d.AnimeID] = batch
 	}
-	ep := ""
-	if strings.TrimSpace(d.Episode) != "" {
-		ep = episodeLabel(d.Episode)
-	}
-	batch.Episodes = append(batch.Episodes, ep)
+	batch.Episodes = append(batch.Episodes, releaseLabel(d.Episode, d.Title))
 
 	if s.notifyDebounce <= 0 {
 		s.flushNotifyBatch(d.AnimeID)
