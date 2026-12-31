@@ -2932,6 +2932,34 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 	ui.Scroll(c.Key("detail-footer")).MaxHeight(height * .32).MinHeight(0).Children(render)
 }
 
+func (s *State) openFollowRemoval(sub Subscription, key string, origin ui.Rect, keyboard bool) {
+	prompt := &followRemoval{id: sub.ID, title: s.anime(sub.AnimeID).Title, group: sub.GroupName}
+	var indices []int
+	episodes := make(map[string]bool)
+	for i, d := range s.Downloads {
+		if d.removalOwner == sub.ID {
+			prompt.hashes = append(prompt.hashes, d.ID)
+			indices = append(indices, i)
+			if d.Episode != "" {
+				episodes[d.Episode] = true
+			}
+		}
+	}
+	if len(indices) == 0 {
+		s.removeSubscription(sub.ID)
+		return
+	}
+	prompt.summary = fmt.Sprintf("%d 个任务", len(indices))
+	if len(episodes) == len(indices) {
+		prompt.summary = fmt.Sprintf("%d 集", len(indices))
+	}
+	if _, done, unknown, overflow := s.downloadGroupSizes(indices); !overflow && unknown == 0 && done > 0 {
+		prompt.summary += " · 约 " + byteSizeText(done)
+	}
+	s.beginModalDialog(&s.removeDialogNav, key, origin, keyboard)
+	s.RemovePrompt, s.removeFollow = true, prompt
+}
+
 func (s *State) openDownloadGroupRemoval(animeID, key string, button ui.Element) {
 	batch := &downloadGroupRemoval{animeID: animeID}
 	for _, d := range s.Downloads {
@@ -2961,9 +2989,10 @@ func (s *State) fileConflictAction(c *ui.Context, download Download, key string)
 
 func (s *State) removeDialog(c *ui.Context) {
 	batch := s.removeGroup
+	follow := s.removeFollow
 	var d Download
 	index := -1
-	if s.RemovePrompt && batch == nil {
+	if s.RemovePrompt && batch == nil && follow == nil {
 		index = slices.IndexFunc(s.Downloads, func(d Download) bool { return d.ID == s.RemoveID })
 		if index >= 0 {
 			d = s.Downloads[index]
@@ -2982,11 +3011,30 @@ func (s *State) removeDialog(c *ui.Context) {
 	canDeleteConflict := manualRetry && d.UnownedFile && d.ConflictPath != ""
 	pal := colors(c)
 	dismiss := func() {
-		s.RemovePrompt, s.RemoveID, s.removeGroup = false, "", nil
+		s.RemovePrompt, s.RemoveID, s.removeGroup, s.removeFollow = false, "", nil, nil
 		s.closeModalDialog(&s.removeDialogNav)
 	}
 	s.modalDialogHost(c, "remove", &s.removeDialogNav, open, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "remove", "remove-content", 480, radiusSheet, panelTransition, func() {
+			if follow != nil {
+				pageTitle(c, "取消追番？")
+				ui.Column(c).Gap(4).Children(func() {
+					heading(c, follow.title)
+					if follow.group != "" {
+						caption(c, follow.group)
+					}
+				})
+				ui.Column(c).Gap(8).Children(func() {
+					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+						ui.Checkbox(c.Key("delete-follow-files"), &follow.deleteFiles, "同时删除本地文件").Disabled(s.Busy)
+						caption(c, follow.summary)
+					})
+					if follow.deleteFiles {
+						ui.Text(c, "本地文件将永久删除，无法恢复。").FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
+					}
+				})
+				return
+			}
 			title, animeID, detail := "删除任务和文件？", d.AnimeID, d.Title
 			if manualRetry {
 				title = "处理文件冲突"
@@ -3033,6 +3081,22 @@ func (s *State) removeDialog(c *ui.Context) {
 				})
 			}
 		}, func() {
+			if follow != nil {
+				back := quiet(c, "keep-follow", "返回", dismiss).Label("返回")
+				s.focusModalInitial(&s.removeDialogNav, back)
+				if follow.deleteFiles {
+					destructive(c, "confirm-unfollow-delete", "取消追番并删除", func() {
+						dismiss()
+						s.removeFollowAndFiles(follow)
+					}).Disabled(s.Busy)
+				} else {
+					primary(c, "confirm-unfollow", "取消追番", func() {
+						dismiss()
+						s.removeSubscription(follow.id)
+					}).Label("确认取消追番").Disabled(s.Busy)
+				}
+				return
+			}
 			if manualRetry {
 				secondary(c, "keep-existing-file", "保留文件，移除任务", func() {
 					dismiss()

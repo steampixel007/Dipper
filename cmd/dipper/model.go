@@ -75,6 +75,7 @@ type Subscription struct {
 	LastCompletedAt    time.Time
 }
 type Download struct {
+	removalOwner                        string
 	Error                               string
 	ConflictPath                        string
 	DownSpeed, UpSpeed                  float64
@@ -179,6 +180,12 @@ var _ conflictRecoveryEngine = (*downloader.Engine)(nil)
 type downloadGroupRemoval struct {
 	animeID string
 	ids     []string
+}
+
+type followRemoval struct {
+	id, title, group, summary string
+	hashes                    []string
+	deleteFiles               bool
 }
 
 type State struct {
@@ -347,6 +354,7 @@ type State struct {
 	RemovePrompt                    bool
 	RemoveID                        string
 	removeGroup                     *downloadGroupRemoval
+	removeFollow                    *followRemoval
 	DownloadFilter                  DownloadFilter
 	SuggestedResource               Resource
 	OnlyMatches                     bool

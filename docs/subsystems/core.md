@@ -252,6 +252,7 @@ UpdateRule(ctx, subscriptionID, rule) error
 SetPaused(ctx, subscriptionID, paused) error
 RemoveSubscription(ctx, subscriptionID) error
 RemoveSubscriptionWithUndo(ctx, subscriptionID) (RemovedSubscription, error)
+RemoveSubscriptionAndTasks(ctx, subscriptionID, hashes, remove) (bool, error)
 RestoreSubscription(ctx, removed) error
 DeleteTask(ctx, hash) error
 ResetTask(ctx, hash) error
@@ -339,11 +340,10 @@ manual backfill on a paused subscription is saved pending until resume. A rule
 edit preserves every existing item decision; an explicit `DownloadExisting`
 overrides only the selected items and changes neither the rule nor the others.
 
-Removing a subscription also cancels its active checks and pending admissions,
-and drops the task records the downloader has not accepted yet, so nothing new
-starts. Accepted transfers keep running and their records stay: `Start` replays
-them to restore the running engine. The anime directory record survives, so a
-later re-subscription gets the same folder. Files on disk are never touched.
+Removing a subscription cancels its checks and drops its exclusive pending
+admissions. By default, accepted transfers keep running and `Start` replays
+them on restart. The anime directory record survives so a later subscription
+gets the same folder.
 
 The GUI uses `RemoveSubscriptionWithUndo` to capture the complete subscription
 and the pending task records actually dropped by the transaction. Restoring
@@ -351,6 +351,15 @@ acquires the delivery slot, raises the saved revision and atomically restores
 the subscription and pending records. An existing subscription ID or reused
 task hash rejects the restore, preserving current intents. Accepted transfers
 continue independently throughout the operation.
+
+For confirmed file deletion, `RemoveSubscriptionAndTasks` rechecks the complete
+ordered set of accepted hashes under the delivery slot. Each must belong to
+this follow and have a pending or downloaded reference from it alone.
+Independent tasks and existing removals are excluded. A changed set rejects
+the operation with `ErrStale`. Cancellation and all removal tombstones commit
+together before file cleanup begins. Each transfer then follows the single-task
+removal and recovery rules below. A committed cancellation remains in effect
+when individual cleanups fail.
 
 Batch watched marking captures the previous and written task/file records in
 the same transaction. Undo checks the current playback fields against the

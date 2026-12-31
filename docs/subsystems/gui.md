@@ -752,13 +752,20 @@ modified by entry or by the manual selection. The two modes share the resource l
 distinct is what makes "I cancelled this one release" not change what future
 releases are matched against.
 
-Batch watch-state updates and cancellation of a follow execute immediately.
+Batch watch-state updates execute immediately. 取消追番 opens a confirmation
+when the follow has exclusive downloads. 同时删除本地文件 starts unchecked.
+The summary counts distinct episodes when each task has a unique episode,
+otherwise tasks. It estimates downloaded bytes when all sizes are known.
+Checking the box shows the permanent deletion warning and changes the action
+to 取消追番并删除. This path has no undo. With no eligible downloads,
+cancellation is immediate.
+
 The global floating toast (`toast.go`) stores and renders the latest notice and
 reversible operation's callback and message across every page. Core-backed undo
 restores the captured records transactionally and reports any task whose
 playback changed since the batch action. Cancelling a follow returns to My
-Follows and restores its complete rule and dropped pending tasks when undone.
-Permanent file deletion still uses a confirmation. The toast floats in the
+Follows. When files were kept, undo restores the complete rule and dropped
+pending tasks. The toast floats in the
 top-right topbar band so feedback does not shift layout or cover bottom controls. Download group titles provide expansion; the adjacent
 overflow menu offers folder access, resource details and batch deletion,
 restoring focus to its trigger when the group survives.

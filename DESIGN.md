@@ -559,9 +559,12 @@ Every page obeys the rules above. What is specific to each:
    carries its original title. Duplicate episodes show the distinguishing
    release information, and unidentified or unfinished episodes retain the
    original title. A failed episode offers recovery. Batch watched marking
-   and cancelling a follow offer undo in a floating top-right toast that
+   and cancelling a follow while keeping files offer undo in a floating top-right toast that
    preserves the list's layout. Undo restores saved progress and leaves
-   subsequent playback changes intact.
+   subsequent playback changes intact. For exclusive downloads, the
+   [cancellation dialog](docs/assets/ui/35-unfollow.png) offers an unchecked
+   file deletion option. Selecting it reveals a permanent deletion warning
+   and a [destructive confirmation](docs/assets/ui/35-unfollow-narrow-dark.png).
 5. **Downloads.** Series headings toggle their groups. Batch pause remains
    directly available and group folder access, details and batch deletion are
    in an overflow menu. Known-episode rows lead with episode number and parsed
