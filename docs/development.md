@@ -140,3 +140,5 @@ eviction is covered by unit tests but not by long browsing sessions on real
 hardware. Unsigned Windows builds may be blocked by SmartScreen; the
 "未知发布者" (Unknown publisher) prompt can only be avoided by signing with a
 release certificate.
+
+A release notes pull request exercises the documentation-only path.
