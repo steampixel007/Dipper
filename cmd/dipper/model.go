@@ -552,6 +552,10 @@ func (resource Resource) releaseVersion() core.ReleaseVersion {
 	return core.ParseReleaseVersion(resource.Title)
 }
 
+func (r Resource) automaticChoice() bool {
+	return !r.releaseVersion().Collection && (r.Episode != "" || core.ParseReleaseContent(r.Title).Automatic())
+}
+
 func matchResource(resource Resource, rule Rule) (bool, string) {
 	var version core.ReleaseVersion
 	if rule.Version != nil {
@@ -575,7 +579,7 @@ func (s *State) initSelection() {
 	choices, _ := s.episodeChoices(s.matchingResources())
 	for _, r := range choices {
 		if _, seen := s.Checked[r.ID]; !seen {
-			s.Checked[r.ID] = true
+			s.Checked[r.ID] = r.automaticChoice()
 		}
 	}
 }

@@ -46,9 +46,9 @@ func TestReleaseCorpusAnnotations(t *testing.T) {
 		{"size-and-telecine", "227", "534", "[CAM-RIP][TC][WEB-MP4/4.5GB]", ReleaseVersion{Container: "MP4"}},
 		{"combined-bluray-resolution", "227", "605", "[BD1080P][日语无字]", ReleaseVersion{Height: 1080, Source: "BD"}},
 		{"explicit-no-chinese", "227", "1231", "[IQIYI WebRip 2160p H265 Veryslow AAC][无中文字幕]", ReleaseVersion{Height: 2160, Source: "WEBRip", Video: "HEVC", Audio: "AAC"}},
-		{"simplified-only", "227", "10", "[HDTV][1080P][简体MP4]", ReleaseVersion{Height: 1080, Language: SubtitleSimplified, Source: "TV", Container: "MP4"}},
+		{"simplified-only", "227", "10", "1033-1035 太阁名人的将棋棋盘][HDTV][1080P][简体MP4]", ReleaseVersion{Height: 1080, Language: SubtitleSimplified, Source: "TV", Container: "MP4", Collection: true}},
 		{"legacy-bilingual", "227", "22", "[简日][HDRip][X264-AAC][720P][MP4]", ReleaseVersion{Height: 720, Language: SubtitleSimplified, Video: "AVC", Audio: "AAC", Container: "MP4"}},
-		{"mixed-files", "227", "161", "[WEBRIP][简日双语MP4/繁日双语MP4/简繁日多语MKV][1080P]", ReleaseVersion{Height: 1080, Language: both, Source: "WEBRip", Ambiguous: true}},
+		{"mixed-files", "227", "161", "第116-117集 推理作家失踪事件][WEBRIP][简日双语MP4/繁日双语MP4/简繁日多语MKV][1080P]", ReleaseVersion{Height: 1080, Language: both, Source: "WEBRip", Ambiguous: true, Collection: true}},
 		{"one-episode", "227", "466", "[BIG5][全1话][1280X720P]", ReleaseVersion{Height: 720, Language: SubtitleTraditional, Source: "BD", Container: "MP4"}},
 		{"sources-and-reversed-codecs", "3298", "583", "[1080P][Baha][WEB-DL][AAC AVC][CHT][MP4]", ReleaseVersion{Height: 1080, Language: SubtitleTraditional, Source: "WEB-DL", Video: "AVC", Audio: "AAC", Container: "MP4"}},
 		{"underscore-audio-and-revision", "3298", "622", "[x265_EAC3][简繁内封][v2]", ReleaseVersion{Language: both, Source: "WEBRip", Video: "HEVC", Audio: "EAC3", Subtitles: "内封"}},
@@ -189,5 +189,76 @@ func TestReleaseVersionEpisodePrefixedCollections(t *testing.T) {
 	}
 	if got := ParseReleaseVersion("[Group] Show - EP07 [1080p AVC AAC]").Collection; got {
 		t.Error("single prefixed episode was classified as a collection")
+	}
+}
+
+func TestReleaseContentDistinguishesIncludedPreviews(t *testing.T) {
+	for _, title := range []string{
+		"[银色子弹字幕组][名侦探柯南][数码重映第918集 迷你巡逻车女警大追踪][字幕仅重映片头及下集预告][TVRIP][简繁日多语MKV][1080P]",
+		"[组] 第918話 [含下集預告]",
+		"[组] 番剧 [918] 女王的天气预告",
+	} {
+		if got := ParseReleaseContent(title); got.Episode != "918" || !got.Automatic() {
+			t.Errorf("%q lost its episode number: %+v", title, got)
+		}
+	}
+	for _, title := range []string{
+		"[组] 番剧 [918][预告]", "[组] 番剧 第918話預告片", "[组] 剧场版 [20][90s预告]",
+		"[组] 番剧 [918][PV]", "[组] 番剧 [918] Trailer",
+	} {
+		if got := ParseReleaseContent(title); got.Label != "预告片" || got.Automatic() {
+			t.Errorf("%q should be a standalone trailer: %+v", title, got)
+		}
+	}
+}
+
+func TestReleaseContentLabels(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"[组] 剧场版「星海旅记」[1080P]", "剧场版"},
+		{"[组] 星海旅记【ＭＯＶＩＥ】", "剧场版正片"},
+		{"[组] 星海旅记 [Movie][PV]", "预告片"},
+		{"[组] 星海旅记 The Movie - Interview", "访谈"},
+		{"[组] 星海旅记 [Movie] Behind The Scenes", "花絮"},
+		{"[组] 劇場版「星海旅记」舞台挨拶", "舞台问候"},
+		{"[组] 剧场版 星海旅记 [映像特典]", "特典"},
+		{"[组] 星海旅记 [Movie]+[Extras]", "剧场版正片＋特典"},
+		{"[组] 星海旅记 [Movie+SP]", "剧场版正片＋特典"},
+		{"[组] 剧场版 星海旅记 [正片＋特典]", "剧场版正片＋特典"},
+		{"[组] 星海旅记 [1080p][特典]", "特典"},
+		{"[Movie Fansubs] 星海旅记 [1080p]", ""},
+	} {
+		if got := ParseReleaseContent(tc.title).Label; got != tc.want {
+			t.Errorf("ParseReleaseContent(%q).Label = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+}
+
+func TestReleaseCollectionFormats(t *testing.T) {
+	for _, title := range []string{
+		"[TOC] Magic Maker How 魔法制造者～异世界魔法的制作方法～ 1-12 [1080P][AVC AAC][CHT][MP4]",
+		"[森] 灰色：幻影扳机/Grisaia - Phantom Trigger (01-13Fin 1080p HEVC AAC 简中)",
+		"【极影字幕·毁片党】灰色：幻影扳机 第07-08集 GB_CN HEVC_opus 1080p",
+		"[桜都字幕组] 飙马野郎 JOJO的奇妙冒险 / Steel Ball Run： JoJo no Kimyou na Bouken [01-12 Fin][1080P][简体内嵌]",
+		"[组] 剧名 [01-12 END]", "[组] 剧名 【０１～１２】", "[组] 剧名 [01-12+SP]",
+		"[组] 剧名 [01 - 12]", "[组] 剧名 EP01-EP12", "[组] 剧名 S01E01-E12",
+		"[组] Show.Disc1.EP01-EP07.Remux", "[组] 剧名 TV01-26FIN 1880X1080", "[组] 剧名 第01至12话", "[组] 剧名 [172-191TV]",
+		"[组] 剧名 [合辑]", "[组] 剧名 整季", "[组] 剧名 打包", "[组] 剧名 全 12 話",
+		"[组] 剧名 [Batch]", "[组] 剧名 Complete Season", "[合集] 剧名 [1080p]",
+	} {
+		if !ParseReleaseVersion(title).Collection {
+			t.Errorf("missed collection %q", title)
+		}
+	}
+	for _, title := range []string{
+		"[组] 剧名 [12 Fin]", "[组] 剧名 [12 END]", "[组] 剧名 [12 完]", "[组] 剧名 [12v2]",
+		"[组] 剧名 S01E12", "[组] 剧名 第12集", "[组] 剧名 EP12", "[组] 剧名 [12]",
+		"[组] 剧名 [2025-2026] [12]", "[组] 剧名 [2017-03-18] [853]",
+		"[组] 剧名 [12] [720-1080p] [HEVC-10bit AAC]", "[组] 剧名 [12] [1920-1080]", "[组] 剧名 [12] [720-1080]",
+		"[组] Cyberpunk Edgerunners 2 - 03 [WebRip 1080p HEVC-10bit AAC]",
+		"[Batch Fansubs] Show - 12 [1080p]", "[组] 剧名 全1话 [1080p]",
+	} {
+		if ParseReleaseVersion(title).Collection {
+			t.Errorf("single episode classified as a collection %q", title)
+		}
 	}
 }

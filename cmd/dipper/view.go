@@ -2533,10 +2533,23 @@ func episodeNumber(episode string) (float64, bool) {
 	return value, err == nil
 }
 
+const unknownEpisodeLabel = "未识别集数"
+
+func releaseLabel(episode, title string) string {
+	if strings.TrimSpace(episode) != "" {
+		return episodeLabel(episode)
+	}
+	return core.ParseReleaseContent(title).Label
+}
+
+func releaseLabelOrUnknown(episode, title string) string {
+	return cmp.Or(releaseLabel(episode, title), unknownEpisodeLabel)
+}
+
 func episodeLabel(episode string) string {
 	episode = strings.TrimSpace(episode)
 	if episode == "" {
-		return "未识别集数"
+		return unknownEpisodeLabel
 	}
 	if number, err := strconv.ParseInt(episode, 10, 64); err == nil && number >= 0 {
 		return fmt.Sprintf("第 %d 集", number)
@@ -3732,7 +3745,7 @@ func (s *State) libraryEpisodeRow(c *ui.Context, index int, viewport ui.Rect, de
 				if download.isCompleted() && download.Watched {
 					epColor = pal.muted
 				}
-				epTitle := tabular(ui.Text(c.Key("ep-label-"+download.ID), episodeLabel(download.Episode))).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(epColor)
+				epTitle := tabular(ui.Text(c.Key("ep-label-"+download.ID), releaseLabelOrUnknown(download.Episode, download.Title))).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(epColor)
 				if !s.windowResized && !s.reducedMotion(c) {
 					epTitle.Transition(ui.ElementTransition{Colors: true, Position: true, Animation: &tactileMotion})
 				}
@@ -4728,12 +4741,13 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 							row.Background(pal.chrome)
 						}
 						row.Children(func() {
+							label := releaseLabel(d.Episode, d.Title)
 							versionSummary := s.cachedDownloadRowVersionSummary(d)
 							ui.Column(c).FillWidth().Gap(4).Children(func() {
 								ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 									ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Grow(1).MinWidth(0).Children(func() {
-										if d.Episode != "" {
-											tabular(ui.Text(c, episodeLabel(d.Episode))).FontSize(textSize(c, textBody)).FontWeight(600).LineHeight(1.35).TextColor(pal.ink)
+										if label != "" {
+											tabular(ui.Text(c, label)).FontSize(textSize(c, textBody)).FontWeight(600).LineHeight(1.35).TextColor(pal.ink)
 											if versionSummary != "" {
 												tabular(ui.Text(c, versionSummary)).FontSize(textSize(c, textControl)).FontWeight(500).LineHeight(1.35).TextColor(pal.muted)
 											}
@@ -4759,7 +4773,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 										statusPill(c, "下载中", pal.accentInk, pal.accentWash)
 									}
 								})
-								if d.Episode != "" {
+								if label != "" {
 									mono(ui.Text(c, d.Title)).SingleLine().Tooltip(d.Title).FontSize(textSize(c, textMeta)).FontWeight(400).LineHeight(1.35).TextColor(pal.muted).FillWidth().MinWidth(0)
 								} else if versionSummary != "" {
 									tabular(caption(c, versionSummary))
@@ -5057,8 +5071,8 @@ func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32,
 			row.Children(func() {
 				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
 					heading(c, title)
-					if d.Episode != "" {
-						caption(c, episodeLabel(d.Episode))
+					if label := releaseLabel(d.Episode, d.Title); label != "" {
+						caption(c, label)
 					}
 					ui.Spacer(c)
 					busy := s.taskBusy(d.ID)

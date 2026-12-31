@@ -199,7 +199,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			})
 			ctaKey := "library-hero-cta-" + sub.ID
 			if nextIdx, nextEp, ok := s.nextEpisodeToWatch(sub.AnimeID); ok {
-				epTitle := episodeLabel(nextEp.Episode)
+				epTitle := releaseLabelOrUnknown(nextEp.Episode, nextEp.Title)
 				btnLabel := fmt.Sprintf(watchText.watchEpisode, epTitle)
 				if nextEp.hasResumePoint() {
 					btnLabel = fmt.Sprintf(watchText.continueEpisodeAt, epTitle, formatPlaybackClock(nextEp.WatchPosSec))

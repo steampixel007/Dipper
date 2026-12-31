@@ -194,6 +194,12 @@ func TestRulesAndSuggestions(t *testing.T) {
 func TestParseEpisodeSeasonAndEpisode(t *testing.T) {
 	cases := map[string]string{
 		"[Nix-Raws] 极致软弱千金小姐 / Yowaki MAX Reijou Nano ni Ratsuwan Konyakusha-sama no Kake S01E07 [CR WEB-DL1080p AVC AAC][简繁内封]": "7",
+		"[银色子弹字幕组][名侦探柯南][第1221集 女生聚会神秘事件5（后篇）][1080P]":                                                                          "1221",
+		"【猪猪字幕组】★名侦探柯南 第845(833)话「名侦探有弱点」【RMVB/480p】":                                                                            "845",
+		"[组] Detective Conan - 1221 (CR 1920x1080 AVC AAC MKV)":                                                                  "1221",
+		"[组] 名侦探柯南[1117][1080P]":             "1117",
+		"[组] 名侦探柯南 第1080集":                   "1080",
+		"[组] Show [1080][2025]":              "",
 		"[Nix-Raws] Show S1E7 [1080p]":       "7",
 		"[Nix-Raws] Show S01 E07 [1080p]":    "7",
 		"[Nix-Raws] Show S01.E07.5 [1080p]":  "7.5",
@@ -264,6 +270,8 @@ func TestCheckSkipsCollectionsButAllowsExplicitDownloads(t *testing.T) {
 		resource("revised", 2, "[北宇治字幕组] GIRLS BAND CRY [01-13 修正合集][1080P][简体内嵌]"),
 		resource("range", 3, "[字幕组] 番剧 EP01~EP10 [1080P]"),
 		resource("whole", 4, "[字幕组] 番剧 全集 [1080P]"),
+		resource("inline", 6, "[森] 灰色：幻影扳机/Grisaia - Phantom Trigger (01-13Fin 1080p HEVC AAC 简中)"),
+		resource("bare", 7, "[TOC] Magic Maker How 魔法制造者～异世界魔法的制作方法～ 1-12 [1080P][AVC AAC][CHT][MP4]"),
 	}
 	finalEpisode := resource("final-episode", 5, "[桜都字幕组] 番剧 [12 Fin][1080P][简体内嵌]")
 	feed := append(collections, finalEpisode)
@@ -299,6 +307,147 @@ func TestCheckSkipsCollectionsButAllowsExplicitDownloads(t *testing.T) {
 	}
 	if item := current(t, c, sub.ID).Items[collections[0].ID]; item.Status != ItemDownloaded || !item.Explicit || d.count() != 2 {
 		t.Fatalf("explicit collection download was not preserved: %+v, submissions=%d", item, d.count())
+	}
+}
+
+func TestFollowSkipsExtrasAndUnknownReleases(t *testing.T) {
+	const movie = "[组] 剧场版「星海旅记」"
+	feed := []Resource{
+		resource("guide", 1, movie+"观影礼仪讲座剧场 [1080p]"),
+		resource("greeting", 2, movie+"特别舞台问候 [1080p]"),
+		resource("film", 3, movie+"[Movie][1080p]"),
+		resource("preview", 4, movie+"[Movie][PV][1080p]"),
+		resource("unknown", 5, movie+"[1080p]"),
+		resource("bundle", 6, "[组] 剧场版「另一部」[Movie+SP][1080p]"),
+		resource("extra", 7, "[组] 星海旅记 [SP01][1080p]"),
+		resource("episode", 8, "[组] 星海旅记 [01][1080p]"),
+		resource("other", 9, "[组] 星海旅记 [1080p]"),
+		resource("numbered-trailer", 10, "[组] 星海旅记 [01][PV][1080p]"),
+	}
+	d := &fakeDownloader{}
+	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+		Downloader: d,
+		Feed:       func(context.Context, string, string) ([]Resource, error) { return feed, nil },
+	})
+	version := ParseReleaseVersion(feed[2].Title)
+	sub := create(t, c, anime, group, Rule{Version: &version}, nil, nil)
+	ctx := t.Context()
+	for range 2 {
+		if err := c.Check(ctx, sub.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items := current(t, c, sub.ID).Items
+	for _, r := range feed {
+		want := ItemSkipped
+		switch r.ID {
+		case "film", "bundle", "episode":
+			want = ItemDownloaded
+		}
+		if got := items[r.ID]; got.Status != want || !got.Read {
+			t.Errorf("%s status = %s, want %s and read", r.ID, got.Status, want)
+		}
+	}
+	if tasks, err := c.ListTasks(); err != nil || len(tasks) != 3 || d.count() != 3 {
+		t.Fatalf("tasks = %d, submissions = %d, want 3, err = %v", len(tasks), d.count(), err)
+	}
+	if saved, err := c.DownloadExisting(ctx, sub.ID, feed, []string{"guide", "unknown"}); err != nil || !saved || d.count() != 5 {
+		t.Fatalf("explicit downloads saved = %t, submissions = %d, err = %v", saved, d.count(), err)
+	}
+}
+
+func TestFollowDoubleEpisodes(t *testing.T) {
+	const show = "[森] 灰色：幻影扳机/Grisaia - Phantom Trigger "
+	const quality = " (1080p HEVC AAC 简中)"
+	version := ParseReleaseVersion(show + "- 06" + quality)
+	six := resource("six", 6, show+"- 06"+quality)
+	seven := resource("seven", 7, show+"- 07"+quality)
+	eight := resource("eight", 8, show+"- 08"+quality)
+	pair := resource("pair", 78, show+"[07-08]"+quality)
+	for _, tc := range []struct {
+		name     string
+		selected []string
+		feed     []Resource
+		want     ItemStatus
+		tasks    int
+	}{
+		{"both new", []string{"six"}, []Resource{pair}, ItemDownloaded, 2},
+		{"one missing", []string{"seven"}, []Resource{pair}, ItemDownloaded, 2},
+		{"already covered", []string{"seven", "eight"}, []Resource{pair}, ItemSkipped, 2},
+		{"singles later in feed", nil, []Resource{pair, seven, eight}, ItemSkipped, 2},
+		{"same feed repack", nil, []Resource{pair, resource("alt", 79, show+"S01E07-E08"+quality)}, ItemDownloaded, 1},
+		{"explicit batch", nil, []Resource{resource("pair", 78, show+"[07-08 合集]"+quality)}, ItemSkipped, 0},
+		{"extras", nil, []Resource{resource("pair", 78, show+"[07-08+SP]"+quality)}, ItemSkipped, 0},
+		{"multiple ranges", nil, []Resource{resource("pair", 78, show+"[07-08] [11-12]"+quality)}, ItemSkipped, 0},
+		{"different version", nil, []Resource{resource("pair", 78, show+"第07-08集 (720p HEVC AAC 简中)")}, ItemExcluded, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			feed := tc.feed
+			d := &fakeDownloader{}
+			c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+				Downloader: d,
+				Feed:       func(context.Context, string, string) ([]Resource, error) { return feed, nil },
+			})
+			history := []Resource{six, seven, eight}
+			if tc.selected == nil {
+				history = nil
+			}
+			sub := create(t, c, anime, group, Rule{Version: &version}, history, tc.selected)
+			ctx := context.Background()
+			if err := c.Check(ctx, sub.ID); err != nil {
+				t.Fatal(err)
+			}
+			if item := current(t, c, sub.ID).Items["pair"]; item.Status != tc.want || !item.Read {
+				t.Fatalf("pair status = %s (%s), want %s and read", item.Status, item.Reason, tc.want)
+			}
+			if tc.want == ItemDownloaded {
+				feed = []Resource{resource("repack", 79, show+"第07-08集"+quality)}
+				if err := c.Check(ctx, sub.ID); err != nil {
+					t.Fatal(err)
+				}
+				if item := current(t, c, sub.ID).Items["repack"]; item.Status != ItemSkipped {
+					t.Errorf("repeated pair was %s", item.Status)
+				}
+			}
+			if tasks, err := c.ListTasks(); err != nil || len(tasks) != tc.tasks || d.count() != tc.tasks {
+				t.Errorf("tasks = %d, submissions = %d, want %d, err = %v", len(tasks), d.count(), tc.tasks, err)
+			}
+		})
+	}
+}
+
+func TestDoubleEpisodeCoverageUsesFullRule(t *testing.T) {
+	version := ParseReleaseVersion("[组] 番剧 [01][1080p]")
+	pair := resource("pair", 3, "[组] 番剧 [01-02][1080p][日语]")
+	for _, tc := range []struct {
+		name        string
+		rule        Rule
+		historyTags string
+		want        ItemStatus
+	}{
+		{"required word", Rule{All: []string{"1080P"}}, "[720p]", ItemDownloaded},
+		{"version with exclusion", Rule{Version: &version, None: []string{"国语"}}, "[1080p][国语]", ItemDownloaded},
+		{"version with alternatives", Rule{Version: &version, Any: [][]string{{"日语", "原声"}}}, "[1080p][国语]", ItemDownloaded},
+		{"matching history", Rule{Version: &version, All: []string{"日语"}}, "[1080p][日语]", ItemSkipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDownloader{}
+			c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+				Downloader: d,
+				Feed:       func(context.Context, string, string) ([]Resource, error) { return []Resource{pair}, nil },
+			})
+			sub := create(t, c, anime, group, tc.rule, nil, nil)
+			history := []Resource{resource("one", 1, "[组] 番剧 [01]"+tc.historyTags), resource("two", 2, "[组] 番剧 [02]"+tc.historyTags)}
+			if saved, err := c.DownloadExisting(t.Context(), sub.ID, history, []string{"one", "two"}); err != nil || !saved || d.count() != 2 {
+				t.Fatalf("manual downloads saved = %t, submissions = %d, err = %v", saved, d.count(), err)
+			}
+			if err := c.Check(t.Context(), sub.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := current(t, c, sub.ID).Items[pair.ID]; got.Status != tc.want || !got.Read {
+				t.Errorf("pair = %s (%s), want %s and read", got.Status, got.Reason, tc.want)
+			}
+		})
 	}
 }
 
@@ -455,7 +604,7 @@ func TestPermanentFileConflictSkipsDuplicateWithoutRetry(t *testing.T) {
 
 func TestPauseDoesNotFetchOrReadAndResumeChecksCurrentRule(t *testing.T) {
 	var calls atomic.Int32
-	a, b := resource("a", 1, "1080p"), resource("b", 2, "720p")
+	a, b := resource("a", 1, "Show - 01 [1080p]"), resource("b", 2, "Show - 01 [720p]")
 	d := &fakeDownloader{}
 	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Downloader: d, Feed: func(context.Context, string, string) ([]Resource, error) { calls.Add(1); return []Resource{a, b}, nil }})
 	sub := create(t, c, anime, group, Rule{}, nil, nil)
@@ -526,7 +675,7 @@ func TestPauseDuringEnsureCancelsAndLeavesUnreadOutbox(t *testing.T) {
 	entered := make(chan struct{})
 	d := &fakeDownloader{}
 	d.setHook(func(task DownloadTask) error { close(entered); <-task.Context.Done(); return task.Context.Err() })
-	a := resource("a", 1, "1080p")
+	a := resource("a", 1, "Show - 01 [1080p]")
 	c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{Downloader: d, Feed: func(context.Context, string, string) ([]Resource, error) { return []Resource{a}, nil }})
 	sub := create(t, c, anime, group, Rule{}, nil, nil)
 	result := make(chan error, 1)
@@ -752,7 +901,7 @@ func TestRestoreSubscriptionRestoresPendingTasksAndRule(t *testing.T) {
 }
 
 func TestRemoveSubscriptionCancelsInFlightSubmissionAndDropsItsTask(t *testing.T) {
-	a := resource("a", 1, "1080p")
+	a := resource("a", 1, "Show - 01 [1080p]")
 	d := &fakeDownloader{}
 	entered := make(chan struct{})
 	d.setHook(func(task DownloadTask) error { close(entered); <-task.Context.Done(); return task.Context.Err() })
@@ -1050,7 +1199,7 @@ func TestCloseCancelsAndWaitsForFetchAndEnsure(t *testing.T) {
 			}
 			if stage == "ensure" {
 				feed = func(context.Context, string, string) ([]Resource, error) {
-					return []Resource{resource("a", 1, "1080p")}, nil
+					return []Resource{resource("a", 1, "Show - 01 [1080p]")}, nil
 				}
 				d.setHook(func(task DownloadTask) error {
 					close(entered)

@@ -247,7 +247,7 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	cache.rowLabels = make([]resourceRowLabels, len(visible))
 	for i, resource := range visible {
 		labels := &cache.rowLabels[i]
-		labels.episode = episodeLabel(resource.Episode)
+		labels.episode = releaseLabelOrUnknown(resource.Episode, resource.Title)
 		labels.size = "大小未知"
 		if bytes := sizeBytes(resource.Bytes, resource.MB); bytes > 0 {
 			labels.size = byteSizeText(bytes)
