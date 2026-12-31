@@ -1,0 +1,24 @@
+.github/workflows/race.yml
+  s_2565c7d175a606::t_2c1ac4e4bbb8fb 6
+.github/workflows/check.yml
+  s_2565c7d175a606::t_2c1ac4e4bbb8fb 5-7,14-17,23-24,27,35,37-45,47,50-55,57-58,89,91-108
+docs/development.md
+  s_2565c7d175a606::t_2c1ac4e4bbb8fb 107-112,122
+  s_2565c7d175a606::t_0c3bbaaab7c9b6 113-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e757d7bd6d156ea4524dff627b426b4749fd0cdd",
+  "prompts": {},
+  "sessions": {
+    "s_2565c7d175a606": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc24-926e-7b41-a6a6-c2aa283c2ce0",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
