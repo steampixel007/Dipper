@@ -1,0 +1,21 @@
+cmd/dipper/continuity_motion_test.go
+  s_e824ec605210cb::t_20ede4f254fffc 5497-5498,5513-5518,5520-5522,5527-5529
+docs/releases/v0.5.0.md
+  s_e824ec605210cb::t_1239a11b4d9e34 1-11
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d91d33220842febb7b607f268bdf713805f97a4",
+  "prompts": {},
+  "sessions": {
+    "s_e824ec605210cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc1e-ca63-7790-9845-076a2e2549f2",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
