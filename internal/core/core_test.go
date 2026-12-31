@@ -264,6 +264,8 @@ func TestCheckSkipsCollectionsButAllowsExplicitDownloads(t *testing.T) {
 		resource("revised", 2, "[北宇治字幕组] GIRLS BAND CRY [01-13 修正合集][1080P][简体内嵌]"),
 		resource("range", 3, "[字幕组] 番剧 EP01~EP10 [1080P]"),
 		resource("whole", 4, "[字幕组] 番剧 全集 [1080P]"),
+		resource("inline", 6, "[森] 灰色：幻影扳机/Grisaia - Phantom Trigger (01-13Fin 1080p HEVC AAC 简中)"),
+		resource("bare", 7, "[TOC] Magic Maker How 魔法制造者～异世界魔法的制作方法～ 1-12 [1080P][AVC AAC][CHT][MP4]"),
 	}
 	finalEpisode := resource("final-episode", 5, "[桜都字幕组] 番剧 [12 Fin][1080P][简体内嵌]")
 	feed := append(collections, finalEpisode)
@@ -299,6 +301,66 @@ func TestCheckSkipsCollectionsButAllowsExplicitDownloads(t *testing.T) {
 	}
 	if item := current(t, c, sub.ID).Items[collections[0].ID]; item.Status != ItemDownloaded || !item.Explicit || d.count() != 2 {
 		t.Fatalf("explicit collection download was not preserved: %+v, submissions=%d", item, d.count())
+	}
+}
+
+func TestFollowDoubleEpisodes(t *testing.T) {
+	const show = "[森] 灰色：幻影扳机/Grisaia - Phantom Trigger "
+	const quality = " (1080p HEVC AAC 简中)"
+	version := ParseReleaseVersion(show + "- 06" + quality)
+	six := resource("six", 6, show+"- 06"+quality)
+	seven := resource("seven", 7, show+"- 07"+quality)
+	eight := resource("eight", 8, show+"- 08"+quality)
+	pair := resource("pair", 78, show+"[07-08]"+quality)
+	for _, tc := range []struct {
+		name     string
+		selected []string
+		feed     []Resource
+		want     ItemStatus
+		tasks    int
+	}{
+		{"both new", []string{"six"}, []Resource{pair}, ItemDownloaded, 2},
+		{"one missing", []string{"seven"}, []Resource{pair}, ItemDownloaded, 2},
+		{"already covered", []string{"seven", "eight"}, []Resource{pair}, ItemSkipped, 2},
+		{"singles later in feed", nil, []Resource{pair, seven, eight}, ItemSkipped, 2},
+		{"same feed repack", nil, []Resource{pair, resource("alt", 79, show+"S01E07-E08"+quality)}, ItemDownloaded, 1},
+		{"explicit batch", nil, []Resource{resource("pair", 78, show+"[07-08 合集]"+quality)}, ItemSkipped, 0},
+		{"extras", nil, []Resource{resource("pair", 78, show+"[07-08+SP]"+quality)}, ItemSkipped, 0},
+		{"multiple ranges", nil, []Resource{resource("pair", 78, show+"[07-08] [11-12]"+quality)}, ItemSkipped, 0},
+		{"different version", nil, []Resource{resource("pair", 78, show+"第07-08集 (720p HEVC AAC 简中)")}, ItemExcluded, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			feed := tc.feed
+			d := &fakeDownloader{}
+			c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+				Downloader: d,
+				Feed:       func(context.Context, string, string) ([]Resource, error) { return feed, nil },
+			})
+			history := []Resource{six, seven, eight}
+			if tc.selected == nil {
+				history = nil
+			}
+			sub := create(t, c, anime, group, Rule{Version: &version}, history, tc.selected)
+			ctx := context.Background()
+			if err := c.Check(ctx, sub.ID); err != nil {
+				t.Fatal(err)
+			}
+			if item := current(t, c, sub.ID).Items["pair"]; item.Status != tc.want || !item.Read {
+				t.Fatalf("pair status = %s (%s), want %s and read", item.Status, item.Reason, tc.want)
+			}
+			if tc.want == ItemDownloaded {
+				feed = []Resource{resource("repack", 79, show+"第07-08集"+quality)}
+				if err := c.Check(ctx, sub.ID); err != nil {
+					t.Fatal(err)
+				}
+				if item := current(t, c, sub.ID).Items["repack"]; item.Status != ItemSkipped {
+					t.Errorf("repeated pair was %s", item.Status)
+				}
+			}
+			if tasks, err := c.ListTasks(); err != nil || len(tasks) != tc.tasks || d.count() != tc.tasks {
+				t.Errorf("tasks = %d, submissions = %d, want %d, err = %v", len(tasks), d.count(), tc.tasks, err)
+			}
+		})
 	}
 }
 

@@ -144,8 +144,6 @@ var (
 	release4K                  = regexp.MustCompile(`\b(?:4k|uhd)\b`)
 	releaseDepth               = regexp.MustCompile(`\b(?:(8|10|12)[- ]?bits?|(?:hi|ma(?:in)?)(10)p)\b`)
 	releaseHDR                 = regexp.MustCompile(`\b(?:hdr(?:10\+?)?|hlg|dolby[. -]?vision|dovi)\b`)
-	releaseCollectionKeyword   = regexp.MustCompile(`合[集輯]|全集|全(?:[2-9]|[1-9][0-9]+)[集话話]|批量|\b(?:batch|complete)\b`)
-	releaseSeasonEpisodeRange  = regexp.MustCompile(`\bs\d+e\d+\s*[-~]\s*\d+\b`)
 	releaseLanguageBoth        = regexp.MustCompile(`[简簡]繁|繁[简簡](?:[日中英双雙内內外字]|$|[^[:alnum:]\p{Han}])|[简簡][体體][&+ /]*繁[体體]|[\[(][简簡]\s*[/&+]\s*繁[\])]`)
 	releaseLanguageASCII       = regexp.MustCompile(`\b(?:zh[- ]?hans|zh[- ]?cn|chs|gbk?|gb2312)\b`)
 	releaseTraditionalASCII    = regexp.MustCompile(`\b(?:zh[- ]?hant|zh[- ]?(?:tw|hk)|cht|big[- ]?5)\b`)
@@ -176,113 +174,6 @@ func hasASCIIWord(text, word string) bool {
 	}
 }
 
-func scanBracketRangeCollection(text string) bool {
-	n := len(text)
-	for i := 0; i < n; i++ {
-		if text[i] != '[' && text[i] != '(' {
-			continue
-		}
-		j := i + 1
-		d1 := j
-		for j < n && j-d1 < 4 && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
-		if j == d1 {
-			continue
-		}
-		for j < n && isRegexSpace(text[j]) {
-			j++
-		}
-		if j >= n || (text[j] != '-' && text[j] != '~') {
-			continue
-		}
-		j++
-		for j < n && isRegexSpace(text[j]) {
-			j++
-		}
-		d2 := j
-		for j < n && j-d2 < 4 && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
-		if j == d2 {
-			continue
-		}
-		if j < n && (text[j] == ']' || text[j] == ')') {
-			return true
-		}
-		k := j
-		for k < n && isRegexSpace(text[k]) {
-			k++
-		}
-		if k+3 <= n && text[k:k+3] == "fin" {
-			k += 3
-			if k < n && (text[k] == ']' || text[k] == ')') {
-				return true
-			}
-		} else if k+6 <= n && (text[k:k+6] == "合集" || text[k:k+6] == "合輯") {
-			k += 6
-			if k < n && (text[k] == ']' || text[k] == ')') {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// scanPrefixedEpisodeRange matches \bep?\s*\d{1,4}\s*[-~]\s*(?:ep?\s*)?\d{1,4}\b without regexp.
-func scanPrefixedEpisodeRange(text string) bool {
-	n := len(text)
-	for i := 0; i < n; i++ {
-		if text[i] != 'e' || (i > 0 && isASCIIWord(text[i-1])) {
-			continue
-		}
-		j := i + 1
-		if j < n && text[j] == 'p' {
-			j++
-		}
-		for j < n && isRegexSpace(text[j]) {
-			j++
-		}
-		d1 := j
-		for j < n && j-d1 < 4 && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
-		if j == d1 {
-			continue
-		}
-		for j < n && isRegexSpace(text[j]) {
-			j++
-		}
-		if j >= n || (text[j] != '-' && text[j] != '~') {
-			continue
-		}
-		j++
-		for j < n && isRegexSpace(text[j]) {
-			j++
-		}
-		if j < n && text[j] == 'e' {
-			k := j + 1
-			if k < n && text[k] == 'p' {
-				k++
-			}
-			for k < n && isRegexSpace(text[k]) {
-				k++
-			}
-			if k < n && text[k] >= '0' && text[k] <= '9' {
-				j = k
-			}
-		}
-		d2 := j
-		for j < n && j-d2 < 4 && text[j] >= '0' && text[j] <= '9' {
-			j++
-		}
-		if j > d2 && isASCIIWordEnd(text, j) {
-			return true
-		}
-	}
-	return false
-}
-
 func stripLeadingGroupPrefix(text string) string {
 	i := 0
 	for i < len(text) {
@@ -305,30 +196,6 @@ func stripLeadingGroupPrefix(text string) string {
 		return text[after:]
 	}
 	return text
-}
-
-func matchesReleaseCollection(text string) bool {
-	if (strings.Contains(text, "合") || strings.Contains(text, "全") || strings.Contains(text, "批") ||
-		strings.Contains(text, "batch") || strings.Contains(text, "complete")) &&
-		releaseCollectionKeyword.MatchString(text) {
-		return true
-	}
-	hasRangeSep := strings.IndexByte(text, '-') >= 0 || strings.IndexByte(text, '~') >= 0
-	if !hasRangeSep {
-		return false
-	}
-	if (strings.IndexByte(text, '[') >= 0 || strings.IndexByte(text, '(') >= 0) && scanBracketRangeCollection(text) {
-		return true
-	}
-	if strings.IndexByte(text, 'e') >= 0 {
-		if strings.IndexByte(text, 's') >= 0 && releaseSeasonEpisodeRange.MatchString(text) {
-			return true
-		}
-		if scanPrefixedEpisodeRange(text) {
-			return true
-		}
-	}
-	return false
 }
 
 func matchesReleaseContainer(text string) (string, bool) {
@@ -537,13 +404,19 @@ func ParseReleaseVersion(title string) ReleaseVersion {
 }
 
 func parseReleaseVersionNormalized(text string) ReleaseVersion {
+	version, _ := parseReleaseNormalized(text)
+	return version
+}
+
+func parseReleaseNormalized(text string) (ReleaseVersion, releaseEpisodes) {
 	if strings.Contains(text, "_") || strings.Contains(text, "【") || strings.Contains(text, "】") {
 		text = releaseTextNormalizer.Replace(text)
 	}
+	episodes := parseReleaseEpisodes(text)
 	text = stripLeadingGroupPrefix(text)
 	var version ReleaseVersion
 	version.Language = releaseLanguage(text)
-	version.Collection = matchesReleaseCollection(text)
+	version.Collection = episodes.collection()
 	version.HDR = matchesReleaseHDR(text)
 	version.Height, version.Ambiguous = scanReleaseResolutions(text)
 	if matchesRelease4K(text) {
@@ -595,7 +468,7 @@ func parseReleaseVersionNormalized(text string) ReleaseVersion {
 			break
 		}
 	}
-	return version
+	return version, episodes
 }
 
 // Resolution and bit depth each have two mutually exclusive numeric captures.
@@ -634,7 +507,7 @@ func ReleaseWordMeaning(word string) string {
 			}
 		}
 	}
-	if matchesReleaseCollection(text) {
+	if parseReleaseEpisodes(text).collection() {
 		return "包含多集的发布"
 	}
 	return "含义未识别"
