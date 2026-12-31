@@ -57,6 +57,12 @@ jobs:
       ARTIFACT: dipper-ubuntu-24.04
     steps: &checks
       - uses: actions/checkout@v7
+      - name: Check workflow scheduling
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        working-directory: scripts/workflow-tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod

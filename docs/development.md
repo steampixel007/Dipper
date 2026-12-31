@@ -125,6 +125,15 @@ parallelize `cmd/dipper`. Together they run `go test -race -count=1 -timeout 45m
 with cgo enabled, including the torrent SQLite piece completion path.
 Updating a pull request cancels its previous runs of both workflows.
 
+The Linux PR job tests workflow scheduling against temporary Git repositories.
+To run the same checks locally with Node.js 20 or later, Git and Bash:
+
+```sh
+cd scripts/workflow-tests
+npm ci --ignore-scripts --no-audit --no-fund
+npm test
+```
+
 UI pixel tests render Chinese product copy using the host's text engine. Linux
 needs Chinese fonts as well as Pango/Cairo; on Debian/Ubuntu install
 `fonts-noto-cjk` before running tests or generating screenshots. Both Linux CI
