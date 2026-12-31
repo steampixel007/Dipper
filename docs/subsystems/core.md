@@ -106,7 +106,8 @@ checks skip batches and ranges of three or more episodes, marking them read
 without a download task. An unlabelled pair of consecutive episodes can match
 the single-episode version and keyword rule. Singles in the same feed are
 processed first. If pending or accepted items in the subscription already
-cover both episodes for the selected version, the pair is skipped. If either
+cover both episodes under the current version and keyword rules, the pair
+is skipped. Manual downloads outside those rules do not count. If either
 episode is missing, the whole pair can be downloaded. Explicit selections,
 including `DownloadExisting`, can still request a collection.
 
@@ -129,7 +130,8 @@ number is never part of resource identity.
 
 `ParseReleaseContent` identifies numbered episodes, marked features, features
 bundled with extras, and standalone extras. Extra markers take precedence
-over a number or movie title. A film title alone gets the generic 剧场版
+over a number or movie title. An incidental mention of a next-episode
+preview in a subtitle note preserves the numbered episode. A film title alone gets the generic 剧场版
 label. The initial selection and later checks automatically take matching
 episodes and confirmed features, including bundled extras. Standalone extras
 and unclassified releases require a manual selection. Follow checks record

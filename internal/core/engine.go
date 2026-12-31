@@ -922,7 +922,7 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 			}
 		}
 		if len(pairs) > 0 {
-			covered = coveredEpisodes(current)
+			covered = coveredEpisodes(current.Items, normRule)
 			for _, r := range pairs {
 				if err := add(r); err != nil {
 					return err

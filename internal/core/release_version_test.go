@@ -192,6 +192,26 @@ func TestReleaseVersionEpisodePrefixedCollections(t *testing.T) {
 	}
 }
 
+func TestReleaseContentDistinguishesIncludedPreviews(t *testing.T) {
+	for _, title := range []string{
+		"[银色子弹字幕组][名侦探柯南][数码重映第918集 迷你巡逻车女警大追踪][字幕仅重映片头及下集预告][TVRIP][简繁日多语MKV][1080P]",
+		"[组] 第918話 [含下集預告]",
+		"[组] 番剧 [918] 女王的天气预告",
+	} {
+		if got := ParseReleaseContent(title); got.Episode != "918" || !got.Automatic() {
+			t.Errorf("%q lost its episode number: %+v", title, got)
+		}
+	}
+	for _, title := range []string{
+		"[组] 番剧 [918][预告]", "[组] 番剧 第918話預告片", "[组] 剧场版 [20][90s预告]",
+		"[组] 番剧 [918][PV]", "[组] 番剧 [918] Trailer",
+	} {
+		if got := ParseReleaseContent(title); got.Label != "预告片" || got.Automatic() {
+			t.Errorf("%q should be a standalone trailer: %+v", title, got)
+		}
+	}
+}
+
 func TestReleaseContentLabels(t *testing.T) {
 	for _, tc := range []struct{ title, want string }{
 		{"[组] 剧场版「星海旅记」[1080P]", "剧场版"},

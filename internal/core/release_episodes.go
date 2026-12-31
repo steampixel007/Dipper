@@ -68,16 +68,16 @@ func parseReleaseEpisodes(text string) releaseEpisodes {
 	return result
 }
 
-func coveredEpisodes(sub Subscription) map[int]bool {
+func coveredEpisodes(items map[string]Item, normRule Rule) map[int]bool {
 	covered := make(map[int]bool)
-	for _, item := range sub.Items {
+	for _, item := range items {
 		if item.Status != ItemDownloaded && item.Status != ItemPending {
 			continue
 		}
 		title := Normalize(item.Resource.Title)
 		version, episodes := parseReleaseNormalized(title)
 		version.Collection = false
-		if sub.Rule.Version != nil && version != *sub.Rule.Version {
+		if !matchReleaseWithNormalizedRule(title, version, normRule).Matches {
 			continue
 		}
 		if episodes.last > episodes.first {
@@ -96,8 +96,10 @@ func coveredEpisodes(sub Subscription) map[int]bool {
 var (
 	movieTag      = regexp.MustCompile(`\[movie(?:\]|\s*[+&])|\(movie\)`)
 	bundledExtras = regexp.MustCompile(`(?:正片|本篇|本編|movie)\s*\]?\s*[+&]\s*\[?(?:特典|映像特典|extras?\b|sp\b)|(?:附带|附帶|附赠|附贈)(?:剧场版|劇場版)?特典`)
-	previewTag    = regexp.MustCompile(`\bpv\d*\b`)
-	specialTag    = regexp.MustCompile(`\bsp\d*\b`)
+	// A note such as 字幕仅重映片头及下集预告 describes the subtitles.
+	previewTag = regexp.MustCompile(`\bpv\d*\b|(?:^|[\s\[\]():/]|剧场版|劇場版|\d+(?:集|话|話|s|秒))` +
+		`(?:正式|先导|先導|终极|終極)?[预預]告(?:片)?(?:$|[\s\[\]():/*]|\d)`)
+	specialTag = regexp.MustCompile(`\bsp\d*\b`)
 )
 
 // Only numbered episodes use Episode as a choice key. Several releases
@@ -142,7 +144,7 @@ func extraLabel(text string) string {
 		return "特别舞台问候"
 	case strings.Contains(text, "舞台问候"), strings.Contains(text, "舞台問候"), strings.Contains(text, "舞台挨拶"):
 		return "舞台问候"
-	case strings.Contains(text, "预告"), strings.Contains(text, "預告"), hasASCIIWord(text, "trailer"), strings.Contains(text, "pv") && previewTag.MatchString(text):
+	case hasASCIIWord(text, "trailer"), (strings.Contains(text, "告") || strings.Contains(text, "pv")) && previewTag.MatchString(text):
 		return "预告片"
 	case strings.Contains(text, "花絮"), strings.Contains(text, "behind the scenes"):
 		return "花絮"

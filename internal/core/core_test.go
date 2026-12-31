@@ -416,6 +416,41 @@ func TestFollowDoubleEpisodes(t *testing.T) {
 	}
 }
 
+func TestDoubleEpisodeCoverageUsesFullRule(t *testing.T) {
+	version := ParseReleaseVersion("[组] 番剧 [01][1080p]")
+	pair := resource("pair", 3, "[组] 番剧 [01-02][1080p][日语]")
+	for _, tc := range []struct {
+		name        string
+		rule        Rule
+		historyTags string
+		want        ItemStatus
+	}{
+		{"required word", Rule{All: []string{"1080P"}}, "[720p]", ItemDownloaded},
+		{"version with exclusion", Rule{Version: &version, None: []string{"国语"}}, "[1080p][国语]", ItemDownloaded},
+		{"version with alternatives", Rule{Version: &version, Any: [][]string{{"日语", "原声"}}}, "[1080p][国语]", ItemDownloaded},
+		{"matching history", Rule{Version: &version, All: []string{"日语"}}, "[1080p][日语]", ItemSkipped},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := &fakeDownloader{}
+			c := openTest(t, filepath.Join(t.TempDir(), "state.db"), Options{
+				Downloader: d,
+				Feed:       func(context.Context, string, string) ([]Resource, error) { return []Resource{pair}, nil },
+			})
+			sub := create(t, c, anime, group, tc.rule, nil, nil)
+			history := []Resource{resource("one", 1, "[组] 番剧 [01]"+tc.historyTags), resource("two", 2, "[组] 番剧 [02]"+tc.historyTags)}
+			if saved, err := c.DownloadExisting(t.Context(), sub.ID, history, []string{"one", "two"}); err != nil || !saved || d.count() != 2 {
+				t.Fatalf("manual downloads saved = %t, submissions = %d, err = %v", saved, d.count(), err)
+			}
+			if err := c.Check(t.Context(), sub.ID); err != nil {
+				t.Fatal(err)
+			}
+			if got := current(t, c, sub.ID).Items[pair.ID]; got.Status != tc.want || !got.Read {
+				t.Errorf("pair = %s (%s), want %s and read", got.Status, got.Reason, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckSkipsCollectionEvenWithSavedCollectionVersion(t *testing.T) {
 	first := resource("first", 1, "[字幕组] 番剧 [01-06 合集][1080P][简体内嵌]")
 	second := resource("second", 2, "[字幕组] 番剧 [07-12 合集][1080P][简体内嵌]")
