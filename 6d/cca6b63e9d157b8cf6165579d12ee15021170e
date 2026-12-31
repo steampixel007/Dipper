@@ -1,0 +1,77 @@
+.github/workflows/race.yml
+  s_e824ec605210cb::t_ebb59145d19d0a 6
+cmd/dipper/title_setup.go
+  s_e824ec605210cb::t_ebb59145d19d0a 378-379
+cmd/dipper/model.go
+  s_e824ec605210cb::t_ebb59145d19d0a 563-566,590
+cmd/dipper/ux_finish_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 94
+docs/subsystems/core.md
+  s_e824ec605210cb::t_ebb59145d19d0a 25,104-112,127-138
+internal/core/release_version.go
+  s_e824ec605210cb::t_ebb59145d19d0a 407-411,415,419,471,510
+internal/core/release_episodes.go
+  s_e824ec605210cb::t_ebb59145d19d0a 1-158
+cmd/dipper/ux_submission_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 82
+internal/core/rules.go
+  s_e824ec605210cb::t_ebb59145d19d0a 192,254,285,302,314,318-323
+  s_e824ec605210cb::t_2f3be84dbb00a2 324
+scripts/workflow-tests/.gitignore
+  s_e824ec605210cb::t_ebb59145d19d0a 1
+cmd/dipper/core_ui.go
+  s_e824ec605210cb::t_ebb59145d19d0a 462
+cmd/dipper/episode_selection_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 11-78,98-99,115,132
+cmd/dipper/notify.go
+  s_e824ec605210cb::t_ebb59145d19d0a 129
+docs/subsystems/gui.md
+  s_e824ec605210cb::t_ebb59145d19d0a 476-482,734-737
+cmd/dipper/library_hero.go
+  s_e824ec605210cb::t_ebb59145d19d0a 202
+internal/core/core_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 197-202,273-274,313-453,607,678,904,1202
+.github/workflows/check.yml
+  s_e824ec605210cb::t_ebb59145d19d0a 5-7,14-17,23-24,27,35,37-45,47,50-55,57-58,60-65,95,97-114
+internal/core/engine.go
+  s_e824ec605210cb::t_ebb59145d19d0a 936-938,952,974,977-985,992,994-995,997-1006,1010-1012,1018-1031
+cmd/dipper/group_picker.go
+  s_e824ec605210cb::t_ebb59145d19d0a 261
+internal/core/release_version_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 49,51,194-264
+cmd/dipper/resource_list_cache.go
+  s_e824ec605210cb::t_ebb59145d19d0a 250
+cmd/dipper/group_picker_test.go
+  s_e824ec605210cb::t_ebb59145d19d0a 36
+cmd/dipper/source_ui.go
+  s_e824ec605210cb::t_ebb59145d19d0a 1066
+cmd/dipper/version_setup.go
+  s_e824ec605210cb::t_ebb59145d19d0a 26,203,208-211,377-382
+cmd/dipper/view.go
+  s_e824ec605210cb::t_ebb59145d19d0a 2536-2548,2552,3812,4808,4813-4814,4840,5138-5139
+docs/development.md
+  s_e824ec605210cb::t_ebb59145d19d0a 107-114,122,128-135
+  s_e824ec605210cb::t_41cf3183d0478c 136
+scripts/workflow-tests/check.test.mjs
+  s_e824ec605210cb::t_ebb59145d19d0a 1-118
+scripts/workflow-tests/package.json
+  s_e824ec605210cb::t_ebb59145d19d0a 1-11
+scripts/workflow-tests/package-lock.json
+  s_e824ec605210cb::t_b3ba0dc5d7aa79 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6dcca6b63e9d157b8cf6165579d12ee15021170e",
+  "prompts": {},
+  "sessions": {
+    "s_e824ec605210cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc1e-ca63-7790-9845-076a2e2549f2",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
