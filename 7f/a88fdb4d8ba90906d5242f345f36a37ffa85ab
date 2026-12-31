@@ -1,0 +1,29 @@
+docs/subsystems/core.md
+  s_fe2636a96014b0::t_e9b4fe45e2df8b 109-110,133-134
+internal/core/release_episodes.go
+  s_fe2636a96014b0::t_eac6a6f3ac4bf0 102
+  s_fe2636a96014b0::t_e9b4fe45e2df8b 71,73,80,99-101,147
+internal/core/engine.go
+  s_fe2636a96014b0::t_e9b4fe45e2df8b 925
+internal/core/core_test.go
+  s_fe2636a96014b0::t_eac6a6f3ac4bf0 423-424,426,430,437,441
+  s_fe2636a96014b0::t_dd311c44526fd4 419-422,425,427-429,431-436,438-440,442-453
+internal/core/release_version_test.go
+  s_fe2636a96014b0::t_dd311c44526fd4 195-214
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7fa88fdb4d8ba90906d5242f345f36a37ffa85ab",
+  "prompts": {},
+  "sessions": {
+    "s_fe2636a96014b0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc17-bc59-79d3-826a-258fdab06f34",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
