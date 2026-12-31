@@ -1,0 +1,49 @@
+docs/subsystems/gui.md
+  s_e824ec605210cb::t_32d5c1f9d6322e 755-762,767-768
+cmd/dipper/library_hero.go
+  s_e824ec605210cb::t_5d755e21716ad7 283-287
+  s_e824ec605210cb::t_6d214ec310e5e6 380
+cmd/dipper/view.go
+  s_e824ec605210cb::t_6d214ec310e5e6 2935,2959
+  s_e824ec605210cb::t_10c3534b623e21 2936-2937,2939-2942,2946-2952,2956-2958,2960-2962,2992,2995,3014,3019-3037,3084-3099
+  s_e824ec605210cb::t_0dcf8b5c968616 2938,2943-2945,2953-2955
+README.zh-CN.md
+  s_e824ec605210cb::t_32d5c1f9d6322e 100
+cmd/dipper/ui_render.go
+  s_e824ec605210cb::t_0dcf8b5c968616 82-87,89-90,384-386
+  s_e824ec605210cb::t_6d214ec310e5e6 88
+README.md
+  s_e824ec605210cb::t_32d5c1f9d6322e 100
+cmd/dipper/download_remove_test.go
+  s_e824ec605210cb::t_8430f4212cbb16 299-381
+  s_e824ec605210cb::t_8b35e0f1fcfa1a 382-433
+docs/subsystems/core.md
+  s_e824ec605210cb::t_32d5c1f9d6322e 255,343-346,355-362
+  s_e824ec605210cb::t_4238f917ce6f8f 363
+cmd/dipper/model.go
+  s_e824ec605210cb::t_5d755e21716ad7 78,185-190,357
+cmd/dipper/core_ui.go
+  s_e824ec605210cb::t_5d755e21716ad7 455,485-487,981-1012,1417,1421-1426
+  s_e824ec605210cb::t_fe7d5a01396eb2 1427-1428
+DESIGN.md
+  s_e824ec605210cb::t_32d5c1f9d6322e 562,564-567
+internal/core/engine.go
+  s_e824ec605210cb::t_46c5d8784f0340 8,451-459,462,482-526,537-538,540-555,563-568,685-688
+  s_e824ec605210cb::t_99a7e22abf97bc 460-461,463-481
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9a3dafeb457a756f58224f3a66a7beaebd19bf89",
+  "prompts": {},
+  "sessions": {
+    "s_e824ec605210cb": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc1e-ca63-7790-9845-076a2e2549f2",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
