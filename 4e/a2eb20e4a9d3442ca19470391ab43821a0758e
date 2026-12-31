@@ -1,0 +1,46 @@
+internal/core/release_version.go
+  s_fe2636a96014b0::t_6f3400326fdf6d 409-411,415,419,471,510
+  s_fe2636a96014b0::t_6e8df4c6312067 407-408
+internal/core/core_test.go
+  s_fe2636a96014b0::t_4b3747d9f03b83 307-315,317,321-323,325,327,330-336,338,340-342,344,346-347,350-352,354-355,357-359,362-366
+  s_fe2636a96014b0::t_6e8df4c6312067 316,318-320,324,337,339,343,345,348-349,353,356,360-361
+  s_fe2636a96014b0::t_029a53cb3eb12e 326,328-329
+  s_fe2636a96014b0::t_700caab9033612 267-268
+internal/core/release_episodes.go
+  s_fe2636a96014b0::t_6a153ceaffcbe0 1-10,12-14,16-18,20-23,26,29-33,42-45,48,50-51,57-59,67-69
+  s_fe2636a96014b0::t_06016ae41017fa 35-36,41
+  s_fe2636a96014b0::t_1ba93ba5c5030c 15,19,60-61,64-66,87
+  s_fe2636a96014b0::t_b387884c19fdff 11
+  s_fe2636a96014b0::t_8f5e16bebc24a3 70-86,88-94
+  s_fe2636a96014b0::t_6e8df4c6312067 24-25,34,63
+  s_fe2636a96014b0::t_e182b278223aca 62
+  s_fe2636a96014b0::t_52177a939c8fb4 27-28,46-47,49,52-56
+  s_fe2636a96014b0::t_f4cecd07ac18fe 37-40
+internal/core/engine.go
+  s_fe2636a96014b0::t_ded2d1b430a789 835-837,851,873,876-884,891,901-903,909-922
+  s_fe2636a96014b0::t_c872dad17a6e38 893
+docs/subsystems/core.md
+  s_fe2636a96014b0::t_029a53cb3eb12e 25,104-111,126-128
+internal/core/release_version_test.go
+  s_fe2636a96014b0::t_592b9c8b3c9bc2 194-202,204,206-214,216,218-223
+  s_fe2636a96014b0::t_029a53cb3eb12e 217
+  s_fe2636a96014b0::t_52177a939c8fb4 203,215
+  s_fe2636a96014b0::t_f4cecd07ac18fe 205
+  s_fe2636a96014b0::t_ebcf6303b574b0 49,51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4ea2eb20e4a9d3442ca19470391ab43821a0758e",
+  "prompts": {},
+  "sessions": {
+    "s_fe2636a96014b0": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc17-bc59-79d3-826a-258fdab06f34",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
