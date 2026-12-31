@@ -296,6 +296,141 @@ func removalResource(name, hash string) core.Resource {
 	return core.Resource{ID: hash, Title: name, Magnet: "magnet:?xt=urn:btih:" + hash}
 }
 
+func TestUIUnfollowKeepFilesAndUndo(t *testing.T) {
+	engine := &removalTestEngine{}
+	s, tt, sub, _, updates := removalFixture(t, engine)
+	s.Page, s.LibraryID = "episodes", sub.ID
+	tt.Frame()
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	if s.Busy || !tt.HasText("取消追番？") || !tt.Focused("返回") {
+		t.Fatal("unfollow with local downloads must first offer a safe choice")
+	}
+	uiClick(t, tt, "同时删除本地文件")
+	uiRequireText(t, tt, "本地文件将永久删除，无法恢复。", "取消追番并删除")
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(300 * time.Millisecond)
+	if !tt.Focused("更多操作") || s.Busy || len(s.Subscriptions) != 1 {
+		t.Fatal("dismissal did not return safely to the library menu")
+	}
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	if tt.HasText("取消追番并删除") {
+		t.Fatal("permanent deletion was remembered on reopen")
+	}
+	uiClick(t, tt, "确认取消追番")
+	awaitRemovalAction(t, s, updates)
+	if s.Page != "following" || len(s.Subscriptions) != 0 || len(engine.Snapshot()) != 1 {
+		t.Fatal("unchecking file deletion must retain the active transfer")
+	}
+	tt.Frame()
+	uiClick(t, tt, "撤销")
+	awaitRemovalAction(t, s, updates)
+	if _, ok := s.subscription(sub.ID); !ok || len(engine.Snapshot()) != 1 {
+		t.Fatal("undo did not restore the retained follow")
+	}
+}
+
+func TestUIUnfollowDeleteExclusiveFiles(t *testing.T) {
+	engine := &removalTestEngine{}
+	s, tt, sub, partial, updates := removalFixture(t, engine)
+	shared := removalResource("共用资源", strings.Repeat("11", 20))
+	other := removalResource("另一字幕组", strings.Repeat("22", 20))
+	done := removalResource("已下载", strings.Repeat("33", 20))
+	addRemovalTasks(t, s, sub.ID, shared, done)
+	if _, err := s.Core.CreateSubscription(t.Context(), sub.Anime, core.Group{ID: "other", Name: "另一组"},
+		core.Rule{}, []core.Resource{shared, other}, []string{shared.ID, other.ID}); err != nil {
+		t.Fatal(err)
+	}
+	state, err := s.Core.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snaps := engine.Snapshot()
+	for i, snap := range snaps {
+		snaps[i].TotalBytes, snaps[i].CompletedBytes, snaps[i].Progress = 500_000_000, 500_000_000, 1
+		if snap.ID == partial {
+			snaps[i].CompletedBytes, snaps[i].Progress = 100_000_000, .2
+		}
+	}
+	s.project(state, snaps)
+	s.Page, s.LibraryID = "episodes", sub.ID
+	tt.Frame()
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	if s.Busy || !tt.HasText("2 个任务 · 约 600 MB") {
+		t.Fatalf("missing exclusive download count and partial byte total: %q", tt.Texts())
+	}
+	uiClick(t, tt, "同时删除本地文件")
+	uiClick(t, tt, "取消追番并删除")
+	awaitRemovalAction(t, s, updates)
+	if s.Page != "following" || s.undoAction != nil || len(s.Subscriptions) != 1 || s.SaveError != "" {
+		t.Fatalf("destructive unfollow result: page=%s error=%q", s.Page, s.SaveError)
+	}
+	if err := s.Core.RetryPending(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := s.Core.ListTasks()
+	if err != nil || len(tasks) != 2 || tasks[0].Task.Hash != shared.ID || tasks[1].Task.Hash != other.ID {
+		t.Fatalf("wrong retained tasks: %+v, %v", tasks, err)
+	}
+	if transfers := engine.Snapshot(); len(transfers) != 2 || engine.tasks[shared.ID].Hash == "" || engine.tasks[other.ID].Hash == "" {
+		t.Fatalf("wrong transfers after unfollow: %+v", transfers)
+	}
+}
+
+func TestUIUnfollowRechecksOwnership(t *testing.T) {
+	engine := &removalTestEngine{}
+	s, tt, sub, hash, updates := removalFixture(t, engine)
+	s.Page, s.LibraryID = "episodes", sub.ID
+	tt.Frame()
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	uiClick(t, tt, "同时删除本地文件")
+	alias := removalResource("同一资源", hash)
+	if _, err := s.Core.CreateSubscription(t.Context(), sub.Anime, core.Group{ID: "other"},
+		core.Rule{}, []core.Resource{alias}, []string{alias.ID}); err != nil {
+		t.Fatal(err)
+	}
+	uiClick(t, tt, "取消追番并删除")
+	awaitRemovalAction(t, s, updates)
+	if len(s.Subscriptions) != 2 || len(engine.Snapshot()) != 1 || s.SaveError == "" {
+		t.Fatalf("stale deletion was not rejected: follows=%d transfers=%d error=%q", len(s.Subscriptions), len(engine.Snapshot()), s.SaveError)
+	}
+	tt.Frame()
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	awaitRemovalAction(t, s, updates)
+	if len(s.Subscriptions) != 1 || len(engine.Snapshot()) != 1 || s.undoAction == nil {
+		t.Fatal("a follow with only shared files should cancel immediately and allow undo")
+	}
+}
+
+func TestUIUnfollowPartialCleanup(t *testing.T) {
+	engine := &removalTestEngine{}
+	s, tt, sub, hash, updates := removalFixture(t, engine)
+	addRemovalTasks(t, s, sub.ID, removalResource("下一集", strings.Repeat("ff", 20)))
+	state, err := s.Core.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Engine = batchRemovalErrorEngine{removalTestEngine: engine, id: hash, err: downloader.ErrRemoveCleanup}
+	s.project(state, engine.Snapshot())
+	s.Page, s.LibraryID = "episodes", sub.ID
+	tt.Frame()
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "取消追番")
+	uiClick(t, tt, "同时删除本地文件")
+	uiClick(t, tt, "取消追番并删除")
+	awaitRemovalAction(t, s, updates)
+	if !strings.Contains(s.SaveError, "已取消追番，有 1 个任务未完全清理") || s.undoAction != nil {
+		t.Fatalf("incomplete file cleanup must be visible after cancellation: %q", s.SaveError)
+	}
+	if len(s.Subscriptions) != 0 || len(s.Downloads) != 0 || len(engine.Snapshot()) != 0 || s.Page != "following" {
+		t.Fatal("cleanup error prevented the second deletion or left a replayable task")
+	}
+}
+
 func TestUIBatchRemoveDownloadGroup(t *testing.T) {
 	engine := &removalTestEngine{}
 	s, tt, sub, _, updates := removalFixture(t, engine)

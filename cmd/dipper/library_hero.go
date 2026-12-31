@@ -280,6 +280,11 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			})
 			more = iconButton(c, "library-menu", "更多操作", "more", nil)
 		})
+		removeKey := "remove-follow-" + sub.ID
+		if s.removeDialogNav.triggerKey == removeKey {
+			s.removePanelMotion.returnTo = more.Bounds()
+			s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, removeKey, more)
+		}
 		canMarkAll := s.unwatchedDownloads(sub.AnimeID) > 0
 		if more.Clicked() {
 			s.LibraryMenuOpen = !s.LibraryMenuOpen
@@ -372,7 +377,7 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Label:    "取消追番",
 				Disabled: s.Busy,
 				Danger:   true,
-				Action:   func() { s.removeSubscription(sub.ID) },
+				Action:   func() { s.openFollowRemoval(sub, removeKey, more.Bounds(), more.FocusVisible()) },
 			},
 		)
 		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), s.windowResized, menuItems)

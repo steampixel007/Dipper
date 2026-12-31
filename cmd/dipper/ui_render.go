@@ -79,6 +79,15 @@ func fileConflictRenderFixture(s *State) {
 	d.Error = core.FileConflictMessage(d.ConflictPath, true)
 }
 
+func followRemovalRenderFixture(s *State) {
+	sub := s.Subscriptions[0]
+	s.LibraryID = sub.ID
+	for i := range s.Downloads {
+		s.Downloads[i].removalOwner = sub.ID
+	}
+	s.openFollowRemoval(sub, "", ui.Rect{}, false)
+}
+
 func fixtureAssetsDir() (string, error) {
 	candidates := []string{
 		"assets",
@@ -372,6 +381,9 @@ func renderScreens(dir string) error {
 			fileConflictRenderFixture(s)
 			s.RemovePrompt, s.RemoveID = true, s.Downloads[0].ID
 		}},
+		{name: "35-unfollow", page: "episodes", configure: followRemovalRenderFixture},
+		{name: "35-unfollow-narrow", page: "episodes", narrow: true, configure: followRemovalRenderFixture, click: "同时删除本地文件"},
+		{name: "35-unfollow-large-text", page: "episodes", narrow: true, textScale: 2, configure: followRemovalRenderFixture, click: "同时删除本地文件"},
 	} {
 		for _, appearance := range []string{appearanceLight, appearanceDark} {
 			s := uiRenderFixture()

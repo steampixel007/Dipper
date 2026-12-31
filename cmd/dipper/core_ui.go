@@ -452,6 +452,7 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 	if len(s.parsedVersionSummaries) > 0 {
 		versionSummaries = make(map[string]string, len(state.Tasks))
 	}
+	owners := core.ExclusiveTaskOwners(state.Tasks, slices.Values(state.Subscriptions))
 	s.downloadBases = make([]Download, 0, len(state.Tasks))
 	for _, record := range state.Tasks {
 		task := record.Task
@@ -480,6 +481,9 @@ func (s *State) project(state core.State, snapshots []downloader.Snapshot) {
 			NeedsManualRetry: record.NeedsManualRetry(),
 			UnownedFile: record.UnownedFile ||
 				strings.HasPrefix(record.LastError, "目标文件已存在且未被 Dipper 认领"),
+		}
+		if record.Accepted {
+			d.removalOwner = owners[task.Hash]
 		}
 		if path := record.UnownedConflictPath(); path != "" && record.ConflictFolder != "" {
 			d.ConflictPath = path
@@ -974,6 +978,38 @@ func (s *State) removeSubscription(id string) {
 	})
 }
 
+func (s *State) removeFollowAndFiles(prompt *followRemoval) {
+	if s.Busy || s.Core == nil || s.Engine == nil {
+		return
+	}
+	s.Busy = true
+	s.SaveError, s.Notice = "", ""
+	go func() {
+		removed, err := s.Core.RemoveSubscriptionAndTasks(s.Ctx, prompt.id, prompt.hashes, s.removeTransfer)
+		s.refreshState()
+		s.Update(func() {
+			s.Busy = false
+			if !removed {
+				if errors.Is(err, core.ErrStale) {
+					s.SaveError = "下载任务已变化，请重新确认取消追番。"
+				} else {
+					s.SaveError = err.Error()
+				}
+				return
+			}
+			s.undoAction, s.undoNotice, s.undoFocusPending = nil, "", false
+			if s.Page == "episodes" && s.LibraryID == prompt.id {
+				s.enterPage("following")
+			}
+			if err != nil {
+				s.SaveError = "已取消追番，" + err.Error()
+				return
+			}
+			s.Notice = fmt.Sprintf("已取消追番《%s》，已删除 %d 个任务和本地文件。", prompt.title, len(prompt.hashes))
+		})
+	}()
+}
+
 func (s *State) runUndoableAction(action func() (func() (string, error), error), message string, after func()) {
 	if s.Busy {
 		return
@@ -1378,12 +1414,16 @@ func (s *State) removeDownloadGroup(batch *downloadGroupRemoval) {
 
 func (s *State) removeDownloadTask(id string, redownload bool) error {
 	return s.Core.RemoveTask(s.Ctx, id, redownload, func() (bool, error) {
-		err := s.Engine.Remove(id)
-		if errors.Is(err, downloader.ErrNotFound) {
-			return true, nil
-		}
-		return err == nil || errors.Is(err, downloader.ErrRemoveCleanup), err
+		return s.removeTransfer(id)
 	})
+}
+
+func (s *State) removeTransfer(id string) (bool, error) {
+	err := s.Engine.Remove(id)
+	if errors.Is(err, downloader.ErrNotFound) {
+		return true, nil
+	}
+	return err == nil || errors.Is(err, downloader.ErrRemoveCleanup), err
 }
 
 func (s *State) changeDownloadBatch(group *downloadQueueGroup, pause bool) {

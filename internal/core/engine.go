@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"maps"
 	"slices"
 	"sort"
@@ -447,21 +448,111 @@ type RemovedSubscription struct {
 }
 
 func (c *Core) RemoveSubscriptionWithUndo(ctx context.Context, id string) (RemovedSubscription, error) {
+	return c.removeSubscription(ctx, id, nil)
+}
+
+// ExclusiveTaskOwners excludes independent transfers and hashes another
+// follow still uses. A skipped or excluded release is not a download intent.
+func ExclusiveTaskOwners(tasks []TaskRecord, subscriptions iter.Seq[Subscription]) map[string]string {
+	owners := make(map[string]string, len(tasks))
+	for sub := range subscriptions {
+		for _, item := range sub.Items {
+			if item.Hash == "" || (item.Status != ItemDownloaded && item.Status != ItemPending) {
+				continue
+			}
+			if owner, seen := owners[item.Hash]; seen && owner != sub.ID {
+				owners[item.Hash] = ""
+			} else {
+				owners[item.Hash] = sub.ID
+			}
+		}
+	}
+	for _, record := range tasks {
+		hash := record.Task.Hash
+		owner, referenced := owners[hash]
+		switch {
+		case record.Independent || record.Removing:
+			delete(owners, hash)
+		case record.Accepted && owner != record.Task.SubscriptionID:
+			// A retained download can predate the current follow.
+			delete(owners, hash)
+		case !record.Accepted && !referenced:
+			// Failed admissions may already have been marked skipped.
+			owners[hash] = record.Task.SubscriptionID
+		}
+	}
+	return owners
+}
+
+// RemoveSubscriptionAndTasks commits cancellation and the confirmed removal
+// intents together. The returned bool distinguishes a cleanup error after the
+// commit from a rejected confirmation.
+func (c *Core) RemoveSubscriptionAndTasks(ctx context.Context, id string, hashes []string, remove func(string) (bool, error)) (bool, error) {
+	if id == "" || len(hashes) == 0 || remove == nil {
+		return false, ErrStale
+	}
+	ctx, done, err := c.operation(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer done()
+	c.mu.Lock()
+	c.cancelSubscriptionLocked(id)
+	c.mu.Unlock()
+	release, err := c.acquireDelivery(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer release()
+	if _, err := c.removeSubscription(ctx, id, hashes); err != nil {
+		return false, err
+	}
+	var firstErr error
+	failed := 0
+	for _, hash := range hashes {
+		if err := c.finishTaskRemoval(ctx, hash, false, func() (bool, error) { return remove(hash) }); err != nil {
+			failed++
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	if failed > 0 {
+		return true, fmt.Errorf("有 %d 个任务未完全清理：%w", failed, firstErr)
+	}
+	return true, nil
+}
+
+func (c *Core) removeSubscription(ctx context.Context, id string, hashes []string) (RemovedSubscription, error) {
 	var removed RemovedSubscription
 	err := c.transaction(ctx, func(tx *sql.Tx, s *diskState) error {
 		sub, ok := s.Subscriptions[id]
 		if !ok {
 			return ErrNotFound
 		}
-		removed.Subscription = sub
-		c.cancelSubscriptionLocked(id)
-		delete(s.Subscriptions, id)
 		tasks, err := c.tasksInWriteTx(ctx, tx)
 		if err != nil {
 			return err
 		}
+		owners := ExclusiveTaskOwners(tasks, maps.Values(s.Subscriptions))
+		confirmed := 0
 		for _, r := range tasks {
-			if r.Accepted || r.Independent || r.Task.SubscriptionID != id {
+			if owners[r.Task.Hash] != id {
+				continue
+			}
+			if r.Accepted {
+				if hashes == nil {
+					continue
+				}
+				// Both the dialog snapshot and the write transaction read in hash order.
+				if confirmed >= len(hashes) || hashes[confirmed] != r.Task.Hash {
+					return ErrStale
+				}
+				confirmed++
+				r.Removing, r.RemoveRedownload = true, false
+				if err := c.saveTask(ctx, tx, r); err != nil {
+					return err
+				}
 				continue
 			}
 			if err := c.deleteTask(ctx, tx, r.Task.Hash); err != nil {
@@ -469,6 +560,12 @@ func (c *Core) RemoveSubscriptionWithUndo(ctx context.Context, id string) (Remov
 			}
 			removed.Tasks = append(removed.Tasks, r)
 		}
+		if confirmed != len(hashes) {
+			return ErrStale
+		}
+		removed.Subscription = sub
+		c.cancelSubscriptionLocked(id)
+		delete(s.Subscriptions, id)
 		return nil
 	})
 	if err == nil {
@@ -585,6 +682,10 @@ func (c *Core) RemoveTask(ctx context.Context, hash string, redownload bool, rem
 	}); err != nil {
 		return err
 	}
+	return c.finishTaskRemoval(ctx, hash, redownload, remove)
+}
+
+func (c *Core) finishTaskRemoval(ctx context.Context, hash string, redownload bool, remove func() (bool, error)) error {
 	var removeErr error
 	if remove != nil {
 		removed, err := remove()
