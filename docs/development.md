@@ -104,9 +104,14 @@ public-network downloads.
 
 ## Verification and boundaries
 
-[Test and Build](../.github/workflows/check.yml) runs formatting, vet, tests,
-torrent regressions, builds and the MyGo tool check on Windows, macOS and Linux
-for every pull request and version release. A push to `main` verifies the merged
+For pull requests limited to `docs/` and `.md` files at any depth,
+[Test and Build](../.github/workflows/check.yml) only checks the changed paths.
+The three required platform jobs report as skipped. Documentation-only pushes
+to `main` skip the workflow entirely.
+
+Other pull requests and all version releases run formatting, vet, tests,
+torrent regressions, builds and the MyGo tool check on Windows, macOS and Linux.
+A push to `main` with other changes verifies the merged
 commit on Linux. It runs all three platforms when Go dependencies, checkout
 attributes, build scripts or the check workflow change, or when the previous
 commit is unavailable. This also refreshes the default-branch Go caches that
@@ -114,7 +119,7 @@ other pull requests can restore. See [code standards](code-standards.md) for
 local acceptance criteria.
 
 [Race Detector](../.github/workflows/race.yml) runs on pull requests except
-those limited to `docs/` and root Markdown files. It can also run manually
+those limited to `docs/` and `.md` files at any depth. It can also run manually
 from Actions. Three Linux jobs split the suite by top-level test name to
 parallelize `cmd/dipper`. Together they run `go test -race -count=1 -timeout 45m ./...`
 with cgo enabled, including the torrent SQLite piece completion path.
