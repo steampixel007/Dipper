@@ -1,0 +1,30 @@
+.github/workflows/check.yml
+  s_2565c7d175a606::t_70315db9a7f9b9 60-65
+scripts/workflow-tests/.gitignore
+  s_2565c7d175a606::t_f852e8206bae23 1
+docs/development.md
+  s_2565c7d175a606::t_70315db9a7f9b9 128-136
+scripts/workflow-tests/package.json
+  s_2565c7d175a606::t_f852e8206bae23 1-11
+scripts/workflow-tests/check.test.mjs
+  s_2565c7d175a606::t_7c6934e18b1a8e 1-32,36-47,49-93,95,98-100,102-118
+  s_2565c7d175a606::t_02de2d5ed103d0 33-35,48,94,96-97,101
+scripts/workflow-tests/package-lock.json
+  s_2565c7d175a606::t_2d117f496f696f 1-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "43a0ddaeae1a8ade2bc69849444d92a7874b871a",
+  "prompts": {},
+  "sessions": {
+    "s_2565c7d175a606": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cc24-926e-7b41-a6a6-c2aa283c2ce0",
+        "model": "ly/gpt-6.3-astra"
+      },
+      "human_author": "steampixel007 <imnathan.zeng@gmail.com>"
+    }
+  }
+}
