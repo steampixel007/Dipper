@@ -2,22 +2,29 @@ name: Test and Build
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
   pull_request:
   workflow_call:
 
 permissions:
   contents: read
 
+env:
+  CGO_ENABLED: '0'
+  GOTOOLCHAIN: auto
+
 concurrency:
   group: check-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  main-scope:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+  scope:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     outputs:
-      linux_only: ${{ steps.diff.outputs.linux_only }}
+      mode: ${{ steps.diff.outputs.mode }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -25,32 +32,37 @@ jobs:
           persist-credentials: false
       - id: diff
         env:
-          BEFORE: ${{ github.event.before }}
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
-          # Refresh all three default-branch Go caches when dependencies change.
-          # A missing base (e.g. a multi-commit push) also selects the full matrix.
-          if git cat-file -e "$BEFORE" && git diff --quiet "$BEFORE" HEAD -- \
+          # Compare the PR merge commit to its base. An unavailable base keeps all platforms.
+          if ! git cat-file -e "$BEFORE"; then
+            exit 0
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if git diff --quiet --no-renames "$BEFORE" HEAD -- . ':(exclude)docs/**' ':(exclude)*.md'; then
+              echo 'mode=docs' >> "$GITHUB_OUTPUT"
+            fi
+          elif git diff --quiet "$BEFORE" HEAD -- \
               go.mod go.sum .gitattributes .github/workflows/check.yml scripts/; then
-            echo 'linux_only=true' >> "$GITHUB_OUTPUT"
+            echo 'mode=linux' >> "$GITHUB_OUTPUT"
           fi
 
-  test:
-    needs: main-scope
-    # PRs and release tags skip main-scope and always require all platforms.
-    if: ${{ !cancelled() }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: >-
-          ${{ fromJSON(needs.main-scope.outputs.linux_only == 'true'
-              && '["ubuntu-24.04"]'
-              || '["windows-latest","macos-latest","ubuntu-24.04"]') }}
-    runs-on: ${{ matrix.os }}
+  # Branch protection needs all three names even when jobs skip before matrix expansion.
+  linux:
+    name: test (ubuntu-24.04)
+    needs: scope
+    if: ${{ !cancelled() && needs.scope.outputs.mode != 'docs' }}
+    runs-on: ubuntu-24.04
     env:
-      CGO_ENABLED: '0'
-      GOTOOLCHAIN: auto
-    steps:
+      ARTIFACT: dipper-ubuntu-24.04
+    steps: &checks
       - uses: actions/checkout@v7
+      - name: Check workflow scheduling
+        if: runner.os == 'Linux' && github.event_name == 'pull_request'
+        working-directory: scripts/workflow-tests
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
       - uses: actions/setup-go@v7.1.0
         with:
           go-version-file: go.mod
@@ -80,5 +92,23 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: github.ref_type != 'tag'
         with:
-          name: dipper-${{ matrix.os }}
+          name: ${{ env.ARTIFACT }}
           path: dist/
+
+  windows:
+    name: test (windows-latest)
+    needs: scope
+    if: &full ${{ !cancelled() && needs.scope.outputs.mode == '' }}
+    runs-on: windows-latest
+    env:
+      ARTIFACT: dipper-windows-latest
+    steps: *checks
+
+  macos:
+    name: test (macos-latest)
+    needs: scope
+    if: *full
+    runs-on: macos-latest
+    env:
+      ARTIFACT: dipper-macos-latest
+    steps: *checks
