@@ -1063,7 +1063,7 @@ func buildResources(rows []source.Resource) []Resource {
 func parseResources(list []Resource, rows []source.Resource) {
 	for i, r := range rows {
 		version := core.ParseReleaseVersion(r.Title)
-		list[i] = Resource{ID: r.ID, Title: r.Title, Published: r.Published, Episode: core.ParseEpisode(r.Title), Bytes: r.Size, MB: legacySizeMB(r.Size), Tokens: core.ReleaseTags(r.Title), Version: &version}
+		list[i] = Resource{ID: r.ID, Title: r.Title, Published: r.Published, Episode: core.ParseReleaseContent(r.Title).Episode, Bytes: r.Size, MB: legacySizeMB(r.Size), Tokens: core.ReleaseTags(r.Title), Version: &version}
 	}
 }
 

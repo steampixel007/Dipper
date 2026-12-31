@@ -79,7 +79,7 @@ func submissionFixture(t *testing.T, seed bool) (*State, *submissionTestEngine, 
 	kernel, err := core.Open(filepath.Join(root, "submission.db"), core.Options{
 		DownloadRoot: filepath.Join(root, "downloads"), Downloader: engine, DisableScheduler: true,
 		Feed: func(context.Context, string, string) ([]core.Resource, error) {
-			return []core.Resource{{ID: "future", Title: "[字幕组] 下一集 [1080p]", Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 10)}}, nil
+			return []core.Resource{{ID: "future", Title: "[字幕组] 番剧 [10][1080p]", Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 10)}}, nil
 		},
 	})
 	if err != nil {

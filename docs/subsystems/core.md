@@ -22,7 +22,7 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 | `engine.go` | `CreateSubscription`, `Check`, `DownloadExisting`, `UpdateRule`, `SetPaused`, `RemoveSubscription`, `RemoveTask`, `DeleteTask`, `ResetTask`, `RetryPending`, the scheduler and `flush` |
 | `rules.go` | `Normalize`, `NormalizeRule`, `Match`, `ParseEpisode`, `SuggestWords` |
 | `release_version.go` | Normalized version fields and explanations for literal release-title terms |
-| `release_episodes.go` | Episode ranges, collection labels and episode coverage for automatic checks |
+| `release_episodes.go` | Episode ranges, collection labels, episode coverage for automatic checks and movie labels |
 | `tags.go` | `ReleaseTags`: recognized resolution, codec, container, source, audio, subtitle (compound and standalone), version and collection (合集/全集) labels; every emitted word is a literal substring of the title |
 | `hash.go` | `ResourceHash`, `resolveHash`, the bencode reader that derives a torrent's v1 info hash |
 | `download_root.go`, `video_*.go` | The default download root per platform |
@@ -126,6 +126,14 @@ words, not spelling variants.
 `ParseEpisode` supplies single episode numbers for the window and for checking
 pair coverage. `SuggestWords` and `ReleaseTags` are for the window. An episode
 number is never part of resource identity.
+
+`ParseReleaseContent` identifies numbered episodes, marked features, features
+bundled with extras, and standalone extras. Extra markers take precedence
+over a number or movie title. A film title alone gets the generic 剧场版
+label. The initial selection and later checks automatically take matching
+episodes and confirmed features, including bundled extras. Standalone extras
+and unclassified releases require a manual selection. Follow checks record
+them as read and skipped. These decisions apply to newly discovered items.
 
 `testdata/mikan-release-titles.tsv` contains 2,709 distinct release titles
 across 18 Mikan anime pages and 59 source group IDs. It combines 1,194

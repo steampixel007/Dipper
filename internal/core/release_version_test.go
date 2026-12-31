@@ -192,6 +192,27 @@ func TestReleaseVersionEpisodePrefixedCollections(t *testing.T) {
 	}
 }
 
+func TestReleaseContentLabels(t *testing.T) {
+	for _, tc := range []struct{ title, want string }{
+		{"[组] 剧场版「星海旅记」[1080P]", "剧场版"},
+		{"[组] 星海旅记【ＭＯＶＩＥ】", "剧场版正片"},
+		{"[组] 星海旅记 [Movie][PV]", "预告片"},
+		{"[组] 星海旅记 The Movie - Interview", "访谈"},
+		{"[组] 星海旅记 [Movie] Behind The Scenes", "花絮"},
+		{"[组] 劇場版「星海旅记」舞台挨拶", "舞台问候"},
+		{"[组] 剧场版 星海旅记 [映像特典]", "特典"},
+		{"[组] 星海旅记 [Movie]+[Extras]", "剧场版正片＋特典"},
+		{"[组] 星海旅记 [Movie+SP]", "剧场版正片＋特典"},
+		{"[组] 剧场版 星海旅记 [正片＋特典]", "剧场版正片＋特典"},
+		{"[组] 星海旅记 [1080p][特典]", "特典"},
+		{"[Movie Fansubs] 星海旅记 [1080p]", ""},
+	} {
+		if got := ParseReleaseContent(tc.title).Label; got != tc.want {
+			t.Errorf("ParseReleaseContent(%q).Label = %q, want %q", tc.title, got, tc.want)
+		}
+	}
+}
+
 func TestReleaseCollectionFormats(t *testing.T) {
 	for _, title := range []string{
 		"[TOC] Magic Maker How 魔法制造者～异世界魔法的制作方法～ 1-12 [1080P][AVC AAC][CHT][MP4]",

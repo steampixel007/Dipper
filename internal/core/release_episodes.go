@@ -85,10 +85,72 @@ func coveredEpisodes(sub Subscription) map[int]bool {
 				covered[n] = true
 			}
 		} else if !episodes.batch {
-			if n, err := strconv.Atoi(ParseEpisode(releaseTextNormalizer.Replace(title))); err == nil {
+			if n, err := strconv.Atoi(ParseReleaseContent(title).Episode); err == nil {
 				covered[n] = true
 			}
 		}
 	}
 	return covered
+}
+
+var (
+	movieTag      = regexp.MustCompile(`\[movie(?:\]|\s*[+&])|\(movie\)`)
+	bundledExtras = regexp.MustCompile(`(?:正片|本篇|本編|movie)\s*\]?\s*[+&]\s*\[?(?:特典|映像特典|extras?\b|sp\b)|(?:附带|附帶|附赠|附贈)(?:剧场版|劇場版)?特典`)
+	previewTag    = regexp.MustCompile(`\bpv\d*\b`)
+	specialTag    = regexp.MustCompile(`\bsp\d*\b`)
+)
+
+// Only numbered episodes use Episode as a choice key. Several releases
+// can have the same display label and must remain independently selectable.
+type ReleaseContent struct {
+	Episode string
+	Label   string
+	Feature bool
+}
+
+func (c ReleaseContent) Automatic() bool {
+	return c.Episode != "" || c.Feature
+}
+
+func ParseReleaseContent(title string) ReleaseContent {
+	text := releaseTextNormalizer.Replace(Normalize(title))
+	marked := strings.Contains(text, "movie") && movieTag.MatchString(text)
+	movie := marked || strings.Contains(text, "剧场版") || strings.Contains(text, "劇場版") || hasASCIIWord(text, "the movie")
+	if (movie || strings.Contains(text, "正片")) && bundledExtras.MatchString(text) {
+		return ReleaseContent{Label: "剧场版正片＋特典", Feature: true}
+	}
+	if label := extraLabel(text); label != "" {
+		return ReleaseContent{Label: label}
+	}
+	if marked || strings.Contains(text, "[正片]") || movie && (strings.Contains(text, "正片") || strings.Contains(text, "本篇") || strings.Contains(text, "本編")) {
+		return ReleaseContent{Label: "剧场版正片", Feature: true}
+	}
+	if episode := ParseEpisode(text); episode != "" {
+		return ReleaseContent{Episode: episode}
+	}
+	if movie {
+		return ReleaseContent{Label: "剧场版"}
+	}
+	return ReleaseContent{}
+}
+
+func extraLabel(text string) string {
+	switch {
+	case strings.Contains(text, "观影礼仪讲座"), strings.Contains(text, "觀影禮儀講座"):
+		return "观影礼仪讲座"
+	case strings.Contains(text, "特别舞台问候"), strings.Contains(text, "特別舞台問候"):
+		return "特别舞台问候"
+	case strings.Contains(text, "舞台问候"), strings.Contains(text, "舞台問候"), strings.Contains(text, "舞台挨拶"):
+		return "舞台问候"
+	case strings.Contains(text, "预告"), strings.Contains(text, "預告"), hasASCIIWord(text, "trailer"), strings.Contains(text, "pv") && previewTag.MatchString(text):
+		return "预告片"
+	case strings.Contains(text, "花絮"), strings.Contains(text, "behind the scenes"):
+		return "花絮"
+	case strings.Contains(text, "访谈"), strings.Contains(text, "訪談"), hasASCIIWord(text, "interview"):
+		return "访谈"
+	case strings.Contains(text, "特典"), hasASCIIWord(text, "extras"), strings.Contains(text, "sp") && specialTag.MatchString(text):
+		return "特典"
+	default:
+		return ""
+	}
 }

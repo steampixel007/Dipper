@@ -23,6 +23,7 @@ const (
 
 type versionOption struct {
 	core.ReleaseVersion
+	manualOnly   bool
 	count        int
 	episodes     int
 	typicalBytes int64
@@ -199,11 +200,15 @@ func collectVersions(resources []Resource) ([]versionOption, int, int) {
 		if !found {
 			index = len(versions)
 			indexByVersion[version] = index
-			versions = append(versions, versionOption{ReleaseVersion: version})
+			versions = append(versions, versionOption{ReleaseVersion: version, manualOnly: true})
 			sizes = append(sizes, nil)
 			episodeSets = append(episodeSets, map[string]bool{})
 		}
 		versions[index].count++
+		if !resource.automaticChoice() {
+			continue
+		}
+		versions[index].manualOnly = false
 		if resource.Episode != "" {
 			episodeSets[index][resource.Episode] = true
 		}
@@ -369,6 +374,12 @@ func codecCompressionRank(video string) int {
 }
 
 func compareVersionOptions(left, right versionOption, language core.SubtitleLanguage, priority versionPriority, mainstreamMin int) int {
+	if left.manualOnly != right.manualOnly {
+		if left.manualOnly {
+			return -1
+		}
+		return 1
+	}
 	if mainstreamMin > 0 {
 		leftMain := left.episodes >= mainstreamMin
 		rightMain := right.episodes >= mainstreamMin

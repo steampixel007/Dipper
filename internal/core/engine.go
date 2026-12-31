@@ -891,10 +891,18 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 				return nil
 			}
 			m := matchReleaseWithNormalizedRule(normTitle, version, normRule)
-			item := Item{Resource: r, Hash: hash, Read: !m.Matches, Status: ItemExcluded, Reason: m.Reason}
+			item := Item{Resource: r, Hash: hash, Read: true, Status: ItemExcluded, Reason: m.Reason}
 			if m.Matches {
-				item.Status = ItemPending
-				item.Reason = "等待提交下载"
+				content := ParseReleaseContent(normTitle)
+				if content.Automatic() || (episodes.doubleEpisode() && content.Label == "") {
+					item.Status, item.Read = ItemPending, false
+					item.Reason = "等待提交下载"
+				} else {
+					item.Status = ItemSkipped
+					item.Reason = "待手动选择"
+				}
+			}
+			if item.Status == ItemPending {
 				if err := c.enqueueWithHint(ctx, tx, s, &current, &item, hash != ""); err != nil {
 					return err
 				}
