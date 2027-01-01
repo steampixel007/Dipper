@@ -92,6 +92,7 @@ func (s *State) readTrackerList(draft *trackerManagerDraft, index int) {
 			if index >= 0 {
 				target := slices.IndexFunc(draft.lists, func(existing core.TrackerList) bool { return existing.URL == address })
 				if target >= 0 {
+					list.Disabled = draft.lists[target].Disabled
 					draft.lists[target] = list
 				}
 				draft.report("清单已更新，保存修改后生效。", false)
@@ -145,12 +146,19 @@ func (s *State) saveTrackerManager(draft *trackerManagerDraft) {
 	manual := core.ParseTrackers(draft.manualText)
 	var disabled []string
 	if len(s.DisabledTrackers) > 0 {
-		manualSet := make(map[string]struct{}, len(manual))
+		previousManual := core.ParseTrackers(s.ExtraTrackers)
+		previousSet := make(map[string]struct{}, len(previousManual))
+		for _, address := range previousManual {
+			previousSet[address] = struct{}{}
+		}
+		addedManual := make(map[string]struct{}, len(manual))
 		for _, address := range manual {
-			manualSet[address] = struct{}{}
+			if _, existed := previousSet[address]; !existed {
+				addedManual[address] = struct{}{}
+			}
 		}
 		for _, address := range s.DisabledTrackers {
-			if _, restored := manualSet[address]; !restored {
+			if _, restored := addedManual[address]; !restored {
 				disabled = append(disabled, address)
 			}
 		}

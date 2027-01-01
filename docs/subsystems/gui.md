@@ -819,9 +819,8 @@ Advanced download settings open a single-layer tracker manager modal where users
 can toggle the XIU2 recommended list, add, refresh, or remove custom online list
 subscriptions, and edit manual tracker addresses in a multi-line text area.
 Saving validates and deduplicates manual entries, persists the draft, and
-reconciles supplemental tiers on active tasks while preserving any existing
-legacy exclusions not explicitly re-entered. Closing the dialog discards the
-draft.
+reconciles supplemental tiers on active tasks while preserving existing legacy
+exclusions for unchanged entries. Closing the dialog discards the draft.
 
 ## Startup
 

@@ -230,7 +230,8 @@ func TestTrackerManagerRejectsInvalidManualBatchOnSave(t *testing.T) {
 	}
 }
 
-func TestTrackerManagerPreservesLegacyDisabledExceptExplicitManual(t *testing.T) {
+func TestTrackerManagerPreservesLegacyDisabledExceptNewlyAddedManual(t *testing.T) {
+	const unchangedDisabled = "udp://unchanged-blocked.example:1337/announce"
 	const keptDisabled = "udp://blocked.example:1337/announce"
 	const readdedManual = "udp://manual.example:1337/announce"
 	s := uiFixture(t, "settings")
@@ -242,20 +243,68 @@ func TestTrackerManagerPreservesLegacyDisabledExceptExplicitManual(t *testing.T)
 	t.Cleanup(func() { kernel.Close() })
 	engine := &trackerTestEngine{}
 	s.Core, s.Engine = kernel, engine
-	s.DisabledTrackers = []string{keptDisabled, readdedManual}
+	s.ExtraTrackers = unchangedDisabled
+	s.DisabledTrackers = []string{unchangedDisabled, keptDisabled, readdedManual}
 
+	// Saving without changing manualText preserves existing exclusions even when
+	// the address was already present in ExtraTrackers.
 	s.openTrackerManager()
-	s.trackerManager.manualText = readdedManual
 	s.saveTrackerManager(s.trackerManager)
-
 	settings, err := kernel.GetSettings()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(settings.DisabledTrackers, []string{keptDisabled}) {
-		t.Fatalf("DisabledTrackers = %v, want [%s]", settings.DisabledTrackers, keptDisabled)
+	if !slices.Equal(settings.DisabledTrackers, []string{unchangedDisabled, keptDisabled, readdedManual}) {
+		t.Fatalf("unchanged save altered DisabledTrackers = %v", settings.DisabledTrackers)
 	}
-	if !slices.Equal(engine.applied, []string{readdedManual}) || !slices.Equal(engine.disabled, []string{keptDisabled}) {
+
+	// Newly adding an address in manualText removes only that address's exclusion.
+	s.openTrackerManager()
+	s.trackerManager.manualText = unchangedDisabled + "\n" + readdedManual
+	s.saveTrackerManager(s.trackerManager)
+
+	settings, err = kernel.GetSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantDisabled := []string{unchangedDisabled, keptDisabled}
+	if !slices.Equal(settings.DisabledTrackers, wantDisabled) {
+		t.Fatalf("DisabledTrackers = %v, want %v", settings.DisabledTrackers, wantDisabled)
+	}
+	if !slices.Equal(engine.applied, []string{unchangedDisabled, readdedManual}) || !slices.Equal(engine.disabled, wantDisabled) {
 		t.Fatalf("engine trackers = (applied=%v, disabled=%v)", engine.applied, engine.disabled)
+	}
+}
+
+func TestTrackerManagerRefreshPreservesDisabledSubscriptionFlag(t *testing.T) {
+	const updatedTracker = "https://refreshed.example/announce"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(updatedTracker + "\n"))
+	}))
+	defer server.Close()
+
+	s := uiFixture(t, "settings")
+	s.Ctx = t.Context()
+	updates := make(chan func(), 1)
+	s.Update = func(update func()) { updates <- update }
+	s.TrackerLists = []core.TrackerList{{
+		URL:       server.URL,
+		Trackers:  []string{"https://old.example/announce"},
+		FetchedAt: time.Now().Add(-time.Hour),
+		Disabled:  true,
+	}}
+	s.openTrackerManager()
+	s.readTrackerList(s.trackerManager, 0)
+	select {
+	case update := <-updates:
+		update()
+	case <-time.After(3 * time.Second):
+		t.Fatal("tracker list refresh never finished")
+	}
+	if len(s.trackerManager.lists) != 1 || !s.trackerManager.lists[0].Disabled {
+		t.Fatalf("refresh cleared Disabled flag on legacy disabled subscription: %+v", s.trackerManager.lists)
+	}
+	if !slices.Equal(s.trackerManager.lists[0].Trackers, []string{updatedTracker}) {
+		t.Fatalf("refresh did not update trackers: %+v", s.trackerManager.lists[0].Trackers)
 	}
 }
