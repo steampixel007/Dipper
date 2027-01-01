@@ -750,9 +750,9 @@ current pending list and disappears with it.
 
 Following management actions — 查看资源, 修改条件, 暂停/恢复追番, 检查更新,
 the 文件与记录 cascading submenu (打开番剧文件夹, 查看下载任务, 查看下载记录),
-and 取消追番 — collapse into the library hero's ··· cascading menu,
-so the watch view stays the primary surface. 查看资源 opens the detail page. It
-locks the saved subscription's group and rule, opens as a view-only backfill
+and 取消追番 — share the library hero's only management control, the ··· menu.
+查看资源 opens the detail page. It locks the saved subscription's group and
+rule, opens as a view-only backfill
 where nothing is selected while history loads and a later history result must
 not auto-select matches, and returns to 我的追番.
 Group switching is hidden in this mode, and 重新选版本 resets the group

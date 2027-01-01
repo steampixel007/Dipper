@@ -549,7 +549,6 @@ func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) 
 	episodes.Downloads[1].Error = "连接中断"
 	ett := newTestUIWith(t, episodes.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	requireMinSize(t, ett, ui.RoleButton, "返回我的追番", 44, 44)
-	requireMinSize(t, ett, ui.RoleButton, "打开文件夹", 44, 44)
 	requireMinSize(t, ett, ui.RoleButton, "更多操作", 44, 44)
 	requireMinSize(t, ett, ui.RoleButton, "继续 "+episodes.Downloads[0].ID, 44, 44)
 	requireMinSize(t, ett, ui.RoleButton, "重试 "+episodes.Downloads[1].ID, 44, 44)

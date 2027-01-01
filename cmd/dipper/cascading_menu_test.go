@@ -183,6 +183,9 @@ func TestCascadingMenuOpenCloseDelaysSafeTriangleAndKeyboard(t *testing.T) {
 		if s.LibraryMenuOpen {
 			t.Fatal("activating a submenu item left the menu open")
 		}
+		if _, ok := tt.Find("打开文件夹"); ok {
+			t.Fatal("the episode library header duplicates the folder action in the menu")
+		}
 
 		// Reopen with Space from the restored trigger focus.
 		if !tt.Focused("更多操作") {

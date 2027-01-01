@@ -532,9 +532,11 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 		t.Fatal("completed row did not invoke playback")
 	}
 	tt.Frame()
-	uiClick(t, tt, "打开文件夹")
+	uiClick(t, tt, "更多操作")
+	uiClick(t, tt, "文件与记录")
+	uiClick(t, tt, "打开番剧文件夹")
 	if opened != s.Subscriptions[0].Folder {
-		t.Fatalf("hero folder button opened %q, want %q", opened, s.Subscriptions[0].Folder)
+		t.Fatalf("folder menu action opened %q, want %q", opened, s.Subscriptions[0].Folder)
 	}
 	uiClick(t, tt, "剧集操作 "+download.ID)
 	uiClick(t, tt, "在文件夹中显示")

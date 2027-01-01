@@ -536,8 +536,6 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 			folder := s.Downloads[0].Folder
 			ep2File := filepath.Join(folder, "ep02.mkv")
 			s.Engine = &playTestEngine{files: []string{ep2File}}
-			openedFolder := ""
-			s.OpenFolder = func(path string) { openedFolder = path }
 			revealedFile := ""
 			s.RevealFile = func(path string) { revealedFile = path }
 			updates := make(chan func(), 4)
@@ -555,13 +553,8 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 			tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 			tt.Advance(200 * time.Millisecond)
 
-			// Hero offers a single direct 打开文件夹 action, while episode rows keep only 管理 + 播放.
-			heroFolder := requireLayoutBound(t, tt, "打开文件夹", 1320, 860)
-			if heroFolder.W <= 70 {
-				t.Fatalf("hero folder action looks icon-only (width=%.1f), want labeled button", heroFolder.W)
-			}
 			if _, ok := tt.Find("打开文件夹 ep-02"); ok {
-				t.Fatal("episode row must not repeat per-row 打开文件夹 button; folder access belongs in hero and 管理 menu")
+				t.Fatal("episode row has a separate folder button outside its management menu")
 			}
 
 			play1 := requireLayoutBound(t, tt, "播放 ep-01", 1320, 860)
@@ -627,12 +620,6 @@ func TestUIEpisodeLibraryPlayButtonsStayConsistentAtRestAndElevateOnHover(t *tes
 				if err := writeUIScreen(filepath.Join(output, fmt.Sprintf("episode-hover-%s.png", appearance)), tt); err != nil {
 					t.Fatal(err)
 				}
-			}
-
-			// Clicking hero 打开文件夹 opens the series folder.
-			uiClick(t, tt, "打开文件夹")
-			if openedFolder != s.Subscriptions[0].Folder {
-				t.Fatalf("hero folder button opened %q, want %q", openedFolder, s.Subscriptions[0].Folder)
 			}
 
 			// Opening 管理 menu shows 在文件夹中显示 and reveals that exact episode file,
