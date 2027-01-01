@@ -1905,30 +1905,17 @@ func (s *State) focusedResourceRow(c *ui.Context, r Resource, labels resourceRow
 			motion.bindAction(pickKey, checkbox, func() { pick(!on) })
 			ui.Text(c, labels.episode).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
 			if dupCount > 1 && ok && episodeChoice {
-				ep := r.Episode
-				fg, bg := pal.warningInk, pal.warningWash
 				label := labels.compare
 				if labels.revision != "" {
 					label = labels.revision
 				}
-				if s.EpisodeFilter == ep {
-					fg, bg = pal.accentInk, pal.accentWash
+				if s.EpisodeFilter == r.Episode {
 					label = "返回全部集数"
 				}
-				key := labels.filterKey
-				var filter ui.Element
-				toggle := func() {
-					s.resourceEpisodeAnchor = r.ID
-					s.resourceFilterKeyboard = filter.FocusVisible()
-					s.resourceFilterFocus = r.ID
-					s.toggleEpisodeFilter(ep)
-				}
-				filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
-				motion.bindAction(key, filter, toggle)
-				s.bindResourceFilterFocus(r.ID, filter)
+				s.resourceEpisodeFilterButton(c, r, labels.filterKey, label, motion)
 			}
 			if d, idx, found := s.downloadForResource(r); found {
-				s.resourceDownloadBadges(c, r, d, idx)
+				s.resourceDownloadBadges(c, r, d, idx, nil)
 			}
 			ui.Spacer(c)
 			if r.Published != "" {

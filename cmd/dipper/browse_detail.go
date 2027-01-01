@@ -114,13 +114,17 @@ type cachedMetadata struct {
 	detail source.Detail
 }
 
+type animeDetailState struct {
+	anime   Anime
+	groups  []source.Group
+	loaded  bool
+	loading bool
+	failed  bool
+	cancel  context.CancelFunc
+}
+
 type browseDetail struct {
-	anime         Anime
-	groups        []source.Group
-	loaded        bool
-	loading       bool
-	failed        bool
-	cancel        context.CancelFunc
+	animeDetailState
 	anchorID      string
 	catalogScroll ui.ScrollState
 	summaryScroll ui.ScrollState
@@ -303,51 +307,75 @@ func (s *State) resetBrowseScroll() {
 }
 
 func (s *State) loadBrowseSummary(detail *browseDetail) {
-	if s.Source == nil {
+	if detail == nil {
 		return
 	}
-	client, id := s.Source, detail.anime.ID
-	if detail.failed {
+	s.loadAnimeDetail(&detail.animeDetailState, func() bool { return s.browseDetail == detail }, false)
+}
+
+func (s *State) loadAnimeDetail(target *animeDetailState, isCurrent func() bool, applyHeader bool) {
+	if s.Source == nil || target == nil {
+		return
+	}
+	if target.cancel != nil {
+		target.cancel()
+		target.cancel = nil
+	}
+	client, id := s.Source, target.anime.ID
+	if target.failed {
 		s.forgetMetadata(id)
 	}
 	origin := client.Origin()
 	ctx, cancel := context.WithCancel(s.Ctx)
 	metadata, hasMetadata := s.cachedMetadata(id)
-	detail.cancel = cancel
-	detail.loading, detail.failed = true, false
+	target.cancel = cancel
+	target.loading, target.failed = true, false
 	go func() {
 		result, err := fetchDetail(ctx, client, id, metadata, hasMetadata)
 		s.Update(func() {
-			if ctx.Err() != nil || s.browseDetail != detail || origin != s.sourceOriginKey() {
+			if ctx.Err() != nil || !isCurrent() || origin != s.sourceOriginKey() {
 				return
 			}
 			cancel()
-			detail.cancel = nil
-			detail.loading = false
-			detail.failed = err != nil
+			target.cancel = nil
+			target.loading = false
+			target.failed = err != nil
 			if err != nil {
 				s.forgetMetadata(id)
 				return
 			}
-			s.applyBrowseDetailResult(detail, origin, result)
+			s.applyAnimeDetailResult(target, origin, result, applyHeader)
 		})
 	}()
 }
 
-func (s *State) applyBrowseDetailResult(detail *browseDetail, origin string, result source.Detail) {
-	id := detail.anime.ID
+func (s *State) applyAnimeDetailResult(target *animeDetailState, origin string, result source.Detail, applyHeader bool) {
+	id := target.anime.ID
 	fetched := fromAnime(result.Anime)
-	detail.anime.Summary = fetched.Summary
-	detail.anime.BroadcastStart = fetched.BroadcastStart
-	detail.anime.OfficialURL = fetched.OfficialURL
-	detail.anime.BangumiURL = fetched.BangumiURL
-	detail.groups = slices.Clone(result.Groups)
-	detail.loaded = true
+	if applyHeader {
+		if fetched.Day < 0 {
+			fetched.Day = target.anime.Day
+		}
+		target.anime = mergeAnimeDetails(fetched, target.anime)
+	} else {
+		target.anime.Summary = fetched.Summary
+		target.anime.BroadcastStart = fetched.BroadcastStart
+		target.anime.OfficialURL = fetched.OfficialURL
+		target.anime.BangumiURL = fetched.BangumiURL
+	}
+	target.groups = slices.Clone(result.Groups)
+	target.loaded = true
 	s.cacheDetail(id, origin, result)
 	known, ok := s.KnownAnime[id]
 	if !ok {
-		known = detail.anime
+		known = target.anime
 	} else {
+		if applyHeader {
+			known.Cover = fetched.Cover
+			if fetched.Day >= 0 {
+				known.Day = fetched.Day
+			}
+		}
 		known.Summary = fetched.Summary
 		known.BroadcastStart = fetched.BroadcastStart
 		known.OfficialURL = fetched.OfficialURL
@@ -454,6 +482,131 @@ func (s *State) browseDetailDialog(c *ui.Context) {
 	}
 }
 
+type animeDetailSectionOptions struct {
+	keyPrefix               string
+	groupStatusNeedsSummary bool
+	focusHoverChip          bool
+	onRetry                 func()
+	onSelectGroup           func(group source.Group, btn ui.Element)
+	onGroupButton           func(groupKey string, btn ui.Element)
+}
+
+func animeDetailMeta(c *ui.Context, anime Anime, subs []Subscription, showUnknownDay, showFollowedDot bool) {
+	pal := colors(c)
+	var metaParts []string
+	if showUnknownDay || anime.Day >= 0 {
+		metaParts = append(metaParts, dayName(anime.Day))
+	}
+	if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
+		metaParts = append(metaParts, start)
+	}
+	if len(metaParts) > 0 {
+		caption(c, strings.Join(metaParts, " · "))
+	}
+	if len(subs) == 0 {
+		return
+	}
+	if showFollowedDot {
+		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
+			ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).Shrink(0)
+			ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
+		})
+	} else {
+		ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
+	}
+	if groupsText := followedGroupsText(subs); groupsText != "" {
+		caption(c, "正在追："+groupsText)
+	}
+}
+
+func (s *State) animeDetailSections(c *ui.Context, detail *animeDetailState, subs []Subscription, opts animeDetailSectionOptions) {
+	pal := colors(c)
+	anime := detail.anime
+	ui.Column(c).Gap(12).Children(func() {
+		heading(c, "简介")
+		switch {
+		case anime.Summary != "":
+			ui.Text(c, anime.Summary).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink)
+		case detail.loading:
+			caption(c, "正在加载简介…")
+		case detail.failed:
+			caption(c, "简介加载失败")
+			compactQuiet(c, "retry-"+opts.keyPrefix+"-summary", "重试", opts.onRetry).AlignSelf(ui.Start)
+		default:
+			caption(c, "暂无简介")
+		}
+	})
+	showGroupStatus := !opts.groupStatusNeedsSummary || anime.Summary != ""
+	switch {
+	case detail.loaded:
+		ui.Column(c).Gap(12).Children(func() {
+			if len(detail.groups) > 0 {
+				heading(c, fmt.Sprintf("字幕组（%d）", len(detail.groups)))
+				ui.Row(c).Wrap().Gap(8).Children(func() {
+					for _, group := range detail.groups {
+						g := group
+						groupKey := opts.keyPrefix + "-group-" + g.ID
+						followedGroup := slices.ContainsFunc(subs, func(sub Subscription) bool { return sub.GroupID == g.ID })
+						btn := ui.ButtonBase(c.Key(groupKey)).
+							Label("选择字幕组 "+g.Name).
+							Tooltip("查看「"+g.Name+"」的资源").
+							Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
+							FontSize(textSize(c, textMeta)).FontWeight(500).
+							Disabled(s.exclusiveBusy())
+						if followedGroup {
+							btn.Background(pal.accentWash).Border(1, pal.outline).TextColor(pal.accentInk)
+						} else {
+							btn.Background(pal.surface).Border(1, pal.line).TextColor(pal.ink)
+						}
+						if btn.Hovered() || (opts.focusHoverChip && btn.FocusVisible()) {
+							btn.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
+						}
+						tactile(btn).Children(func() {
+							ui.Text(c, g.Name)
+						}).OnClick(func() {
+							opts.onSelectGroup(g, btn)
+						})
+						if opts.onGroupButton != nil {
+							opts.onGroupButton(groupKey, btn)
+						}
+					}
+				})
+			} else {
+				heading(c, "字幕组")
+				caption(c, "暂无字幕组发布资源")
+			}
+		})
+	case detail.loading && showGroupStatus:
+		ui.Column(c).Gap(12).Children(func() {
+			heading(c, "字幕组")
+			caption(c, "正在加载字幕组…")
+		})
+	case detail.failed && showGroupStatus:
+		ui.Column(c).Gap(12).Children(func() {
+			heading(c, "字幕组")
+			caption(c, "字幕组加载失败")
+			compactQuiet(c, "retry-"+opts.keyPrefix+"-groups", "重新加载字幕组", opts.onRetry).AlignSelf(ui.Start)
+		})
+	}
+	if anime.BangumiURL != "" || anime.OfficialURL != "" {
+		ui.Column(c).Gap(12).Children(func() {
+			heading(c, "相关链接")
+			ui.Row(c).Wrap().Gap(8).Children(func() {
+				if anime.BangumiURL != "" {
+					compactSecondary(c, opts.keyPrefix+"-bangumi-link", "Bangumi 番组计划", func() {
+						s.openExternalURL(anime.BangumiURL)
+					}).Disabled(s.OpenURL == nil)
+				}
+				if anime.OfficialURL != "" {
+					compactSecondary(c, opts.keyPrefix+"-official-link", "官方网站", func() {
+						s.openExternalURL(anime.OfficialURL)
+					}).Disabled(s.OpenURL == nil)
+				}
+			})
+		})
+	}
+}
+
 func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 	pal := colors(c)
 	anime := detail.anime
@@ -500,124 +653,50 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 									title.ContentTransition(ui.ContentTransition{Morph: true})
 								}
 								s.trackVersionHero(ui.Element{}, title)
-								meta := dayName(anime.Day)
-								if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
-									meta += " · " + start
-								}
-								caption(c, meta)
-								if following {
-									ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
-									if groupsText := followedGroupsText(subs); groupsText != "" {
-										caption(c, "正在追："+groupsText)
-									}
-								}
+								animeDetailMeta(c, anime, subs, true, false)
 							})
 						})
-						ui.Column(c).Gap(12).Children(func() {
-							heading(c, "简介")
-							switch {
-							case anime.Summary != "":
-								ui.Text(c, anime.Summary).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink)
-							case detail.loading:
-								caption(c, "正在加载简介…")
-							case detail.failed:
-								caption(c, "简介加载失败")
-								compactQuiet(c, "retry-browse-summary", "重试", func() { s.loadBrowseSummary(detail) }).AlignSelf(ui.Start)
-							default:
-								caption(c, "暂无简介")
-							}
-						})
-						switch {
-						case detail.loaded:
-							ui.Column(c).Gap(12).Children(func() {
-								if len(detail.groups) > 0 {
-									heading(c, fmt.Sprintf("字幕组（%d）", len(detail.groups)))
-									ui.Row(c).Wrap().Gap(8).Children(func() {
-										for _, group := range detail.groups {
-											g := group
-											groupKey := "browse-group-" + g.ID
-											followedGroup := slices.ContainsFunc(subs, func(sub Subscription) bool { return sub.GroupID == g.ID })
-											btn := ui.ButtonBase(c.Key(groupKey)).
-												Label("选择字幕组 "+g.Name).
-												Tooltip("查看「"+g.Name+"」的资源").
-												Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
-												FontSize(textSize(c, textMeta)).FontWeight(500).
-												Disabled(s.exclusiveBusy())
-											if followedGroup {
-												btn.Background(pal.accentWash).Border(1, pal.outline).TextColor(pal.accentInk)
-											} else {
-												btn.Background(pal.surface).Border(1, pal.line).TextColor(pal.ink)
-											}
-											if btn.Hovered() {
-												btn.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
-											}
-											tactile(btn).Children(func() {
-												ui.Text(c, g.Name)
-											}).OnClick(func() {
-												keyboard := btn.FocusVisible()
-												s.openAnimeGroup(anime.ID, g.ID, browseDetailReturn)
-												s.beginBrowseDetailNav(anime.ID, groupKey, keyboard)
-											})
-											if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == groupKey {
-												returnTarget = btn
-											}
-										}
-									})
-								} else {
-									heading(c, "字幕组")
-									caption(c, "暂无字幕组发布资源")
+						s.animeDetailSections(c, &detail.animeDetailState, subs, animeDetailSectionOptions{
+							keyPrefix:               "browse",
+							groupStatusNeedsSummary: true,
+							onRetry:                 func() { s.loadBrowseSummary(detail) },
+							onSelectGroup: func(group source.Group, btn ui.Element) {
+								keyboard := btn.FocusVisible()
+								s.openAnimeGroup(anime.ID, group.ID, browseDetailReturn)
+								s.beginBrowseDetailNav(anime.ID, "browse-group-"+group.ID, keyboard)
+							},
+							onGroupButton: func(groupKey string, btn ui.Element) {
+								if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == groupKey {
+									returnTarget = btn
 								}
-							})
-						case detail.loading && anime.Summary != "":
-							ui.Column(c).Gap(12).Children(func() {
-								heading(c, "字幕组")
-								caption(c, "正在加载字幕组…")
-							})
-						case detail.failed && anime.Summary != "":
-							ui.Column(c).Gap(12).Children(func() {
-								heading(c, "字幕组")
-								caption(c, "字幕组加载失败")
-								compactQuiet(c, "retry-browse-groups", "重新加载字幕组", func() { s.loadBrowseSummary(detail) }).AlignSelf(ui.Start)
-							})
-						}
-						if anime.BangumiURL != "" || anime.OfficialURL != "" {
-							ui.Column(c).Gap(12).Children(func() {
-								heading(c, "相关链接")
-								ui.Row(c).Wrap().Gap(8).Children(func() {
-									if anime.BangumiURL != "" {
-										compactSecondary(c, "browse-bangumi-link", "Bangumi 番组计划", func() {
-											s.openExternalURL(anime.BangumiURL)
-										}).Disabled(s.OpenURL == nil)
-									}
-									if anime.OfficialURL != "" {
-										compactSecondary(c, "browse-official-link", "官方网站", func() {
-											s.openExternalURL(anime.OfficialURL)
-										}).Disabled(s.OpenURL == nil)
-									}
-								})
-							})
-						}
+							},
+						})
 					})
 				})
 				bottomScrollEdge(c, pal.dialogSurface)
 			})
 			ui.Divider(c).Background(pal.line)
-			compactFooter := following && textScale(c) > 1.5
-			if compactFooter {
-				ui.Row(c).Padding(12, 24, 16).Wrap().Gap(8).Background(pal.dialogSurface).Children(func() {
+			renderFooterActions := func(grow bool) {
+				sizeBtn := func(btn ui.Element) ui.Element {
+					if grow {
+						return btn.Grow(1)
+					}
+					return btn.FillWidth()
+				}
+				if following {
 					var libBtn, actionBtn ui.Element
-					libBtn = primary(c, "browse-detail-library", "进入剧集库", func() {
+					libBtn = sizeBtn(primary(c, "browse-detail-library", "进入剧集库", func() {
 						keyboard := libBtn.FocusVisible()
 						s.openLibraryFrom(subs[0].ID, browseDetailReturn)
 						if s.Page == "episodes" {
 							s.beginBrowseDetailNav(anime.ID, "browse-detail-library", keyboard)
 						}
-					}).Grow(1)
-					actionBtn = secondary(c, "browse-detail-action", "查看资源", func() {
+					}))
+					actionBtn = sizeBtn(secondary(c, "browse-detail-action", "查看资源", func() {
 						keyboard := actionBtn.FocusVisible()
 						s.openFollowedResources(anime.ID, browseDetailReturn)
 						s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
-					}).Grow(1)
+					}))
 					if s.browseDetailNav.animeID == anime.ID {
 						switch s.browseDetailNav.returnTarget {
 						case "browse-detail-library":
@@ -626,42 +705,25 @@ func (s *State) browseDetailContent(c *ui.Context, detail *browseDetail) {
 							returnTarget = actionBtn
 						}
 					}
+					return
+				}
+				var actionBtn ui.Element
+				actionBtn = sizeBtn(primary(c, "browse-detail-action", "选择观看版本", func() {
+					keyboard := actionBtn.FocusVisible()
+					s.openFollowedResources(anime.ID, browseDetailReturn)
+					s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
+				}))
+				if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == "browse-detail-action" {
+					returnTarget = actionBtn
+				}
+			}
+			if following && textScale(c) > 1.5 {
+				ui.Row(c).Padding(12, 24, 16).Wrap().Gap(8).Background(pal.dialogSurface).Children(func() {
+					renderFooterActions(true)
 				})
 			} else {
 				ui.Column(c).Padding(20, 24, 24).Gap(12).Background(pal.dialogSurface).Children(func() {
-					if following {
-						var libBtn, actionBtn ui.Element
-						libBtn = primary(c, "browse-detail-library", "进入剧集库", func() {
-							keyboard := libBtn.FocusVisible()
-							s.openLibraryFrom(subs[0].ID, browseDetailReturn)
-							if s.Page == "episodes" {
-								s.beginBrowseDetailNav(anime.ID, "browse-detail-library", keyboard)
-							}
-						}).FillWidth()
-						actionBtn = secondary(c, "browse-detail-action", "查看资源", func() {
-							keyboard := actionBtn.FocusVisible()
-							s.openFollowedResources(anime.ID, browseDetailReturn)
-							s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
-						}).FillWidth()
-						if s.browseDetailNav.animeID == anime.ID {
-							switch s.browseDetailNav.returnTarget {
-							case "browse-detail-library":
-								returnTarget = libBtn
-							case "browse-detail-action":
-								returnTarget = actionBtn
-							}
-						}
-					} else {
-						var actionBtn ui.Element
-						actionBtn = primary(c, "browse-detail-action", "选择观看版本", func() {
-							keyboard := actionBtn.FocusVisible()
-							s.openFollowedResources(anime.ID, browseDetailReturn)
-							s.beginBrowseDetailNav(anime.ID, "browse-detail-action", keyboard)
-						}).FillWidth()
-						if s.browseDetailNav.animeID == anime.ID && s.browseDetailNav.returnTarget == "browse-detail-action" {
-							returnTarget = actionBtn
-						}
-					}
+					renderFooterActions(false)
 				})
 			}
 		})
