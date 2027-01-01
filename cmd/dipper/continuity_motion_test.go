@@ -738,8 +738,6 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 
 	t.Run("stagger_fade_sliding_highlight_and_nonblocking_exit", func(t *testing.T) {
 		s := newLibraryState()
-		folderClicks := 0
-		s.OpenFolder = func(string) { folderClicks++ }
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(350 * time.Millisecond)
 		beforeOpen := cloneImage(tt.Image())
@@ -809,16 +807,19 @@ func TestUICascadingMenuExitStaggerAndSlidingHighlight(t *testing.T) {
 		if midExit := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); midExit < 200 {
 			t.Fatalf("expected cascading menu to play smooth exit transition mid-close, got only %d diff pixels", midExit)
 		}
-		// Clicking an outside button during the exit grace window must work immediately.
-		if err := tt.Click("打开文件夹"); err != nil {
-			t.Fatalf("outside click during menu exit failed: %v", err)
-		}
-		if folderClicks != 1 {
-			t.Fatalf("outside click during menu exit was intercepted: clicks=%d", folderClicks)
-		}
 		tt.Advance(200 * time.Millisecond)
 		if afterExit := countDiffPixels(tt.Image(), beforeOpen, menuArea, 18); afterExit != 0 {
 			t.Fatalf("cascading menu left %d residual pixels after exit settled", afterExit)
+		}
+
+		uiClick(t, tt, "更多操作")
+		tt.Key(0, ui.KeyEscape)
+		tt.Advance(16 * time.Millisecond)
+		if err := tt.Click("返回我的追番"); err != nil {
+			t.Fatalf("outside click during menu exit failed: %v", err)
+		}
+		if s.Page != "following" {
+			t.Fatalf("outside click during menu exit left page at %q, want following", s.Page)
 		}
 	})
 

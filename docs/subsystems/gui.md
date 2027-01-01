@@ -717,11 +717,10 @@ Focus moves to `返回我的追番` on entry. The back button, Escape, and `Alt+
 absent poster settles without a flight and falls back to the selected
 `我的追番` sidebar entry.
 
-The episode library (`episodes` page) is a follow's watch view with a compact header
-(poster, title, follow status, completed-download count, a direct 打开文件夹
-action beside the ··· management menu, and the failure row when the last check
-failed) above the episode list, so the follow is recognizable before the rows.
-It lists that anime's downloads sorted by episode number. A divider separates
+The episode library (`episodes` page) is a follow's watch view. Its compact
+header shows the poster, title, follow status, completed-download count and ···
+management menu. A failed check adds a retry row above the episode list.
+The list shows that anime's downloads sorted by episode number. A divider separates
 each row. A single recognized completed episode displays the episode number
 and watch state, with its title available in 查看文件. Multiple releases of the
 same episode display distinguishing version information, falling back to titles
@@ -750,11 +749,11 @@ current pending list and disappears with it.
 
 Following management actions — 查看资源, 修改条件, 暂停/恢复追番, 检查更新,
 the 文件与记录 cascading submenu (打开番剧文件夹, 查看下载任务, 查看下载记录),
-and 取消追番 — collapse into the library hero's ··· cascading menu,
-so the watch view stays the primary surface. 查看资源 opens the detail page. It
-locks the saved subscription's group and rule, opens as a view-only backfill
-where nothing is selected while history loads and a later history result must
-not auto-select matches, and returns to 我的追番.
+and 取消追番 — share the library hero's only management control, the ··· menu.
+查看资源 opens the detail page. It locks the saved subscription's group and
+rule, opens as a view-only backfill where nothing is selected while history
+loads and a later history result must not auto-select matches, and returns to
+我的追番.
 Group switching is hidden in this mode, and 重新选版本 resets the group
 selection so rechoosing the same group re-identifies its subscription instead
 of creating a duplicate. The saved rule is never
