@@ -24,6 +24,30 @@ type versionTestRelease struct {
 	size  int
 }
 
+func TestReleaseMetadataFlowsIntoVersionSelection(t *testing.T) {
+	resources := buildResources([]source.Resource{
+		{ID: "upper-level", Title: "[组] 番剧 - 01 [AVC High@L4.2][1080i][内封日字][PGS]"},
+		{ID: "lower-level", Title: "[组] 番剧 - 01 [AVC High@L4.1][1080i][内封日字][PGS]"},
+	})
+	versions, _, _ := collectVersions(resources)
+	if len(versions) != 2 || versionChoiceKey(versions[0].ReleaseVersion) == versionChoiceKey(versions[1].ReleaseVersion) {
+		t.Fatalf("different codec levels share the same version choice: %+v", versions)
+	}
+	upper := versions[0].ReleaseVersion
+	for _, label := range []string{"1080i", "日文", "PGS", "Level 4.2"} {
+		if !strings.Contains(versionLabel(upper), label) {
+			t.Errorf("version label %q lacks %q", versionLabel(upper), label)
+		}
+	}
+	rule := uiRule(core.Rule{Version: &upper, VersionFormat: core.CurrentReleaseVersionFormat})
+	if ok, _ := matchResource(resources[0], rule); !ok {
+		t.Fatal("the selected level did not match")
+	}
+	if ok, _ := matchResource(resources[1], rule); ok {
+		t.Fatal("a different codec level matched the selection")
+	}
+}
+
 func TestMissingLanguageRecoveryKeepsVersionsExpanded(t *testing.T) {
 	for _, tc := range []struct{ name, label string }{{"all", "查看全部语言"}, {"simplified", "简体"}} {
 		t.Run(tc.name, func(t *testing.T) {

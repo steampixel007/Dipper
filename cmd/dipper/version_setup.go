@@ -63,8 +63,7 @@ type wordPanelMotion struct {
 }
 
 func versionChoiceKey(v core.ReleaseVersion) string {
-	return fmt.Sprintf("version-%d-%d-%s-%s-%s-%s-%s-%s-%d-%t",
-		v.Height, v.Language, v.Source, v.Video, v.Audio, v.Container, v.Subtitles, v.Edition, v.BitDepth, v.HDR)
+	return fmt.Sprintf("version-%x", hashReleaseVersion(resourceHashOffset, v))
 }
 
 func (s *State) titleSetupStepOne() bool {
@@ -391,8 +390,8 @@ func compareVersionOptions(left, right versionOption, language core.SubtitleLang
 		}
 	}
 	if language == core.SubtitleUnknown {
-		leftChinese := left.Language != core.SubtitleUnknown
-		rightChinese := right.Language != core.SubtitleUnknown
+		leftChinese := hasChineseSubtitles(left.Language)
+		rightChinese := hasChineseSubtitles(right.Language)
 		if leftChinese != rightChinese {
 			if leftChinese {
 				return 1
@@ -489,7 +488,7 @@ func (s *State) applyRecommendedVersion() {
 }
 
 func (s *State) pickVersion(version core.ReleaseVersion, manual bool) {
-	s.Rule = Rule{Version: &version}
+	s.Rule = Rule{Version: &version, VersionFormat: core.CurrentReleaseVersionFormat}
 	s.ManualVersion = manual
 	s.OnlyMatches = true
 	s.EpisodeFilter = ""
@@ -742,7 +741,7 @@ func (s *State) evaluateGroupCandidateFor(index int, language core.SubtitleLangu
 			cand.langTier = 2
 			break
 		}
-		if option.Language != core.SubtitleUnknown && cand.langTier < 1 {
+		if hasChineseSubtitles(option.Language) && cand.langTier < 1 {
 			cand.langTier = 1
 		}
 	}
@@ -945,31 +944,65 @@ func hasTitleConditions(rule Rule) bool {
 	return len(rule.All)+len(rule.None)+len(rule.Any) > 0
 }
 
+func hasChineseSubtitles(language core.SubtitleLanguage) bool {
+	return language&(core.SubtitleSimplified|core.SubtitleTraditional|core.SubtitleChinese) != 0
+}
+
 func languageLabel(language core.SubtitleLanguage) string {
-	switch language {
+	var parts []string
+	switch language & (core.SubtitleSimplified | core.SubtitleTraditional) {
 	case core.SubtitleSimplified:
-		return "简体中文"
+		parts = append(parts, "简体中文")
 	case core.SubtitleTraditional:
-		return "繁体中文"
+		parts = append(parts, "繁体中文")
 	case core.SubtitleSimplified | core.SubtitleTraditional:
-		return "简繁中文"
+		parts = append(parts, "简繁中文")
 	default:
+		if language&core.SubtitleChinese != 0 {
+			parts = append(parts, "中文字幕")
+		}
+	}
+	for _, entry := range [...]struct {
+		flag  core.SubtitleLanguage
+		label string
+	}{
+		{core.SubtitleJapanese, "日文"}, {core.SubtitleEnglish, "英文"},
+		{core.SubtitleGerman, "德文"}, {core.SubtitleFrench, "法文"},
+		{core.SubtitleItalian, "意大利文"}, {core.SubtitleSpanish, "西班牙文"},
+		{core.SubtitleKorean, "韩文"}, {core.SubtitleRussian, "俄文"},
+	} {
+		if language&entry.flag != 0 {
+			parts = append(parts, entry.label)
+		}
+	}
+	if len(parts) == 0 {
 		return "字幕未标"
 	}
+	return strings.Join(parts, "、")
+}
+
+func versionLanguageLabel(version core.ReleaseVersion) string {
+	if version.NoSubtitles {
+		return "无字幕"
+	}
+	if version.NoChineseSubtitles && version.Language == core.SubtitleUnknown {
+		return "无中文字幕"
+	}
+	return languageLabel(version.Language)
 }
 
 func versionCoreLabel(version core.ReleaseVersion) string {
 	var parts []string
-	if version.Height > 0 {
-		parts = append(parts, fmt.Sprintf("%dp", version.Height))
+	if resolution := version.Resolution(); resolution != "" {
+		parts = append(parts, resolution)
 	}
-	parts = append(parts, languageLabel(version.Language))
+	parts = append(parts, versionLanguageLabel(version))
 	return strings.Join(parts, " · ")
 }
 
 func versionTechLabel(version core.ReleaseVersion) string {
 	var parts []string
-	for _, label := range []string{version.Source, version.Video, version.Audio, version.Container, version.Subtitles, version.Edition} {
+	for _, label := range []string{version.Source, version.Video, version.VideoProfile, version.VideoTier, version.Audio, version.Container, version.Subtitles, version.SubtitleCodec, version.Edition} {
 		if label != "" {
 			parts = append(parts, label)
 		}
@@ -977,7 +1010,15 @@ func versionTechLabel(version core.ReleaseVersion) string {
 	if version.BitDepth > 0 {
 		parts = append(parts, fmt.Sprintf("%d-bit", version.BitDepth))
 	}
-	if version.HDR {
+	if version.VideoLevel != "" {
+		parts = append(parts, "Level "+version.VideoLevel)
+	}
+	if version.FrameRate != "" {
+		parts = append(parts, version.FrameRate+" fps")
+	}
+	if version.DynamicRange != "" {
+		parts = append(parts, version.DynamicRange)
+	} else if version.HDR {
 		parts = append(parts, "HDR")
 	}
 	return strings.Join(parts, " · ")

@@ -113,7 +113,7 @@ func cleanWords(words []string) []string {
 }
 
 func NormalizeRule(r Rule) Rule {
-	out := Rule{All: cleanWords(r.All), None: cleanWords(r.None), Version: r.Version}
+	out := Rule{All: cleanWords(r.All), None: cleanWords(r.None), Version: r.Version, VersionFormat: r.VersionFormat}
 	for _, group := range r.Any {
 		if words := cleanWords(group); len(words) > 0 {
 			out.Any = append(out.Any, words)
@@ -125,7 +125,8 @@ func NormalizeRule(r Rule) Rule {
 func Match(title string, rule Rule) MatchResult {
 	if rule.Version != nil {
 		norm := Normalize(title)
-		if parseReleaseVersionNormalized(norm) != *rule.Version {
+		version, _ := parseReleaseWithFormat(norm, rule.VersionFormat != 0)
+		if version != *rule.Version {
 			return MatchResult{false, "标题标注的版本不同"}
 		}
 		if len(rule.All) == 0 && len(rule.None) == 0 && len(rule.Any) == 0 {
@@ -137,7 +138,7 @@ func Match(title string, rule Rule) MatchResult {
 }
 
 func MatchRelease(title string, version ReleaseVersion, rule Rule) MatchResult {
-	if rule.Version != nil && version != *rule.Version {
+	if rule.Version != nil && !matchesReleaseVersion(title, version, rule) {
 		return MatchResult{false, "标题标注的版本不同"}
 	}
 	return matchTitle(title, rule)
@@ -150,7 +151,16 @@ func matchReleaseWithNormalizedRule(title string, version ReleaseVersion, rule R
 	if len(rule.All) == 0 && len(rule.None) == 0 && len(rule.Any) == 0 {
 		return MatchResult{true, "符合条件"}
 	}
-	return matchNormalizedTitle(Normalize(title), rule)
+	return matchNormalizedTitle(title, rule)
+}
+
+func matchesReleaseVersion(title string, version ReleaseVersion, rule Rule) bool {
+	if rule.VersionFormat == 0 {
+		collection := version.Collection
+		version, _ = parseReleaseWithFormat(Normalize(title), false)
+		version.Collection = collection
+	}
+	return version == *rule.Version
 }
 
 func matchTitle(title string, rule Rule) MatchResult {

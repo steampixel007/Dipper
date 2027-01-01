@@ -4293,11 +4293,11 @@ func downloadRowVersionSummary(d Download) string {
 		return ""
 	}
 	var parts []string
-	if v.Height > 0 {
-		parts = append(parts, fmt.Sprintf("%dp", v.Height))
+	if resolution := v.Resolution(); resolution != "" {
+		parts = append(parts, resolution)
 	}
-	if v.Language != core.SubtitleUnknown {
-		parts = append(parts, languageLabel(v.Language))
+	if v.Language != core.SubtitleUnknown || v.NoSubtitles || v.NoChineseSubtitles {
+		parts = append(parts, versionLanguageLabel(v))
 	}
 	for _, label := range []string{v.Subtitles, v.Video, v.Container, v.Source, v.Edition} {
 		if label != "" {

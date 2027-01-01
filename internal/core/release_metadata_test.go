@@ -1,0 +1,176 @@
+package core
+
+import (
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+)
+
+func TestReleaseMetadataFromCorpus(t *testing.T) {
+	both := SubtitleSimplified | SubtitleTraditional
+	cases := []struct {
+		name, marker string
+		value        string
+		read         func(ReleaseVersion) string
+	}{
+		{"dimensions", `(?i)\b1920x1080\b`, "1080p", ReleaseVersion.Resolution},
+		{"cropped-dimensions", `(?i)\b1880x1080\b`, "1080p", ReleaseVersion.Resolution},
+		{"both-chinese-scripts", `[\[/]简日繁(?:多语|(?i:mkv))`, "yes", func(v ReleaseVersion) string {
+			if v.Language&both == both {
+				return "yes"
+			}
+			return ""
+		}},
+		{"chinese-and-japanese", `中日双字`, "yes", func(v ReleaseVersion) string {
+			if v.Language == SubtitleChinese|SubtitleJapanese {
+				return "yes"
+			}
+			return ""
+		}},
+		{"japanese-soft-subtitles", `内封日字`, "yes", func(v ReleaseVersion) string {
+			if v.Language == SubtitleJapanese && v.Subtitles == "内封" {
+				return "yes"
+			}
+			return ""
+		}},
+		{"german-soft-subtitles", `德文内封`, "yes", func(v ReleaseVersion) string {
+			if v.Language == SubtitleGerman && v.Subtitles == "内封" {
+				return "yes"
+			}
+			return ""
+		}},
+		{"subtitle-codec", `(?i)[\[(]pgs[\])]`, "PGS", func(v ReleaseVersion) string { return v.SubtitleCodec }},
+		{"hevc-profile", `(?i)\bmain10p\b`, "Main 10", func(v ReleaseVersion) string { return v.VideoProfile }},
+		{"frame-rate", `(?i)50fps\b`, "50", func(v ReleaseVersion) string { return v.FrameRate }},
+		{"sdr", `(?i)(?:\.|_)sdr\b`, "SDR", func(v ReleaseVersion) string { return v.DynamicRange }},
+		{"high-definition-audio", `(?i)\bdts-hd\b`, "DTS-HD", func(v ReleaseVersion) string { return v.Audio }},
+		{"hd-rip", `(?i)\bhdrip\b`, "HDRip", func(v ReleaseVersion) string { return v.Source }},
+		{"uhd-bluray", `(?i)\buhdbdrip\b`, "BD", func(v ReleaseVersion) string { return v.Source }},
+	}
+	corpus := readReleaseCorpus(t)
+	total, correct := 0, 0
+	for _, test := range cases {
+		pattern := regexp.MustCompile(test.marker)
+		checked, matched := 0, 0
+		for _, release := range corpus {
+			if !pattern.MatchString(release.title) {
+				continue
+			}
+			checked++
+			if got := test.read(ParseReleaseVersion(release.title)); got == test.value {
+				matched++
+			} else if checked-matched <= 3 {
+				t.Logf("%s: %q yielded %q, want %q", test.name, release.title, got, test.value)
+			}
+		}
+		if checked == 0 {
+			t.Fatalf("no corpus samples for %s", test.name)
+		}
+		if matched*100 < checked*99 {
+			t.Errorf("%s: %d/%d, want at least 99%%", test.name, matched, checked)
+		}
+		t.Logf("%s: %d/%d", test.name, matched, checked)
+		total += checked
+		correct += matched
+	}
+	heights := regexp.MustCompile(`(?i)\b(?:bd|ai)?([0-9]{3,4})[pi]\b|\b[0-9]{3,4}\s*[x×*]\s*([0-9]{3,4})p?\b`)
+	resolutionCorrect, resolutionTotal := 0, 0
+	for _, release := range corpus {
+		var declared int
+		multiple := false
+		for _, match := range heights.FindAllStringSubmatch(release.title, -1) {
+			height, _ := strconv.Atoi(match[1] + match[2])
+			multiple = multiple || declared != 0 && declared != height
+			declared = height
+		}
+		if declared == 0 {
+			continue
+		}
+		resolutionTotal++
+		version := ParseReleaseVersion(release.title)
+		if multiple && version.Ambiguous || !multiple && version.Height == declared {
+			resolutionCorrect++
+		} else if resolutionTotal-resolutionCorrect <= 3 {
+			t.Logf("resolution: %q yielded %+v", release.title, version)
+		}
+	}
+	t.Logf("explicit resolution: %d/%d", resolutionCorrect, resolutionTotal)
+	if resolutionCorrect*100 < resolutionTotal*99 {
+		t.Errorf("resolution extraction: %d/%d, want at least 99%%", resolutionCorrect, resolutionTotal)
+	}
+	t.Logf("explicit field assertions: %d/%d", correct, total)
+	if correct*100 < total*99 {
+		t.Errorf("explicit field extraction: %d/%d, want at least 99%%", correct, total)
+	}
+}
+
+func TestReleaseMetadataUsesExplicitContext(t *testing.T) {
+	cases := []struct {
+		title string
+		want  ReleaseVersion
+	}{
+		{"[组] 番剧 [1080i][AVC High@L4.1][简繁外挂 ASS]", ReleaseVersion{Height: 1080, Interlaced: true, Video: "AVC", VideoProfile: "High", VideoLevel: "4.1", Language: SubtitleSimplified | SubtitleTraditional, Subtitles: "外挂", SubtitleCodec: "ASS"}},
+		{"[组] 番剧 [HEVC Main 10@L5.1 High Tier][2160p][HDR10+][Dolby Vision]", ReleaseVersion{Height: 2160, Video: "HEVC", VideoProfile: "Main 10", VideoLevel: "5.1", VideoTier: "High tier", BitDepth: 10, HDR: true, DynamicRange: "HDR10+/Dolby Vision"}},
+		{"[组] 番剧 [HEVC Level 4.10][2026][4.5GB][日语音轨]", ReleaseVersion{Video: "HEVC"}},
+		{"[组] 番剧 [4.1][1080p][2026][TC][CAM-RIP]", ReleaseVersion{Height: 1080, Source: "CAM"}},
+		{"[组] 番剧 [英文字幕][无中文字幕]", ReleaseVersion{Language: SubtitleEnglish, NoChineseSubtitles: true}},
+		{"[组] 番剧 [Sub JPN][Subs ENG][日语音轨]", ReleaseVersion{Language: SubtitleJapanese | SubtitleEnglish}},
+		{"[组] 番剧 [MKV][简体字幕][1280×720]", ReleaseVersion{Height: 720, Language: SubtitleSimplified, Container: "MKV"}},
+		{"[组] 番剧 [7680x4320][8K]", ReleaseVersion{Height: 4320}},
+		{"[组] 番剧 [720p][4K]", ReleaseVersion{Height: 720, Ambiguous: true}},
+		{"[组] 番剧 [1080i][1920x1080]", ReleaseVersion{Height: 1080, Interlaced: true}},
+		{"[组] 番剧 [WEBRip1080i]", ReleaseVersion{Height: 1080, Interlaced: true, Source: "WEBRip"}},
+		{"[组] 番剧 [HEVC Main Level 5]", ReleaseVersion{Video: "HEVC", VideoProfile: "Main", VideoLevel: "5"}},
+		{"[组] 番剧 [WEBRip1080p][简中内封]", ReleaseVersion{Height: 1080, Language: SubtitleSimplified, Source: "WEBRip", Subtitles: "内封"}},
+		{"[组] 番剧 [简中内封][繁中外挂]", ReleaseVersion{Language: SubtitleSimplified | SubtitleTraditional, Ambiguous: true}},
+		{"[组] 番剧 [外挂][ASS/SSA/SRT]", ReleaseVersion{Subtitles: "外挂", SubtitleCodec: "ASS/SSA/SRT"}},
+		{"[组] 番剧 [无字幕][1080p]", ReleaseVersion{Height: 1080, NoSubtitles: true, NoChineseSubtitles: true}},
+		{"[组] Kick Ass [720p][日语配音]", ReleaseVersion{Height: 720}},
+		{"[60FPS Fansubs] 番剧 [720p]", ReleaseVersion{Height: 720}},
+	}
+	for _, test := range cases {
+		if got := ParseReleaseVersion(test.title); got != test.want {
+			t.Errorf("%q: got %+v, want %+v", test.title, got, test.want)
+		}
+	}
+}
+
+func TestSavedReleaseVersionKeepsLegacyMatching(t *testing.T) {
+	var saved Rule
+	if err := json.Unmarshal([]byte(`{"Version":{"Height":1080,"Container":"MKV"}}`), &saved); err != nil {
+		t.Fatal(err)
+	}
+	title := "[组] 番剧 - 01 [1080p][简日繁MKV]"
+	version := ParseReleaseVersion(title)
+	if !Match(title, saved).Matches || !MatchRelease(title, version, saved).Matches {
+		t.Fatal("the existing rule lost this release after re-parsing")
+	}
+	current := NormalizeRule(Rule{Version: &version, VersionFormat: CurrentReleaseVersionFormat})
+	if !Match(title, current).Matches || !MatchRelease(title, version, current).Matches {
+		t.Fatal("the revised rule does not match the release it was created from")
+	}
+	if Match("[组] 番剧 - 02 [1080p][CHT][MKV]", current).Matches {
+		t.Fatal("the revised rule also matched a traditional-only release")
+	}
+	legacy8K := Rule{Version: &ReleaseVersion{Height: 1080}}
+	title = "[组] 番剧 - 01 [1080p][7680x4320]"
+	if !Match(title, legacy8K).Matches || !MatchRelease(title, ParseReleaseVersion(title), legacy8K).Matches {
+		t.Fatal("8K detection changed what the existing 1080p rule matched")
+	}
+}
+
+func TestReleaseMetadataTagsStayLiteral(t *testing.T) {
+	title := "[组] 番剧 [1920X1080][AVC High@L4.1][简日繁多语MKV][PGS][50FPS]"
+	tags := ReleaseTags(title)
+	for _, word := range []string{"1920x1080", "@l4.1", "简日繁多语", "pgs", "50fps"} {
+		if !slices.Contains(tags, word) {
+			t.Errorf("tags %v lack %q", tags, word)
+		}
+		if !strings.Contains(Normalize(title), word) || ReleaseWordMeaning(word) == "含义未识别" {
+			t.Errorf("tag %q is not a recognized literal", word)
+		}
+	}
+}

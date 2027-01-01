@@ -7,13 +7,24 @@ import (
 	"strings"
 )
 
-type SubtitleLanguage uint8
+type SubtitleLanguage uint16
 
 const (
-	SubtitleUnknown     SubtitleLanguage = 0
-	SubtitleSimplified  SubtitleLanguage = 1
-	SubtitleTraditional SubtitleLanguage = 2
+	SubtitleSimplified SubtitleLanguage = 1 << iota
+	SubtitleTraditional
+	SubtitleChinese
+	SubtitleJapanese
+	SubtitleEnglish
+	SubtitleGerman
+	SubtitleFrench
+	SubtitleItalian
+	SubtitleSpanish
+	SubtitleKorean
+	SubtitleRussian
+	SubtitleUnknown SubtitleLanguage = 0
 )
+
+const CurrentReleaseVersionFormat = 1
 
 type ReleaseVersion struct {
 	Height                                              int
@@ -21,6 +32,10 @@ type ReleaseVersion struct {
 	Video, Audio, Container, Source, Subtitles, Edition string
 	BitDepth                                            int
 	HDR, Collection, Ambiguous                          bool
+	Interlaced, NoSubtitles, NoChineseSubtitles         bool   `json:",omitempty"`
+	SubtitleCodec                                       string `json:",omitempty"`
+	VideoProfile, VideoLevel, VideoTier                 string `json:",omitempty"`
+	DynamicRange, FrameRate                             string `json:",omitempty"`
 }
 
 type releaseLabel struct {
@@ -236,6 +251,8 @@ func knownResolutionHeight(s string) int {
 	switch s {
 	case "2160":
 		return 2160
+	case "4320":
+		return 4320
 	case "1440":
 		return 1440
 	case "1080":
@@ -274,8 +291,7 @@ func isRegexSpace(b byte) bool {
 	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
 }
 
-// scanReleaseResolutions matches releaseResolution without allocating submatch slices.
-func scanReleaseResolutions(text string) (height int, ambiguous bool) {
+func scanReleaseResolutions(text string, legacy bool, record func(string)) (height int, interlaced, ambiguous bool) {
 	n := len(text)
 	for i := 0; i < n; {
 		if !isASCIIWord(text[i]) || (i > 0 && isASCIIWord(text[i-1])) {
@@ -293,17 +309,18 @@ func scanReleaseResolutions(text string) (height int, ambiguous bool) {
 				dEnd++
 			}
 			if dEnd < n && (text[dEnd] == 'p' || text[dEnd] == 'i') && isASCIIWordEnd(text, dEnd+1) {
-				if h := knownResolutionHeight(text[j:dEnd]); h != 0 {
-					if height != 0 && height != h {
+				if h := knownResolutionHeight(text[j:dEnd]); h != 0 && (!legacy || h != 4320) {
+					isInterlaced := text[dEnd] == 'i'
+					if height != 0 && (height != h || (!legacy && interlaced != isInterlaced)) {
 						ambiguous = true
 					}
-					height = h
+					height, interlaced = h, isInterlaced
 					i = dEnd + 1
 					continue
 				}
 			}
 		}
-		// Form 2: \b\d{3,4}\s*[x×*]\s*(height)p?\b
+		// Form 2: dimensions, optionally followed by a scan mode.
 		if text[i] >= '0' && text[i] <= '9' {
 			dEnd := i
 			for dEnd < n && text[dEnd] >= '0' && text[dEnd] <= '9' {
@@ -330,14 +347,26 @@ func scanReleaseResolutions(text string) (height int, ambiguous bool) {
 					for k < n && text[k] >= '0' && text[k] <= '9' {
 						k++
 					}
-					if h := knownResolutionHeight(text[hStart:k]); h != 0 {
+					if h := knownResolutionHeight(text[hStart:k]); h != 0 && (!legacy || h != 4320) {
 						end := k
-						if end < n && text[end] == 'p' {
+						if end < n && (text[end] == 'p' || (!legacy && text[end] == 'i')) {
 							end++
 						}
 						if isASCIIWordEnd(text, end) {
+							if record != nil {
+								record(text[i:end])
+							}
 							if height != 0 && height != h {
 								ambiguous = true
+							}
+							if end != k {
+								isInterlaced := text[k] == 'i'
+								if !legacy && height == h && interlaced != isInterlaced {
+									ambiguous = true
+								}
+								interlaced = isInterlaced
+							} else if height != h {
+								interlaced = false
 							}
 							height = h
 							i = end
@@ -351,7 +380,7 @@ func scanReleaseResolutions(text string) (height int, ambiguous bool) {
 			i++
 		}
 	}
-	return height, ambiguous
+	return height, interlaced, ambiguous
 }
 
 func releaseLanguage(text string) SubtitleLanguage {
@@ -409,17 +438,27 @@ func parseReleaseVersionNormalized(text string) ReleaseVersion {
 }
 
 func parseReleaseNormalized(text string) (ReleaseVersion, releaseEpisodes) {
+	return parseReleaseWithFormat(text, true)
+}
+
+func parseReleaseWithFormat(text string, current bool) (ReleaseVersion, releaseEpisodes) {
 	if strings.Contains(text, "_") || strings.Contains(text, "【") || strings.Contains(text, "】") {
 		text = releaseTextNormalizer.Replace(text)
 	}
 	episodes := parseReleaseEpisodes(text)
-	text = stripLeadingGroupPrefix(text)
+	if body := stripLeadingGroupPrefix(text); len(body) < len(text) {
+		prefix := strings.Trim(text[:len(text)-len(body)], " []\t\n\r\f\v")
+		if !current || !strings.Contains(prefix, "fps") || releaseFrameRate.FindString(prefix) != prefix {
+			text = body
+		}
+	}
 	var version ReleaseVersion
 	version.Language = releaseLanguage(text)
 	version.Collection = episodes.collection()
 	version.HDR = matchesReleaseHDR(text)
-	version.Height, version.Ambiguous = scanReleaseResolutions(text)
-	if matchesRelease4K(text) {
+	height, interlaced, ambiguous := scanReleaseResolutions(text, !current, nil)
+	version.Height, version.Interlaced, version.Ambiguous = height, current && interlaced, ambiguous
+	if !current && matchesRelease4K(text) {
 		if version.Height != 0 && version.Height != 2160 {
 			version.Ambiguous = true
 		}
@@ -468,6 +507,9 @@ func parseReleaseNormalized(text string) (ReleaseVersion, releaseEpisodes) {
 			break
 		}
 	}
+	if current {
+		enrichReleaseVersion(text, &version)
+	}
 	return version, episodes
 }
 
@@ -483,7 +525,8 @@ func releaseNumber(text string, match []int) int {
 
 func ReleaseWordMeaning(word string) string {
 	text := releaseTextNormalizer.Replace(Normalize(strings.TrimSpace(word)))
-	if h, _ := scanReleaseResolutions(text); h != 0 || matchesRelease4K(text) {
+	if h, _, _ := scanReleaseResolutions(text, false, nil); h != 0 ||
+		releaseNamedResolution.MatchString(text) || releaseCompoundQuality.MatchString(text) {
 		return "画面分辨率，数字越大通常越清晰"
 	}
 	if (strings.Contains(text, "bit") || strings.Contains(text, "10p")) && releaseDepth.MatchString(text) {
@@ -491,6 +534,18 @@ func ReleaseWordMeaning(word string) string {
 	}
 	if matchesReleaseHDR(text) {
 		return "高动态范围，需要屏幕和播放器支持"
+	}
+	if text == "sdr" {
+		return "标准动态范围"
+	}
+	if releaseVideoLevel.MatchString(text) {
+		return "视频编码级别，影响设备的解码要求"
+	}
+	if releaseVideoTier.MatchString(text) || releaseVideoProfile.MatchString(text) {
+		return "视频编码规格，影响设备兼容性"
+	}
+	if releaseFrameRate.MatchString(text) {
+		return "视频帧率，每秒显示的画面数量"
 	}
 	switch releaseLanguage("[" + text + "]") {
 	case SubtitleSimplified | SubtitleTraditional:
@@ -500,12 +555,22 @@ func ReleaseWordMeaning(word string) string {
 	case SubtitleTraditional:
 		return "繁体中文字幕"
 	}
-	for _, labels := range [][]releaseLabel{releaseVideo, releaseAudio, releaseContainer, releaseSource, releaseSubtitleFormat, releaseEdition} {
+	for _, labels := range [][]releaseLabel{releaseVideo, releaseAudio, releaseContainer, releaseSource, releaseSubtitleFormat, releaseEdition, releaseSubtitleCodecs, releaseDynamicRanges, releaseExtraSources} {
 		for _, label := range labels {
 			if label.matches(text) {
 				return label.meaning
 			}
 		}
+	}
+	var details ReleaseVersion
+	enrichReleaseSubtitles("["+text+"]", &details)
+	switch {
+	case details.NoSubtitles:
+		return "标题标注无字幕"
+	case details.NoChineseSubtitles:
+		return "标题标注无中文字幕"
+	case details.Language != SubtitleUnknown:
+		return "标题标注的字幕语言"
 	}
 	if parseReleaseEpisodes(text).collection() {
 		return "包含多集的发布"

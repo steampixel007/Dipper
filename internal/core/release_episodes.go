@@ -75,7 +75,7 @@ func coveredEpisodes(items map[string]Item, normRule Rule) map[int]bool {
 			continue
 		}
 		title := Normalize(item.Resource.Title)
-		version, episodes := parseReleaseNormalized(title)
+		version, episodes := parseReleaseWithFormat(title, normRule.Version != nil && normRule.VersionFormat != 0)
 		version.Collection = false
 		if !matchReleaseWithNormalizedRule(title, version, normRule).Matches {
 			continue
