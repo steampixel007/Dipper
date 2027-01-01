@@ -4404,8 +4404,8 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 				sf.Focus()
 				s.focusSearch = false
 			}
-			if queued > 0 {
-				tabular(caption(c, fmt.Sprintf("%d 个下载任务", len(visible)))).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
+			if query != "" && len(visible) > 0 {
+				tabular(caption(c, fmt.Sprintf("%d 个匹配任务", len(visible)))).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 			}
 			ui.Spacer(c)
 			if queued > 0 && (active > 0 || resumable > 0) {

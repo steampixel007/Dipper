@@ -621,12 +621,14 @@ Paused and stopped transfers are never running marks: resource rows and
 download groups label them 已暂停 / 已停止, the follow card skips them when
 deciding 下载中, and the pause-all toggle counts only transfers that are
 actually running. The download filter resets its scroll on every filter
-change, including filters whose list renders empty. A SearchField beside the speed summary
-filters groups by anime title or release title, case/width-insensitive;
-typing resets the download scroll, and a search with no matches offers its own
-empty state with 清除搜索. Each anime group has a MyGo disclosure with
-session-only state, so a fresh start lists every group open. A closed group
-removes its download rows from keyboard navigation. Rows inside a group sort by episode
+change, including filters whose list renders empty. The queue toolbar's SearchField
+filters groups by anime title or release title, case/width-insensitive.
+Typing resets the download scroll. A search with results shows the matching
+task count beside the field. The status filters show queue-wide counts, and
+a search with no matches offers an empty state with 清除搜索. Each anime group
+has a MyGo disclosure with session-only state, so a fresh start lists every
+group open. A closed group removes its download rows from keyboard navigation.
+Rows inside a group sort by episode
 number like the resource preview — numeric ascending, releases without an
 episode last, ties keeping task order — so a season reads top to bottom. A row whose episode is known
 shows a 第 N 集 badge beside its transfer status.

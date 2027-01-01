@@ -88,7 +88,7 @@ func TestFilteredDownloadsShowBatchScope(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	s.DownloadSearch = s.Downloads[0].Title
 	tt := newTestUI(t, s.view, 1320, 860)
-	uiRequireText(t, tt, "1 个下载任务", "暂停全部下载（2）", "暂停本番剧（2）")
+	uiRequireText(t, tt, "1 个匹配任务", "暂停全部下载（2）", "暂停本番剧（2）")
 	uiClick(t, tt, "下载分组操作 "+s.anime(s.AnimeID).Title)
 	uiRequireText(t, tt, "批量删除（3）")
 }
