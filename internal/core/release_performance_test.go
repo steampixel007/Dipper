@@ -19,7 +19,7 @@ func BenchmarkReleaseCorpus(b *testing.B) {
 // Race instrumentation randomly discards pooled regexp machines.
 func TestReleaseVersionAvoidsAbsentFields(t *testing.T) {
 	title := "[字幕组] 星海旅记 - 03 [1080p][简日内嵌][HEVC][MKV]"
-	want := ReleaseVersion{Height: 1080, Language: SubtitleSimplified, Subtitles: "内嵌", Video: "HEVC", Container: "MKV"}
+	want := ReleaseVersion{Height: 1080, Language: SubtitleSimplified | SubtitleJapanese, Subtitles: "内嵌", Video: "HEVC", Container: "MKV"}
 	allocs := testing.AllocsPerRun(20, func() {
 		if got := ParseReleaseVersion(title); got != want {
 			t.Fatalf("parsed version: %+v", got)

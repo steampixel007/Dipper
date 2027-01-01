@@ -5,13 +5,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 var (
 	releaseSubtitleCodecWords = regexp.MustCompile(`[\[(/](?:pgs|ass|ssa|srt|vobsub)(?:/\s*(?:pgs|ass|ssa|srt|vobsub))*[\])\s]|\b(?:pgs|srt|vobsub)(?:x[1-9][0-9]?)?\b|(?:字幕|外[挂掛]|[内內]封)\s+(?:ass|ssa)\b|\.(?:ass|ssa)\b`)
 	releaseSDR                = regexp.MustCompile(`\bsdr\b`)
 	releaseEastAsianSubtitle  = regexp.MustCompile(`[简簡繁](?:[日英])?(?:[中体體])?(?:[内內][封嵌挂掛]|外[挂掛]|硬字幕|软字幕|軟字幕)`)
-	releaseCombinedScripts    = regexp.MustCompile(`(?:^|[\[(/+&\s])(?:[简簡][日英]繁|繁[日英][简簡])(?:mkv|mp4|[多双雙][语語]|[内內外字幕]|[\])/\s]|$)`)
+	releaseCompactLanguages   = regexp.MustCompile(`([简簡繁]{1,2}[日英][简簡繁日英]{0,2})(?:[中体體])?(?:mkv|mp4|[多双雙][语語]|[内內][封嵌挂掛]|外[挂掛]|[硬软軟]?字幕|[\])/+&\s]|$)`)
 	releaseSubtitleWords      = regexp.MustCompile(`(?:[简簡]中|[简簡]体|繁中|繁[体體]|[简簡]繁|[简簡]日繁|中日|日中|中英|英中|中文|日文|英文|德文|法文|意大利文|西班牙文|韩文|韓文|俄文)(?:[双雙]字|字幕|內封|内封|內嵌|内嵌|外掛|外挂|硬字幕|軟字幕|软字幕)|(?:^|[\[(/])(?:[内內]封)?(?:中|日|英|德|法|意|西|韩|韓|俄)字(?:[\])/\s]|$)|(?:(?:sub(?:title)?s?)[ .:-]+(?:jpn?|eng?|ger|deu|fre|fra|ita|spa|kor|rus)|(?:jpn?|eng?|ger|deu|fre|fra|ita|spa|kor|rus)[ .:-]+sub(?:title)?s?)\b`)
 	releaseSubtitleCodecs     = releaseLabels(
 		[3]string{`\bpgs(?:x[1-9][0-9]?)?\b`, "PGS", "图形字幕格式"},
@@ -128,9 +129,21 @@ func enrichReleaseVersion(text string, version *ReleaseVersion) {
 func enrichReleaseSubtitles(text string, version *ReleaseVersion) {
 	hasSimplified := strings.Contains(text, "简") || strings.Contains(text, "簡")
 	hasTraditional := strings.Contains(text, "繁")
-	if hasSimplified && hasTraditional && (strings.Contains(text, "日繁") || strings.Contains(text, "英繁") ||
-		strings.Contains(text, "繁日") || strings.Contains(text, "繁英")) && releaseCombinedScripts.MatchString(text) {
-		version.Language |= SubtitleSimplified | SubtitleTraditional
+	if (hasSimplified || hasTraditional) && strings.ContainsAny(text, "日英") {
+		for _, match := range releaseCompactLanguages.FindAllStringSubmatchIndex(text, -1) {
+			prev, _ := utf8.DecodeLastRuneInString(text[:match[0]])
+			if isHanRune(prev) {
+				continue
+			}
+			word := text[match[2]:match[3]]
+			version.Language |= subtitleWordLanguage(word)
+			if strings.Contains(word, "日") {
+				version.Language |= SubtitleJapanese
+			}
+			if strings.Contains(word, "英") {
+				version.Language |= SubtitleEnglish
+			}
+		}
 	}
 	if version.Language&(SubtitleSimplified|SubtitleTraditional) == 0 && (hasSimplified || hasTraditional) &&
 		(strings.Contains(text, "内") || strings.Contains(text, "內") || strings.Contains(text, "外") ||

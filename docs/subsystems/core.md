@@ -173,6 +173,8 @@ Specific Chinese script labels take precedence over a generic Chinese label
 when both describe the same release. Frame rates with trailing fractional zeros
 share a signature with their shorter spelling, and the literal title tags keep
 the original spelling.
+Compact subtitle markers such as `简日内嵌` and `繁简英日内封字幕` contribute each
+language to the same signature as the expanded subtitle labels.
 
 `testdata/mikan-release-targeted.tsv` records the search term, anime ID, group
 ID and title for 53 additional Mikan search results collected on the same day.

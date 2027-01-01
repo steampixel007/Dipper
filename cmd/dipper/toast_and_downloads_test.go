@@ -138,7 +138,7 @@ func TestUIDownloadsHierarchyAndAlwaysVisibleTransferActions(t *testing.T) {
 				tt.Advance(220 * time.Millisecond)
 
 				epRect := requireLayoutBound(t, tt, "第 1 集", 1320, 860)
-				verRect := requireLayoutBound(t, tt, "1080p · 简体中文 · 内嵌 · HEVC · MKV", 1320, 860)
+				verRect := requireLayoutBound(t, tt, "1080p · 简体中文、日文 · 内嵌 · HEVC · MKV", 1320, 860)
 				rawRect := requireLayoutBound(t, tt, s.Downloads[0].Title, 1320, 860)
 				if !(epRect.Y < rawRect.Y && verRect.Y < rawRect.Y) {
 					t.Fatalf("expected episode/version headline above raw title: ep=%+v ver=%+v raw=%+v", epRect, verRect, rawRect)

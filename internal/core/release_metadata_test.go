@@ -213,6 +213,37 @@ func TestReleaseVersionMatchesEquivalentChineseSubtitleLabels(t *testing.T) {
 	}
 }
 
+func TestReleaseVersionMatchesCompactSubtitleLanguages(t *testing.T) {
+	for _, test := range []struct {
+		compact, expanded string
+		want              SubtitleLanguage
+	}{
+		{"[简日内嵌]", "[简体字幕][日文字幕][内嵌]", SubtitleSimplified | SubtitleJapanese},
+		{"[简繁日外挂]", "[简繁字幕][日文字幕][外挂]", SubtitleSimplified | SubtitleTraditional | SubtitleJapanese},
+		{"[繁日雙語]", "[繁體字幕][日文字幕]", SubtitleTraditional | SubtitleJapanese},
+		{"[简日双语MP4]", "[简体字幕][日文字幕][MP4]", SubtitleSimplified | SubtitleJapanese},
+		{"[简日繁多语MKV]", "[简繁字幕][日文字幕][MKV]", SubtitleSimplified | SubtitleTraditional | SubtitleJapanese},
+		{"[简日MP4]", "[简体字幕][日文字幕][MP4]", SubtitleSimplified | SubtitleJapanese},
+		{"[简繁英日字幕]", "[简繁字幕][英文字幕][日文字幕]", SubtitleSimplified | SubtitleTraditional | SubtitleEnglish | SubtitleJapanese},
+		{"[繁简英日内封字幕]", "[简繁字幕][英文字幕][日文字幕][内封]", SubtitleSimplified | SubtitleTraditional | SubtitleEnglish | SubtitleJapanese},
+		{"[简英内嵌]", "[简体字幕][英文字幕][内嵌]", SubtitleSimplified | SubtitleEnglish},
+		{"[简日/繁英]", "[简繁字幕][日文字幕][英文字幕]", SubtitleSimplified | SubtitleTraditional | SubtitleJapanese | SubtitleEnglish},
+		{"[简体字幕][日语音轨]", "[简体字幕]", SubtitleSimplified},
+		{"[夏日简日物语][1080p]", "[假日][1080p]", SubtitleUnknown},
+	} {
+		firstTitle := "[组] 番剧 - 01 [720p]" + test.compact
+		nextTitle := "[组] 番剧 - 02 [720p]" + test.expanded
+		first, next := ParseReleaseVersion(firstTitle), ParseReleaseVersion(nextTitle)
+		if first.Language != test.want || next.Language != test.want {
+			t.Errorf("%q and %q yielded language flags %d and %d, want %d", test.compact, test.expanded, first.Language, next.Language, test.want)
+		}
+		rule := Rule{Version: &first, VersionFormat: CurrentReleaseVersionFormat}
+		if !Match(nextTitle, rule).Matches || !MatchRelease(nextTitle, next, rule).Matches {
+			t.Errorf("version selected from %q did not match %q", test.compact, test.expanded)
+		}
+	}
+}
+
 func TestReleaseVersionMatchesEquivalentFrameRates(t *testing.T) {
 	for _, test := range []struct {
 		first, next, want string

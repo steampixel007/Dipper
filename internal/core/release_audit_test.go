@@ -42,6 +42,7 @@ func TestExpandedReleaseCorpus(t *testing.T) {
 	}
 	heights := regexp.MustCompile(`\b(?:bd|ai|web(?:[-. ]?(?:dl|rip))?)?([0-9]{3,4})[pi]\b|\b[0-9]{3,4}\s*[x×*]\s*([0-9]{3,4})[pi]?\b`)
 	subs := regexp.MustCompile(`\[(?:简体(?:中文|字幕)?|简中|简|chs|gb|sc|zh-cn|zh-hans|繁体(?:中文|字幕)?|繁中|繁|cht|big5|tc|zh-tw|zh-hant|简繁(?:双语|内封|外挂)?|简繁日(?:多语mkv)?)\]`)
+	compactJapanese := regexp.MustCompile(`\[(?:简日双语(?:mp4)?|繁日双语(?:mp4)?|简日内嵌|繁日内嵌|简繁日内封(?:字幕)?|简繁日外挂|简繁日多语mkv)\]`)
 	subtitleCodec := func(label string) func(ReleaseVersion) string {
 		return func(v ReleaseVersion) string {
 			if slices.Contains(strings.Split(v.SubtitleCodec, "/"), label) {
@@ -80,6 +81,9 @@ func TestExpandedReleaseCorpus(t *testing.T) {
 				}
 			}
 			return expected != SubtitleUnknown, v.Language&expected == expected
+		}},
+		{name: "Japanese in compact subtitle labels", via: func(title string, v ReleaseVersion) (bool, bool) {
+			return compactJapanese.MatchString(title), v.Language&SubtitleJapanese != 0
 		}},
 		{name: "subtitle delivery", via: auditSubtitleDelivery},
 		simple("PGS subtitles", `\bpgs\b`, "PGS", subtitleCodec("PGS")),
