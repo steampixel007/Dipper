@@ -567,7 +567,6 @@ func (s *State) view(c *ui.Context) {
 		}
 	}
 	s.removeDialog(c)
-	s.helpDialog(c)
 	s.closeDialog(c)
 	s.filesDialog(c)
 	s.trackerDialog(c)
@@ -575,7 +574,7 @@ func (s *State) view(c *ui.Context) {
 	s.globalSearchDialog(c)
 	s.toastViewport(c)
 	primaryMod := s.primaryShortcutMod()
-	if s.Page == "detail" && !s.Help && !s.ClosePrompt && !s.GlobalSearchOpen {
+	if s.Page == "detail" && !s.ClosePrompt && !s.GlobalSearchOpen {
 		c.OnShortcut(primaryMod, ui.KeyZ, func() {
 			s.resourceFilterKeyboard = true
 			s.undoFilter()
@@ -594,7 +593,7 @@ func (s *State) view(c *ui.Context) {
 			c.OnShortcut(0, ui.KeyEscape, func() { s.Suggestions = false })
 		}
 	}
-	noModal := !s.Help && !s.ClosePrompt && !s.RemovePrompt && !s.FilesOpen && !s.trackerManagerOpen && !s.SoftwareUpdate.Dialog && !s.GlobalSearchOpen
+	noModal := !s.ClosePrompt && !s.RemovePrompt && !s.FilesOpen && !s.trackerManagerOpen && !s.SoftwareUpdate.Dialog && !s.GlobalSearchOpen
 	if noModal {
 		c.OnShortcut(primaryMod, ui.KeyK, func() {
 			s.openGlobalSearch("", ui.Rect{}, "sidebar-global-search", true, false)
@@ -790,19 +789,6 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 				sidebarCount(c, downloads, dlStats.queuedCount, dlStats.failedCount)
 				ui.Spacer(c)
 				navItem("settings", "设置")
-				var helpBtn ui.Element
-				helpBtn = ui.ButtonBase(c.Key("help")).Label("追番小指南").FillWidth().MinHeight(44).Padding(8, 12, 8, 4).Gap(8).AlignItems(ui.Center).Radius(radiusControl).Cursor(ui.CursorPointer).TextColor(pal.muted).Children(func() {
-					icon(c, "help")
-					ui.Text(c, "追番小指南").FontSize(textSize(c, textControl)).FontWeight(500).Grow(1).MinWidth(0)
-				}).OnClick(func() {
-					s.beginModalDialog(&s.helpDialogNav, "help", helpBtn.Bounds(), helpBtn.FocusVisible())
-					s.Help = true
-				})
-				if helpBtn.Hovered() {
-					helpBtn.Background(pal.line).TextColor(pal.ink)
-				}
-				tactile(helpBtn)
-				s.restoreModalDialogFocus(&s.helpDialogNav, s.Help, "help", helpBtn)
 				s.paintElasticIndicator(c, "sidebar-nav", rail, active, activeNav, elasticIndicatorStyle{
 					fill:     pal.accentWash,
 					radius:   radiusControl,
@@ -1460,9 +1446,9 @@ func (s *State) browseDays(c *ui.Context) {
 }
 
 func (s *State) modalOverlayActive() bool {
-	return s.Help || s.ClosePrompt || s.RemovePrompt ||
+	return s.ClosePrompt || s.RemovePrompt ||
 		s.FilesOpen || s.trackerManagerOpen || s.SoftwareUpdate.Dialog || s.GlobalSearchOpen ||
-		s.helpDialogNav.fadeShown > 0 || s.closeDialogNav.fadeShown > 0 ||
+		s.closeDialogNav.fadeShown > 0 ||
 		s.removeDialogNav.fadeShown > 0 ||
 		s.filesDialogNav.fadeShown > 0 || s.trackerDialogNav.fadeShown > 0 ||
 		s.softwareDialogNav.fadeShown > 0 || s.globalSearchDialogNav.fadeShown > 0 ||
@@ -3214,9 +3200,6 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			ui.Spacer(c)
 			if s.hasRetryableChecks() {
 				quiet(c, "retry-failed-checks", "重试检查", s.retryFailedChecks).TextColor(pal.warningInk).Background(pal.warningWash).Disabled(s.Busy)
-			}
-			if unwatchedTotal > 0 {
-				quiet(c, "mark-all-follows-watched", watchText.markAllWatched, func() { s.markAllWatched("") }).Disabled(s.Busy)
 			}
 			secondary(c, "find-more", "添加追番", func() { s.enterPage("browse") })
 		})
@@ -5426,38 +5409,6 @@ func (s *State) copyPath(c *ui.Context, path string) {
 		s.copiedUntil = c.Now().Add(1500 * time.Millisecond)
 		c.After(1500 * time.Millisecond)
 	}
-}
-
-func (s *State) helpDialog(c *ui.Context) {
-	pal := colors(c)
-	dismiss := func() {
-		s.Help = false
-		s.closeModalDialog(&s.helpDialogNav)
-	}
-	s.modalDialogHost(c, "help", &s.helpDialogNav, s.Help, dismiss, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
-		s.dialogContentWithFooterTransition(c, backdrop, panel, "help", "help-content", 520, radiusDialog, panelTransition, func() {
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				pageTitle(c, "怎么追番").Grow(1).MinWidth(0)
-				closeBtn := iconButton(c, "close-help", "关闭指南", "close", dismiss)
-				s.focusModalInitial(&s.helpDialogNav, closeBtn)
-			})
-			for i, step := range []struct{ title, body string }{
-				{"找到想看的番剧", "按季度和星期浏览，点海报打开番剧。"},
-				{"选择观看版本", "按画质、字幕和文件大小挑选，也可以按原标题追番。"},
-				{"开启追番", "以后发布的资源会自动下载。在「我的追番」点海报，从剧集库播放下载完成的剧集。"},
-			} {
-				ui.Row(c).Gap(16).AlignItems(ui.Start).Children(func() {
-					ui.Textf(c, "%d", i+1).FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.accentInk).Background(pal.accentWash).Padding(4, 12).Radius(radiusControl)
-					ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-						ui.Text(c, step.title).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink).LineHeight(1.5)
-						caption(c, step.body)
-					})
-				})
-			}
-		}, func() {
-			primary(c, "got-it", "关闭指南", dismiss)
-		})
-	})
 }
 
 func (s *State) titlePreferences(c *ui.Context) {

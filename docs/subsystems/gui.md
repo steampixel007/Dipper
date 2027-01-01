@@ -37,8 +37,8 @@ components, and interaction conventions are specified in
 | `toast.go` | Global floating `ToastViewportBase` overlay in the top-right topbar band for cross-page notices and undo actions |
 | `icons.go` | Embedded Reicon outline icons (`18×18` glyph, `1.5 DIP` stroke, `24×24` alignment box) |
 | `intent.go` | Controls-on-intent visibility (`hover`, `FocusWithin`, scroll-near-edge, active work) |
-| `cascading_menu.go` | Desktop cascading submenu (`120 ms` open delay, `300 ms` close delay, safe triangle, keyboard navigation) |
-| `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its cascading `···` menu |
+| `cascading_menu.go` | Shared single-level action menu popups (`rowActionMenuPopup`, `compactRowActionMenu`) and `glidingSelect` dropdowns |
+| `library_hero.go` | Episode library hero header, next-episode continue/watch CTA, and its single-level `···` action menu |
 | `library_cover_motion.go` | Shared cover and title flight between a Following poster and the episode library |
 | `watch_ui.go` | Watch progress projection, mpv/system playback dispatch, full-anime mpv playlists and in-player switch routing, watched marking, and the playback settings section |
 | `notify.go` | Download-completion transition detection, per-anime notification batching, click navigation, and notification settings |
@@ -182,9 +182,8 @@ semicircular end cap (`progressBarRadius`, or `0` flush along a poster bottom
 edge). Component radii step across the 8–24 DIP scale (`8, 12, 16, 24`)
 by size and hierarchy, and all spacing, sizes, and radii stay strictly on the 4 DIP
 grid at 1.5× spaciousness. Navigation counts share the label row at normal text size and move
-below the label when text is enlarged; bottom sidebar utilities left-align with
-icons to match the main navigation rail, and the top bar omits a duplicate help
-button. Sticky dialog and drawer footers use a bottom `glass.ScrollEdge` fade
+below the label when text is enlarged; Settings sits left-aligned at the bottom
+of the navigation rail to match the primary items, with no separate guide modal. Sticky dialog and drawer footers use a bottom `glass.ScrollEdge` fade
 above their divider; detail and resource pages sit on a flat top-divided
 `canvas` footer with safe bottom scroll padding and show `bottomScrollEdge` only
 while more scrollable content remains below the viewport. Settings uses a `720
@@ -215,7 +214,7 @@ bitmaps.
 
 Interactions combine MyGo v0.10.0's velocity-preserving springs and Oklab color
 interpolation with controls-on-intent (`intent.go`), elastic shared indicators
-(`indicator_motion.go`), and cascading menus (`cascading_menu.go`):
+(`indicator_motion.go`), and shared action menus (`cascading_menu.go`):
 critically-damped 220 ms springs for tactile press/hover/shadow feedback,
 280 ms pointer / 190 ms keyboard elastic shared-capsule indicators
 (`cubic-bezier(.32, .72, 0, 1)` leading-edge-first stretch with ~15%
@@ -237,7 +236,7 @@ at their original positions until landing, resize/breakpoint exemptions, and
 150 ms in-place fades under reduced motion), persistent-host modal dialogs
 (`typography.go` `modalDialogHost` — trigger-origin growth/return, safe initial
 focus handoff, Escape/backdrop exit preservation, and trigger focus restoration
-across cancel, remove, files, help, close, tracker, and software update
+across cancel, remove, files, close, tracker, and software update
 dialogs — with OS-triggered `requestClose()` clearing any stale close-button
 origin while preserving fresh titlebar-button origins), corner-unfolding
 `glidingSelect` dropdowns (`cascading_menu.go` — 25 ms staggered option reveals
@@ -272,26 +271,16 @@ at rest while reserving layout space (`Opacity` 0->1 over 130 ms, remaining
 keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
 near the container's viewport edge, or active work (such as an open menu).
 Primary actions (`播放`) and failure recovery (`重试`) stay visible at rest.
-Desktop cascading menus (`cascading_menu.go`, used in the episode library hero's
-`···` menu) implement a 120 ms open delay, 300 ms close delay, and an 8 DIP
-extended safe triangle from the pointer to the open submenu's nearest edges,
-plus full keyboard navigation (`Up`/`Down`/`Right`/`Left`/`Escape`/`Enter`/`Space`)
-with focus restoration to the parent row or menu trigger when that level
-closes. Both hero panels scale in a paint effect around the corner reported
-by `AttachedAnchors` after layout. The submenu follows the parent's moving row
-when both levels animate. The effect keeps hit targets at their layout bounds.
-Closing panels release input and accessibility immediately and can reverse
-from the current scale and item reveal. Resize settles both levels, and
-reduced motion uses a 150 ms in-place fade. The hero and episode row menus
-share 25 ms staggered item fades and a sliding highlight (`Match`).
-Episode, download-history, and manual-tracker row menus share anchored corner
-unfolding, `MenuBase` focus/keyboard handling, direct handoff into the files
-and remove dialogs, and a 150 ms in-place exit fade in reduced motion (with
-no input or accessibility targets on the retained closing frame).
-`State.ReduceEffects` or the system reduce-motion preference removes spatial
-motion and transitions while preserving focus, borders, contrast, and menu
-open/close timers. `intent_reveal_test.go` and `cascading_menu_test.go` verify
-controls-on-intent and cascading submenu behavior.
+Single-level action menus (`cascading_menu.go`, shared by the episode library
+hero's `···` menu, episode row menus, download group menus, download-history
+menus, and manual-tracker row menus) share anchored corner unfolding, `MenuBase`
+focus/keyboard handling, 25 ms staggered item fades, a sliding highlight
+(`Match`), direct handoff into the files and remove dialogs, and a 150 ms
+in-place exit fade in reduced motion (with no input or accessibility targets on
+the retained closing frame). `State.ReduceEffects` or the system reduce-motion
+preference removes spatial motion and transitions while preserving focus,
+borders, and contrast. `intent_reveal_test.go` and `cascading_menu_test.go`
+verify controls-on-intent and episode library menu behavior.
 
 ## State and the update loop
 
@@ -543,7 +532,7 @@ opens a centered global search overlay (`global_search.go`) backed by
 `modalDialogHost`. Typing filters local data with zero network calls across
 followed anime, the active season, cached historical seasons in `catalog.json`,
 and previously searched anime in `search-cache.json`. Pressing Enter or
-clicking `搜全站` / `在蜜柑全站搜索「…」` queries Mikan's `/api/v1/search`
+clicking `搜索全站「…」` queries Mikan's `/api/v1/search`
 endpoint via `SearchProgress` (displaying validated page prefixes promptly
 without mutating `KnownAnime` or `searchCache` until all pages succeed, and
 reusing fresh origin-scoped cached results within 24 hours unless `刷新` is
@@ -580,8 +569,7 @@ Both source routes return the autumn 2013 catalog and an empty response for
 the advertised spring 2012 entry. Selecting 2013 opens autumn. The toolbar
 and source-error recovery actions disable arrows that would leave this range.
 The following page searches saved follows by anime title, subtitle group, or a
-word the saved rule requires, and offers a `全部 / 待看` segmented filter plus a
-batch `全部标为已看` action when unwatched completed episodes exist. The count
+word the saved rule requires, and offers a `全部 / 待看` segmented filter. The count
 line reports how many follow tiles match, the SearchField has a built-in clear
 button, and an empty result offers a separate clear action. Cards whose last
 RSS check failed float above the saved order, followed by follows with
@@ -741,8 +729,8 @@ identifiable without rereading titles. The mark follows the subscription's
 current pending list and disappears with it.
 
 Following management actions — 查看资源, 修改条件, 暂停/恢复追番, 检查更新,
-the 文件与记录 cascading submenu (打开番剧文件夹, 查看下载任务, 查看下载记录),
-and 取消追番 — share the library hero's only management control, the ··· menu.
+打开番剧文件夹, 查看下载任务, optional 全部标为已看, and 取消追番 — share
+the library hero's only management control, the flat `···` menu.
 查看资源 opens the detail page. It locks the saved subscription's group and
 rule, opens as a view-only backfill where nothing is selected while history
 loads and a later history result must not auto-select matches, and returns to

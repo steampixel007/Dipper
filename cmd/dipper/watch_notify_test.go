@@ -185,9 +185,12 @@ func TestUIFollowingUnwatchedSortingFilterAndMarkAllWatched(t *testing.T) {
 		t.Fatal("待看 filter still renders caught-up anime")
 	}
 	uiRequireText(t, tt, "2 部追番")
+	if tt.HasText(watchText.markAllWatched) {
+		t.Fatal("My Follows toolbar should not expose global 全部标为已看")
+	}
 
-	// Clicking 全部标为已看 clears all unwatched items and shows the caught-up empty state for 待看.
-	uiClick(t, tt, "全部标为已看")
+	// Marking all remaining followed episodes watched shows the caught-up empty state for 待看.
+	s.markAllWatched("")
 	tt.Frame()
 	uiRequireText(t, tt, "所有已下载剧集都已追平", "查看全部追番")
 
@@ -527,7 +530,11 @@ func TestFollowsMarkAllWatchedSkipsUnsubscribedDownloads(t *testing.T) {
 	s.recomputeWatchSummaries()
 
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	uiClick(t, tt, "全部标为已看")
+	if tt.HasText(watchText.markAllWatched) {
+		t.Fatal("My Follows toolbar should not expose global 全部标为已看")
+	}
+	s.markAllWatched("")
+	tt.Frame()
 
 	if !s.Downloads[0].Watched {
 		t.Fatal("followed anime episode was not marked watched")

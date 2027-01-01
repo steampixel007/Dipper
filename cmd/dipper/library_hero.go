@@ -259,56 +259,29 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 			titleScroll.Children(heroContent)
 		}
 		folder := sub.Folder
-		more := iconButton(c, "library-menu", "更多操作", "more", nil).Shrink(0)
+		menuKey := "library-menu-popup-" + sub.ID
+		wasOpen := s.LibraryMenuOpen
+		menu := ui.MenuBase(c.Key(menuKey), &s.LibraryMenuOpen)
+		more := menu.Trigger.Label("更多操作").Tooltip("更多操作").
+			Size(iconButtonSize, iconButtonSize).Shrink(0).Center().
+			Radius(radiusControl).TextColor(pal.ink).Cursor(ui.CursorPointer)
+		if more.Hovered() || s.LibraryMenuOpen {
+			more.Background(pal.chrome)
+		}
+		tactile(more).Children(func() { icon(c, "more") })
 		removeKey := "remove-follow-" + sub.ID
 		if s.removeDialogNav.triggerKey == removeKey {
 			s.removePanelMotion.returnTo = more.Bounds()
 			s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, removeKey, more)
 		}
 		canMarkAll := s.unwatchedDownloads(sub.AnimeID) > 0
-		if more.Clicked() {
-			s.LibraryMenuOpen = !s.LibraryMenuOpen
-			if s.LibraryMenuOpen {
-				// A progress callback must never move 取消追番 under the pointer.
-				s.libraryMenuShowsMarkAll = canMarkAll
-			}
+		if !wasOpen {
+			// A progress callback must never move 取消追番 under the pointer.
+			s.libraryMenuShowsMarkAll = canMarkAll
 		}
 		pauseLabel := "暂停追番"
 		if sub.Paused {
 			pauseLabel = "恢复追番"
-		}
-		fileItems := []cascadingMenuItem{
-			{
-				Key:      "folder",
-				Label:    "打开番剧文件夹",
-				Disabled: s.exclusiveBusy() || folder == "" || s.OpenFolder == nil,
-				Action: func() {
-					if s.OpenFolder != nil {
-						s.OpenFolder(folder)
-					}
-				},
-			},
-			{
-				Key:      "downloads",
-				Label:    "查看下载任务",
-				Disabled: s.exclusiveBusy(),
-				Action: func() {
-					s.DownloadFilter = downloadsAll
-					s.DownloadSearch = anime.Title
-					s.DownloadScroll = ui.ScrollState{}
-					s.downloadQueueList = ui.ListState{}
-					s.enterPage("downloads")
-				},
-			},
-			{
-				Key:      "history",
-				Label:    "查看下载记录",
-				Disabled: s.exclusiveBusy(),
-				Action: func() {
-					s.enterPage("downloads")
-					s.openDownloadHistory(false, false)
-				},
-			},
 		}
 		menuItems := []cascadingMenuItem{
 			{
@@ -335,11 +308,28 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Disabled: sub.Paused || s.Busy,
 				Action:   func() { s.check(sub.ID) },
 			},
+			{Key: "sep-files", Separator: true},
 			{
-				Key:      "files-group",
-				Label:    "文件与记录",
+				Key:      "folder",
+				Label:    "打开番剧文件夹",
+				Disabled: s.exclusiveBusy() || folder == "" || s.OpenFolder == nil,
+				Action: func() {
+					if s.OpenFolder != nil {
+						s.OpenFolder(folder)
+					}
+				},
+			},
+			{
+				Key:      "downloads",
+				Label:    "查看下载任务",
 				Disabled: s.exclusiveBusy(),
-				Submenu:  fileItems,
+				Action: func() {
+					s.DownloadFilter = downloadsAll
+					s.DownloadSearch = anime.Title
+					s.DownloadScroll = ui.ScrollState{}
+					s.downloadQueueList = ui.ListState{}
+					s.enterPage("downloads")
+				},
 			},
 		}
 		if s.libraryMenuShowsMarkAll {
@@ -357,9 +347,11 @@ func (s *State) libraryHero(c *ui.Context, sub Subscription, embedded bool) {
 				Label:    "取消追番",
 				Disabled: s.Busy,
 				Danger:   true,
-				Action:   func() { s.openFollowRemoval(sub, removeKey, more.Bounds(), more.FocusVisible()) },
+				ActionFrom: func(item ui.Element) {
+					s.openFollowRemoval(sub, removeKey, item.Bounds(), item.FocusVisible() || more.FocusVisible())
+				},
 			},
 		)
-		cascadingMenu(c, "library-menu-popup-"+sub.ID, more, &s.LibraryMenuOpen, s.reducedMotion(c), s.windowResized, menuItems)
+		s.rowActionMenuPopup(c, menu, more, menuKey, ui.AnchorBottomEnd, ui.AnchorTopEnd, &s.LibraryMenuOpen, menuItems, true, true)
 	})
 }

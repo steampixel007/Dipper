@@ -346,8 +346,7 @@ func (s *State) focusedTitleSamplePicker(c *ui.Context) {
 	pal := colors(c)
 	samples := s.titleSamples()
 	s.focusedCard(c, func() {
-		heading(c, "第 1 步：点一条你想要的资源")
-		caption(c, "系统会照着你选的这条，自动帮你整理追番规则。")
+		heading(c, "点一条你想要的资源")
 		list := samples
 		if s.TitleShowAllSamples {
 			list = nil
@@ -458,18 +457,11 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 		if hasTemplate {
 			ui.Column(c.Key("title-template-card")).FillWidth().Padding(12, 16).Gap(8).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).Transition(s.panelPositionTransition(c)).Children(func() {
 				if s.TitleManualInput {
-					guide := ui.Box(c.Key("title-template-guidance")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
-						caption(c, "点击下面标题里的任意词，可查看含义或加入包含 / 排除条件：")
-					})
-					s.applyReducedReveal(c, "title-template-guidance", guide)
 					s.originalTitle(c, template)
 				} else {
-					s.clearReducedReveal("title-template-guidance")
 					ui.Text(c, template.Title).FontSize(textSize(c, textMeta)).LineHeight(1.5).TextColor(pal.muted)
 				}
 			})
-		} else {
-			s.clearReducedReveal("title-template-guidance")
 		}
 
 		if hasTitleConditions(s.Rule) {
@@ -510,7 +502,7 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 			})
 		} else {
 			s.clearReducedReveal("scope:title-rule-chips")
-			caption(c, "添加至少一个标题词后即可追番。支持提前设置尚未发布的新番条件。")
+			caption(c, "添加至少一个标题词后即可追番。")
 		}
 
 		if s.FilterFeedback != "" {
@@ -532,7 +524,6 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 			tunePanel := ui.Column(c.Key("title-tune-panel")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
 				ui.Divider(c).Background(pal.line)
 				if !hasTemplate && len(s.resources()) > 0 {
-					caption(c, "点击下面标题里的任意词，可查看含义或设置包含 / 不包含：")
 					sampleRows := s.titleSamples()
 					limit := min(8, len(sampleRows))
 					ui.Column(c).FillWidth().Gap(8).Children(func() {
@@ -559,7 +550,6 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 					})
 					if s.ShowAliases {
 						aliasesPanel := ui.Column(c.Key("title-aliases-panel")).FillWidth().Gap(8).Transition(s.collapseShiftTransition(c)).Children(func() {
-							caption(c, "用 / 分隔同一类标签的不同写法，例如：简日内嵌 / CHS。")
 							ui.Row(c).Wrap().Gap(controlGap).AlignItems(ui.Center).Children(func() {
 								ui.TextInput(c.Key("aliases"), &s.AnyDraft).Label("同义写法").Placeholder("简日内嵌 / CHS").Grow(1).MinWidth(200).MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface)
 								compactSecondary(c, "add-alias-group", "添加这组写法", s.addAliases).Disabled(strings.TrimSpace(s.AnyDraft) == "")

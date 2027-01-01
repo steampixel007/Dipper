@@ -232,7 +232,6 @@ func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 	frame := tester.Image()
 	following := requireLayoutBound(t, tester, "我的追番", 1040, 720)
 	settings := requireLayoutBound(t, tester, "设置", 1040, 720)
-	help := requireLayoutBound(t, tester, "追番小指南", 1040, 720)
 	bg := color.NRGBAModel.Convert(color.NRGBA{R: lightPalette.chrome.R, G: lightPalette.chrome.G, B: lightPalette.chrome.B, A: 255}).(color.NRGBA)
 	firstInkX := func(bounds ui.Rect) int {
 		for x := int(bounds.X) + 4; x < int(bounds.X+bounds.W)-4; x++ {
@@ -249,7 +248,7 @@ func TestUISidebarUtilitiesLeftAlignWithPrimaryNav(t *testing.T) {
 	for _, item := range []struct {
 		name   string
 		bounds ui.Rect
-	}{{"设置", settings}, {"追番小指南", help}} {
+	}{{"设置", settings}} {
 		gotX := firstInkX(item.bounds)
 		if gotX < 0 || gotX-navX < -4 || gotX-navX > 4 {
 			t.Errorf("sidebar utility %q content starts at x=%d, want left-aligned with primary nav x=%d", item.name, gotX, navX)

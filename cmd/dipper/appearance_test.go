@@ -201,12 +201,12 @@ func TestAppearanceDarkDialogAndPopoverRemainReadable(t *testing.T) {
 	requireAppearanceText(t, tt, "只要包含", true)
 	requireAppearanceTextSurface(t, tt, "筛选「1080p」", true)
 	uiClick(t, tt, "只要含「1080p」的")
-	s.Help = true
+	s.Platform, s.TrayAvailable, s.ClosePrompt = "windows", true, true
 	tt.Frame()
 	tt.Advance(200 * time.Millisecond)
-	requireAppearanceText(t, tt, "怎么追番", true)
-	requireAppearanceText(t, tt, "以后发布的资源会自动下载。在「我的追番」点海报，从剧集库播放下载完成的剧集。", true)
-	requireAppearanceTextSurface(t, tt, "怎么追番", true)
+	requireAppearanceText(t, tt, windowText.question, true)
+	requireAppearanceText(t, tt, windowText.backgroundDetail, true)
+	requireAppearanceTextSurface(t, tt, windowText.question, true)
 }
 
 func TestAppearanceDarkTextAndStatusColorsHaveReadableContrast(t *testing.T) {

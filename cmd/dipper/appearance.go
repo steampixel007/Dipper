@@ -365,14 +365,6 @@ var (
 		Enter:        &ui.Motion{Y: -6, Scale: 0.94, Opacity: 1, Flip: true},
 		Exit:         &ui.Motion{Y: -4, Scale: 0.96, Flip: true},
 	}
-	submenuPopupTransition = ui.ElementTransition{
-		Colors:       true,
-		Animation:    &panelMotion,
-		ExitDuration: 120 * time.Millisecond,
-		ExitEase:     ui.EaseIn,
-		Enter:        &ui.Motion{X: -6, Scale: 0.94, Flip: true},
-		Exit:         &ui.Motion{X: -4, Scale: 0.96, Flip: true},
-	}
 	dialogTransition = ui.ElementTransition{
 		Animation:    &panelMotion,
 		ExitDuration: 130 * time.Millisecond,

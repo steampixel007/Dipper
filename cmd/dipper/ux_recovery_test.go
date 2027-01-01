@@ -533,7 +533,6 @@ func TestUIEpisodeLibraryCompletedKeepsPlayAndFolder(t *testing.T) {
 	}
 	tt.Frame()
 	uiClick(t, tt, "更多操作")
-	uiClick(t, tt, "文件与记录")
 	uiClick(t, tt, "打开番剧文件夹")
 	if opened != s.Subscriptions[0].Folder {
 		t.Fatalf("folder menu action opened %q, want %q", opened, s.Subscriptions[0].Folder)

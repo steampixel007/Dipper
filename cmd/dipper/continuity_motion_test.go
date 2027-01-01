@@ -3948,35 +3948,35 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 			t.Fatalf("reduced-motion page fade had spatial shift: startY=%.2f midY=%.2f settledY=%.2f", headingStart.Y, headingMid.Y, headingSettled.Y)
 		}
 
-		// 2. Modal dialog (helpDialog) fades purely in 150ms with zero spatial/scale shift under reduced motion.
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		// 2. Modal dialog (global search) fades purely in 150ms with zero spatial/scale shift under reduced motion.
+		if err := tt.Click("全站搜索"); err != nil {
+			t.Fatalf("click 全站搜索: %v", err)
 		}
-		if !s.Help {
-			t.Fatal("expected help dialog open")
+		if !s.GlobalSearchOpen {
+			t.Fatal("expected global search dialog open")
 		}
 		if !tt.FramePending() {
-			t.Fatal("expected reduced-motion 150ms dialog fade to schedule frames on help dialog open")
+			t.Fatal("expected reduced-motion 150ms dialog fade to schedule frames on global search dialog open")
 		}
-		titleStart, ok := tt.Find("怎么追番")
+		titleStart, ok := tt.Find("全站搜索输入框")
 		if !ok {
-			t.Fatal("怎么追番 missing on dialog frame 0")
+			t.Fatal("全站搜索输入框 missing on dialog frame 0")
 		}
-		dialogBand := ui.Rect{X: titleStart.X - 40, Y: titleStart.Y - 40, W: 460, H: 360}
+		dialogBand := ui.Rect{X: titleStart.X - 40, Y: titleStart.Y - 24, W: 520, H: 240}
 		dlgStartImg := cloneImage(tt.Image())
 
 		tt.Advance(75 * time.Millisecond)
 		if !tt.FramePending() {
 			t.Fatal("expected reduced-motion dialog fade still active at 75ms")
 		}
-		titleMid, _ := tt.Find("怎么追番")
+		titleMid, _ := tt.Find("全站搜索输入框")
 		dlgMidImg := cloneImage(tt.Image())
 
 		tt.Advance(100 * time.Millisecond)
 		if tt.FramePending() {
 			t.Fatal("expected reduced-motion dialog fade to complete within 175ms")
 		}
-		titleSettled, _ := tt.Find("怎么追番")
+		titleSettled, _ := tt.Find("全站搜索输入框")
 		dlgSettledImg := cloneImage(tt.Image())
 
 		if d1 := countDiffPixels(dlgStartImg, dlgMidImg, dialogBand, 6); d1 < 200 {
@@ -3999,15 +3999,15 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.Page = "settings"
-		rs.Help = true
+		rs.Platform, rs.TrayAvailable, rs.ClosePrompt = "windows", true, true
 		rtt.SetSize(1200, 760)
-		resizeTitle, ok := rtt.Find("怎么追番")
+		resizeTitle, ok := rtt.Find(windowText.question)
 		if !ok {
-			t.Fatal("help dialog missing on resize frame")
+			t.Fatal("close dialog missing on resize frame")
 		}
 		pendingOnResize := rtt.FramePending()
 		rtt.Advance(750 * time.Millisecond)
-		afterResizeTitle, _ := rtt.Find("怎么追番")
+		afterResizeTitle, _ := rtt.Find(windowText.question)
 		if math.Abs(float64(resizeTitle.Y-afterResizeTitle.Y)) > 0.6 {
 			t.Fatalf("window resize did not exempt dialog/page transition: resizeY=%.2f afterY=%.2f", resizeTitle.Y, afterResizeTitle.Y)
 		}
@@ -5608,57 +5608,57 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 }
 
 func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
-	t.Run("help_dialog_grows_from_sidebar_exits_smoothly_and_restores_focus", func(t *testing.T) {
+	t.Run("global_search_dialog_grows_from_sidebar_exits_smoothly_and_restores_focus", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(350 * time.Millisecond)
 		closedBase := cloneImage(tt.Image())
 
-		helpBtnRect := requireLayoutBound(t, tt, "追番小指南", 1320, 860)
-		if helpBtnRect.Y+helpBtnRect.H/2 <= 430 {
-			t.Fatalf("expected sidebar help button in lower half, got %+v", helpBtnRect)
+		searchBtnRect := requireLayoutBound(t, tt, "全站搜索", 1320, 860)
+		if searchBtnRect.Y+searchBtnRect.H/2 >= 430 {
+			t.Fatalf("expected sidebar global search button in upper half, got %+v", searchBtnRect)
 		}
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		if err := tt.Click("全站搜索"); err != nil {
+			t.Fatalf("click 全站搜索: %v", err)
 		}
-		if !s.Help {
-			t.Fatal("clicking 追番小指南 did not open help dialog")
+		if !s.GlobalSearchOpen {
+			t.Fatal("clicking 全站搜索 did not open global search dialog")
 		}
-		if !tt.Focused("关闭指南") {
-			t.Fatal("opening help dialog did not move focus to 关闭指南")
+		if !tt.Focused("全站搜索输入框") {
+			t.Fatal("opening global search dialog did not move focus to 全站搜索输入框")
 		}
 
-		panelProbe := ui.Rect{X: 380, Y: 64, W: 560, H: 760}
+		panelProbe := ui.Rect{X: 300, Y: 64, W: 720, H: 760}
 		scrimProbe := ui.Rect{X: 1270, Y: 200, W: 30, H: 400}
 		tt.Advance(45 * time.Millisecond)
 		midY, midCount := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
 		if midCount < 300 {
-			t.Fatalf("expected visible help dialog panel at 45ms, got %d pixels", midCount)
+			t.Fatalf("expected visible global search dialog panel at 45ms, got %d pixels", midCount)
 		}
 		tt.Advance(400 * time.Millisecond)
 		settledY, _ := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
-		if midY <= settledY+6 {
-			t.Fatalf("expected help dialog opened from bottom sidebar to rise from below center: midY=%.2f settledY=%.2f", midY, settledY)
+		if midY >= settledY-4 {
+			t.Fatalf("expected global search dialog opened from top sidebar to travel down toward center: midY=%.2f settledY=%.2f", midY, settledY)
 		}
 
-		// Close via Escape: exit animation stays alive mid-flight and focus returns to 追番小指南.
+		// Close via Escape: exit animation stays alive mid-flight and focus returns to 全站搜索.
 		tt.Key(0, ui.KeyEscape)
-		if s.Help {
-			t.Fatal("Escape did not close help dialog")
+		if s.GlobalSearchOpen {
+			t.Fatal("Escape did not close global search dialog")
 		}
 		tt.Advance(50 * time.Millisecond)
 		exitDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 8)
 		if exitDiff < 300 {
-			t.Fatalf("expected persistent modal host to keep help dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
+			t.Fatalf("expected persistent modal host to keep global search dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
 		}
 		tt.Advance(220 * time.Millisecond)
-		if !tt.Focused("追番小指南") {
-			t.Fatal("closing help dialog via Escape did not restore focus to 追番小指南")
+		if !tt.Focused("全站搜索") {
+			t.Fatal("closing global search dialog via Escape did not restore focus to 全站搜索")
 		}
 		if residual := countDiffPixels(tt.Image(), closedBase, panelProbe, 10); residual != 0 {
-			t.Fatalf("expected clean canvas after help dialog exit settled, got %d residual pixels", residual)
+			t.Fatalf("expected clean canvas after global search dialog exit settled, got %d residual pixels", residual)
 		}
 	})
 
@@ -5721,34 +5721,38 @@ func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
 	t.Run("reduced_motion_150ms_fade_without_spatial_shift", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.Appearance = appearanceDark
+		s.Platform = "windows"
+		s.TrayAvailable = true
+		s.CustomWindowControls = true
+		s.WindowClose = func() { s.requestClose() }
 		tt := newTestUIWith(t, s.view, 1200, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南 under reduced motion: %v", err)
+		if err := tt.Click("关闭窗口"); err != nil {
+			t.Fatalf("click 关闭窗口 under reduced motion: %v", err)
 		}
-		if !tt.Focused("关闭指南") {
-			t.Fatal("reduced motion help dialog did not focus 关闭指南")
+		if !tt.Focused(windowText.cancel) {
+			t.Fatal("reduced motion close dialog did not focus cancel")
 		}
-		titleStart, ok := tt.Find("怎么追番")
+		titleStart, ok := tt.Find(windowText.question)
 		if !ok {
-			t.Fatal("help title missing")
+			t.Fatal("close dialog title missing")
 		}
 		band := ui.Rect{X: titleStart.X - 6, Y: titleStart.Y - 6, W: titleStart.W + 12, H: titleStart.H + 12}
 		img0 := cloneImage(tt.Image())
 		tt.Advance(75 * time.Millisecond)
-		titleMid, _ := tt.Find("怎么追番")
+		titleMid, _ := tt.Find(windowText.question)
 		imgMid := cloneImage(tt.Image())
 		tt.Advance(100 * time.Millisecond)
-		titleSettled, _ := tt.Find("怎么追番")
+		titleSettled, _ := tt.Find(windowText.question)
 		imgSettled := cloneImage(tt.Image())
 		if d := countDiffPixels(img0, imgMid, band, 6); d < 20 {
-			t.Fatalf("expected reduced-motion help dialog fade progression 0->75ms, got %d diff pixels", d)
+			t.Fatalf("expected reduced-motion close dialog fade progression 0->75ms, got %d diff pixels", d)
 		}
 		if d := countDiffPixels(imgMid, imgSettled, band, 6); d < 10 {
-			t.Fatalf("expected reduced-motion help dialog fade progression 75ms->settled, got %d diff pixels", d)
+			t.Fatalf("expected reduced-motion close dialog fade progression 75ms->settled, got %d diff pixels", d)
 		}
 		if math.Abs(float64(titleStart.Y-titleSettled.Y)) > 0.6 || math.Abs(float64(titleMid.Y-titleSettled.Y)) > 0.6 {
-			t.Fatalf("reduced-motion help dialog shifted vertically: start=%.2f mid=%.2f settled=%.2f", titleStart.Y, titleMid.Y, titleSettled.Y)
+			t.Fatalf("reduced-motion close dialog shifted vertically: start=%.2f mid=%.2f settled=%.2f", titleStart.Y, titleMid.Y, titleSettled.Y)
 		}
 	})
 }
@@ -6888,25 +6892,29 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 	t.Run("reduced_motion_dialog_close_fades_out_150ms_without_blocking_accessibility", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
+		s.Platform = "windows"
+		s.TrayAvailable = true
+		s.CustomWindowControls = true
+		s.WindowClose = func() { s.requestClose() }
 		tt := ui.NewTesterWith(s.view, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 		closedBase := cloneImage(tt.Image())
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		if err := tt.Click("关闭窗口"); err != nil {
+			t.Fatalf("click 关闭窗口: %v", err)
 		}
 		tt.Advance(200 * time.Millisecond)
-		if !tt.HasText("怎么追番") {
-			t.Fatal("help dialog content missing")
+		if !tt.HasText(windowText.question) {
+			t.Fatal("close dialog content missing")
 		}
-		title := requireLayoutBound(t, tt, "怎么追番", 1280, 820)
+		title := requireLayoutBound(t, tt, windowText.question, 1280, 820)
 		openFrame := cloneImage(tt.Image())
 
 		tt.Key(0, ui.KeyEscape)
-		if s.Help {
-			t.Fatal("Escape did not close help dialog")
+		if s.ClosePrompt {
+			t.Fatal("Escape did not close close dialog")
 		}
-		if tt.HasText("怎么追番") {
+		if tt.HasText(windowText.question) {
 			t.Fatal("closed dialog should leave accessibility tree immediately under reduced motion")
 		}
 		if diff := countDiffPixels(openFrame, tt.Image(), title, 2); diff > 0 {
@@ -6920,17 +6928,17 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 		if midDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 4); midDiff < 200 {
 			t.Fatalf("expected visible reduced-motion dialog fade-out at 60ms, got %d diff pixels", midDiff)
 		}
-		trigger := requireLayoutBound(t, tt, "追番小指南", 1280, 820)
+		trigger := requireLayoutBound(t, tt, "关闭窗口", 1280, 820)
 		x, y := trigger.X+trigger.W/2, trigger.Y+trigger.H/2
 		tt.Press(x, y)
 		midFade := cloneImage(tt.Image())
-		midAlpha := s.helpDialogNav.fadeShown
+		midAlpha := s.closeDialogNav.fadeShown
 		tt.Release(x, y)
-		if !s.Help {
-			t.Fatal("the guide trigger could not reopen the dialog while it faded")
+		if !s.ClosePrompt {
+			t.Fatal("the close trigger could not reopen the dialog while it faded")
 		}
-		if diff := countDiffPixels(midFade, tt.Image(), title, 24); diff > 0 || s.helpDialogNav.fadeShown != midAlpha {
-			t.Fatalf("reopening snapped the dialog: %d changed pixels, opacity %.3f to %.3f", diff, midAlpha, s.helpDialogNav.fadeShown)
+		if diff := countDiffPixels(midFade, tt.Image(), title, 24); diff > 0 || s.closeDialogNav.fadeShown != midAlpha {
+			t.Fatalf("reopening snapped the dialog: %d changed pixels, opacity %.3f to %.3f", diff, midAlpha, s.closeDialogNav.fadeShown)
 		}
 		tt.Advance(200 * time.Millisecond)
 		tt.Key(0, ui.KeyEscape)
@@ -8130,10 +8138,10 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEnter)
 		tt.Advance(300 * time.Millisecond)
-		for step := 0; step < 8 && !tt.Focused(watchText.markAllWatched); step++ {
+		for step := 0; step < 8 && !menuItemFocused(tt, watchText.markAllWatched); step++ {
 			tt.Key(0, ui.KeyDown)
 		}
-		if !tt.Focused(watchText.markAllWatched) {
+		if !menuItemFocused(tt, watchText.markAllWatched) {
 			t.Fatal("could not focus 全部标为已看 in the library menu")
 		}
 		tt.Key(0, ui.KeyEnter)
@@ -8509,16 +8517,16 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		tt := newTestUI(t, s.view, 1280, 1080)
 		tt.Advance(350 * time.Millisecond)
 
-		// Expand fine-tuning: template guidance reveals smoothly.
+		// Expand fine-tuning: keyword tune panel reveals smoothly.
 		clickNow(t, tt, "▸ 微调条件 / 排除词 / 手动输入")
 		tt.Advance(55 * time.Millisecond)
 		midGuide := cloneImage(tt.Image())
 		tt.Advance(350 * time.Millisecond)
 		settledGuide := cloneImage(tt.Image())
-		guideWord := requireLayoutBound(t, tt, "查看标题词「1080p」", 1280, 1080)
-		guideRect := ui.Rect{X: guideWord.X - 80, Y: guideWord.Y - 40, W: 560, H: 60}
-		if diffs := countDiffPixels(midGuide, settledGuide, guideRect, 14); diffs < 40 {
-			t.Fatalf("expected template guidance to unfold smoothly, got only %d diff pixels in %+v", diffs, guideRect)
+		tuneBtn := requireLayoutBound(t, tt, "只要这个词", 1280, 1080)
+		tuneRect := ui.Rect{X: tuneBtn.X - 220, Y: tuneBtn.Y - 12, W: 560, H: 60}
+		if diffs := countDiffPixels(midGuide, settledGuide, tuneRect, 14); diffs < 40 {
+			t.Fatalf("expected tune panel to unfold smoothly, got only %d diff pixels in %+v", diffs, tuneRect)
 		}
 
 		// Open word panel for 1080p, then switch to AVC on the same row: caption & radio text crossfade smoothly.
