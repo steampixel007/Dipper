@@ -85,6 +85,28 @@ func openOwnership(dir string) (*ownership, error) {
 	return o, nil
 }
 
+func walkClaimPaths(claim fileClaim, visit func(key, name string, isFile bool) error) error {
+	for _, file := range claim.Files {
+		if file.Length < 0 || !filepath.IsLocal(file.Path) {
+			return errors.New("invalid owned file")
+		}
+		parts := strings.Split(file.Path, string(filepath.Separator))
+		for _, part := range parts {
+			if err := safeComponent(part); err != nil {
+				return err
+			}
+		}
+		name := claim.Folder
+		for index, part := range parts {
+			name = filepath.Join(name, part)
+			if err := visit(strings.ToLower(name), name, index == len(parts)-1); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func validateOwnershipClaims(dir string, claims map[string]fileClaim) error {
 	type ownedUse struct {
 		owner string
@@ -102,33 +124,22 @@ func validateOwnershipClaims(dir string, claims map[string]fileClaim) error {
 		if id == "" || claim.Hash == "" || !filepath.IsAbs(claim.Folder) || overlappingFolders(dir, claim.Folder) {
 			return errors.New("invalid file ownership record")
 		}
-		for _, file := range claim.Files {
-			if file.Length < 0 || !filepath.IsLocal(file.Path) {
-				return errors.New("invalid owned file")
-			}
-			parts := strings.Split(file.Path, string(filepath.Separator))
-			for _, part := range parts {
-				if err := safeComponent(part); err != nil {
-					return err
-				}
-			}
-			name := claim.Folder
-			for index, part := range parts {
-				name = filepath.Join(name, part)
-				key := strings.ToLower(name)
-				isFile := index == len(parts)-1
-				if prior, ok := used[key]; ok {
-					if prior.name != name || prior.file || isFile {
-						collision := &pathCollisionError{path: prior.name}
-						if prior.owner != id {
-							return &FileConflictError{Owner: prior.owner, Path: collision.path, Err: collision}
-						}
-						return collision
+		err := walkClaimPaths(claim, func(key, name string, isFile bool) error {
+			if prior, ok := used[key]; ok {
+				if prior.name != name || prior.file || isFile {
+					collision := &pathCollisionError{path: prior.name}
+					if prior.owner != id {
+						return &FileConflictError{Owner: prior.owner, Path: collision.path, Err: collision}
 					}
-					continue
+					return collision
 				}
-				used[key] = ownedUse{owner: id, name: name, file: isFile}
+				return nil
 			}
+			used[key] = ownedUse{owner: id, name: name, file: isFile}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -172,28 +183,20 @@ type claimPathUse struct {
 	file bool
 }
 
+func recordClaimPaths(claim fileClaim, used map[string]claimPathUse) error {
+	return walkClaimPaths(claim, func(key, name string, isFile bool) error {
+		if prior, ok := used[key]; ok && (prior.name != name || prior.file || isFile) {
+			return &pathCollisionError{path: prior.name}
+		}
+		used[key] = claimPathUse{name, isFile}
+		return nil
+	})
+}
+
 func indexSingleClaim(claim fileClaim) (map[string]claimPathUse, error) {
 	used := make(map[string]claimPathUse, len(claim.Files)*2)
-	for _, file := range claim.Files {
-		if file.Length < 0 || !filepath.IsLocal(file.Path) {
-			return nil, errors.New("invalid owned file")
-		}
-		parts := strings.Split(file.Path, string(filepath.Separator))
-		for _, part := range parts {
-			if err := safeComponent(part); err != nil {
-				return nil, err
-			}
-		}
-		name := claim.Folder
-		for index, part := range parts {
-			name = filepath.Join(name, part)
-			key := strings.ToLower(name)
-			isFile := index == len(parts)-1
-			if prior, ok := used[key]; ok && (prior.name != name || prior.file || isFile) {
-				return nil, &pathCollisionError{path: prior.name}
-			}
-			used[key] = claimPathUse{name, isFile}
-		}
+	if err := recordClaimPaths(claim, used); err != nil {
+		return nil, err
 	}
 	return used, nil
 }
@@ -201,26 +204,8 @@ func indexSingleClaim(claim fileClaim) (map[string]claimPathUse, error) {
 func validateClaims(claims []fileClaim) error {
 	used := make(map[string]claimPathUse)
 	for _, claim := range claims {
-		for _, file := range claim.Files {
-			if file.Length < 0 || !filepath.IsLocal(file.Path) {
-				return errors.New("invalid owned file")
-			}
-			parts := strings.Split(file.Path, string(filepath.Separator))
-			for _, part := range parts {
-				if err := safeComponent(part); err != nil {
-					return err
-				}
-			}
-			name := claim.Folder
-			for index, part := range parts {
-				name = filepath.Join(name, part)
-				key := strings.ToLower(name)
-				isFile := index == len(parts)-1
-				if prior, ok := used[key]; ok && (prior.name != name || prior.file || isFile) {
-					return &pathCollisionError{path: prior.name}
-				}
-				used[key] = claimPathUse{name, isFile}
-			}
+		if err := recordClaimPaths(claim, used); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -250,27 +235,15 @@ func conflictingClaims(id string, claim fileClaim, claims map[string]fileClaim) 
 	}
 	sort.Strings(overlapping)
 	for _, owner := range overlapping {
-		other := claims[owner]
-		for _, file := range other.Files {
-			if file.Length < 0 || !filepath.IsLocal(file.Path) {
-				return errors.New("invalid owned file")
+		err := walkClaimPaths(claims[owner], func(key, name string, isFile bool) error {
+			if prior, ok := claimUsed[key]; ok && (prior.name != name || prior.file || isFile) {
+				collision := &pathCollisionError{path: prior.name}
+				return &FileConflictError{Owner: owner, Path: collision.path, Err: collision}
 			}
-			parts := strings.Split(file.Path, string(filepath.Separator))
-			for _, part := range parts {
-				if err := safeComponent(part); err != nil {
-					return err
-				}
-			}
-			name := other.Folder
-			for index, part := range parts {
-				name = filepath.Join(name, part)
-				key := strings.ToLower(name)
-				isFile := index == len(parts)-1
-				if prior, ok := claimUsed[key]; ok && (prior.name != name || prior.file || isFile) {
-					collision := &pathCollisionError{path: prior.name}
-					return &FileConflictError{Owner: owner, Path: collision.path, Err: collision}
-				}
-			}
+			return nil
+		})
+		if err != nil {
+			return err
 		}
 	}
 	return nil
@@ -447,6 +420,21 @@ func checkPath(root *os.Root, name string) error {
 	return err
 }
 
+func readDirNames(root *os.Root, parent string) ([]string, bool, error) {
+	dir, err := root.Open(parent)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, err
+	}
+	names, readErr := dir.Readdirnames(-1)
+	if err := errors.Join(readErr, dir.Close()); err != nil {
+		return nil, false, err
+	}
+	return names, true, nil
+}
+
 // checkPathCached verifies every path component for safety, case collisions,
 // and reparse points, returning the final component's Lstat FileInfo (or nil if
 // the final path or an ancestor does not exist yet).
@@ -464,16 +452,8 @@ func checkPathCached(root *os.Root, name string, cache dirNameCache) (os.FileInf
 		if cache != nil {
 			entries, ok := cache[parent]
 			if !ok {
-				dir, err := root.Open(parent)
-				if errors.Is(err, os.ErrNotExist) {
-					return nil, nil
-				}
-				if err != nil {
-					return nil, err
-				}
-				names, readErr := dir.Readdirnames(-1)
-				closeErr := dir.Close()
-				if err := errors.Join(readErr, closeErr); err != nil {
+				names, exists, err := readDirNames(root, parent)
+				if err != nil || !exists {
 					return nil, err
 				}
 				entries = make(map[string]string, len(names))
@@ -486,16 +466,8 @@ func checkPathCached(root *os.Root, name string, cache dirNameCache) (os.FileInf
 				return nil, fmt.Errorf("case-insensitive content collision: %s", name)
 			}
 		} else {
-			dir, err := root.Open(parent)
-			if errors.Is(err, os.ErrNotExist) {
-				return nil, nil
-			}
-			if err != nil {
-				return nil, err
-			}
-			names, readErr := dir.Readdirnames(-1)
-			closeErr := dir.Close()
-			if err := errors.Join(readErr, closeErr); err != nil {
+			names, exists, err := readDirNames(root, parent)
+			if err != nil || !exists {
 				return nil, err
 			}
 			for _, entryName := range names {
@@ -669,28 +641,30 @@ func (o *ownership) release(id string) error {
 	return nil
 }
 
+func (o *ownership) claimLocked(task Task) (fileClaim, error) {
+	claim, ok := o.claims[task.ID]
+	if !ok {
+		return fileClaim{}, fs.ErrNotExist
+	}
+	if claim.Folder != task.Folder {
+		return fileClaim{}, errors.New("task folder differs from owned files")
+	}
+	return claim, nil
+}
+
 func (o *ownership) checkClaim(task Task) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	claim, ok := o.claims[task.ID]
-	if !ok {
-		return fs.ErrNotExist
-	}
-	if claim.Folder != task.Folder {
-		return errors.New("task folder differs from owned files")
-	}
-	return nil
+	_, err := o.claimLocked(task)
+	return err
 }
 
 func (o *ownership) files(task Task) ([]ownedFile, error) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	claim, ok := o.claims[task.ID]
-	if !ok {
-		return nil, fs.ErrNotExist
-	}
-	if claim.Folder != task.Folder {
-		return nil, errors.New("task folder differs from owned files")
+	claim, err := o.claimLocked(task)
+	if err != nil {
+		return nil, err
 	}
 	return append([]ownedFile(nil), claim.Files...), nil
 }

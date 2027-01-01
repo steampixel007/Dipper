@@ -20,10 +20,15 @@ func normalizeWatchKey(taskHash, fileKey string) (string, string, error) {
 	return hash, key, nil
 }
 
-func watchByKey(ctx context.Context, tx *sql.Tx, taskHash, fileKey string) (WatchRecord, bool, error) {
+const (
+	watchSelectSQL = `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`
+	watchUpsertSQL = `INSERT INTO core_watch(task_hash,file_key,body) VALUES(?,?,?) ON CONFLICT(task_hash,file_key) DO UPDATE SET body=excluded.body`
+)
+
+func scanWatchRecord(row *sql.Row, taskHash, fileKey string) (WatchRecord, bool, error) {
 	var body []byte
 	var rec WatchRecord
-	err := tx.QueryRowContext(ctx, `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`, taskHash, fileKey).Scan(&body)
+	err := row.Scan(&body)
 	if errors.Is(err, sql.ErrNoRows) {
 		return WatchRecord{TaskHash: taskHash, FileKey: fileKey}, false, nil
 	}
@@ -38,12 +43,16 @@ func watchByKey(ctx context.Context, tx *sql.Tx, taskHash, fileKey string) (Watc
 	return rec, true, nil
 }
 
+func watchByKey(ctx context.Context, tx *sql.Tx, taskHash, fileKey string) (WatchRecord, bool, error) {
+	return scanWatchRecord(tx.QueryRowContext(ctx, watchSelectSQL, taskHash, fileKey), taskHash, fileKey)
+}
+
 func saveWatchRecord(ctx context.Context, tx *sql.Tx, rec WatchRecord) error {
 	body, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO core_watch(task_hash,file_key,body) VALUES(?,?,?) ON CONFLICT(task_hash,file_key) DO UPDATE SET body=excluded.body`, rec.TaskHash, rec.FileKey, body)
+	_, err = tx.ExecContext(ctx, watchUpsertSQL, rec.TaskHash, rec.FileKey, body)
 	return err
 }
 
@@ -207,21 +216,7 @@ type WatchChange struct {
 }
 
 func watchByKeyStmt(ctx context.Context, stmt *sql.Stmt, taskHash, fileKey string) (WatchRecord, bool, error) {
-	var body []byte
-	var rec WatchRecord
-	err := stmt.QueryRowContext(ctx, taskHash, fileKey).Scan(&body)
-	if errors.Is(err, sql.ErrNoRows) {
-		return WatchRecord{TaskHash: taskHash, FileKey: fileKey}, false, nil
-	}
-	if err != nil {
-		return rec, false, err
-	}
-	if err := json.Unmarshal(body, &rec); err != nil {
-		return rec, false, err
-	}
-	rec.TaskHash = taskHash
-	rec.FileKey = fileKey
-	return rec, true, nil
+	return scanWatchRecord(stmt.QueryRowContext(ctx, taskHash, fileKey), taskHash, fileKey)
 }
 
 func saveWatchRecordStmt(ctx context.Context, stmt *sql.Stmt, rec WatchRecord) error {
@@ -258,39 +253,32 @@ func (c *Core) SetWatchedTargetsWithUndo(ctx context.Context, targets []WatchTar
 	changes := make([]WatchChange, 0, len(clean))
 	progress := make([]WatchUpdate, len(clean))
 	err := c.commitTx(ctx, commitChanges{progress: &progress}, func(tx *sql.Tx) error {
-		if len(clean) == 1 {
-			t := clean[0]
-			rec, existed, err := watchByKey(ctx, tx, t.TaskHash, t.FileKey)
+		readRec := func(hash, key string) (WatchRecord, bool, error) {
+			return watchByKey(ctx, tx, hash, key)
+		}
+		writeRec := func(rec WatchRecord) error {
+			return saveWatchRecord(ctx, tx, rec)
+		}
+		if len(clean) > 1 {
+			selStmt, err := tx.PrepareContext(ctx, watchSelectSQL)
 			if err != nil {
 				return err
 			}
-			before := rec
-			rec.Watched = watched
-			rec.PositionSec = 0
-			if watched {
-				rec.WatchedAt = now
-			} else {
-				rec.WatchedAt = time.Time{}
-			}
-			if err := saveWatchRecord(ctx, tx, rec); err != nil {
+			defer selStmt.Close()
+			upStmt, err := tx.PrepareContext(ctx, watchUpsertSQL)
+			if err != nil {
 				return err
 			}
-			changes = append(changes, WatchChange{Before: before, After: rec, Existed: existed})
-			progress[0].WatchRecord = rec
-			return nil
+			defer upStmt.Close()
+			readRec = func(hash, key string) (WatchRecord, bool, error) {
+				return watchByKeyStmt(ctx, selStmt, hash, key)
+			}
+			writeRec = func(rec WatchRecord) error {
+				return saveWatchRecordStmt(ctx, upStmt, rec)
+			}
 		}
-		selStmt, err := tx.PrepareContext(ctx, `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`)
-		if err != nil {
-			return err
-		}
-		defer selStmt.Close()
-		upStmt, err := tx.PrepareContext(ctx, `INSERT INTO core_watch(task_hash,file_key,body) VALUES(?,?,?) ON CONFLICT(task_hash,file_key) DO UPDATE SET body=excluded.body`)
-		if err != nil {
-			return err
-		}
-		defer upStmt.Close()
 		for i, t := range clean {
-			rec, existed, err := watchByKeyStmt(ctx, selStmt, t.TaskHash, t.FileKey)
+			rec, existed, err := readRec(t.TaskHash, t.FileKey)
 			if err != nil {
 				return err
 			}
@@ -302,7 +290,7 @@ func (c *Core) SetWatchedTargetsWithUndo(ctx context.Context, targets []WatchTar
 			} else {
 				rec.WatchedAt = time.Time{}
 			}
-			if err := saveWatchRecordStmt(ctx, upStmt, rec); err != nil {
+			if err := writeRec(rec); err != nil {
 				return err
 			}
 			changes = append(changes, WatchChange{Before: before, After: rec, Existed: existed})
@@ -411,44 +399,54 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 	now := c.opts.Now()
 	var progress []WatchUpdate
 	return c.commitTx(ctx, commitChanges{progress: &progress}, func(tx *sql.Tx) error {
-		if len(taskHashes) == 1 {
-			hash := strings.ToLower(strings.TrimSpace(taskHashes[0]))
-			if hash == "" {
-				return errNoChange
-			}
-			rec, _, err := watchByKey(ctx, tx, hash, "")
+		readRec := func(hash string) (WatchRecord, bool, error) {
+			return watchByKey(ctx, tx, hash, "")
+		}
+		writeRec := func(rec WatchRecord) error {
+			return saveWatchRecord(ctx, tx, rec)
+		}
+		if len(taskHashes) > 1 {
+			selStmt, err := tx.PrepareContext(ctx, watchSelectSQL)
 			if err != nil {
 				return err
 			}
-			if !rec.CompletedAt.IsZero() {
-				return errNoChange
+			defer selStmt.Close()
+			var upStmt *sql.Stmt
+			defer func() {
+				if upStmt != nil {
+					upStmt.Close()
+				}
+			}()
+			readRec = func(hash string) (WatchRecord, bool, error) {
+				return watchByKeyStmt(ctx, selStmt, hash, "")
 			}
-			rec.CompletedAt = now
-			progress = []WatchUpdate{{WatchRecord: rec}}
-			return saveWatchRecord(ctx, tx, rec)
-		}
-		selStmt, err := tx.PrepareContext(ctx, `SELECT body FROM core_watch WHERE task_hash=? AND file_key=?`)
-		if err != nil {
-			return err
-		}
-		defer selStmt.Close()
-		var upStmt *sql.Stmt
-		defer func() {
-			if upStmt != nil {
-				upStmt.Close()
+			writeRec = func(rec WatchRecord) error {
+				if upStmt == nil {
+					var err error
+					upStmt, err = tx.PrepareContext(ctx, watchUpsertSQL)
+					if err != nil {
+						return err
+					}
+				}
+				return saveWatchRecordStmt(ctx, upStmt, rec)
 			}
-		}()
-		seen := make(map[string]struct{}, len(taskHashes))
+		}
+		var seen map[string]struct{}
+		if len(taskHashes) > 1 {
+			seen = make(map[string]struct{}, len(taskHashes))
+		}
 		for _, raw := range taskHashes {
 			hash := strings.ToLower(strings.TrimSpace(raw))
 			if hash == "" {
 				continue
 			}
-			if _, ok := seen[hash]; ok {
-				continue
+			if seen != nil {
+				if _, ok := seen[hash]; ok {
+					continue
+				}
+				seen[hash] = struct{}{}
 			}
-			seen[hash] = struct{}{}
-			rec, _, err := watchByKeyStmt(ctx, selStmt, hash, "")
+			rec, _, err := readRec(hash)
 			if err != nil {
 				return err
 			}
@@ -456,13 +454,7 @@ func (c *Core) RecordTaskCompleted(ctx context.Context, taskHashes []string) err
 				continue
 			}
 			rec.CompletedAt = now
-			if upStmt == nil {
-				upStmt, err = tx.PrepareContext(ctx, `INSERT INTO core_watch(task_hash,file_key,body) VALUES(?,?,?) ON CONFLICT(task_hash,file_key) DO UPDATE SET body=excluded.body`)
-				if err != nil {
-					return err
-				}
-			}
-			if err := saveWatchRecordStmt(ctx, upStmt, rec); err != nil {
+			if err := writeRec(rec); err != nil {
 				return err
 			}
 			progress = append(progress, WatchUpdate{WatchRecord: rec})

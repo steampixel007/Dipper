@@ -46,9 +46,7 @@ func (mygoSoftwareUpdater) Check(ctx context.Context) (*softwareRelease, error) 
 }
 
 func newSoftwareUpdateHTTPClient() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = proxy.Func
-	return &http.Client{Transport: transport}
+	return proxy.NewHTTPClient(0)
 }
 
 type softwareUpdate struct {

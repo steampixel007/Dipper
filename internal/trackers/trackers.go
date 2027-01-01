@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/steampixel007/Dipper/internal/appdata"
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/proxy"
 )
@@ -61,7 +62,7 @@ func (l List) Save(path string) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return os.WriteFile(path, b, 0o600)
+	return appdata.WriteFileAtomic(path, b, 0o600)
 }
 
 // Stale reports whether the list is old enough to refresh.
@@ -140,11 +141,7 @@ func Refresh(ctx context.Context, path string, now time.Time, fetch Fetcher) (Li
 }
 
 // FetchHTTP downloads one URL with a bounded response.
-var httpClient = func() *http.Client {
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.Proxy = proxy.Func
-	return &http.Client{Transport: transport, Timeout: 15 * time.Second}
-}()
+var httpClient = proxy.NewHTTPClient(15 * time.Second)
 
 func FetchHTTP(ctx context.Context, url string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)

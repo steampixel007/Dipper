@@ -21,6 +21,18 @@ const (
 	ModeCustom = "custom"
 )
 
+// NewHTTPClient returns an HTTP client whose transport routes outbound
+// requests through Func with shared connection-pooling defaults.
+func NewHTTPClient(timeout time.Duration) *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = Func
+	transport.ForceAttemptHTTP2 = true
+	transport.MaxIdleConns = 16
+	transport.MaxIdleConnsPerHost = 4
+	transport.IdleConnTimeout = 90 * time.Second
+	return &http.Client{Timeout: timeout, Transport: transport}
+}
+
 // System is one proxy address plus the hosts that bypass it.
 type System struct {
 	URL    string

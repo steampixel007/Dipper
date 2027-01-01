@@ -26,6 +26,7 @@ import (
 	"github.com/anacrolix/torrent/bencode"
 	"github.com/anacrolix/torrent/metainfo"
 	"github.com/anacrolix/torrent/storage"
+	"github.com/steampixel007/Dipper/internal/appdata"
 	"github.com/steampixel007/Dipper/internal/proxy"
 	"golang.org/x/time/rate"
 )
@@ -199,16 +200,7 @@ type Engine struct {
 var torrentHTTPClient = newTorrentHTTPClient()
 
 func newTorrentHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			Proxy:               proxy.Func,
-			ForceAttemptHTTP2:   true,
-			MaxIdleConns:        16,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     90 * time.Second,
-		},
-	}
+	return proxy.NewHTTPClient(30 * time.Second)
 }
 
 const defaultCheckpointInterval = 20 * time.Second
@@ -577,10 +569,6 @@ func sourceSpecWithClient(ctx context.Context, client *http.Client, task Task) (
 		spec.Trackers = append(spec.Trackers, magnet.Trackers...)
 	}
 	return spec, nil
-}
-
-func fetchTorrentSpec(ctx context.Context, source string) (*torrent.TorrentSpec, error) {
-	return fetchTorrentSpecWithClient(ctx, torrentHTTPClient, source)
 }
 
 func fetchTorrentBytesWithClient(ctx context.Context, client *http.Client, source string) ([]byte, error) {
@@ -1507,60 +1495,8 @@ func (e *Engine) DownloadFiles(id string) ([]DownloadedFile, error) {
 }
 
 func (e *Engine) downloadFiles(id string) ([]DownloadedFile, error) {
-	e.mu.Lock()
-	if e.closed {
-		e.mu.Unlock()
-		return nil, ErrClosed
-	}
-	j := e.tasks[id]
-	if j == nil {
-		e.mu.Unlock()
-		return nil, ErrNotFound
-	}
-	if !j.Complete {
-		e.mu.Unlock()
-		return nil, nil
-	}
-	task := j.Task
-	store := j.storage
-	hasTorrent := j.torrent != nil
-	var verified map[string]bool
-	if j.torrent != nil && j.torrent.Info() != nil {
-		tFiles := j.torrent.Files()
-		verified = make(map[string]bool, len(tFiles))
-		for _, file := range tFiles {
-			verified[filepath.Clean(filepath.FromSlash(file.Path()))] = file.BytesCompleted() >= file.Length()
-		}
-	}
-	e.mu.Unlock()
-
-	if store != nil {
-		_ = store.releaseWriters()
-	}
-	files, err := e.ownership.files(task)
-	if err != nil {
-		return nil, err
-	}
-	if len(files) == 0 {
-		return []DownloadedFile{}, nil
-	}
-	root, err := checkedRoot(task.Folder)
-	if err != nil {
-		return []DownloadedFile{}, nil
-	}
-	defer root.Close()
-	cache := make(dirNameCache)
-	result := make([]DownloadedFile, 0, len(files))
-	for _, f := range files {
-		if hasTorrent && !verified[f.Path] {
-			continue
-		}
-		if path, size, ok := existingFileWithSizeCached(root, task.Folder, f.Path, cache); ok && size == f.Length {
-			result = append(result, DownloadedFile{Path: path, Size: size})
-		}
-	}
-	sortDownloadedFiles(result)
-	return result, nil
+	results, errs := e.downloadFilesBatch([]string{id})
+	return results[0], errs[0]
 }
 
 type playableBatchTask struct {
@@ -1632,13 +1568,22 @@ func (e *Engine) resolvePlayableFolder(folder string, indices []int, jobs []play
 			continue
 		}
 		claims[n] = files
-		hasFiles = hasFiles || len(files) > 0
+		if len(files) == 0 {
+			results[i] = []DownloadedFile{}
+		} else {
+			hasFiles = true
+		}
 	}
 	if !hasFiles {
 		return
 	}
 	root, err := checkedRoot(folder)
 	if err != nil {
+		for _, i := range indices {
+			if errs[i] == nil && results[i] == nil {
+				results[i] = []DownloadedFile{}
+			}
+		}
 		return
 	}
 	defer root.Close()
@@ -2094,17 +2039,7 @@ func (e *Engine) saveChangedLocked() error {
 }
 
 func atomicWrite(path string, b []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".checkpoint-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	_, writeErr := f.Write(b)
-	err = errors.Join(writeErr, f.Sync(), f.Close())
-	if err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return appdata.WriteFileAtomic(path, b, 0600)
 }
 
 func samePath(a, b string) bool {
