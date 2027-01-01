@@ -596,8 +596,9 @@ binary path) and `更新提醒` (desktop completion notifications with per-anime
 The automatic player mode reports the detection result and expands path
 editing on request; the saved path retains its meaning in automatic mode.
 Advanced download parameters, trackers, source routes, transfer and proxy
-settings live under 高级设置. The download policy link opens this section and
-scrolls to 上传与分享.
+settings live under 高级设置. The 上传与分享设置 link below the download queue
+opens advanced settings and scrolls to 上传与分享, where the current upload
+limit and sharing rules are shown.
 Startup-completed downloads seed the baseline without firing notifications;
 clicking a live completion notification restores the window and opens that
 anime's episode library. Notification dispatch snapshots the cover URL on the UI

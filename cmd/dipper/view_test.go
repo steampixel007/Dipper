@@ -1441,14 +1441,10 @@ func TestUISettingsSeedDurationSavesAndUpdatesCopy(t *testing.T) {
 	uiScrollTo(t, tt, "保存限额")
 	uiClick(t, tt, "保存限额")
 	uiRequireText(t, tt, "分享率达到 1:1 后停止分享。")
-	// The download page must reflect the same choice through seedStopRule.
-	s.Page = "downloads"
-	tt.Frame()
-	uiRequireText(t, tt, "分享率达到 1:1 后停止分享")
 }
-func TestUISeedStopRuleFollowsDownloadsPage(t *testing.T) {
-	s := uiFixture(t, "downloads")
-	s.Downloads = s.Downloads[2:3]
+
+func TestUISettingsDescribeSeedStopRule(t *testing.T) {
+	s := uiFixture(t, "settings")
 	s.Seed = "不限时长"
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "分享率达到 1:1 后停止分享")
@@ -1459,8 +1455,7 @@ func TestUISeedStopRuleFollowsDownloadsPage(t *testing.T) {
 }
 
 func TestUISeedStopRuleWithoutLimitsSaysSo(t *testing.T) {
-	s := uiFixture(t, "downloads")
-	s.Downloads = s.Downloads[2:3]
+	s := uiFixture(t, "settings")
 	s.Seed = "不限时长"
 	s.SeedRatio = "不限"
 	tt := newTestUI(t, s.view, 1320, 860)

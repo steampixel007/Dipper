@@ -4994,19 +4994,10 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 						})
 					}
 					listMotion.measureViewport(dlScroll)
-					policyText := "全局上传上限 " + s.Upload + "；完成后" + s.seedStopRule() + "。"
-					policyBtn := ui.ButtonBase(c.Key("download-policy-link")).
-						Label(policyText).Tooltip("前往设置修改上传与分享限额").
-						Padding(4, 8, 4, 0).Radius(radiusSmall).AlignSelf(ui.Start).Cursor(ui.CursorPointer)
-					if policyBtn.Hovered() {
-						policyBtn.Background(pal.chrome)
-					}
-					tactile(policyBtn).Children(func() {
-						ui.Text(c, policyText).FontSize(textSize(c, textMeta)).FontWeight(400).LineHeight(1.5).TextColor(pal.muted)
-					}).OnClick(func() {
+					compactQuiet(c, "download-policy-link", "上传与分享设置", func() {
 						s.showAdvancedSettings, s.focusTransferSettings = true, true
 						s.enterPage("settings")
-					})
+					}).Padding(compactPaddingY, compactPaddingX, compactPaddingY, 0).AlignSelf(ui.Start).TextColor(pal.accentInk)
 				})
 			})
 		})

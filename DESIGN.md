@@ -560,9 +560,9 @@ Every page obeys the rules above. What is specific to each:
    `line` hairlines between sibling rows. Advanced download parameters,
    trackers, source routes, upload/sharing and proxy settings expand together
    under 高级设置. Automatic player detection reports the result and makes
-   custom path editing optional. The download sharing-policy link reveals and
-   scrolls to the appropriate settings. Saved light, dark and system preferences
-   apply at once.
+   custom path editing optional. 上传与分享设置 below the download queue opens
+   the settings at the current upload limit and sharing rules. Saved light,
+   dark and system preferences apply at once.
 
 Close-window behavior keeps the existing ask, background or quit preference.
 Platform-specific close and activation behavior is not a visual decision.
