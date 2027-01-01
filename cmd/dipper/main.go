@@ -22,14 +22,15 @@ import (
 	"github.com/steampixel007/Dipper/internal/proxy"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
-	"github.com/steampixel007/Dipper/internal/update"
 )
 
 var version = "dev"
 
 func main() {
-	if len(os.Args) == 3 && os.Args[1] == "--software-update-helper" {
-		os.Exit(update.RunHelper(os.Args[2]))
+	if isDevVersion(version) {
+		if packaged := mygo.App.Version(); packaged != "" {
+			version = packaged
+		}
 	}
 	render := flag.String("render", "", "Render fixture screenshots for UI review")
 	data := flag.String("data", "", "Application data directory")
@@ -37,8 +38,6 @@ func main() {
 	probe := flag.Bool("probe-source", false, "Read public catalog, detail, history and RSS without starting downloads")
 	quitAfter := flag.Duration("quit-after", 0, "Quit after a duration for native startup checks")
 	root := flag.String("download-root", "", "Initial download root for new application data")
-	readyAddress := flag.String("software-update-ready-address", "", "Private post-update readiness address")
-	readyToken := flag.String("software-update-ready-token", "", "Private post-update readiness token")
 	flag.Parse()
 	if *render != "" {
 		if err := renderScreens(*render); err != nil {
@@ -53,33 +52,6 @@ func main() {
 		}
 		return
 	}
-	var launchGate *update.Gate
-	if *readyAddress == "" && *readyToken == "" {
-		executable, executableErr := os.Executable()
-		if executableErr != nil {
-			failStartup(executableErr)
-			return
-		}
-		gateCtx, gateCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		gate, gateErr := update.AcquireLaunchGate(gateCtx, executable)
-		gateCancel()
-		if gateErr != nil {
-			failStartup(fmt.Errorf("%s%w", softwareText.startBlocked, gateErr))
-			return
-		}
-		launchGate = gate
-		defer func() {
-			if launchGate != nil {
-				launchGate.Close()
-			}
-		}()
-		update.CleanupCompleted(executable)
-	} else {
-		if err := update.AuthorizeRestart(*readyAddress, *readyToken); err != nil {
-			failStartup(fmt.Errorf("%s%w", softwareText.handshakeRejected, err))
-			return
-		}
-	}
 	paths, err := appdata.Resolve(*data)
 	if err != nil {
 		failStartup(err)
@@ -90,13 +62,7 @@ func main() {
 		return
 	}
 	launchCtx, launchCancel := context.WithTimeout(context.Background(), 5*time.Second)
-	owner, err := prepareOwnedInstance(launchCtx, paths.DataDir, func() {
-		if launchGate != nil {
-			launchGate.Close()
-			launchGate = nil
-		}
-		loadImages()
-	})
+	owner, err := prepareOwnedInstance(launchCtx, paths.DataDir, loadImages)
 	launchCancel()
 	if err != nil {
 		failStartup(err)
@@ -147,6 +113,7 @@ func main() {
 		return
 	}
 	proxy.Configure(settings.ProxyMode, settings.ProxyURL)
+	mygo.Updater.SetHTTPClient(newSoftwareUpdateHTTPClient())
 	trackersPath := filepath.Join(paths.DataDir, "trackers.json")
 	savedList := trackers.Load(trackersPath)
 	engine, err := downloader.New(downloader.Config{
@@ -171,13 +138,6 @@ func main() {
 		failStartup(err)
 		return
 	}
-	if executable, executableErr := os.Executable(); executableErr == nil {
-		if err := s.restoreSoftwareFailure(executable); err != nil {
-			slog.Warn("read software update failure report", "error", err)
-		}
-	} else {
-		slog.Warn("locate executable for software update failure report", "error", executableErr)
-	}
 	s.ApplyAppearance = func(value string) { mygo.Theme.SetSource(mygo.ThemeSource(normalizeAppearance(value))) }
 	s.ApplyAppearance(s.Appearance)
 	if *origin != "" {
@@ -193,6 +153,7 @@ func main() {
 	}
 	quitting := false
 	s.Quit = func() { mygo.App.Quit() }
+	s.Relaunch = func() { mygo.App.Relaunch() }
 	mygo.App.OnBeforeQuit(func(e *mygo.QuitEvent) {
 		if !s.prepareAppQuit() {
 			e.PreventDefault()
@@ -201,6 +162,10 @@ func main() {
 		quitting = true
 		shutdownApp(s, cancel, kernel, engine)
 		slog.Info("stopped", "version", version)
+	})
+	mygo.App.OnQuit(func() {
+		// Release the data-directory lock before mygo.App.Relaunch starts the new process.
+		_ = owner.Close()
 	})
 	mygo.App.WhenReady(func() {
 		customWindowControls := runtime.GOOS == "windows"
@@ -391,15 +356,6 @@ func main() {
 			}
 		})
 		s.startAutomaticSoftwareCheck()
-		if executable, err := os.Executable(); err == nil {
-			if err := update.RefreshInstallationVersion(executable, version); err != nil {
-				slog.Warn("refresh installed version metadata", "error", err)
-			}
-		}
-		if err := update.NotifyReady(*readyAddress, *readyToken); err != nil {
-			slog.Error("post-update readiness handshake failed", "error", err)
-			s.SoftwareUpdate.StartupError = softwareText.startupError
-		}
 		s.preloadSearchCache()
 		s.refreshCatalog()
 		_ = os.WriteFile(filepath.Join(paths.DataDir, "ready"), []byte(version), 0644)

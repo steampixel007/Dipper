@@ -4,105 +4,127 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
-	"runtime"
+	"net/http"
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/markdown"
-	"github.com/steampixel007/Dipper/internal/update"
+	"github.com/steampixel007/Dipper/internal/proxy"
 )
 
-type softwareClient interface {
-	Check(context.Context, string, string, string) (update.Offer, error)
-	Download(context.Context, update.Offer, string, func(int64, int64)) (update.Download, error)
+type softwareRelease struct {
+	Version string
+	Notes   string
+	Date    time.Time
+	Install func(ctx context.Context, progress func(downloaded, total int64)) error
 }
 
-type softwareInstaller interface {
-	Commit() error
-	Abort()
+type softwareUpdater interface {
+	Enabled() bool
+	Check(ctx context.Context) (*softwareRelease, error)
+}
+
+type mygoSoftwareUpdater struct{}
+
+func (mygoSoftwareUpdater) Enabled() bool {
+	return mygo.Updater.Enabled()
+}
+
+func (mygoSoftwareUpdater) Check(ctx context.Context) (*softwareRelease, error) {
+	up, err := mygo.Updater.Check(ctx)
+	if err != nil || up == nil {
+		return nil, err
+	}
+	return &softwareRelease{
+		Version: up.Version,
+		Notes:   up.Notes,
+		Date:    up.Date,
+		Install: up.Install,
+	}, nil
+}
+
+func newSoftwareUpdateHTTPClient() *http.Client {
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.Proxy = proxy.Func
+	return &http.Client{Transport: transport}
 }
 
 type softwareUpdate struct {
-	Busy         bool
-	Available    bool
-	Development  bool
-	Manual       bool
-	Installing   bool
-	Committed    bool
-	Offer        update.Offer
-	Downloaded   update.Download
-	Installer    softwareInstaller
-	Status       string
-	Error        string
-	StartupError string
-	Progress     int64
-	Total        int64
-	Dialog       bool
-	revision     uint64
-	cancel       context.CancelFunc
-}
-
-func (s *State) restoreSoftwareFailure(executable string) error {
-	report, err := update.ConsumeFailureReport(executable)
-	switch {
-	case report != "":
-		s.SoftwareUpdate.StartupError = report
-	case err != nil:
-		s.SoftwareUpdate.StartupError = softwareText.startupError
-	}
-	return err
+	Busy      bool
+	Available bool
+	Installed bool
+	Manual    bool
+	Release   softwareRelease
+	Status    string
+	Error     string
+	Progress  int64
+	Total     int64
+	Dialog    bool
+	revision  uint64
+	cancel    context.CancelFunc
 }
 
 var softwareText = struct {
-	title, current, automatic, automaticDetail, check, checking, latest, available         string
-	failed, download, downloading, cancel, cancelled, ready, install, installing           string
-	retry, notes, installLater, manualInstall, manualDetail, disabled                      string
-	development, unavailable, preferenceError, networkAdvice, downloadError                string
-	openError, installError, unchanged, noNotes, archiveDetail, debianDetail, startupError string
-	preparing, startBlocked, handshakeRejected, manualWindows, manualMac, manualLinux      string
-	autoDownload, autoDownloadDetail, downloadedRestart, downloadPreferenceError           string
+	title, current, automatic, check, checking, latest, available           string
+	failed, download, downloading, cancel, cancelled, ready, install        string
+	retry, notes, installLater, disabled, development, unavailable          string
+	preferenceError, networkAdvice, downloadError, unchanged, noNotes       string
+	installDetail, autoDownload, downloadedRestart, downloadPreferenceError string
 }{
 	title: "软件更新", current: "当前版本", automatic: "启动后自动检查",
-	automaticDetail: "每天最多检查一次，只使用稳定版本；自动检查失败不会打扰你。",
-	check:           "立即检查", checking: "正在检查…", latest: "已是最新版本。",
+	check: "立即检查", checking: "正在检查…", latest: "已是最新版本。",
 	available: "发现新版本 ", failed: "检查失败", download: "下载更新",
 	downloading: "正在下载并校验…", cancel: "取消下载", cancelled: "已取消，旧版本未改动。",
-	ready: "更新已下载并校验，点击“重启更新”完成安装。", install: "重启更新",
-	installing: "正在退出并安装更新…", retry: "重试", notes: "更新说明",
-	installLater: "稍后", manualInstall: "打开安装包",
-	manualDetail: "下载已校验。请按安装包提示完成更新；Dipper 不会静默执行安装器。",
-	disabled:     "开发版不自动检查；手动检查可选择切换到官方稳定版，无法比较新旧。",
-	development:  "开发版", unavailable: "更新检查暂不可用。",
-	preferenceError: "自动检查设置保存失败：", networkAdvice: "。请检查网络和代理设置后重试。",
-	downloadError: "下载或校验失败：", openError: "无法打开安装包：", installError: "无法开始安装：",
-	unchanged:               "。请检查目录写入权限或关闭占用程序后重试，旧版本未被改动。",
+	ready: "更新已就绪，点击“重启更新”立即生效，或下次打开时自动生效。", install: "重启更新",
+	retry: "重试", notes: "更新说明", installLater: "稍后",
+	disabled:                "开发版不支持应用内更新。",
+	development:             "开发版",
+	unavailable:             "当前安装方式不支持应用内更新，请通过系统包管理器或官方发布页更新。",
+	preferenceError:         "自动检查设置保存失败：",
+	networkAdvice:           "。请检查网络和代理设置后重试。",
+	downloadError:           "下载或安装失败：",
+	unchanged:               "。请检查网络、代理或目录写入权限后重试，旧版本未被改动。",
 	noNotes:                 "此版本没有附加说明。",
-	archiveDetail:           "确认后会保存当前状态、退出并替换程序文件，再自动启动；追番、下载和设置保留。程序所在目录需要可写。启动失败时可能保留旧程序备份，但不会回退用户数据。请先阅读版本说明。",
-	debianDetail:            "确认后会保存当前状态、退出并由系统包管理器安装更新，再自动启动；追番、下载和设置保留。系统会要求授权安装。启动失败时需通过系统包管理器恢复，不支持直接回滚程序；用户数据不会回退。请先阅读版本说明。",
-	startupError:            "软件更新启动确认失败，请保留旧程序备份并检查日志。",
-	preparing:               "正在准备更新助手…",
-	startBlocked:            "软件更新仍在进行，请稍后重新打开 Dipper：",
-	handshakeRejected:       "软件更新交接验证失败：",
-	manualWindows:           "请保存工作并退出 Dipper，再按官方安装包提示完成安装。不会自动运行安装器。",
-	manualMac:               "下载官方安装包后，按提示完成安装。",
-	manualLinux:             "下载官方安装包后，按提示完成安装。",
+	installDetail:           "下载并校验签名后会直接更新程序文件；确认重启时将保存当前状态并自动重新打开，追番、下载和设置保留。",
 	autoDownload:            "自动下载更新",
-	autoDownloadDetail:      "发现新版本后后台下载并校验，完成后提示重启更新；关闭时可手动下载。",
-	downloadedRestart:       "新版本 %s 已下载，点击重启更新",
+	downloadedRestart:       "新版本 %s 已就绪，点击重启更新",
 	downloadPreferenceError: "自动下载设置保存失败：",
 }
 
+func isDevVersion(value string) bool {
+	value = strings.TrimSpace(value)
+	return value == "" || value == "dev" || value == "(devel)"
+}
+
+func displayVersionTag(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return ""
+	}
+	if strings.HasPrefix(value, "v") || strings.HasPrefix(value, "V") {
+		return "v" + value[1:]
+	}
+	return "v" + value
+}
+
 func updateVersionLabel(value string) string {
-	if update.Development(value) {
+	if isDevVersion(value) {
 		return softwareText.development
 	}
 	return value
 }
 
-func (s *State) softwareAutomatic() bool {
-	return s.SoftwareAuto
+func (s *State) softwareUpdaterAvailable() bool {
+	return s.SoftwareUpdater != nil && s.SoftwareUpdater.Enabled()
+}
+
+func (s *State) softwareUnavailableMessage() string {
+	if isDevVersion(version) {
+		return softwareText.disabled
+	}
+	return softwareText.unavailable
 }
 
 func (s *State) setSoftwareAutomatic(value bool) {
@@ -116,18 +138,22 @@ func (s *State) setSoftwareAutomatic(value bool) {
 	}
 }
 
+func (s *State) setSoftwareAutoDownload(value bool) {
+	previous := s.SoftwareAutoDownload
+	s.SoftwareAutoDownload = value
+	if err := s.savePreferences(); err != nil {
+		s.SoftwareAutoDownload = previous
+		s.SaveError = softwareText.downloadPreferenceError + err.Error()
+	} else {
+		s.SaveError = ""
+	}
+}
+
 func (s *State) startAutomaticSoftwareCheck() {
-	if s.SoftwareUpdate.Busy {
+	if s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installed {
 		return
 	}
-	if s.softwareRestartReady() {
-		return
-	}
-	if s.SoftwarePending != nil {
-		s.restoreSoftwarePending()
-		return
-	}
-	if !s.softwareAutomatic() || update.Development(version) || s.SoftwareClient == nil {
+	if !s.SoftwareAuto || !s.softwareUpdaterAvailable() {
 		return
 	}
 	now := time.Now()
@@ -150,54 +176,41 @@ func (s *State) checkSoftware(manual bool) {
 	if s.SoftwareUpdate.Busy {
 		return
 	}
-	if s.softwareRestartReady() && s.SoftwarePending != nil {
-		if s.validateSoftwarePending(s.SoftwarePending) == nil {
-			if manual {
-				s.SoftwareUpdate.Dialog = true
-			}
-			return
-		}
-		s.discardInvalidSoftwarePending(s.SoftwarePending)
-	}
-	if s.SoftwareClient == nil {
+	if s.SoftwareUpdate.Installed {
 		if manual {
-			s.SoftwareUpdate.Available = false
-			s.SoftwareUpdate.Offer = update.Offer{}
-			s.setSoftwareError(softwareText.unavailable)
+			s.SoftwareUpdate.Dialog = true
 		}
 		return
 	}
-	s.discardSoftwareDownload()
+	if !s.softwareUpdaterAvailable() {
+		if manual {
+			s.SoftwareUpdate.Available = false
+			s.SoftwareUpdate.Release = softwareRelease{}
+			s.setSoftwareStatus(s.softwareUnavailableMessage())
+			s.SoftwareUpdate.Dialog = true
+		}
+		return
+	}
+	s.cancelSoftwareOperation()
 	if s.softwareNotesMarkdown != nil {
 		s.softwareNotesMarkdown.Anchor = ""
 	}
-	startupError := s.SoftwareUpdate.StartupError
 	revision := s.SoftwareUpdate.revision
 	ctx, cancel := context.WithTimeout(s.Ctx, 2*time.Minute)
-	s.SoftwareUpdate = softwareUpdate{Busy: true, Manual: manual, cancel: cancel, Status: softwareText.checking, revision: revision, StartupError: startupError}
+	s.SoftwareUpdate = softwareUpdate{
+		Busy:     true,
+		Manual:   manual,
+		Dialog:   manual,
+		Status:   softwareText.checking,
+		revision: revision,
+		cancel:   cancel,
+	}
 	if !manual {
 		s.SoftwareUpdate.Status = ""
 	}
-	if manual {
-		s.SoftwareUpdate.Dialog = true
-	}
-	client := s.SoftwareClient
-	executable := s.SoftwareExecutable
-	installationOffer := s.softwareInstallationOffer()
-	platform := s.Platform
-	if platform == "" {
-		platform = runtime.GOOS
-	}
+	updater := s.SoftwareUpdater
 	go func() {
-		offer, err := client.Check(ctx, version, platform, runtime.GOARCH)
-		if err == nil && offer.Available && executable != nil {
-			path, pathErr := executable()
-			if pathErr != nil {
-				err = pathErr
-			} else {
-				offer, err = installationOffer(ctx, offer, path, platform)
-			}
-		}
+		rel, err := updater.Check(ctx)
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -208,24 +221,34 @@ func (s *State) checkSoftware(manual bool) {
 			cancel()
 			s.SoftwareUpdate.Busy = false
 			s.SoftwareUpdate.cancel = nil
-			s.SoftwareUpdate.Offer = offer
+			if errors.Is(err, mygo.ErrUpdatesDisabled) {
+				s.SoftwareUpdate.Available = false
+				s.SoftwareUpdate.Release = softwareRelease{}
+				if manual {
+					s.setSoftwareStatus(s.softwareUnavailableMessage())
+				} else {
+					s.setSoftwareStatus("")
+				}
+				return
+			}
 			if err != nil {
 				s.softwareCheckFailed(manual, err)
 				return
 			}
-			s.SoftwareUpdate.Development = offer.Development
-			s.SoftwareUpdate.Available = offer.Available
-			switch {
-			case offer.Development:
-				s.setSoftwareStatus(softwareText.disabled)
-			case offer.Available:
-				s.setSoftwareStatus(softwareText.available + offer.Release.Tag)
-			case manual:
-				s.setSoftwareStatus(softwareText.latest)
-			default:
-				s.setSoftwareStatus("")
+			if rel == nil || strings.TrimSpace(rel.Version) == "" {
+				s.SoftwareUpdate.Available = false
+				s.SoftwareUpdate.Release = softwareRelease{}
+				if manual {
+					s.setSoftwareStatus(softwareText.latest)
+				} else {
+					s.setSoftwareStatus("")
+				}
+				return
 			}
-			if !manual && s.SoftwareAutoDownload && s.softwarePersistent(offer) && offer.Available {
+			s.SoftwareUpdate.Available = true
+			s.SoftwareUpdate.Release = *rel
+			s.setSoftwareStatus(softwareText.available + displayVersionTag(rel.Version))
+			if !manual && s.SoftwareAutoDownload && rel.Install != nil {
 				s.startSoftwareDownload(false)
 			}
 		})
@@ -244,10 +267,9 @@ func (s *State) setSoftwareError(message string) {
 
 func (s *State) softwareCheckFailed(manual bool, err error) {
 	s.SoftwareUpdate.Available = false
-	s.SoftwareUpdate.Offer = update.Offer{}
-	message := softwareText.failed + "：" + err.Error() + softwareText.networkAdvice
+	s.SoftwareUpdate.Release = softwareRelease{}
 	if manual {
-		s.setSoftwareError(message)
+		s.setSoftwareError(softwareText.failed + "：" + err.Error() + softwareText.networkAdvice)
 	} else {
 		s.setSoftwareStatus("")
 	}
@@ -258,45 +280,25 @@ func (s *State) downloadSoftware() {
 }
 
 func (s *State) startSoftwareDownload(manual bool) {
-	if !s.SoftwareUpdate.Available || s.SoftwareUpdate.Busy || s.SoftwareClient == nil {
+	if !s.SoftwareUpdate.Available || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installed || s.SoftwareUpdate.Release.Install == nil {
 		return
 	}
-	if s.SoftwarePending != nil && s.softwareRestartReady() {
-		if s.validateSoftwarePending(s.SoftwarePending) == nil {
-			return
-		}
-		s.discardInvalidSoftwarePending(s.SoftwarePending)
-	}
-	offer := s.SoftwareUpdate.Offer
-	s.discardSoftwareDownload()
+	s.cancelSoftwareOperation()
 	ctx, cancel := context.WithTimeout(s.Ctx, 45*time.Minute)
 	s.SoftwareUpdate.Busy = true
 	s.SoftwareUpdate.Manual = manual
 	s.SoftwareUpdate.cancel = cancel
-	s.setSoftwareStatus(softwareText.downloading)
 	s.SoftwareUpdate.Progress = 0
-	s.SoftwareUpdate.Total = offer.Package.Size
-	s.SoftwareUpdate.revision++
+	s.SoftwareUpdate.Total = 0
+	if manual {
+		s.setSoftwareStatus(softwareText.downloading)
+	}
 	revision := s.SoftwareUpdate.revision
-	client := s.SoftwareClient
-	persistent := s.softwarePersistent(offer)
+	rel := s.SoftwareUpdate.Release
 	go func() {
 		lastReport := time.Time{}
-		directory := os.TempDir()
-		if persistent {
-			var err error
-			directory, err = s.softwareUpdateRoot()
-			if err != nil {
-				s.Update(func() { s.softwareDownloadFailed(revision, err) })
-				return
-			}
-		}
-		if err := os.MkdirAll(directory, 0700); err != nil {
-			s.Update(func() { s.softwareDownloadFailed(revision, err) })
-			return
-		}
-		download, err := client.Download(ctx, offer, directory, func(done, total int64) {
-			if time.Since(lastReport) < 200*time.Millisecond {
+		err := rel.Install(ctx, func(done, total int64) {
+			if time.Since(lastReport) < 200*time.Millisecond && done < total {
 				return
 			}
 			lastReport = time.Now()
@@ -307,69 +309,36 @@ func (s *State) startSoftwareDownload(manual bool) {
 				s.SoftwareUpdate.Progress, s.SoftwareUpdate.Total = done, total
 			})
 		})
-		if err == nil && persistent {
-			err = s.validateSoftwarePending(&softwarePending{Offer: offer, Download: download})
-		}
-		if err != nil && persistent {
-			s.removeSoftwarePending(&softwarePending{Download: download})
-			download = update.Download{}
-		}
-		if !persistent && download.Directory != "" {
-			context.AfterFunc(s.Ctx, func() { os.RemoveAll(download.Directory) })
-		}
 		if ctx.Err() != nil {
-			if persistent {
-				s.removeSoftwarePending(&softwarePending{Download: download})
-			} else {
-				os.RemoveAll(download.Directory)
-			}
-			download = update.Download{}
 			err = ctx.Err()
 		}
 		s.Update(func() {
 			if revision != s.SoftwareUpdate.revision || s.Ctx.Err() != nil {
-				if persistent {
-					s.removeSoftwarePending(&softwarePending{Download: download})
-				} else {
-					os.RemoveAll(download.Directory)
-				}
 				return
 			}
 			cancel()
 			s.SoftwareUpdate.Busy = false
 			s.SoftwareUpdate.cancel = nil
 			if err != nil {
-				s.softwareDownloadFailed(revision, err)
+				s.softwareDownloadFailed(manual, err)
 				return
 			}
-			if persistent {
-				pending := &softwarePending{Offer: offer, Download: download}
-				s.SoftwarePending = pending
-				if err := s.savePreferences(); err != nil {
-					s.SoftwarePending = nil
-					s.removeSoftwarePending(pending)
-					s.softwareDownloadFailed(revision, err)
-					return
-				}
+			s.SoftwareUpdate.Installed = true
+			if s.SoftwareUpdate.Total > 0 {
+				s.SoftwareUpdate.Progress = s.SoftwareUpdate.Total
 			}
-			s.SoftwareUpdate.Downloaded = download
 			s.setSoftwareStatus(softwareText.ready)
-			s.SoftwareUpdate.Progress, s.SoftwareUpdate.Total = offer.Package.Size, offer.Package.Size
 		})
 	}()
 }
 
-func (s *State) softwareDownloadFailed(revision uint64, err error) {
-	if revision != s.SoftwareUpdate.revision || s.Ctx.Err() != nil {
-		return
-	}
-	s.SoftwareUpdate.Busy = false
-	if s.SoftwareUpdate.cancel != nil {
-		s.SoftwareUpdate.cancel()
-		s.SoftwareUpdate.cancel = nil
-	}
+func (s *State) softwareDownloadFailed(manual bool, err error) {
 	if errors.Is(err, context.Canceled) {
 		s.setSoftwareStatus(softwareText.cancelled)
+		return
+	}
+	if !manual {
+		s.setSoftwareStatus(softwareText.available + displayVersionTag(s.SoftwareUpdate.Release.Version))
 		return
 	}
 	s.setSoftwareError(softwareText.downloadError + err.Error() + softwareText.unchanged)
@@ -381,163 +350,39 @@ func (s *State) cancelSoftwareOperation() {
 		s.SoftwareUpdate.cancel()
 		s.SoftwareUpdate.cancel = nil
 	}
-	if s.SoftwareUpdate.Installer != nil && !s.SoftwareUpdate.Committed {
-		s.SoftwareUpdate.Installer.Abort()
-		s.SoftwareUpdate.Installer = nil
-	}
-}
-
-func (s *State) discardSoftwareDownload() {
-	s.cancelSoftwareOperation()
-	if s.SoftwareUpdate.Downloaded.Directory != "" {
-		os.RemoveAll(s.SoftwareUpdate.Downloaded.Directory)
-		s.SoftwareUpdate.Downloaded = update.Download{}
-	}
 }
 
 func (s *State) cancelSoftwareDownload() {
 	if !s.SoftwareUpdate.Busy {
 		return
 	}
-	if s.SoftwareUpdate.Installing {
-		s.abortSoftwareUpdate()
-		return
-	}
-	s.discardSoftwareDownload()
+	s.cancelSoftwareOperation()
 	s.SoftwareUpdate.Busy = false
 	s.setSoftwareStatus(softwareText.cancelled)
 }
 
-func (s *State) installSoftware() {
-	if s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installing || s.Busy {
+func (s *State) relaunchSoftware() {
+	if s.SoftwareUpdate.Busy || !s.SoftwareUpdate.Installed || s.Busy {
 		return
 	}
-	switch {
-	case s.softwareRestartReady():
-		if !s.saveBeforeClose() {
-			s.restoreAfterQuitVeto()
-			return
-		}
-		if s.SoftwareExecutable == nil {
-			s.setSoftwareError(softwareText.unavailable)
-			return
-		}
-		executable, err := s.SoftwareExecutable()
-		if err != nil {
-			s.setSoftwareError(softwareText.installError + err.Error())
-			return
-		}
-		ctx, cancel := context.WithTimeout(s.Ctx, 20*time.Second)
-		s.SoftwareUpdate.revision++
-		revision := s.SoftwareUpdate.revision
-		s.SoftwareUpdate.cancel = cancel
-		s.SoftwareUpdate.Busy = true
-		s.SoftwareUpdate.Installing = true
-		s.setSoftwareStatus(softwareText.preparing)
-		downloaded := s.SoftwareUpdate.Downloaded
-		pending := s.SoftwarePending
-		prepare := s.PrepareSoftware
-		if prepare == nil {
-			prepare = func(ctx context.Context, target string, downloaded update.Download, args []string) (softwareInstaller, error) {
-				return update.PrepareUpdate(ctx, target, downloaded, args)
-			}
-		}
-		args := append([]string(nil), os.Args[1:]...)
-		go func() {
-			var installer softwareInstaller
-			var err error
-			invalidPending := false
-			if pending != nil {
-				err = s.validateSoftwarePending(pending)
-				invalidPending = err != nil
-			}
-			if err == nil {
-				installer, err = prepare(ctx, executable, downloaded, args)
-			}
-			if err != nil && ctx.Err() == nil && pending != nil {
-				invalidPending = s.validateSoftwarePending(pending) != nil
-			}
-			if installer != nil {
-				context.AfterFunc(s.Ctx, installer.Abort)
-			}
-			if ctx.Err() != nil {
-				if installer != nil {
-					installer.Abort()
-				}
-				installer = nil
-				err = ctx.Err()
-			}
-			s.Update(func() {
-				cancel()
-				if revision != s.SoftwareUpdate.revision || s.Ctx.Err() != nil {
-					if installer != nil {
-						installer.Abort()
-					}
-					return
-				}
-				s.SoftwareUpdate.cancel = nil
-				s.SoftwareUpdate.Busy = false
-				if err != nil {
-					s.SoftwareUpdate.Installing = false
-					s.setSoftwareError(softwareText.installError + err.Error() + softwareText.unchanged)
-					if invalidPending {
-						s.discardInvalidSoftwarePending(pending)
-					}
-					return
-				}
-				s.SoftwareUpdate.Installer = installer
-				s.setSoftwareStatus(softwareText.installing)
-				if s.Quit != nil {
-					s.Quit()
-				}
-			})
-		}()
-	case s.SoftwareUpdate.Downloaded.Package != "":
-		if s.OpenSoftwareFile == nil {
-			return
-		}
-		if err := update.VerifyDownload(s.SoftwareUpdate.Downloaded); err != nil {
-			s.setSoftwareError(softwareText.openError + err.Error())
-			return
-		}
-		if err := s.OpenSoftwareFile(s.SoftwareUpdate.Downloaded.Package); err != nil {
-			s.setSoftwareError(softwareText.openError + err.Error())
-			return
-		}
-		s.setSoftwareStatus(softwareText.manualDetail)
+	if !s.saveBeforeClose() {
+		s.restoreAfterQuitVeto()
+		return
 	}
-}
-
-func (s *State) commitSoftwareUpdate() bool {
-	if s.SoftwareUpdate.Installer == nil || !s.SoftwareUpdate.Installing {
-		s.abortSoftwareUpdate()
-		return true
+	if s.Relaunch != nil {
+		s.Relaunch()
+	} else if s.Quit != nil {
+		s.Quit()
 	}
-	if err := s.SoftwareUpdate.Installer.Commit(); err != nil {
-		s.SoftwareUpdate.Installer.Abort()
-		s.SoftwareUpdate.Installer = nil
-		s.SoftwareUpdate.Installing = false
-		s.setSoftwareError(softwareText.installError + err.Error() + softwareText.unchanged)
-		return false
-	}
-	s.SoftwareUpdate.Committed = true
-	return true
 }
 
 func (s *State) abortSoftwareUpdate() {
-	if s.SoftwareUpdate.Committed {
+	if !s.SoftwareUpdate.Busy {
 		return
 	}
-	wasBusy := s.SoftwareUpdate.Busy
-	wasInstalling := s.SoftwareUpdate.Installing
 	s.cancelSoftwareOperation()
 	s.SoftwareUpdate.Busy = false
-	if wasInstalling {
-		s.SoftwareUpdate.Installing = false
-	}
-	if wasBusy || wasInstalling {
-		s.setSoftwareStatus(softwareText.cancelled)
-	}
+	s.setSoftwareStatus(softwareText.cancelled)
 }
 
 func (s *State) openSoftwareUpdateDialog(triggerKey string, origin ui.Rect, keyboard bool) {
@@ -553,22 +398,14 @@ func (s *State) closeSoftwareUpdateDialog() {
 func (s *State) softwareNotice(c *ui.Context) {
 	motion := &s.softwareNoticeMotion
 	motion.returnTo = ui.Rect{}
-	tag := s.SoftwareUpdate.Offer.Release.Tag
-	if !s.SoftwareUpdate.Available {
-		tag = ""
+	tag := ""
+	if s.SoftwareUpdate.Available {
+		tag = displayVersionTag(s.SoftwareUpdate.Release.Version)
 	}
 	if tag != motion.labelText {
 		motion.labelText, motion.sourceLabel = tag, attachedPanelLabel{}
 	}
-	if !s.SoftwareUpdate.Available && s.SoftwareUpdate.StartupError == "" {
-		s.clearReducedReveal("software-notice-banner")
-		return
-	}
-	message := s.SoftwareUpdate.StartupError
-	if s.SoftwareUpdate.Available {
-		message = softwareText.available + s.SoftwareUpdate.Offer.Release.Tag
-	}
-	if message == "" {
+	if tag == "" {
 		s.clearReducedReveal("software-notice-banner")
 		return
 	}
@@ -587,12 +424,12 @@ func (s *State) softwareNotice(c *ui.Context) {
 		s.openSoftwareUpdateDialog("open-software-update", origin, btn.FocusVisible())
 	}
 	var openBtn ui.Element
-	if s.SoftwarePending != nil && s.softwareRestartReady() {
+	if s.SoftwareUpdate.Installed {
 		banner.Children(func() {
-			restartText := fmt.Sprintf(softwareText.downloadedRestart, s.SoftwareUpdate.Offer.Release.Tag)
-			restart := compactQuiet(c, "restart-software-update", restartText, s.installSoftware).
+			restartText := fmt.Sprintf(softwareText.downloadedRestart, tag)
+			restart := compactQuiet(c, "restart-software-update", restartText, s.relaunchSoftware).
 				TextColor(pal.accentInk).
-				Disabled(s.Busy || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installing)
+				Disabled(s.Busy || s.SoftwareUpdate.Busy)
 			if !restart.Hovered() {
 				restart.Background(pal.accentWash)
 			}
@@ -602,12 +439,11 @@ func (s *State) softwareNotice(c *ui.Context) {
 			})
 		})
 	} else {
+		message := softwareText.available + tag
 		banner.Children(func() {
 			text := ui.Text(c, message).FontSize(font.Size).FontWeight(font.Weight).TextColor(pal.ink).LineHeight(1.5).Grow(1).MinWidth(0)
 			font.LineHeight = 1.5
-			if tag != "" {
-				motion.captureSourceLabel(text.Background(pal.accentWash), message, tag, font, 0, 0)
-			}
+			motion.captureSourceLabel(text.Background(pal.accentWash), message, tag, font, 0, 0)
 			openBtn = compactQuiet(c, "open-software-update", softwareText.notes, func() {
 				openFromNotice(openBtn)
 			})
@@ -656,7 +492,7 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 						}).Disabled(s.Busy || s.SoftwareUpdate.Busy)
 					})
 				})
-				if update.Development(version) {
+				if isDevVersion(version) {
 					caption(c, softwareText.disabled)
 				}
 			})
@@ -672,16 +508,6 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 				} else {
 					s.clearReducedReveal("software-update-status-settings")
 				}
-				if s.SoftwareUpdate.StartupError != "" {
-					startupErr := ui.Box(c.Key("software-update-startup-error-settings")).FillWidth().
-						Transition(s.collapseShiftTransition(c)).
-						Children(func() {
-							ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-						})
-					s.applyReducedReveal(c, "software-update-startup-error-settings", startupErr)
-				} else {
-					s.clearReducedReveal("software-update-startup-error-settings")
-				}
 				s.softwareUpdateProgress(c, "settings")
 				ui.Row(c.Key("software-update-actions")).Wrap().Gap(12).Transition(s.panelPositionTransition(c)).Children(func() {
 					var checkBtn ui.Element
@@ -693,14 +519,12 @@ func (s *State) softwareUpdateSettings(c *ui.Context) {
 					switch {
 					case s.SoftwareUpdate.Busy:
 						quiet(c, "software-cancel", softwareText.cancel, s.cancelSoftwareDownload)
-					case s.softwareRestartReady():
-						primary(c, "software-install", softwareText.install, s.installSoftware).Disabled(s.Busy || s.SoftwareUpdate.Installing)
-					case s.SoftwareUpdate.Downloaded.Package != "":
-						primary(c, "software-open-installer", softwareText.manualInstall, s.installSoftware).Disabled(s.Busy)
-					case s.SoftwareUpdate.Available && !s.SoftwareUpdate.Installing:
+					case s.SoftwareUpdate.Installed:
+						primary(c, "software-install", softwareText.install, s.relaunchSoftware).Disabled(s.Busy)
+					case s.SoftwareUpdate.Available:
 						primary(c, "software-download", softwareText.download, s.downloadSoftware).Disabled(s.Busy)
 					}
-					if s.SoftwareUpdate.Offer.Release.Tag != "" {
+					if s.SoftwareUpdate.Release.Version != "" {
 						var notesBtn ui.Element
 						notesBtn = quiet(c, "software-notes", softwareText.notes, func() {
 							s.openSoftwareUpdateDialog("software-notes", notesBtn.Bounds(), notesBtn.FocusVisible())
@@ -730,20 +554,18 @@ func softwareNotesTheme(c *ui.Context) *markdown.Theme {
 		muted, border = c.Theme().TextMuted, c.Theme().Border
 	}
 	return &markdown.Theme{
-		FontSize:     textSize(c, textBody),
-		Font:         uiFontFamily,
-		LineHeight:   1.5,
-		Text:         pal.ink,
-		Muted:        muted,
-		Link:         pal.accentInk,
-		LinkWeight:   500,
-		Strong:       pal.ink,
-		StrongWeight: 600,
-		Code:         pal.ink,
-		// Sunken tint keeps inline code legible on dialogSurface in both light and dark themes.
+		FontSize:       textSize(c, textBody),
+		Font:           uiFontFamily,
+		LineHeight:     1.5,
+		Text:           pal.ink,
+		Muted:          muted,
+		Link:           pal.accentInk,
+		LinkWeight:     500,
+		Strong:         pal.ink,
+		StrongWeight:   600,
+		Code:           pal.ink,
 		CodeBackground: pal.sunken,
 		CodeSize:       0.875,
-		// Scale headings below the 24 DIP dialog title while keeping H6 at the 14 DIP floor.
 		Headings: [6]markdown.HeadingStyle{
 			{Size: 1.25, Weight: 700, Color: pal.ink, Top: 1.0, Bottom: 0.4},
 			{Size: 1.125, Weight: 600, Color: pal.ink, Top: 0.9, Bottom: 0.35},
@@ -803,8 +625,8 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		}
 		s.clearReducedReveal("software-update-release-body")
 		s.clearReducedReveal("software-update-status-dialog")
-		s.clearReducedReveal("software-update-startup-error-dialog")
 		s.clearReducedReveal("software-update-progress-dialog")
+		s.clearReducedReveal("software-update-detail-dialog")
 		s.clearReducedReveal("software-update-error-dialog")
 	}
 	s.modalDialogHost(c, "software-update", nav, open, s.closeSoftwareUpdateDialog, func(backdrop, panel ui.Element, panelTransition ui.ElementTransition) {
@@ -814,21 +636,21 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 		}
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "software-update", "software-update-content", 620, radiusDialog, panelTransition, func() {
 			pageTitle(c, softwareText.title)
-			offer := s.SoftwareUpdate.Offer
-			if offer.Release.Tag != "" {
+			tag := displayVersionTag(s.SoftwareUpdate.Release.Version)
+			if tag != "" {
 				releaseBody := ui.Column(c.Key("software-update-release-body")).FillWidth().Gap(16).
 					Transition(s.listBodyTransition(c, true)).
 					Children(func() {
-						tag := heading(c, offer.Release.Tag)
-						if measured && motion.labelText == offer.Release.Tag {
-							motion.measurePanelLabel(tag, offer.Release.Tag, ui.Font{
+						tagHeading := heading(c, tag)
+						if measured && motion.labelText == tag {
+							motion.measurePanelLabel(tagHeading, tag, ui.Font{
 								Family: c.Theme().Font, Size: textSize(c, textSection), Weight: 600, LineHeight: 1.35,
 							})
 						}
-						if offer.Available {
-							ui.Text(c, softwareText.available+updateVersionLabel(version)+" → "+offer.Release.Tag).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink)
+						if s.SoftwareUpdate.Available {
+							ui.Text(c, softwareText.available+updateVersionLabel(version)+" → "+tag).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink)
 						}
-						notes := strings.TrimSpace(offer.Release.Notes)
+						notes := strings.TrimSpace(s.SoftwareUpdate.Release.Notes)
 						if notes == "" {
 							ui.Text(c, softwareText.noNotes).FontSize(textSize(c, textBody)).LineHeight(1.5).TextColor(pal.ink).Selectable()
 						} else {
@@ -849,35 +671,10 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 			} else {
 				s.clearReducedReveal("software-update-status-dialog")
 			}
-			if s.SoftwareUpdate.StartupError != "" {
-				startupErr := ui.Box(c.Key("software-update-startup-error-dialog")).FillWidth().
-					Transition(s.collapseShiftTransition(c)).
-					Children(func() {
-						ui.Text(c, s.SoftwareUpdate.StartupError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)
-					})
-				s.applyReducedReveal(c, "software-update-startup-error-dialog", startupErr)
-			} else {
-				s.clearReducedReveal("software-update-startup-error-dialog")
-			}
 			s.softwareUpdateProgress(c, "dialog")
-			if s.softwareSelfUpdating(offer) {
-				detail := softwareText.archiveDetail
-				if softwareOfferMode(offer) == update.ModeDebian {
-					detail = softwareText.debianDetail
-				}
+			if s.SoftwareUpdate.Available {
 				box := ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
-					caption(c, detail).ContentTransition(s.contentTextTransition(c))
-				})
-				s.applyReducedReveal(c, "software-update-detail-dialog", box)
-			} else if offer.Available {
-				detail := softwareText.manualWindows
-				if s.Platform == "darwin" {
-					detail = softwareText.manualMac
-				} else if s.Platform == "linux" {
-					detail = softwareText.manualLinux
-				}
-				box := ui.Box(c.Key("software-update-detail-dialog")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
-					caption(c, detail).ContentTransition(s.contentTextTransition(c))
+					caption(c, softwareText.installDetail).ContentTransition(s.contentTextTransition(c))
 				})
 				s.applyReducedReveal(c, "software-update-detail-dialog", box)
 			} else {
@@ -899,19 +696,15 @@ func (s *State) softwareUpdateDialog(c *ui.Context) {
 			if s.SoftwareUpdate.Busy {
 				quiet(c, "software-dialog-cancel", softwareText.cancel, s.cancelSoftwareDownload)
 			}
-			if s.SoftwareUpdate.Available && !s.SoftwareUpdate.Busy && s.SoftwareUpdate.Downloaded.Package == "" {
+			if s.SoftwareUpdate.Available && !s.SoftwareUpdate.Busy && !s.SoftwareUpdate.Installed {
 				secondary(c, "software-dialog-download", softwareText.download, s.downloadSoftware).Disabled(s.Busy)
 			}
-			if s.softwareRestartReady() {
-				primary(c, "software-dialog-install", softwareText.install, s.installSoftware).Disabled(s.Busy || s.SoftwareUpdate.Installing)
-			} else if s.SoftwareUpdate.Downloaded.Package != "" {
-				primary(c, "software-dialog-open", softwareText.manualInstall, s.installSoftware).Disabled(s.Busy)
+			if s.SoftwareUpdate.Installed {
+				primary(c, "software-dialog-install", softwareText.install, s.relaunchSoftware).Disabled(s.Busy)
 			}
 			if s.SoftwareUpdate.Error != "" {
 				quiet(c, "software-retry", softwareText.retry, func() {
-					if s.SoftwareUpdate.Downloaded.Package != "" {
-						s.installSoftware()
-					} else if s.SoftwareUpdate.Available {
+					if s.SoftwareUpdate.Available {
 						s.downloadSoftware()
 					} else {
 						s.checkSoftware(true)

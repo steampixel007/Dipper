@@ -76,7 +76,6 @@ type preferences struct {
 	SourceOrigin           string
 	SoftwareAuto           *bool
 	SoftwareAutoDownload   bool
-	SoftwarePending        *softwarePending
 	SoftwareCheckedAt      time.Time
 	VersionLanguage        string
 	VersionPriority        string
@@ -301,7 +300,6 @@ func (s *State) loadPreferences() error {
 		return fmt.Errorf("应用线路设置：%w", err)
 	}
 	s.SourceRoute = s.sourceLabel(origin)
-	s.SoftwarePending = pref.SoftwarePending
 	s.SavedVersionLanguage = parseVersionLanguagePref(pref.VersionLanguage)
 	s.SavedVersionPriority = parseVersionPriorityPref(pref.VersionPriority)
 	s.VersionLanguage = s.SavedVersionLanguage
@@ -349,7 +347,6 @@ func (s *State) savePreferences() error {
 		SourceOrigin:           s.sourceOrigin(s.SourceRoute),
 		SoftwareAuto:           &automatic,
 		SoftwareAutoDownload:   s.SoftwareAutoDownload,
-		SoftwarePending:        s.SoftwarePending,
 		SoftwareCheckedAt:      s.SoftwareCheckedAt,
 		VersionLanguage:        versionLanguagePref(s.SavedVersionLanguage),
 		VersionPriority:        versionPriorityPref(s.SavedVersionPriority),

@@ -29,7 +29,7 @@ components, and interaction conventions are specified in
 | `indicator_motion.go` | Elastic shared-capsule indicator transitions with leading-edge stretch and 15% perpendicular compression |
 | `core_ui.go` | The bridge to `core`: subscriptions, tasks, settings |
 | `source_ui.go`, `history_cache.go` | The bridge to `source`: catalog, detail, bounded per-origin complete history LRU, covers |
-| `software_update_ui.go` | The software update settings card, release dialog, and update lifecycle |
+| `software_update_ui.go` | The `mygo.Updater` bridge, software update settings section, top-bar notice, and release dialog |
 | `covers.go`, `cover_disk.go` | Cover demand, decoding, and memory and disk caches |
 | `appearance.go` | Light/dark neutral palettes, accent tokens, control theme, and motion curves |
 | `typography.go` | Type scale (`>=14 DIP`, `24 DIP` page title), 4 DIP grid geometry, radius scale (`8–24 DIP` plus `4 DIP` concentric poster overlay), `720 DIP` settings width, button/dialog/scroll-edge helpers |
@@ -302,33 +302,26 @@ UI code reads `State` and calls `Update` to schedule a repaint, and never mutate
 without going through `Update`.
 
 Software update state is separate from anime-feed checks. `SoftwareAuto`,
-`SoftwareAutoDownload`, `SoftwarePending`, and `SoftwareCheckedAt` are saved in
+`SoftwareAutoDownload`, and `SoftwareCheckedAt` are saved in
 `preferences.json`; the timestamp limits automatic release checks to once per
-day. Automatic downloads are opt-in and apply only to release Windows portable
-offers. The release client uses the same proxy transport as the
-rest of the app. A check or download carries a revision and cancellation pair,
-and a stale result is dropped. Automatic failures are quiet; manual failures
-show the error and a retry action. A discovered update is a nonblocking top-bar
-notice until the user opens and confirms it. With automatic downloads enabled,
-an automatic check starts a verified background download without opening a
-dialog. Its completed notice calls `installSoftware` directly when clicked;
-preparation and graceful-quit vetoes retain a retryable download. The software
-update dialog renders non-empty release notes with MyGo's `ui/markdown` view
-styled to the active palette and text scale, scrolling `#` heading anchors in
-place, routing external links through `openExternalURL`, and keeping remote
-images unrequested.
-The top-bar notice carries its version label and measured banner surface into
-the release notes dialog. The notice's restart action still installs directly.
-
-`software_update_pending.go` restores completed portable downloads at startup,
-before the automatic-check and daily-throttle gates. It checks the version,
-current installation type, managed paths, and both package and executable
-hashes off the UI thread. Only the UI callback publishes the verified result.
-An obsolete, missing, or modified download is cleared from preferences and
-reclaimed only inside the managed update directory. Other settings saves keep
-pending metadata. Software fixture tests in `software_update_pending_test.go`
-cover these states, notice clicks through the full view, cancellation, and
-quiet failures without using the network or a real replacement helper.
+day. Update discovery, Ed25519 signature verification, delta/archive downloads,
+and in-place installation delegate to `mygo.Updater` with
+`mygo.Updater.SetHTTPClient` routed through `internal/proxy.Func`. A check or
+download carries a revision and cancellation pair, and a stale result is
+dropped. Automatic failures are quiet; manual failures show the error and a
+retry action. A discovered update is a nonblocking top-bar notice until the
+user opens and confirms it. With automatic downloads enabled, an automatic
+check downloads and installs the signed update in the background without
+opening a dialog, and its ready notice calls `relaunchSoftware` directly when
+clicked; save/quit vetoes restore the visible window and keep the installed
+update ready for relaunch or the next launch. The software update dialog
+renders non-empty release notes with MyGo's `ui/markdown` view styled to the
+active palette and text scale, scrolling `#` heading anchors in place, routing
+external links through `openExternalURL`, and keeping remote images
+unrequested. The top-bar notice carries its version label and measured banner
+surface into the release notes dialog. On `mygo.App.Relaunch()`, `OnBeforeQuit`
+flushes players and closes `core` and `downloader`, and `OnQuit` releases the
+single-instance lock before the new process starts.
 
 The Mikan origin is a saved preference, not core state: the window tests a new
 origin with one catalog probe before committing it, reuses that probed catalog

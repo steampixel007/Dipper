@@ -19,7 +19,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
-	"github.com/steampixel007/Dipper/internal/update"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -3456,7 +3455,7 @@ func TestUIBannersAndConditionalSettingsCollapseContinuity(t *testing.T) {
 
 		// Show softwareNotice below SaveError, then clear SaveError so softwareNotice and page-host glide upward smoothly.
 		s.SoftwareUpdate.Available = true
-		s.SoftwareUpdate.Offer.Release.Tag = "v9.0.0"
+		s.SoftwareUpdate.Release.Version = "9.0.0"
 		tt.Frame()
 		tt.Advance(750 * time.Millisecond)
 		twoBannerY := renderedCenterY(t, tt, "全部", lightPalette.canvas, 20)
@@ -5165,13 +5164,13 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		s.ReduceEffects = false
 		s.SoftwareUpdate = softwareUpdate{
 			Available: true,
-			Offer:     softwareOffer(),
+			Release:   softwareTestRelease(),
 		}
 		s.Appearance = appearanceLight
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(750 * time.Millisecond)
 		closedBaseImg := cloneImage(tt.Image())
-		tag := s.SoftwareUpdate.Offer.Release.Tag
+		tag := displayVersionTag(s.SoftwareUpdate.Release.Version)
 		messageBox := requireLayoutBound(t, tt, softwareText.available+tag, 1320, 860)
 		font := ui.Font{Family: uiFontFamily, Size: float32(textControl), Weight: 500, LineHeight: 1.5}
 		prefixWidth, _ := ui.ShapeText(softwareText.available, font, 0).Size()
@@ -5311,12 +5310,12 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		})
 		queue := make(chan func(), 8)
 		s.Update = func(fn func()) { queue <- fn }
-		s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
-		s.SoftwareClient = softwareClientFixture{
-			check: func(context.Context) (update.Offer, error) {
-				offer := softwareOffer()
-				offer.Release.Notes = "## 更新亮点\n\n- 通知条与更新面板连续展开\n- 焦点接力与回返"
-				return offer, nil
+		s.SoftwareUpdater = softwareUpdaterFixture{
+			enabled: true,
+			check: func(context.Context) (*softwareRelease, error) {
+				rel := softwareTestRelease()
+				rel.Notes = "## 更新亮点\n\n- 通知条与更新面板连续展开\n- 焦点接力与回返"
+				return &rel, nil
 			},
 		}
 		tt := newTestUI(t, s.view, 1320, 860)
@@ -5401,7 +5400,7 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		s.ReduceEffects = false
 		s.SoftwareUpdate = softwareUpdate{
 			Available: true,
-			Offer:     softwareOffer(),
+			Release:   softwareTestRelease(),
 		}
 		tt := newTestUIWith(t, s.view, 1240, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(250 * time.Millisecond)
@@ -5465,7 +5464,7 @@ func TestUISoftwareUpdateNoticeToDialogContinuity(t *testing.T) {
 		rs.ReduceEffects = false
 		rs.SoftwareUpdate = softwareUpdate{
 			Available: true,
-			Offer:     softwareOffer(),
+			Release:   softwareTestRelease(),
 		}
 		rtt := newTestUIWith(t, rs.view, 1320, 860, ui.TesterOptions{Dark: true})
 		rtt.Advance(750 * time.Millisecond)
@@ -6945,7 +6944,7 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 	t.Run("top_notice_banner_expands_with_fast_start_slow_settle_exit", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
-		s.SoftwareUpdate = softwareUpdate{Available: true, Offer: softwareOffer()}
+		s.SoftwareUpdate = softwareUpdate{Available: true, Release: softwareTestRelease()}
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(350 * time.Millisecond)
 		if err := tt.Click(softwareText.notes); err != nil {
@@ -9001,13 +9000,13 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 		tt.Frame()
 		tt.Advance(200 * time.Millisecond)
 		s.SoftwareUpdate.Available = true
-		s.SoftwareUpdate.Offer = update.Offer{Available: true, Release: update.Release{Tag: "v9.9.9"}}
+		s.SoftwareUpdate.Release = softwareRelease{Version: "9.9.9"}
 		tt.Frame()
 		tt.Advance(45 * time.Millisecond)
-		detailMidRect := requireLayoutBound(t, tt, softwareText.manualWindows, 1280, 960)
+		detailMidRect := requireLayoutBound(t, tt, softwareText.installDetail, 1280, 960)
 		detailMid := cloneImage(tt.Image())
 		tt.Advance(160 * time.Millisecond)
-		detailSettledRect := requireLayoutBound(t, tt, softwareText.manualWindows, 1280, 960)
+		detailSettledRect := requireLayoutBound(t, tt, softwareText.installDetail, 1280, 960)
 		detailSettled := cloneImage(tt.Image())
 		if detailMidRect != detailSettledRect {
 			t.Fatalf("reduced-motion software-update-detail-dialog shifted bounds: mid=%+v settled=%+v", detailMidRect, detailSettledRect)

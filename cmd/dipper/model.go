@@ -8,7 +8,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
-	"github.com/steampixel007/Dipper/internal/update"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -144,7 +143,6 @@ type Saved struct {
 	CloseBehavior             string
 	SoftwareAuto              bool
 	SoftwareAutoDownload      bool
-	SoftwarePending           *softwarePending
 	SoftwareCheckedAt         time.Time
 	SavedVersionLanguage      core.SubtitleLanguage
 	SavedVersionPriority      versionPriority
@@ -498,11 +496,8 @@ type State struct {
 	trackerDialogNav               modalDialogNavigation
 	globalSearchDialogNav          modalDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
-	SoftwareClient                 softwareClient
-	SoftwareExecutable             func() (string, error)
-	SoftwareInstallationOffer      func(context.Context, update.Offer, string, string) (update.Offer, error)
-	OpenSoftwareFile               func(string) error
-	PrepareSoftware                func(context.Context, string, update.Download, []string) (softwareInstaller, error)
+	SoftwareUpdater                softwareUpdater
+	Relaunch                       func()
 }
 
 var seasons = []string{"冬", "春", "夏", "秋"}
