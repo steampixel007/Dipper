@@ -169,6 +169,8 @@ Dimensions without a scan suffix leave the scan mode unspecified. Only
 conflicting explicit scan modes make an otherwise identical resolution
 ambiguous. Subtitle codecs are deduplicated and sorted before they become
 part of a version signature, so label order does not affect matching.
+Specific Chinese script labels take precedence over a generic Chinese label
+when both describe the same release.
 
 `testdata/mikan-release-targeted.tsv` records the search term, anime ID, group
 ID and title for 53 additional Mikan search results collected on the same day.

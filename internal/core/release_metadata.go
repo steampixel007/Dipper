@@ -161,6 +161,8 @@ func enrichReleaseSubtitles(text string, version *ReleaseVersion) {
 		version.Language = SubtitleUnknown
 	} else if version.NoChineseSubtitles {
 		version.Language &^= SubtitleChinese | SubtitleSimplified | SubtitleTraditional
+	} else if version.Language&(SubtitleSimplified|SubtitleTraditional) != 0 {
+		version.Language &^= SubtitleChinese
 	}
 }
 
@@ -190,9 +192,6 @@ func subtitleWordLanguage(word string) SubtitleLanguage {
 	}
 	if hasASCIIWord(word, "en") || hasASCIIWord(word, "eng") {
 		language |= SubtitleEnglish
-	}
-	if language&(SubtitleSimplified|SubtitleTraditional) != 0 {
-		language &^= SubtitleChinese
 	}
 	return language
 }

@@ -189,6 +189,30 @@ func TestReleaseVersionMatchesReorderedSubtitleCodecs(t *testing.T) {
 	}
 }
 
+func TestReleaseVersionMatchesEquivalentChineseSubtitleLabels(t *testing.T) {
+	for _, test := range []struct {
+		short, long string
+		want        SubtitleLanguage
+	}{
+		{"简体字幕", "简体中文字幕", SubtitleSimplified},
+		{"繁体字幕", "繁体中文字幕", SubtitleTraditional},
+		{"简繁字幕", "简繁字幕][中文字幕", SubtitleSimplified | SubtitleTraditional},
+		{"中文字幕", "中文字幕", SubtitleChinese},
+	} {
+		firstTitle := "[组] 番剧 - 01 [1080p][" + test.short + "][英文字幕]"
+		nextTitle := "[组] 番剧 - 02 [1080p][" + test.long + "][英文字幕]"
+		first, next := ParseReleaseVersion(firstTitle), ParseReleaseVersion(nextTitle)
+		want := test.want | SubtitleEnglish
+		if first.Language != want || next.Language != want {
+			t.Errorf("%q and %q yielded %d and %d, want %d", test.short, test.long, first.Language, next.Language, want)
+		}
+		rule := Rule{Version: &first, VersionFormat: CurrentReleaseVersionFormat}
+		if !Match(nextTitle, rule).Matches || !MatchRelease(nextTitle, next, rule).Matches {
+			t.Errorf("version selected from %q did not match %q", test.short, test.long)
+		}
+	}
+}
+
 func TestReleaseMetadataTagsStayLiteral(t *testing.T) {
 	title := "[组] 番剧 [1920X1080][AVC High@L4.1][简日繁多语MKV][PGS][50FPS]"
 	tags := ReleaseTags(title)
