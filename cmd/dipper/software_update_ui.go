@@ -1,10 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
+	"crypto/subtle"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,6 +53,70 @@ func (mygoSoftwareUpdater) Check(ctx context.Context) (*softwareRelease, error) 
 
 func newSoftwareUpdateHTTPClient() *http.Client {
 	return proxy.NewHTTPClient(0)
+}
+
+// Legacy pre-mygo.Updater helpers launch the replacement binary with
+// --software-update-ready-address and --software-update-ready-token and wait
+// for both authorize and ready acknowledgements before committing the swap.
+func authorizeLegacyUpdateRestart(address, token string) error {
+	return legacyUpdateHandshake(address, token, "authorize:", "authorized")
+}
+
+func notifyLegacyUpdateReady(address, token string) error {
+	return legacyUpdateHandshake(address, token, "ready:", "accepted")
+}
+
+func legacyUpdateHandshake(address, token, prefix, expected string) error {
+	if address == "" && token == "" {
+		return nil
+	}
+	if !legacyUpdateLocalAddress(address) || !legacyUpdateToken(token) {
+		return errors.New("invalid updater restart authentication")
+	}
+	conn, err := net.DialTimeout("tcp4", address, 5*time.Second)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := fmt.Fprintln(conn, prefix+token); err != nil {
+		return err
+	}
+	line, err := bufio.NewReader(io.LimitReader(conn, 1024)).ReadString('\n')
+	if err != nil {
+		return err
+	}
+	actual := strings.TrimSuffix(line, "\n")
+	if subtle.ConstantTimeCompare([]byte(actual), []byte(expected)) != 1 {
+		return errors.New("updater handshake rejected")
+	}
+	return nil
+}
+
+func legacyUpdateLocalAddress(address string) bool {
+	host, port, err := net.SplitHostPort(address)
+	number, parseErr := strconv.Atoi(port)
+	return err == nil && parseErr == nil && host == "127.0.0.1" && number > 0 && number <= 65535
+}
+
+func legacyUpdateToken(token string) bool {
+	value, err := hex.DecodeString(token)
+	return err == nil && len(value) == 32
+}
+
+func stripLegacyUpdateArgs(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		name, _, hasValue := strings.Cut(args[i], "=")
+		if strings.HasPrefix(name, "--software-update-") || strings.HasPrefix(name, "-software-update-") {
+			if !hasValue && i+1 < len(args) {
+				i++
+			}
+			continue
+		}
+		out = append(out, args[i])
+	}
+	return out
 }
 
 type softwareUpdate struct {

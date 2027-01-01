@@ -1,13 +1,16 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -361,5 +364,77 @@ func TestSoftwareUpdateHTTPClientUsesConfiguredProxy(t *testing.T) {
 	resp.Body.Close()
 	if proxied.Load() != 1 {
 		t.Fatalf("expected updater HTTP client to route through configured proxy, got %d requests", proxied.Load())
+	}
+}
+
+func TestLegacyUpdateRestartHandshake(t *testing.T) {
+	token := strings.Repeat("a1", 32)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	received := make(chan string, 2)
+	go func() {
+		for _, pair := range [][2]string{
+			{"authorize:" + token, "authorized"},
+			{"ready:" + token, "accepted"},
+		} {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			line = strings.TrimSuffix(line, "\n")
+			received <- line
+			if line == pair[0] {
+				_, _ = fmt.Fprintln(conn, pair[1])
+			} else {
+				_, _ = fmt.Fprintln(conn, "rejected")
+			}
+			conn.Close()
+		}
+	}()
+
+	if err := authorizeLegacyUpdateRestart(ln.Addr().String(), token); err != nil {
+		t.Fatalf("authorizeLegacyUpdateRestart: %v", err)
+	}
+	if err := notifyLegacyUpdateReady(ln.Addr().String(), token); err != nil {
+		t.Fatalf("notifyLegacyUpdateReady: %v", err)
+	}
+	if got := <-received; got != "authorize:"+token {
+		t.Fatalf("first handshake message = %q, want authorize:%s", got, token)
+	}
+	if got := <-received; got != "ready:"+token {
+		t.Fatalf("second handshake message = %q, want ready:%s", got, token)
+	}
+
+	// Non-loopback addresses and malformed tokens must be rejected without dialing.
+	if err := authorizeLegacyUpdateRestart("192.0.2.1:1234", token); err == nil {
+		t.Fatal("expected non-loopback handshake address to be rejected")
+	}
+	if err := notifyLegacyUpdateReady(ln.Addr().String(), "short"); err == nil {
+		t.Fatal("expected malformed handshake token to be rejected")
+	}
+
+	// Empty flags are a no-op for ordinary launches.
+	if err := authorizeLegacyUpdateRestart("", ""); err != nil {
+		t.Fatalf("empty authorize handshake failed: %v", err)
+	}
+	if err := notifyLegacyUpdateReady("", ""); err != nil {
+		t.Fatalf("empty ready handshake failed: %v", err)
+	}
+
+	// Transitional helper flags are stripped from os.Args while preserving user flags.
+	filtered := stripLegacyUpdateArgs([]string{
+		"--data", "/tmp/dipper",
+		"--software-update-ready-address", "127.0.0.1:4321",
+		"--software-update-ready-token=" + token,
+		"--source", "https://mikanime.tv",
+	})
+	want := []string{"--data", "/tmp/dipper", "--source", "https://mikanime.tv"}
+	if !slices.Equal(filtered, want) {
+		t.Fatalf("stripLegacyUpdateArgs = %v, want %v", filtered, want)
 	}
 }

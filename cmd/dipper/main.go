@@ -38,7 +38,11 @@ func main() {
 	probe := flag.Bool("probe-source", false, "Read public catalog, detail, history and RSS without starting downloads")
 	quitAfter := flag.Duration("quit-after", 0, "Quit after a duration for native startup checks")
 	root := flag.String("download-root", "", "Initial download root for new application data")
+	readyAddress := flag.String("software-update-ready-address", "", "Private post-update readiness address")
+	readyToken := flag.String("software-update-ready-token", "", "Private post-update readiness token")
 	flag.Parse()
+	// Strip transitional helper flags so a later mygo.App.Relaunch does not replay them.
+	os.Args = append(os.Args[:1], stripLegacyUpdateArgs(os.Args[1:])...)
 	if *render != "" {
 		if err := renderScreens(*render); err != nil {
 			log.Fatal(err)
@@ -50,6 +54,10 @@ func main() {
 		if err := probeSource(src); err != nil {
 			log.Fatal(err)
 		}
+		return
+	}
+	if err := authorizeLegacyUpdateRestart(*readyAddress, *readyToken); err != nil {
+		failStartup(fmt.Errorf("软件更新交接验证失败：%w", err))
 		return
 	}
 	paths, err := appdata.Resolve(*data)
@@ -356,6 +364,9 @@ func main() {
 			}
 		})
 		s.startAutomaticSoftwareCheck()
+		if err := notifyLegacyUpdateReady(*readyAddress, *readyToken); err != nil {
+			slog.Error("post-update readiness handshake failed", "error", err)
+		}
 		s.preloadSearchCache()
 		s.refreshCatalog()
 		_ = os.WriteFile(filepath.Join(paths.DataDir, "ready"), []byte(version), 0644)

@@ -53,6 +53,12 @@ pre-`mygo.Updater` builds continue to work.
   returns `false` for development builds and read-only/package-manager
   directories such as `/opt/dipper`; automatic checks stay silent and manual
   checks direct users to their package manager or the release page.
+- **Legacy upgrade bridge**: Pre-`mygo.Updater` helpers launch the replacement
+  binary with `--software-update-ready-address` and
+  `--software-update-ready-token` and wait for loopback `authorize:` and
+  `ready:` acknowledgements before committing the swap. `cmd/dipper/main.go`
+  retains this incoming handshake bridge and strips those flags from `os.Args`
+  after parsing so subsequent `mygo.App.Relaunch()` calls do not replay them.
 - **Graceful relaunch**: Clicking `重启更新` runs `saveBeforeClose()` before
   calling `mygo.App.Relaunch()`. `OnBeforeQuit` flushes active media players and
   closes SQLite (`core`) and the BT engine (`downloader`); `OnWillQuit` destroys
