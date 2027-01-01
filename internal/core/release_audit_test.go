@@ -89,7 +89,7 @@ func TestExpandedReleaseCorpus(t *testing.T) {
 		simple("PGS subtitles", `\bpgs\b`, "PGS", subtitleCodec("PGS")),
 		simple("SRT subtitles", `\bsrt\b`, "SRT", subtitleCodec("SRT")),
 		simple("ASS subtitles", `\[ass\]`, "ASS", subtitleCodec("ASS")),
-		captured("codec level", `\b(?:high|main(?:\s*10)?)@l([1-7](?:\.[0-3]|b)?)\b`, func(v ReleaseVersion) string { return v.VideoLevel }),
+		captured("codec level", `\b(?:high|main(?:\s*10)?)@l([1-7](?:\.[1-3]|b)?)(?:\.0)?\b(?:$|[^.])`, func(v ReleaseVersion) string { return v.VideoLevel }),
 		captured("video frame rate", `\b([1-9][0-9](?:\.[0-9]+)?)\s*fps\b`, func(v ReleaseVersion) string { return v.FrameRate }),
 		captured("video bit depth", `\b(8|10|12)[ -]?bits?\b`, func(v ReleaseVersion) string { return strconv.Itoa(v.BitDepth) }),
 		simple("video HDR", `\bhdr\b`, "hdr", func(v ReleaseVersion) string {

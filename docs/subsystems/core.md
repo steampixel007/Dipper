@@ -171,8 +171,8 @@ ambiguous. Subtitle codecs are deduplicated and sorted before they become
 part of a version signature, so label order does not affect matching.
 Specific Chinese script labels take precedence over a generic Chinese label
 when both describe the same release. Frame rates with trailing fractional zeros
-share a signature with their shorter spelling, and the literal title tags keep
-the original spelling.
+and whole codec levels such as `L4.0` share a signature with their shorter
+spelling. The literal title tags keep the original spelling.
 Compact subtitle markers such as `简日内嵌` and `繁简英日内封字幕` contribute each
 language to the same signature as the expanded subtitle labels.
 

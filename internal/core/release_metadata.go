@@ -258,7 +258,7 @@ func enrichReleasePicture(text string, version *ReleaseVersion) {
 	if (version.Video != "" || version.VideoProfile != "") && (strings.Contains(text, "@l") || strings.Contains(text, "level") ||
 		strings.Contains(text, "级") || strings.Contains(text, "級") || strings.Contains(text, " l")) {
 		if level := firstReleaseCapture(text, releaseVideoLevel); len(level) == 1 || level == "1b" || len(level) == 3 && level[2] <= '3' {
-			version.VideoLevel = level
+			version.VideoLevel = strings.TrimSuffix(level, ".0")
 		}
 	}
 	if strings.Contains(text, "tier") || strings.Contains(text, "@") {
