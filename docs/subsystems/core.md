@@ -21,7 +21,7 @@ in. It has no UI dependency: the window calls it, it never calls the window.
 | `watch.go` | Per-task and per-file watch progress (`core_watch`), batch watched marking, and completion timestamps |
 | `engine.go` | `CreateSubscription`, `Check`, `DownloadExisting`, `UpdateRule`, `SetPaused`, `RemoveSubscription`, `RemoveTask`, `DeleteTask`, `ResetTask`, `RetryPending`, the scheduler and `flush` |
 | `rules.go` | `Normalize`, `NormalizeRule`, `Match`, `ParseEpisode`, `SuggestWords` |
-| `release_version.go` | Normalized version fields and explanations for literal release-title terms |
+| `release_version.go`, `release_metadata.go` | Normalized version fields and explanations for literal release-title terms |
 | `release_episodes.go` | Episode ranges, collection labels, episode coverage for automatic checks and movie labels |
 | `tags.go` | `ReleaseTags`: recognized resolution, codec, container, source, audio, subtitle (compound and standalone), version and collection (合集/全集) labels; every emitted word is a literal substring of the title |
 | `hash.go` | `ResourceHash`, `resolveHash`, the bencode reader that derives a torrent's v1 info hash |
@@ -101,6 +101,13 @@ a source label even if the title contains a common resolution like `1080`.
 Script-specific subtitle expressions start scanning at the first possible
 marker, including the preceding byte for an opening bracket.
 
+New version rules store the parser format with their signature. Rules saved
+without a format still match the same titles using their original parser.
+Current signatures distinguish subtitle delivery, subtitle codecs, explicit
+languages and absent-subtitle labels. They also distinguish video profile,
+level, tier, scan mode, frame rate and dynamic range when the title provides
+that information. A generic Chinese subtitle label leaves the script unknown.
+
 The preview groups ranges and explicit batch labels as collections. Follow
 checks skip batches and ranges of three or more episodes, marking them read
 without a download task. An unlabelled pair of consecutive episodes can match
@@ -141,9 +148,39 @@ them as read and skipped. These decisions apply to newly discovered items.
 across 18 Mikan anime pages and 59 source group IDs. It combines 1,194
 titles collected from public detail pages with entries from existing source
 probe snapshots. The fixture keeps the anime ID, group ID and title. The
-coverage test reports field presence for this corpus, and the annotation test
-checks specific real-world formats. Ambiguous signatures and collections
+coverage test reports field presence for this corpus. The annotation and
+metadata tests verify the values of explicit labels. Their accuracy applies to
+the checked labels in the fixture. Ambiguous signatures and collections
 remain available in the original-title workflow.
+
+`testdata/mikan-release-audit.tsv` captures titles from Mikan Public API v1 on
+2027-01-01. It spans all 14 catalog years from 2013 through 2026. Mikan returned
+entries for autumn only in 2013 and for all four quarters in each later year.
+The sampler divides each catalog sorted by anime ID into segments and selects
+works with releases from those segments. The newly added titles were published
+in the work's sampled catalog year. The sampler checks the first release page
+and tries a second if the first has no releases from that year. Both rounds
+keep up to four distinct titles per group per work. Rows record the catalog
+quarter, anime ID, group ID and title. The offline test requires every year to
+have at least 10 works, 75 titles and 75 explicit marker checks. It reports
+marker results by year and by field.
+
+Dimensions without a scan suffix leave the scan mode unspecified. Only
+conflicting explicit scan modes make an otherwise identical resolution
+ambiguous. Subtitle codecs are deduplicated and sorted before they become
+part of a version signature, so label order does not affect matching.
+Specific Chinese script labels take precedence over a generic Chinese label
+when both describe the same release. Frame rates with trailing fractional zeros
+and whole codec levels such as `L4.0` share a signature with their shorter
+spelling. The literal title tags keep the original spelling.
+Compact subtitle markers such as `简日内嵌` and `繁简英日内封字幕` contribute each
+language to the same signature as the expanded subtitle labels.
+
+`testdata/mikan-release-targeted.tsv` records the search term, anime ID, group
+ID and title for 53 additional Mikan search results collected on the same day.
+These cases exercise rare title patterns separately from the catalog sample.
+The catalog and search snapshots store titles and source IDs only. Tests run
+entirely offline.
 
 ## Revision and cancellation
 

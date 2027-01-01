@@ -34,10 +34,11 @@ type Anime struct {
 	BangumiURL     string `json:"bangumiURL,omitempty"`
 }
 type Rule struct {
-	All     []string             `json:"all,omitempty"`
-	None    []string             `json:"none,omitempty"`
-	Any     [][]string           `json:"any,omitempty"`
-	Version *core.ReleaseVersion `json:"version,omitempty"`
+	All           []string             `json:"all,omitempty"`
+	None          []string             `json:"none,omitempty"`
+	Any           [][]string           `json:"any,omitempty"`
+	Version       *core.ReleaseVersion `json:"version,omitempty"`
+	VersionFormat int                  `json:"versionFormat,omitempty"`
 }
 type FilterEdit struct {
 	Rule   Rule
@@ -528,7 +529,7 @@ func (s *State) subscription(id string) (Subscription, bool) {
 }
 
 func cloneRule(r Rule) Rule {
-	var out Rule
+	out := Rule{VersionFormat: r.VersionFormat}
 	if len(r.All) > 0 {
 		out.All = slices.Clone(r.All)
 	}

@@ -139,7 +139,8 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 		keys[i] = key
 		if normRule.Version != nil {
 			normTitle := Normalize(r.Title)
-			matches[i] = matchReleaseWithNormalizedRule(r.Title, parseReleaseVersionNormalized(normTitle), normRule)
+			version, _ := parseReleaseWithFormat(normTitle, normRule.VersionFormat != 0)
+			matches[i] = matchReleaseWithNormalizedRule(normTitle, version, normRule)
 		} else if len(normRule.All) == 0 && len(normRule.None) == 0 && len(normRule.Any) == 0 {
 			matches[i] = MatchResult{true, "符合条件"}
 		} else {
@@ -974,7 +975,7 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 				return nil
 			}
 			normTitle := Normalize(r.Title)
-			version, episodes := parseReleaseNormalized(normTitle)
+			version, episodes := parseReleaseWithFormat(normTitle, normRule.Version != nil && normRule.VersionFormat != 0)
 			if episodes.doubleEpisode() {
 				// RSS can list the pair before its two individual releases.
 				if covered == nil {

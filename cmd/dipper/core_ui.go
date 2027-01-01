@@ -60,10 +60,10 @@ func coreResources(rows []source.Resource) []core.Resource {
 }
 
 func coreRule(r Rule) core.Rule {
-	return core.Rule{All: slices.Clone(r.All), None: slices.Clone(r.None), Any: r.Any, Version: r.Version}
+	return core.Rule{All: slices.Clone(r.All), None: slices.Clone(r.None), Any: r.Any, Version: r.Version, VersionFormat: r.VersionFormat}
 }
 func uiRule(r core.Rule) Rule {
-	return cloneRule(Rule{All: r.All, None: r.None, Any: r.Any, Version: r.Version})
+	return cloneRule(Rule{All: r.All, None: r.None, Any: r.Any, Version: r.Version, VersionFormat: r.VersionFormat})
 }
 
 type preferences struct {

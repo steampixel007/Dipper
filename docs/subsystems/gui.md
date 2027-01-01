@@ -473,6 +473,9 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   and any collision warning visible.
   Technical fields are disclosed on request, on compatibility priority,
   or automatically for rows with the same primary labels.
+  Version labels distinguish an explicitly absent subtitle from an unmarked
+  one. The technical details show subtitle codecs and video profiles, tiers,
+  levels and frame rates when the release title declares them.
   Within the selected language, versions containing episodes or confirmed
   features rank ahead of versions with only manual choices. Typical sizes
   exclude standalone extras and unknown releases. The initial download selects

@@ -5,6 +5,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+
+	"github.com/steampixel007/Dipper/internal/core"
 )
 
 type resourceMatchResult struct {
@@ -369,25 +371,9 @@ func hashRule(hash uint64, rule Rule) uint64 {
 	if rule.Version == nil {
 		return hashUint64(hash, 0)
 	}
-	version := rule.Version
 	hash = hashUint64(hash, 1)
-	hash = hashUint64(hash, uint64(version.Height))
-	hash = hashUint64(hash, uint64(version.Language))
-	hash = hashString(hash, version.Video)
-	hash = hashString(hash, version.Audio)
-	hash = hashString(hash, version.Container)
-	hash = hashString(hash, version.Source)
-	hash = hashString(hash, version.Subtitles)
-	hash = hashString(hash, version.Edition)
-	hash = hashUint64(hash, uint64(version.BitDepth))
-	for _, value := range []bool{version.HDR, version.Collection, version.Ambiguous} {
-		if value {
-			hash = hashUint64(hash, 1)
-		} else {
-			hash = hashUint64(hash, 0)
-		}
-	}
-	return hash
+	hash = hashUint64(hash, uint64(rule.VersionFormat))
+	return hashReleaseVersion(hash, *rule.Version)
 }
 
 func hashResource(hash uint64, resource Resource) uint64 {
@@ -405,7 +391,10 @@ func hashResource(hash uint64, resource Resource) uint64 {
 		return hashUint64(hash, 0)
 	}
 	hash = hashUint64(hash, 1)
-	version := resource.Version
+	return hashReleaseVersion(hash, *resource.Version)
+}
+
+func hashReleaseVersion(hash uint64, version core.ReleaseVersion) uint64 {
 	hash = hashUint64(hash, uint64(version.Height))
 	hash = hashUint64(hash, uint64(version.Language))
 	hash = hashString(hash, version.Video)
@@ -414,8 +403,14 @@ func hashResource(hash uint64, resource Resource) uint64 {
 	hash = hashString(hash, version.Source)
 	hash = hashString(hash, version.Subtitles)
 	hash = hashString(hash, version.Edition)
+	hash = hashString(hash, version.SubtitleCodec)
+	hash = hashString(hash, version.VideoProfile)
+	hash = hashString(hash, version.VideoLevel)
+	hash = hashString(hash, version.VideoTier)
+	hash = hashString(hash, version.DynamicRange)
+	hash = hashString(hash, version.FrameRate)
 	hash = hashUint64(hash, uint64(version.BitDepth))
-	for _, value := range []bool{version.HDR, version.Collection, version.Ambiguous} {
+	for _, value := range []bool{version.HDR, version.Collection, version.Ambiguous, version.Interlaced, version.NoSubtitles, version.NoChineseSubtitles} {
 		if value {
 			hash = hashUint64(hash, 1)
 		} else {

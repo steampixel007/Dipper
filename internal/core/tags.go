@@ -19,6 +19,7 @@ const (
 	tagCatHDR
 	tagCatFlags
 	tagCatCollection
+	tagCatMetadata
 	tagCatCount
 )
 
@@ -338,6 +339,7 @@ func ReleaseTags(title string) []string {
 		scanCJKFlags(title, record)
 		scanCJKCollections(title, record)
 	}
+	recordReleaseMetadataTags(title, record)
 
 	if len(hits) == 0 {
 		return nil
