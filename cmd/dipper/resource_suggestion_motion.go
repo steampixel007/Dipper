@@ -146,7 +146,7 @@ func (m *resourceSuggestionMotion) paint(c *ui.Context, reduced, resized bool) {
 				return
 			}
 			linear := browseUnit(float32(p.Now().Sub(m.start)) / float32(m.duration))
-			progress := downloadHistoryTitleEase(linear)
+			progress := elasticCapsuleCurve(linear)
 			from, to := m.from, m.heading
 			if !m.open {
 				fade := 1 - browseUnit(linear/.30)

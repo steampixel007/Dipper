@@ -8,8 +8,6 @@ import (
 
 const downloadHistoryHeading = "下载记录"
 
-var downloadHistoryTitleEase = ui.CubicBezier(.32, .72, 0, 1)
-
 type downloadHistoryText struct {
 	layout         *ui.TextLayout
 	baseline       ui.Point
@@ -108,7 +106,7 @@ func downloadHistoryBodyTransition(dir float32, keyboard, reduced, resized bool)
 		Animation: &ui.Animation{
 			Duration: enterDur,
 			Delay:    enterDelay,
-			Ease:     downloadHistoryTitleEase,
+			Ease:     elasticCapsuleCurve,
 		},
 		ExitDuration: exitDur,
 		ExitEase:     ui.EaseIn,
@@ -187,7 +185,7 @@ func (s *State) paintDownloadHistoryTitle(c *ui.Context) {
 			if m.duration == 0 || m.target.title.layout == nil {
 				return
 			}
-			t := downloadHistoryTitleEase(m.progress)
+			t := elasticCapsuleCurve(m.progress)
 			from, to := m.from.title, m.target.title
 			title := to
 			// Near rest, use the destination's unscaled text rasterization.

@@ -109,6 +109,41 @@ func mergeCatalogSnapshots(existing []catalogSnapshot, snapshot catalogSnapshot)
 	return merged
 }
 
+func writeBoundedJSONCache(ctx context.Context, dir, tempPrefix, filename string, limit int, marshal func() ([]byte, error), count func() int, trim func(int)) bool {
+	data, err := marshal()
+	if err != nil {
+		return false
+	}
+	for len(data) > limit && count() > 1 {
+		nextLen := count() * limit / len(data)
+		if nextLen >= count() {
+			nextLen = count() - 1
+		}
+		if nextLen < 1 {
+			nextLen = 1
+		}
+		trim(nextLen)
+		data, err = marshal()
+		if err != nil {
+			return false
+		}
+	}
+	if len(data) > limit {
+		return false
+	}
+	file, err := os.CreateTemp(dir, tempPrefix+"*")
+	if err != nil {
+		return false
+	}
+	defer os.Remove(file.Name())
+	_, err = file.Write(data)
+	closeErr := file.Close()
+	if err != nil || closeErr != nil || ctx.Err() != nil {
+		return false
+	}
+	return os.Rename(file.Name(), filepath.Join(dir, filename)) == nil
+}
+
 func (disk *catalogDisk) write(ctx context.Context, dir string, snapshot catalogSnapshot) {
 	if dir == "" || snapshot.Key.Origin == "" || ctx.Err() != nil {
 		return
@@ -124,47 +159,17 @@ func (disk *catalogDisk) write(ctx context.Context, dir string, snapshot catalog
 			existing = cache.Seasons
 		}
 	}
-	merged := mergeCatalogSnapshots(existing, snapshot)
 	payload := catalogCacheFile{
 		Key:     snapshot.Key,
 		Rows:    snapshot.Rows,
-		Seasons: merged,
+		Seasons: mergeCatalogSnapshots(existing, snapshot),
 	}
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	for len(data) > catalogSnapshotLimit && len(payload.Seasons) > 1 {
-		nextLen := len(payload.Seasons) * catalogSnapshotLimit / len(data)
-		if nextLen >= len(payload.Seasons) {
-			nextLen = len(payload.Seasons) - 1
-		}
-		if nextLen < 1 {
-			nextLen = 1
-		}
-		payload.Seasons = payload.Seasons[:nextLen]
-		data, err = json.Marshal(payload)
-		if err != nil {
-			return
-		}
-	}
-	if len(data) > catalogSnapshotLimit {
-		return
-	}
-	file, err := os.CreateTemp(dir, ".catalog-*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(data)
-	closeErr := file.Close()
-	if err != nil || closeErr != nil {
-		return
-	}
-	if ctx.Err() == nil {
-		if os.Rename(file.Name(), filepath.Join(dir, "catalog.json")) == nil {
-			disk.lastDir = dir
-			disk.seasons = payload.Seasons
-		}
+	if writeBoundedJSONCache(ctx, dir, ".catalog-", "catalog.json", catalogSnapshotLimit,
+		func() ([]byte, error) { return json.Marshal(payload) },
+		func() int { return len(payload.Seasons) },
+		func(n int) { payload.Seasons = payload.Seasons[:n] },
+	) {
+		disk.lastDir = dir
+		disk.seasons = payload.Seasons
 	}
 }

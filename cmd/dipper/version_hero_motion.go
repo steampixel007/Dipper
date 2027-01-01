@@ -266,7 +266,7 @@ func (s *State) paintVersionHero(c *ui.Context) {
 					p.AnimationFrame()
 					return
 				}
-				progress = downloadHistoryTitleEase(linear)
+				progress = elasticCapsuleCurve(linear)
 			}
 			shown := m.shown
 			if browseRectVisible(m.coverFrom.box) && browseRectVisible(to.cover.box) {

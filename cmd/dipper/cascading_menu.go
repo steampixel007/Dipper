@@ -254,10 +254,6 @@ func towardSubmenuEdge(prev, cur ui.Point, subRect ui.Rect) bool {
 	return curDist < prevDist-0.25
 }
 
-func rectContainsPoint(r ui.Rect, p ui.Point) bool {
-	return r.W > 0 && r.H > 0 && p.X >= r.X && p.X <= r.X+r.W && p.Y >= r.Y && p.Y <= r.Y+r.H
-}
-
 func firstEnabledMenuItem(items []cascadingMenuItem) int {
 	for i, it := range items {
 		if !it.Separator && !it.Disabled {
@@ -326,7 +322,7 @@ func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuI
 	hoveredIdx := -1
 	if overWin && len(st.itemRects) == len(items) {
 		for i, r := range st.itemRects {
-			if rectContainsPoint(r, ptr) {
+			if r.Contains(ptr.X, ptr.Y) {
 				hoveredIdx = i
 				break
 			}
@@ -339,9 +335,9 @@ func (st *cascadingMenuState) trackPointer(c *ui.Context, items []cascadingMenuI
 		if st.openSubIdx < len(st.itemRects) {
 			openItemRect = st.itemRects[st.openSubIdx]
 		}
-		overOpenItem := overWin && rectContainsPoint(openItemRect, ptr)
-		overSub := overWin && rectContainsPoint(st.subRect, ptr)
-		overParent := overWin && rectContainsPoint(st.parentRect, ptr)
+		overOpenItem := overWin && openItemRect.Contains(ptr.X, ptr.Y)
+		overSub := overWin && st.subRect.Contains(ptr.X, ptr.Y)
+		overParent := overWin && st.parentRect.Contains(ptr.X, ptr.Y)
 
 		switch {
 		case overOpenItem:

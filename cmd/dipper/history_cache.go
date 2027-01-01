@@ -24,15 +24,26 @@ type cachedHistory struct {
 	preview groupPreviewEntry
 }
 
+func lruTouch[K comparable](order []K, key K) []K {
+	if i := slices.Index(order, key); i >= 0 {
+		order = append(order[:i], order[i+1:]...)
+	}
+	return append(order, key)
+}
+
+func lruRemove[K comparable](order []K, key K) []K {
+	if i := slices.Index(order, key); i >= 0 {
+		return append(order[:i], order[i+1:]...)
+	}
+	return order
+}
+
 func historyCacheKey(origin, animeID, groupID string) historyKey {
 	return historyKey{origin: origin, animeID: animeID, groupID: groupID}
 }
 
 func (s *State) touchHistoryKey(key historyKey) {
-	if i := slices.Index(s.historyCacheOrder, key); i >= 0 {
-		s.historyCacheOrder = append(s.historyCacheOrder[:i], s.historyCacheOrder[i+1:]...)
-	}
-	s.historyCacheOrder = append(s.historyCacheOrder, key)
+	s.historyCacheOrder = lruTouch(s.historyCacheOrder, key)
 }
 
 func (s *State) resetGroupHistoryPreview(key historyKey) {
@@ -74,9 +85,7 @@ func (s *State) forgetHistory(origin, animeID, groupID string) {
 	key := historyCacheKey(origin, animeID, groupID)
 	_, existed := s.historyCache[key]
 	delete(s.historyCache, key)
-	if i := slices.Index(s.historyCacheOrder, key); i >= 0 {
-		s.historyCacheOrder = append(s.historyCacheOrder[:i], s.historyCacheOrder[i+1:]...)
-	}
+	s.historyCacheOrder = lruRemove(s.historyCacheOrder, key)
 	if existed {
 		s.resetGroupHistoryPreview(key)
 	}
@@ -92,11 +101,8 @@ func (s *State) cacheHistory(origin, animeID, groupID string, rows []source.Reso
 	}
 	cloned := slices.Clone(rows)
 	preview.historyHashes(cloned)
-	if i := slices.Index(s.historyCacheOrder, key); i >= 0 {
-		s.historyCacheOrder = append(s.historyCacheOrder[:i], s.historyCacheOrder[i+1:]...)
-	}
 	s.historyCache[key] = cachedHistory{at: time.Now(), rows: cloned, preview: preview}
-	s.historyCacheOrder = append(s.historyCacheOrder, key)
+	s.historyCacheOrder = lruTouch(s.historyCacheOrder, key)
 	for len(s.historyCacheOrder) > historyCacheLimit {
 		evicted := s.historyCacheOrder[0]
 		s.historyCacheOrder = s.historyCacheOrder[1:]

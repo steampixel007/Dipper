@@ -344,6 +344,13 @@ func hashUint64(hash, value uint64) uint64 {
 	return hash
 }
 
+func hashBool(hash uint64, value bool) uint64 {
+	if value {
+		return hashUint64(hash, 1)
+	}
+	return hashUint64(hash, 0)
+}
+
 func hashString(hash uint64, value string) uint64 {
 	for i := 0; i < len(value); i++ {
 		hash ^= uint64(value[i])

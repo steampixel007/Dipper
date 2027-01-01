@@ -150,9 +150,7 @@ func (s *State) clearDetailCache() {
 
 func (s *State) invalidateAnimeCaches(id string) {
 	delete(s.detailCache, id)
-	if i := slices.Index(s.detailCacheOrder, id); i >= 0 {
-		s.detailCacheOrder = append(s.detailCacheOrder[:i], s.detailCacheOrder[i+1:]...)
-	}
+	s.detailCacheOrder = lruRemove(s.detailCacheOrder, id)
 	s.forgetMetadata(id)
 	origin := s.sourceOriginKey()
 	for i := len(s.historyCacheOrder) - 1; i >= 0; i-- {
@@ -167,9 +165,7 @@ func (s *State) invalidateAnimeCaches(id string) {
 
 func (s *State) forgetMetadata(id string) {
 	delete(s.metadataCache, id)
-	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
-		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
-	}
+	s.metadataCacheOrder = lruRemove(s.metadataCacheOrder, id)
 }
 
 func (s *State) cacheMetadata(id, origin string, detail source.Detail) {
@@ -181,10 +177,7 @@ func (s *State) cacheMetadata(id, origin string, detail source.Detail) {
 	}
 	detail.Groups = slices.Clone(detail.Groups)
 	s.metadataCache[id] = cachedMetadata{origin: origin, at: time.Now(), detail: detail}
-	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
-		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
-	}
-	s.metadataCacheOrder = append(s.metadataCacheOrder, id)
+	s.metadataCacheOrder = lruTouch(s.metadataCacheOrder, id)
 	if len(s.metadataCacheOrder) > detailCacheLimit {
 		delete(s.metadataCache, s.metadataCacheOrder[0])
 		s.metadataCacheOrder = s.metadataCacheOrder[1:]
@@ -200,10 +193,7 @@ func (s *State) cachedMetadata(id string) (source.Detail, bool) {
 		s.forgetMetadata(id)
 		return source.Detail{}, false
 	}
-	if i := slices.Index(s.metadataCacheOrder, id); i >= 0 {
-		s.metadataCacheOrder = append(s.metadataCacheOrder[:i], s.metadataCacheOrder[i+1:]...)
-		s.metadataCacheOrder = append(s.metadataCacheOrder, id)
-	}
+	s.metadataCacheOrder = lruTouch(s.metadataCacheOrder, id)
 	entry.detail.Groups = slices.Clone(entry.detail.Groups)
 	return entry.detail, true
 }
@@ -219,10 +209,7 @@ func fetchDetail(ctx context.Context, client *source.Client, id string, metadata
 }
 
 func (s *State) touchDetailCache(id string) {
-	if idx := slices.Index(s.detailCacheOrder, id); idx >= 0 {
-		s.detailCacheOrder = append(s.detailCacheOrder[:idx], s.detailCacheOrder[idx+1:]...)
-	}
-	s.detailCacheOrder = append(s.detailCacheOrder, id)
+	s.detailCacheOrder = lruTouch(s.detailCacheOrder, id)
 }
 
 func (s *State) cacheDetail(id, origin string, detail source.Detail) {

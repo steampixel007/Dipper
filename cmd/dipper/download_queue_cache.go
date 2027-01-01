@@ -629,16 +629,14 @@ func browseCatalogSignature(catalog []Anime) uint64 {
 }
 
 func downloadQueueSignature(s *State) uint64 {
-	const offset = uint64(14695981039346656037)
-	const prime = uint64(1099511628211)
-	hash := offset
+	hash := resourceHashOffset
 	for _, d := range s.Downloads {
-		hash = mixDownloadString(hash, d.ID, prime)
-		hash = mixDownloadString(hash, d.AnimeID, prime)
-		hash = mixDownloadString(hash, d.Title, prime)
-		hash = mixDownloadString(hash, d.Episode, prime)
-		hash = mixDownloadString(hash, d.Folder, prime)
-		hash = mixDownloadString(hash, s.anime(d.AnimeID).Title, prime)
+		hash = hashString(hash, d.ID)
+		hash = hashString(hash, d.AnimeID)
+		hash = hashString(hash, d.Title)
+		hash = hashString(hash, d.Episode)
+		hash = hashString(hash, d.Folder)
+		hash = hashString(hash, s.anime(d.AnimeID).Title)
 		for _, value := range []uint64{
 			uint64(d.Bytes),
 			uint64(d.CompletedBytes),
@@ -646,24 +644,11 @@ func downloadQueueSignature(s *State) uint64 {
 			math.Float64bits(d.Progress),
 			math.Float64bits(d.DownSpeed),
 		} {
-			hash ^= value
-			hash *= prime
+			hash = hashUint64(hash, value)
 		}
 		for _, value := range []bool{d.Paused, d.Failed, d.Stopped, d.Queued} {
-			if value {
-				hash ^= 1
-			}
-			hash *= prime
+			hash = hashBool(hash, value)
 		}
 	}
 	return hash
-}
-
-func mixDownloadString(hash uint64, value string, prime uint64) uint64 {
-	for i := 0; i < len(value); i++ {
-		hash ^= uint64(value[i])
-		hash *= prime
-	}
-	hash ^= uint64(len(value))
-	return hash * prime
 }

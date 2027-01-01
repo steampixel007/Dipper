@@ -3198,7 +3198,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			if s.FollowOnlyUnwatched {
 				filterIdx = 1
 			}
-			s.glidingSegmentedWithInput(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int, keyboard bool) {
+			s.glidingSegmentedWithInput(c, "follow-filter", "追番筛选", filterIdx, filterLabels, false, func(idx int, keyboard bool) {
 				target := idx == 1
 				if s.FollowOnlyUnwatched != target {
 					if target {
@@ -4136,28 +4136,11 @@ func (s *State) fadeDownloadFilterSwitch(c *ui.Context, host ui.Element) {
 	if s.Page != "downloads" || s.DownloadHistory {
 		return
 	}
-	if !s.reducedMotion(c) || s.windowResized {
-		nav.fadePending = false
-		nav.fadeStarted = time.Time{}
-		return
+	startNow := nav.fadePending
+	nav.fadePending = false
+	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active && (nav.disjoint || s.downloadListMotion.duration == 0) {
+		host.Opacity(opacity)
 	}
-	if nav.fadePending {
-		nav.fadePending = false
-		nav.fadeStarted = c.Now()
-	}
-	if nav.fadeStarted.IsZero() {
-		return
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(nav.fadeStarted)
-	if elapsed >= duration {
-		nav.fadeStarted = time.Time{}
-		return
-	}
-	if nav.disjoint || s.downloadListMotion.duration == 0 {
-		host.Opacity(float32(elapsed) / float32(duration))
-	}
-	c.AnimationFrame()
 }
 
 func (s *State) openDownloadHistory(keyboard, slide bool) {
@@ -4221,24 +4204,10 @@ func (s *State) fadeDownloadHistoryNavigation(c *ui.Context, host ui.Element) {
 	if s.Page != "downloads" {
 		return
 	}
-	if !s.reducedMotion(c) || s.windowResized {
-		nav.fadeStarted = time.Time{}
-		return
+	startNow := nav.fadeStarted.IsZero() && nav.dir != 0 && (nav.focusBack || nav.restoreFocus)
+	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active {
+		host.Opacity(opacity)
 	}
-	if nav.fadeStarted.IsZero() {
-		if nav.dir == 0 || (!nav.focusBack && !nav.restoreFocus) {
-			return
-		}
-		nav.fadeStarted = c.Now()
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(nav.fadeStarted)
-	if elapsed >= duration {
-		nav.fadeStarted = time.Time{}
-		return
-	}
-	host.Opacity(float32(elapsed) / float32(duration))
-	c.AnimationFrame()
 }
 
 func (s *State) cachedDownloadRowVersionSummary(d Download) string {
@@ -4585,7 +4554,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 		filterHost.Children(func() {
 			filterView := ui.Column(c.Key(fmt.Sprintf("downloads-filter-view-%d", filterNav.disjointGen))).Fill().MinHeight(0).Gap(outerGap)
 			if !s.windowResized {
-				filterView.Transition(downloadFilterViewTransition(slideDir, filterNav.keyboard))
+				filterView.Transition(directionalViewTransition(slideDir, 16, filterNav.keyboard))
 			}
 			filterView.Children(func() {
 				filterKeyPrefix := fmt.Sprintf("downloads-g%d-", filterNav.disjointGen)

@@ -153,26 +153,13 @@ func (s *State) switchVersionModeWithMotion(manual, keyboard bool) {
 
 func (s *State) fadeDetailStepNavigation(c *ui.Context, host ui.Element) {
 	nav := &s.detailStepNav
-	if !s.reducedMotion(c) || s.windowResized {
+	startNow := nav.fadeStarted.IsZero() && nav.fadePending
+	if startNow || !s.reducedMotion(c) || s.windowResized {
 		nav.fadePending = false
-		nav.fadeStarted = time.Time{}
-		return
 	}
-	if nav.fadeStarted.IsZero() {
-		if !nav.fadePending {
-			return
-		}
-		nav.fadePending = false
-		nav.fadeStarted = c.Now()
+	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active {
+		host.Opacity(opacity)
 	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(nav.fadeStarted)
-	if elapsed >= duration {
-		nav.fadeStarted = time.Time{}
-		return
-	}
-	host.Opacity(float32(elapsed) / float32(duration))
-	c.AnimationFrame()
 }
 
 func (s *State) focusedVersionSetup() bool {
@@ -1432,7 +1419,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				languages := []core.SubtitleLanguage{0, core.SubtitleSimplified, core.SubtitleTraditional}
 				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 					caption(c, "字幕")
-					s.glidingSegmentedWithInput(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int, keyboard bool) {
+					s.glidingSegmentedWithInput(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, false, func(index int, keyboard bool) {
 						s.setupPreferenceKeyboard = keyboard
 						s.setVersionLanguage(languages[index])
 					})
@@ -1444,7 +1431,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 					}
 					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 						caption(c, "偏好")
-						s.glidingSegmentedWithInput(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int, keyboard bool) {
+						s.glidingSegmentedWithInput(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, false, func(index int, keyboard bool) {
 							s.setupPreferenceKeyboard = keyboard
 							s.setVersionPriority(versionPriority(index))
 						})
@@ -1968,7 +1955,7 @@ func (s *State) versionOptions(c *ui.Context) {
 	panel := ui.Column(c.Key("detail-version-recommend")).FillWidth().AlignItems(ui.Start).Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
 		heading(c, "选字幕语言")
 		languages := []core.SubtitleLanguage{core.SubtitleUnknown, core.SubtitleSimplified, core.SubtitleTraditional}
-		s.glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, versionLangMatch{}, false, func(index int) {
+		s.glidingSegmented(c, "version-language", "选字幕语言", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, false, func(index int) {
 			s.setVersionLanguage(languages[index])
 		})
 		heading(c, "优先考虑")
@@ -1976,7 +1963,7 @@ func (s *State) versionOptions(c *ui.Context) {
 		if s.ManualVersion {
 			activePriority = -1
 		}
-		s.glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, versionPriorityMatch{}, false, func(index int) {
+		s.glidingSegmented(c, "version-priority", "优先考虑", activePriority, []string{"画质", "兼容性", "省空间"}, false, func(index int) {
 			s.setVersionPriority(versionPriority(index))
 		})
 		var titleBtn ui.Element

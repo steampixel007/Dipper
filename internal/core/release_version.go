@@ -126,13 +126,32 @@ var releaseAudio = releaseLabels(
 	[3]string{`\bopus\b`, "Opus", "音频编码，和画面清晰度无关"},
 )
 
-var releaseContainer = releaseLabels(
-	[3]string{`\bmp4\b`, "MP4", "视频文件格式，通常更容易在不同设备上播放"},
-	[3]string{`\bmkv\b`, "MKV", "视频文件格式，可以封装多条字幕或音轨"},
-	[3]string{`\bavi\b`, "AVI", "视频文件格式"},
-	[3]string{`\brmvb\b`, "RMVB", "视频文件格式"},
-	[3]string{`\bwebm\b`, "WebM", "视频文件格式"},
-)
+type releaseContainerSpec struct {
+	word    string
+	value   string
+	meaning string
+}
+
+var releaseContainerSpecs = []releaseContainerSpec{
+	{"mp4", "MP4", "视频文件格式，通常更容易在不同设备上播放"},
+	{"mkv", "MKV", "视频文件格式，可以封装多条字幕或音轨"},
+	{"avi", "AVI", "视频文件格式"},
+	{"rmvb", "RMVB", "视频文件格式"},
+	{"webm", "WebM", "视频文件格式"},
+}
+
+var releaseContainer = func() []releaseLabel {
+	out := make([]releaseLabel, len(releaseContainerSpecs))
+	for i, spec := range releaseContainerSpecs {
+		out[i] = releaseLabel{
+			pattern:  regexp.MustCompile(`\b` + spec.word + `\b`),
+			value:    spec.value,
+			meaning:  spec.meaning,
+			literals: []string{spec.word},
+		}
+	}
+	return out
+}()
 
 var releaseSource = releaseLabels(
 	[3]string{`\b(?:bd[- ]?rip|blu[- ]?ray|(?:bd)?remux|bdmv|jpbd)\b|\[bd\]|\bbd(?:720|1080|2160)[pi]\b`, "BD", "蓝光来源"},
@@ -215,19 +234,14 @@ func stripLeadingGroupPrefix(text string) string {
 
 func matchesReleaseContainer(text string) (string, bool) {
 	var value string
-	check := func(word, label string) bool {
-		if !hasASCIIWord(text, word) {
-			return false
+	for _, spec := range releaseContainerSpecs {
+		if !hasASCIIWord(text, spec.word) {
+			continue
 		}
-		if value != "" && value != label {
-			value = ""
-			return true
+		if value != "" && value != spec.value {
+			return "", true
 		}
-		value = label
-		return false
-	}
-	if check("mp4", "MP4") || check("mkv", "MKV") || check("avi", "AVI") || check("rmvb", "RMVB") || check("webm", "WebM") {
-		return "", true
+		value = spec.value
 	}
 	return value, false
 }
@@ -575,37 +589,7 @@ func ReleaseWordMeaning(word string) string {
 }
 
 func matchesReleaseSubtitleFormat(text string) (string, bool) {
-	var value string
-	record := func(v string) bool {
-		if value != "" && value != v {
-			value = ""
-			return true
-		}
-		value = v
-		return false
-	}
-	if strings.Contains(text, "内嵌") || strings.Contains(text, "內嵌") ||
-		strings.Contains(text, "硬字幕") || strings.Contains(text, "硬压") || strings.Contains(text, "硬壓") ||
-		(strings.Contains(text, "hard") && releaseSubtitleFormat[0].pattern.MatchString(text)) {
-		if record("内嵌") {
-			return "", true
-		}
-	}
-	if strings.Contains(text, "内封") || strings.Contains(text, "內封") ||
-		strings.Contains(text, "内挂") || strings.Contains(text, "內掛") ||
-		strings.Contains(text, "软字幕") || strings.Contains(text, "軟字幕") ||
-		(strings.Contains(text, "soft") && releaseSubtitleFormat[1].pattern.MatchString(text)) {
-		if record("内封") {
-			return "", true
-		}
-	}
-	if strings.Contains(text, "外挂") || strings.Contains(text, "外掛") ||
-		(strings.Contains(text, "external") && releaseSubtitleFormat[2].pattern.MatchString(text)) {
-		if record("外挂") {
-			return "", true
-		}
-	}
-	return value, false
+	return singleReleaseLabel(text, releaseSubtitleFormat)
 }
 
 func releaseAudioValue(text string) string {

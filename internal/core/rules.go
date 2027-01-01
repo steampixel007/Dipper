@@ -84,27 +84,24 @@ func cleanWords(words []string) []string {
 		return nil
 	}
 	out := make([]string, 0, len(words))
-	if len(words) <= 8 {
-		for _, w := range words {
-			w = strings.TrimSpace(Normalize(w))
-			if w != "" && !slices.Contains(out, w) {
-				out = append(out, w)
-			}
-		}
-		if len(out) == 0 {
-			return nil
-		}
-		return out
+	var seen map[string]struct{}
+	if len(words) > 8 {
+		seen = make(map[string]struct{}, len(words))
 	}
-	seen := make(map[string]struct{}, len(words))
 	for _, w := range words {
 		w = strings.TrimSpace(Normalize(w))
-		if w != "" {
-			if _, ok := seen[w]; !ok {
-				seen[w] = struct{}{}
-				out = append(out, w)
-			}
+		if w == "" {
+			continue
 		}
+		if seen != nil {
+			if _, ok := seen[w]; ok {
+				continue
+			}
+			seen[w] = struct{}{}
+		} else if slices.Contains(out, w) {
+			continue
+		}
+		out = append(out, w)
 	}
 	if len(out) == 0 {
 		return nil

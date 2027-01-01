@@ -114,13 +114,9 @@ const (
 type Saved struct {
 	Root                      string
 	DownloadLimit             int
-	downloadLimitDraft        string
-	downloadLimitNotice       string
-	downloadLimitError        bool
 	Upload                    string
 	Seed                      string
 	SeedRatio                 string
-	TransferLimits            transferLimits
 	ExtraTrackers             string
 	TrackerLists              []core.TrackerList
 	DisabledTrackers          []string
@@ -128,15 +124,7 @@ type Saved struct {
 	ProxyMode                 int
 	ProxyURL                  string
 	ProxyAuto                 string
-	ProxyFeedback             string
-	ProxyTesting              bool
-	proxyActiveMode           int
-	proxyActiveAddress        string
-	proxyUsername             string
-	proxyPassword             string
 	SourceRoute               string
-	Subscriptions             []Subscription
-	Downloads                 []Download
 	IntroHidden               bool
 	ReduceEffects             bool
 	Appearance                string
@@ -188,18 +176,30 @@ type followRemoval struct {
 }
 
 type State struct {
-	Core               *core.Core
-	Engine             downloadEngine
-	Source             *source.Client
-	Ctx                context.Context
-	Update             func(func())
-	Groups, GroupIDs   []string
-	GroupCounts        []int
-	GroupPreviews      [][]source.Resource
-	GroupCountLoading  bool
-	History            []source.Resource
-	HistoryPreviewOnly bool
-	ResourceList       []Resource
+	Core                *core.Core
+	Engine              downloadEngine
+	Source              *source.Client
+	Ctx                 context.Context
+	Update              func(func())
+	Subscriptions       []Subscription
+	Downloads           []Download
+	downloadLimitDraft  string
+	downloadLimitNotice string
+	downloadLimitError  bool
+	TransferLimits      transferLimits
+	ProxyFeedback       string
+	ProxyTesting        bool
+	proxyActiveMode     int
+	proxyActiveAddress  string
+	proxyUsername       string
+	proxyPassword       string
+	Groups, GroupIDs    []string
+	GroupCounts         []int
+	GroupPreviews       [][]source.Resource
+	GroupCountLoading   bool
+	History             []source.Resource
+	HistoryPreviewOnly  bool
+	ResourceList        []Resource
 	// resourceHashes bridges a viewed resource to the info hash the core
 	// resolved for it, so resource rows match downloads by content identity.
 	resourceHashes                                     map[string]string

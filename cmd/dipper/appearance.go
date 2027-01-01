@@ -348,12 +348,6 @@ var (
 		Shadows:   true,
 		Animation: &tactileMotion,
 	}
-	revealTransition = ui.ElementTransition{
-		Duration: 130 * time.Millisecond,
-		Ease:     spectrumEase,
-		Enter:    &ui.Motion{},
-		Exit:     &ui.Motion{},
-	}
 	pageTransition = ui.ElementTransition{
 		Duration:     200 * time.Millisecond,
 		ExitDuration: 130 * time.Millisecond,
@@ -436,15 +430,6 @@ var (
 )
 
 type (
-	sidebarNavMatch       struct{}
-	seasonThumbMatch      struct{}
-	dayUnderlineMatch     struct{}
-	followFilterMatch     struct{}
-	downloadFilterMatch   struct{}
-	versionLangMatch      struct{}
-	versionPriorityMatch  struct{}
-	suggestedChoiceMatch  struct{ index int }
-	proxyModeMatch        struct{}
 	proxyTestButtonMatch  struct{}
 	posterHeroMatch       struct{ animeID string }
 	animeTitleMatch       struct{ animeID string }
@@ -492,10 +477,6 @@ func menuStaggerOpacityWithSpeed(c *ui.Context, openedAt time.Time, order int, k
 	return 1 - (1-t)*(1-t)
 }
 
-func heroCoverTransition(animeID string) ui.ElementTransition {
-	return heroCoverTransitionWithSpeed(animeID, false)
-}
-
 func heroCoverTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
 	anim := &panelMotion
 	if keyboard {
@@ -508,10 +489,6 @@ func heroCoverTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTrans
 		Fly:          true,
 		ScaleContent: true,
 	}
-}
-
-func heroTitleTransition(animeID string) ui.ElementTransition {
-	return heroTitleTransitionWithSpeed(animeID, false)
 }
 
 func heroTitleTransitionWithSpeed(animeID string, keyboard bool) ui.ElementTransition {
@@ -577,10 +554,6 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 	return s.browseDetailHeroTransitions(c, animeID)
 }
 
-func downloadFilterViewTransition(dir float32, keyboard bool) ui.ElementTransition {
-	return directionalViewTransition(dir, 16, keyboard)
-}
-
 func trackerListTitleTransition(key string, keyboard bool) ui.ElementTransition {
 	anim := &panelMotion
 	if keyboard {
@@ -596,13 +569,6 @@ func trackerListTitleTransition(key string, keyboard bool) ui.ElementTransition 
 }
 
 func (s *State) trackerViewTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
-	if s.windowResized || s.reducedMotion(c) {
-		return ui.ElementTransition{Duration: -1}
-	}
-	return directionalViewTransition(dir, 16, keyboard)
-}
-
-func (s *State) trackerPageTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
 	if s.windowResized || s.reducedMotion(c) {
 		return ui.ElementTransition{Duration: -1}
 	}
@@ -923,7 +889,35 @@ func (s *State) markReducedScope(scopeKey string) bool {
 	return ready
 }
 
-func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, el ui.Element) ui.Element {
+func (s *State) stepReducedFade(c *ui.Context, started *time.Time, startNow, easeOut bool) (float32, bool) {
+	if !s.reducedMotion(c) || s.windowResized {
+		*started = time.Time{}
+		return 1, false
+	}
+	if startNow {
+		*started = c.Now()
+	}
+	if started.IsZero() {
+		return 1, false
+	}
+	const duration = 150 * time.Millisecond
+	elapsed := c.Now().Sub(*started)
+	if elapsed >= duration {
+		*started = time.Time{}
+		return 1, false
+	}
+	t := float32(elapsed) / float32(duration)
+	if t < 0 {
+		t = 0
+	}
+	if easeOut {
+		t = 1 - (1-t)*(1-t)
+	}
+	c.AnimationFrame()
+	return t, true
+}
+
+func (s *State) applyReducedFade(c *ui.Context, key string, start func(prev revealFadeState, existed bool) bool, el ui.Element) ui.Element {
 	if !s.reducedMotion(c) {
 		return el
 	}
@@ -941,76 +935,30 @@ func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, e
 		s.revealFades[key] = next
 		return el
 	}
-	if scopeReady && (!existed || !prev.present || prev.lastFrame+1 < s.viewFrame) {
-		next.started = c.Now()
-	}
-	if next.started.IsZero() {
-		s.revealFades[key] = next
-		s.pruneRevealFadesLocked()
-		return el
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(next.started)
-	if elapsed >= duration {
-		next.started = time.Time{}
-		s.revealFades[key] = next
-		return el
-	}
-	t := float32(elapsed) / float32(duration)
-	if t < 0 {
-		t = 0
-	}
-	opacity := 1 - (1-t)*(1-t)
+	opacity, active := s.stepReducedFade(c, &next.started, start(prev, existed), true)
 	s.revealFades[key] = next
-	c.AnimationFrame()
+	if !active {
+		if next.started.IsZero() {
+			s.pruneRevealFadesLocked()
+		}
+		return el
+	}
 	return el.Opacity(opacity)
+}
+
+func (s *State) applyReducedAppear(c *ui.Context, key string, scopeReady bool, el ui.Element) ui.Element {
+	return s.applyReducedFade(c, key, func(prev revealFadeState, existed bool) bool {
+		return scopeReady && (!existed || !prev.present || prev.lastFrame+1 < s.viewFrame)
+	}, el)
 }
 
 // applyReducedReveal drives a 150 ms pure opacity fade-in when a collapsible
 // banner or conditional settings row appears under reduced motion, without any
 // spatial shift or layout reflow.
 func (s *State) applyReducedReveal(c *ui.Context, key string, el ui.Element) ui.Element {
-	if !s.reducedMotion(c) {
-		return el
-	}
-	if s.revealFades == nil {
-		s.revealFades = map[string]revealFadeState{}
-	}
-	prev, existed := s.revealFades[key]
-	next := revealFadeState{
-		present:   true,
-		started:   prev.started,
-		lastFrame: s.viewFrame,
-	}
-	if s.windowResized || s.viewFrame <= 1 {
-		next.started = time.Time{}
-		s.revealFades[key] = next
-		return el
-	}
-	if existed && !prev.present && prev.lastFrame+1 == s.viewFrame {
-		next.started = c.Now()
-	}
-	if next.started.IsZero() {
-		s.revealFades[key] = next
-		s.pruneRevealFadesLocked()
-		return el
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(next.started)
-	if elapsed >= duration {
-		next.started = time.Time{}
-		s.revealFades[key] = next
-		return el
-	}
-	t := float32(elapsed) / float32(duration)
-	if t < 0 {
-		t = 0
-	}
-	// Quadratic ease-out keeps reduced-motion reveals gentle without spatial motion.
-	opacity := 1 - (1-t)*(1-t)
-	s.revealFades[key] = next
-	c.AnimationFrame()
-	return el.Opacity(opacity)
+	return s.applyReducedFade(c, key, func(prev revealFadeState, existed bool) bool {
+		return existed && !prev.present && prev.lastFrame+1 == s.viewFrame
+	}, el)
 }
 
 func directionalPageTransition(dir float32, keyboard bool) ui.ElementTransition {
@@ -1054,13 +1002,13 @@ func tactile(e ui.Element) ui.Element {
 	return e.AnimatePose(pose, tactileMotion)
 }
 
-func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, match any, disabled bool, choose func(int)) {
-	s.glidingSegmentedWithInput(c, key, label, selected, labels, match, disabled, func(idx int, _ bool) {
+func (s *State) glidingSegmented(c *ui.Context, key, label string, selected int, labels []string, disabled bool, choose func(int)) {
+	s.glidingSegmentedWithInput(c, key, label, selected, labels, disabled, func(idx int, _ bool) {
 		choose(idx)
 	})
 }
 
-func (s *State) glidingSegmentedWithInput(c *ui.Context, key, label string, selected int, labels []string, _ any, disabled bool, choose func(int, bool)) {
+func (s *State) glidingSegmentedWithInput(c *ui.Context, key, label string, selected int, labels []string, disabled bool, choose func(int, bool)) {
 	pal := colors(c)
 	activeIndex := selected
 	parts := ui.SegmentedBase(c.Key(key), &selected, len(labels))
