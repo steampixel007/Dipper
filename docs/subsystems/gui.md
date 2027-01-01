@@ -439,8 +439,14 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   saved language and priority — and skips the `History` request completely when
   the selected group is not truncated. A truncated group renders its preview
   recommendation immediately while blocking submission until its full history
-  loads. Language and priority choices persist in `preferences.json` using ASCII
-  keys. Recommendation ranks mainstream episode-coverage versions ahead of
+  loads. Settings saves an ordered list of acceptable subtitle languages in
+  `preferences.json`. With an order set, new setups rank versions within one
+  episode of the best available coverage by that order. Each version uses its
+  own episode count and its highest-ranked subtitle language. Versions without
+  a listed language remain available, and the existing ranking provides a
+  fallback when no playable version matches. An explicit language filter takes
+  precedence for the current title. Version priority also persists using an
+  ASCII key. Recommendation ranks mainstream episode-coverage versions ahead of
   sparse one-off releases, grades compatibility without rejecting untagged MP4
   or HEVC/MKV-only groups, falls back gracefully when sizes are unknown, and
   warns when non-revision same-episode releases collide under one signature.

@@ -5153,6 +5153,7 @@ func (s *State) settings(c *ui.Context) {
 					}).Disabled(s.Busy || s.PickFolder == nil)
 				})
 			})
+			s.subtitlePreferenceSettings(c)
 			ui.Column(c.Key("settings-section-player")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
 				s.playerSettings(c)
 			})

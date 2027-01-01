@@ -522,8 +522,9 @@ func (s *State) prepareAnimeDetail(id, from string) {
 	s.TitleSetup = false
 	s.TitleRuleDraft = Rule{}
 	s.Versions = nil
-	s.VersionLanguage = s.SavedVersionLanguage
+	s.VersionLanguage = s.defaultVersionLanguage()
 	s.VersionPriority = s.SavedVersionPriority
+	s.selectedGroupCoverage = subtitleCoverage{}
 	s.ManualVersion = false
 	s.UnclassifiedCount = 0
 	s.CollectionCount = 0
@@ -947,6 +948,11 @@ func (s *State) chooseGroup(index int) {
 
 func (s *State) setGroup(index int) {
 	s.Group = index
+	s.selectedGroupCoverage = subtitleCoverage{}
+	if prefs := s.versionPreferences(); prefs.order[0] != core.SubtitleUnknown && s.bestDefaultGroup() == index {
+		// Keep the version shown in the recommended group's preview.
+		s.selectedGroupCoverage = s.bestDefaultGroupCache.coverage
+	}
 	s.EditID = ""
 	s.Editing = false
 	s.Backfill = false

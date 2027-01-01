@@ -554,7 +554,7 @@ Every page obeys the rules above. What is specific to each:
    effects. Each row's single primary transfer action (`暂停`, `继续`,
    `停止分享`, or `重试`) stays visible at rest while secondary row actions
    appear on intent.
-6. **Settings.** Appearance, download location, playback, notifications,
+6. **Settings.** Appearance, download location, subtitle language order, playback, notifications,
    window behavior and updates lead inside a `720 DIP` maximum-width column with
    standard left-label/value and right-action row alignment separated by subtle
    `line` hairlines between sibling rows. Advanced download parameters,
