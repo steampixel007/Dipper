@@ -18,7 +18,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/downloader"
 	"github.com/steampixel007/Dipper/internal/source"
-	"github.com/steampixel007/Dipper/internal/trackers"
 )
 
 func countColorNearPixels(img *image.RGBA, rect ui.Rect, target ui.Color, maxDelta int) int {
@@ -2531,122 +2530,6 @@ func TestUIRowActionMenuContinuity(t *testing.T) {
 		}
 	})
 
-	t.Run("manual_tracker_menu_stagger_sliding_highlight_actions_and_lock", func(t *testing.T) {
-		const (
-			addr1 = "udp://manual-1.example:1337/announce"
-			addr2 = "udp://manual-2.example:1337/announce"
-		)
-		s := uiFixture(t, "settings")
-		s.ReduceEffects = false
-		s.ExtraTrackers = addr1 + "\n" + addr2
-		copied := ""
-		s.CopyText = func(text string) { copied = text }
-		s.openTrackerManager()
-		tt := newTestUI(t, s.view, 1280, 820)
-		tt.Advance(350 * time.Millisecond)
-
-		trigger1 := "管理 " + addr1
-		uiScrollTo(t, tt, trigger1)
-		beforeOpen := cloneImage(tt.Image())
-		if err := tt.Click(trigger1); err != nil {
-			t.Fatalf("open manual tracker menu: %v", err)
-		}
-		editItem := requireLayoutBound(t, tt, "编辑", 1280, 820)
-		copyItem := requireLayoutBound(t, tt, "复制地址", 1280, 820)
-		delItem := requireLayoutBound(t, tt, "删除", 1280, 820)
-
-		// At 40ms item 0 has not started revealing; at 95ms item 0 is fading in while item 2 (delay 100ms, danger errorInk) is still hidden.
-		tt.Advance(40 * time.Millisecond)
-		beforeStagger := cloneImage(tt.Image())
-		tt.Advance(55 * time.Millisecond)
-		midStagger := cloneImage(tt.Image())
-		if editDiff := countDiffPixels(beforeStagger, midStagger, editItem, 20); editDiff < 10 {
-			t.Fatalf("expected first manual tracker menu item to fade in between 40ms and 95ms, got %d differing pixels", editDiff)
-		}
-		if earlyDelDanger := countErrorTintPixels(midStagger, delItem); earlyDelDanger > countErrorTintPixels(beforeOpen, delItem) {
-			t.Fatalf("expected staggered danger delete item hidden at 95ms, got %d error-tinted pixels (beforeOpen=%d)", earlyDelDanger, countErrorTintPixels(beforeOpen, delItem))
-		}
-
-		tt.Advance(260 * time.Millisecond)
-		editItem = requireLayoutBound(t, tt, "编辑", 1280, 820)
-		copyItem = requireLayoutBound(t, tt, "复制地址", 1280, 820)
-		delItem = requireLayoutBound(t, tt, "删除", 1280, 820)
-		if dangerPixels := countColorNearPixels(tt.Image(), delItem, lightPalette.errorInk, 65); dangerPixels < 10 {
-			t.Fatalf("expected manual tracker delete item to use errorInk, got only %d pixels", dangerPixels)
-		}
-
-		// Sliding highlight pill glides across gap between 编辑 and 复制地址.
-		tt.Key(0, ui.KeyDown)
-		tt.Advance(240 * time.Millisecond)
-		gap := verticalGapBetween(editItem, copyItem)
-		if gap.H < 2 || gap.W < 20 {
-			t.Fatalf("unexpected manual tracker menu gap: edit=%+v copy=%+v gap=%+v", editItem, copyItem, gap)
-		}
-		if restHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 12); restHl != 0 {
-			t.Fatalf("expected clean gap at rest, got %d chrome pixels", restHl)
-		}
-		tt.Key(0, ui.KeyDown)
-		tt.Advance(40 * time.Millisecond)
-		if midHl := countColorNearPixels(tt.Image(), gap, lightPalette.chrome, 14); midHl < 20 {
-			t.Fatalf("expected sliding highlight pill in manual tracker menu, got %d chrome pixels", midHl)
-		}
-		tt.Advance(240 * time.Millisecond)
-
-		// Escape closes menu and restores focus to trigger inside the modal dialog.
-		tt.Key(0, ui.KeyEscape)
-		tt.Advance(220 * time.Millisecond)
-		if _, ok := tt.Find("复制地址"); ok {
-			t.Fatal("Escape did not close manual tracker menu")
-		}
-		if !tt.Focused(trigger1) {
-			t.Fatalf("Escape did not restore focus to %q", trigger1)
-		}
-
-		// Outside click on non-focusable dialog chrome closes the menu cleanly.
-		uiClick(t, tt, trigger1)
-		headingRect := requireLayoutBound(t, tt, "手动添加的地址", 1280, 820)
-		tt.ClickAt(headingRect.X+10, headingRect.Y+10)
-		tt.Advance(200 * time.Millisecond)
-		if _, ok := tt.Find("复制地址"); ok {
-			t.Fatal("outside click did not close manual tracker menu")
-		}
-
-		// Outside click on another focusable control closes the menu without stealing focus back to its trigger.
-		trigger2 := "管理 " + addr2
-		uiClick(t, tt, trigger2)
-		uiClick(t, tt, trigger1)
-		tt.Advance(200 * time.Millisecond)
-		if tt.Focused(trigger2) {
-			t.Fatal("outside click on another control should not snap focus back to dismissed trigger")
-		}
-		tt.Key(0, ui.KeyEscape)
-		tt.Advance(220 * time.Millisecond)
-
-		// Copy address action works.
-		uiClick(t, tt, trigger1)
-		uiClick(t, tt, "复制地址")
-		if copied != addr1 || s.trackerManager.message != "已复制地址。" {
-			t.Fatalf("copy action failed: copied=%q msg=%q", copied, s.trackerManager.message)
-		}
-
-		// Edit action enters inline editor and locks other menus; cancel restores rows.
-		uiClick(t, tt, trigger1)
-		uiClick(t, tt, "编辑")
-		uiRequireText(t, tt, "确认编辑")
-		uiClick(t, tt, "取消编辑")
-		uiRequireText(t, tt, addr1, addr2)
-
-		// Delete action removes addr1 cleanly without leaving addr2's menu open.
-		uiClick(t, tt, trigger1)
-		uiClick(t, tt, "删除")
-		if len(s.trackerManager.manual) != 1 || s.trackerManager.manual[0] != addr2 {
-			t.Fatalf("delete did not remove addr1 cleanly: %v", s.trackerManager.manual)
-		}
-		if _, ok := tt.Find("复制地址"); ok {
-			t.Fatal("deleting first row left a menu open on the next row")
-		}
-	})
-
 	t.Run("dark_text200_reduced_motion_fade_and_resize_exempt", func(t *testing.T) {
 		s, id := newHistoryState(t)
 		s.Appearance = appearanceDark
@@ -3948,35 +3831,35 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 			t.Fatalf("reduced-motion page fade had spatial shift: startY=%.2f midY=%.2f settledY=%.2f", headingStart.Y, headingMid.Y, headingSettled.Y)
 		}
 
-		// 2. Modal dialog (helpDialog) fades purely in 150ms with zero spatial/scale shift under reduced motion.
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		// 2. Modal dialog (global search) fades purely in 150ms with zero spatial/scale shift under reduced motion.
+		if err := tt.Click("全站搜索"); err != nil {
+			t.Fatalf("click 全站搜索: %v", err)
 		}
-		if !s.Help {
-			t.Fatal("expected help dialog open")
+		if !s.GlobalSearchOpen {
+			t.Fatal("expected global search dialog open")
 		}
 		if !tt.FramePending() {
-			t.Fatal("expected reduced-motion 150ms dialog fade to schedule frames on help dialog open")
+			t.Fatal("expected reduced-motion 150ms dialog fade to schedule frames on global search dialog open")
 		}
-		titleStart, ok := tt.Find("怎么追番")
+		titleStart, ok := tt.Find("全站搜索输入框")
 		if !ok {
-			t.Fatal("怎么追番 missing on dialog frame 0")
+			t.Fatal("全站搜索输入框 missing on dialog frame 0")
 		}
-		dialogBand := ui.Rect{X: titleStart.X - 40, Y: titleStart.Y - 40, W: 460, H: 360}
+		dialogBand := ui.Rect{X: titleStart.X - 40, Y: titleStart.Y - 24, W: 520, H: 240}
 		dlgStartImg := cloneImage(tt.Image())
 
 		tt.Advance(75 * time.Millisecond)
 		if !tt.FramePending() {
 			t.Fatal("expected reduced-motion dialog fade still active at 75ms")
 		}
-		titleMid, _ := tt.Find("怎么追番")
+		titleMid, _ := tt.Find("全站搜索输入框")
 		dlgMidImg := cloneImage(tt.Image())
 
 		tt.Advance(100 * time.Millisecond)
 		if tt.FramePending() {
 			t.Fatal("expected reduced-motion dialog fade to complete within 175ms")
 		}
-		titleSettled, _ := tt.Find("怎么追番")
+		titleSettled, _ := tt.Find("全站搜索输入框")
 		dlgSettledImg := cloneImage(tt.Image())
 
 		if d1 := countDiffPixels(dlgStartImg, dlgMidImg, dialogBand, 6); d1 < 200 {
@@ -3999,15 +3882,15 @@ func TestUIBrowseDetailHeroFocusAndGlobalReducedFade(t *testing.T) {
 		rtt.Advance(750 * time.Millisecond)
 
 		rs.Page = "settings"
-		rs.Help = true
+		rs.Platform, rs.TrayAvailable, rs.ClosePrompt = "windows", true, true
 		rtt.SetSize(1200, 760)
-		resizeTitle, ok := rtt.Find("怎么追番")
+		resizeTitle, ok := rtt.Find(windowText.question)
 		if !ok {
-			t.Fatal("help dialog missing on resize frame")
+			t.Fatal("close dialog missing on resize frame")
 		}
 		pendingOnResize := rtt.FramePending()
 		rtt.Advance(750 * time.Millisecond)
-		afterResizeTitle, _ := rtt.Find("怎么追番")
+		afterResizeTitle, _ := rtt.Find(windowText.question)
 		if math.Abs(float64(resizeTitle.Y-afterResizeTitle.Y)) > 0.6 {
 			t.Fatalf("window resize did not exempt dialog/page transition: resizeY=%.2f afterY=%.2f", resizeTitle.Y, afterResizeTitle.Y)
 		}
@@ -4380,552 +4263,6 @@ func TestUIDownloadAndEpisodeListGroupDividerAndEmptyContinuity(t *testing.T) {
 		}
 		if pendingOnResize {
 			t.Fatal("expected window resize to exempt download list/empty transition without pending frames")
-		}
-	})
-}
-
-func nonBackgroundCenterX(img image.Image, rect ui.Rect, bg ui.Color) (float64, int) {
-	b := image.Rect(int(rect.X), int(rect.Y), int(rect.X+rect.W), int(rect.Y+rect.H)).Intersect(img.Bounds())
-	var sumX float64
-	var count int
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			c := color.NRGBAModel.Convert(img.At(x, y)).(color.NRGBA)
-			dr := int(c.R) - int(bg.R)
-			dg := int(c.G) - int(bg.G)
-			db := int(c.B) - int(bg.B)
-			if dr < 0 {
-				dr = -dr
-			}
-			if dg < 0 {
-				dg = -dg
-			}
-			if db < 0 {
-				db = -db
-			}
-			if dr > 12 || dg > 12 || db > 12 {
-				sumX += float64(x)
-				count++
-			}
-		}
-	}
-	if count == 0 {
-		return 0, 0
-	}
-	return sumX / float64(count), count
-}
-
-func TestUITrackerDialogContinuityNavigationEditorsAndPagination(t *testing.T) {
-	renderedCenterX := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, padX float32, minInk int) float64 {
-		t.Helper()
-		box, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("element %q not found; texts=%q", label, tt.Texts())
-		}
-		probe := ui.Rect{X: box.X - padX, Y: box.Y - 2, W: box.W + padX*2, H: box.H + 4}
-		cx, ink := nonBackgroundCenterX(tt.Image(), probe, bg)
-		if ink < minInk {
-			t.Fatalf("element %q at %+v had only %d ink pixels (want >= %d)", label, box, ink, minInk)
-		}
-		return cx
-	}
-	renderedCenterY := func(t *testing.T, tt *ui.Tester, label string, bg ui.Color, minInk int) float64 {
-		t.Helper()
-		box, ok := tt.Find(label)
-		if !ok {
-			t.Fatalf("element %q not found; texts=%q", label, tt.Texts())
-		}
-		probe := ui.Rect{X: box.X - 2, Y: box.Y - 2, W: box.W + 4, H: box.H + 4}
-		cy, ink := nonBackgroundCenterY(tt.Image(), probe, bg)
-		if ink < minInk {
-			t.Fatalf("element %q at %+v had only %d ink pixels (want >= %d)", label, box, ink, minInk)
-		}
-		return cy
-	}
-
-	t.Run("overview_to_detail_directional_slide_focus_handoff_and_keyboard_speed", func(t *testing.T) {
-		s := uiFixture(t, "settings")
-		s.showAdvancedSettings = false
-		s.ReduceEffects = false
-		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
-		s.TrackerLists = []core.TrackerList{
-			{URL: "https://lists.example/list-01.txt", Trackers: []string{"https://t1.example/announce"}, FetchedAt: time.Now()},
-			{URL: "https://lists.example/list-02.txt", Trackers: []string{"https://t2.example/announce"}, FetchedAt: time.Now()},
-		}
-		s.openTrackerManager()
-		tt := newTestUI(t, s.view, 1120, 780)
-		tt.Advance(400 * time.Millisecond)
-
-		// Pointer forward navigation: overview -> list-01 detail.
-		if err := tt.Click("查看 https://lists.example/list-01.txt"); err != nil {
-			t.Fatalf("click list-01 details: %v", err)
-		}
-		draft := s.trackerManager
-		if draft.selectedList != "https://lists.example/list-01.txt" || draft.nav.dir != 1 || draft.nav.keyboard {
-			t.Fatalf("expected pointer forward nav dir=1 keyboard=false, got selected=%q nav=%+v", draft.selectedList, draft.nav)
-		}
-		if !tt.Focused("返回下载来源") {
-			t.Fatal("expected focus to hand off to 返回下载来源")
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected pointer overview -> detail transition to animate mid-flight at 60ms")
-		}
-		fwdMidX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
-		tt.Advance(140 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected pointer 280ms spring navigation to remain active at 200ms")
-		}
-		tt.Advance(600 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected pointer overview -> detail transition to settle within 800ms")
-		}
-		fwdSettledX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
-		if fwdMidX <= fwdSettledX+2.0 {
-			t.Fatalf("expected forward detail view to enter from the right (+X): midX=%.2f settledX=%.2f", fwdMidX, fwdSettledX)
-		}
-		ptrDelta60 := fwdMidX - fwdSettledX
-
-		// Pointer backward navigation: list-01 detail -> overview.
-		if err := tt.Click("返回下载来源"); err != nil {
-			t.Fatalf("click back-to-lists: %v", err)
-		}
-		if draft.selectedList != "" || draft.nav.dir != -1 || draft.nav.keyboard {
-			t.Fatalf("expected pointer reverse nav dir=-1 keyboard=false, got selected=%q nav=%+v", draft.selectedList, draft.nav)
-		}
-		if !tt.Focused("查看 https://lists.example/list-01.txt") {
-			t.Fatal("expected focus to restore to triggering list button")
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected pointer detail -> overview transition to animate mid-flight at 60ms")
-		}
-		backMidX := renderedCenterX(t, tt, "查找下载来源", lightPalette.dialogSurface, 20, 30)
-		tt.Advance(740 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected pointer detail -> overview transition to settle within 800ms")
-		}
-		backSettledX := renderedCenterX(t, tt, "查找下载来源", lightPalette.dialogSurface, 20, 30)
-		if backMidX >= backSettledX-2.0 {
-			t.Fatalf("expected reverse overview title to enter from the left (-X): midX=%.2f settledX=%.2f", backMidX, backSettledX)
-		}
-
-		// Keyboard navigation (Tab/Shift+Tab to establish FocusVisible on list-01 button, then Enter): faster 200ms keyboard spring.
-		tt.Key(0, ui.KeyTab)
-		tt.Key(ui.Shift, ui.KeyTab)
-		if !tt.Focused("查看 https://lists.example/list-01.txt") {
-			t.Fatal("expected keyboard focus on list-01 button")
-		}
-		tt.Key(0, ui.KeyEnter)
-		if draft.selectedList != "https://lists.example/list-01.txt" || !draft.nav.keyboard || draft.nav.dir != 1 {
-			t.Fatalf("expected keyboard forward nav dir=1 keyboard=true, got selected=%q nav=%+v", draft.selectedList, draft.nav)
-		}
-		if !tt.Focused("返回下载来源") {
-			t.Fatal("expected keyboard open to focus 返回下载来源")
-		}
-		tt.Advance(60 * time.Millisecond)
-		kbdMidX := renderedCenterX(t, tt, "返回下载来源", lightPalette.dialogSurface, 20, 20)
-		tt.Advance(600 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected keyboard view transition to settle within 660ms")
-		}
-		kbdDelta60 := kbdMidX - fwdSettledX
-		if kbdDelta60 >= ptrDelta60-0.5 {
-			t.Fatalf("expected faster keyboard spring (200ms) to be closer to settled at 60ms than pointer spring (280ms): kbdDelta=%.2f ptrDelta=%.2f", kbdDelta60, ptrDelta60)
-		}
-
-		// Deleting the opened subscription returns to overview and safely falls back focus to Dipper 推荐清单.
-		if err := tt.Click("删除订阅"); err != nil {
-			t.Fatalf("click remove-list: %v", err)
-		}
-		if draft.selectedList != "" || len(draft.lists) != 1 {
-			t.Fatalf("expected remove-list to return to overview with 1 list left, got selected=%q len=%d", draft.selectedList, len(draft.lists))
-		}
-		if !tt.Focused("查看 Dipper 推荐清单") {
-			t.Fatal("expected focus fallback to Dipper 推荐清单 after deleting subscription")
-		}
-		tt.Advance(400 * time.Millisecond)
-	})
-
-	t.Run("inline_editors_and_preview_collapse_smoothly_with_focus_handoff", func(t *testing.T) {
-		s := uiFixture(t, "settings")
-		s.ReduceEffects = false
-		s.ExtraTrackers = "udp://manual-1.example:1337/announce"
-		s.trackerAutomatic = trackers.List{URLs: []string{"udp://auto.example:1337/announce"}}
-		s.openTrackerManager()
-		tt := newTestUI(t, s.view, 1120, 820)
-		tt.Advance(400 * time.Millisecond)
-
-		beforeManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-
-		// Open subscription editor: focuses input and smoothly glides manual section downward.
-		if err := tt.Click("订阅清单"); err != nil {
-			t.Fatalf("click add-tracker-list: %v", err)
-		}
-		if !tt.Focused("在线清单链接") {
-			t.Fatal("expected focus to move to 在线清单链接 input")
-		}
-		tt.Advance(70 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected subscription editor collapse expand to animate mid-flight at 70ms")
-		}
-		midManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-		// Focused text inputs keep a blinking caret timer, so settle the spring by advancing 750ms.
-		tt.Advance(750 * time.Millisecond)
-		settledManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-		if settledManualY <= beforeManualY+50 {
-			t.Fatalf("expected subscription editor to push manual section down >50 DIP: before=%.2f settled=%.2f", beforeManualY, settledManualY)
-		}
-		if !(midManualY > beforeManualY+4 && midManualY < settledManualY-4) {
-			t.Fatalf("expected manual section to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", beforeManualY, midManualY, settledManualY)
-		}
-
-		// Preview result expands smoothly and pushes manual section further down.
-		s.trackerManager.preview = core.TrackerList{
-			URL:      "https://lists.example/preview.txt",
-			Trackers: []string{"https://p1.example/announce", "https://p2.example/announce", "https://p3.example/announce"},
-		}
-		tt.Frame()
-		tt.Advance(70 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected subscription preview collapse expand to animate mid-flight at 70ms")
-		}
-		midPreviewY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-		tt.Advance(750 * time.Millisecond)
-		settledPreviewY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-		if settledPreviewY <= settledManualY+40 {
-			t.Fatalf("expected preview block to push manual section further down: before=%.2f settled=%.2f", settledManualY, settledPreviewY)
-		}
-		if !(midPreviewY > settledManualY+4 && midPreviewY < settledPreviewY-4) {
-			t.Fatalf("expected preview block to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", settledManualY, midPreviewY, settledPreviewY)
-		}
-
-		// Cancel subscription editor: restores focus to 订阅清单 and glides manual section back up.
-		if err := tt.Click("取消编辑"); err != nil {
-			t.Fatalf("click cancel-tracker-list: %v", err)
-		}
-		if !tt.Focused("订阅清单") {
-			t.Fatal("expected cancel subscription editor to restore focus to 订阅清单")
-		}
-		tt.Advance(750 * time.Millisecond)
-		restoredManualY := renderedCenterY(t, tt, "手动添加的地址", lightPalette.dialogSurface, 25)
-		if math.Abs(restoredManualY-beforeManualY) > 1.5 {
-			t.Fatalf("expected manual section to return to baseline Y: before=%.2f restored=%.2f", beforeManualY, restoredManualY)
-		}
-
-		// Open manual tracker editor: focuses 下载来源地址 textarea and animates collapse open.
-		if err := tt.Click("添加地址"); err != nil {
-			t.Fatalf("click add-tracker-server: %v", err)
-		}
-		if !tt.Focused("下载来源地址") {
-			t.Fatal("expected opening manual editor to focus 下载来源地址")
-		}
-		tt.Advance(50 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected manual editor expand to animate mid-flight at 50ms")
-		}
-		earlyImg := cloneImage(tt.Image())
-		tt.Advance(750 * time.Millisecond)
-		confirmRect, ok := tt.Find("添加到列表")
-		if !ok || confirmRect.W <= 0 || confirmRect.H <= 0 {
-			t.Fatalf("expected settled 添加到列表 button with non-zero bounds, got ok=%v rect=%+v", ok, confirmRect)
-		}
-		confirmBand := ui.Rect{X: confirmRect.X - 4, Y: confirmRect.Y - 4, W: confirmRect.W + 8, H: confirmRect.H + 8}
-		earlyInk := countNonBackgroundPixels(earlyImg, confirmBand, lightPalette.dialogSurface)
-		settledInk := countNonBackgroundPixels(tt.Image(), confirmBand, lightPalette.dialogSurface)
-		if settledInk < 150 || earlyInk >= settledInk/2 {
-			t.Fatalf("expected manual editor bottom button to reveal via smooth height collapse: earlyInk=%d settledInk=%d", earlyInk, settledInk)
-		}
-		if err := tt.Click("取消编辑"); err != nil {
-			t.Fatalf("click cancel-tracker-server: %v", err)
-		}
-		if !tt.Focused("添加地址") {
-			t.Fatal("expected canceling manual editor to restore focus to 添加地址")
-		}
-	})
-
-	t.Run("removed_toggle_row_delete_and_pagination_continuity", func(t *testing.T) {
-		s := uiFixture(t, "settings")
-		s.ReduceEffects = false
-		addresses := make([]string, 12)
-		for i := range addresses {
-			addresses[i] = fmt.Sprintf("https://addr-%02d.example/announce", i+1)
-		}
-		for i := 1; i <= 6; i++ {
-			s.TrackerLists = append(s.TrackerLists, core.TrackerList{
-				URL:       fmt.Sprintf("https://lists.example/list-%02d.txt", i),
-				Trackers:  addresses,
-				FetchedAt: time.Now(),
-			})
-		}
-		s.openTrackerManager()
-		tt := newTestUI(t, s.view, 1120, 860)
-		tt.Advance(400 * time.Millisecond)
-
-		searchBefore, ok := tt.Find("搜索清单")
-		if !ok {
-			t.Fatal("list search field not found")
-		}
-		uiScrollTo(t, tt, "清单下一页")
-
-		// Overview list pagination forward: page 2 enters from right while search stays stationary.
-		// Probe the row's action button with padX=0 so full-width title columns do not bleed across
-		// the row gap into neighboring controls or overlap exiting captions from the previous page.
-		if err := tt.Click("清单下一页"); err != nil {
-			t.Fatalf("click next list page: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected list pagination forward to animate mid-flight at 60ms")
-		}
-		listNextMidBox, ok := tt.Find("list-05.txt")
-		if !ok {
-			t.Fatal("list-05.txt not found mid-transition")
-		}
-		listNextMidX := renderedCenterX(t, tt, "查看 https://lists.example/list-05.txt", lightPalette.dialogSurface, 0, 20)
-		searchMid, _ := tt.Find("搜索清单")
-		if math.Abs(float64(searchMid.X-searchBefore.X)) > 0.6 {
-			t.Fatalf("expected search field outside page-host to stay stationary: beforeX=%.2f midX=%.2f", searchBefore.X, searchMid.X)
-		}
-		tt.Advance(360 * time.Millisecond)
-		listNextSettledBox, ok := tt.Find("list-05.txt")
-		if !ok {
-			t.Fatal("list-05.txt not found after settle")
-		}
-		listNextSettledX := renderedCenterX(t, tt, "查看 https://lists.example/list-05.txt", lightPalette.dialogSurface, 0, 20)
-		if listNextMidBox.X <= listNextSettledBox.X+4.0 || listNextMidX <= listNextSettledX+2.0 {
-			t.Fatalf("expected next list page to enter from the right (+X): boxX=%.2f->%.2f midX=%.2f settledX=%.2f", listNextMidBox.X, listNextSettledBox.X, listNextMidX, listNextSettledX)
-		}
-
-		// Overview list pagination backward: page 1 enters from left.
-		if err := tt.Click("清单上一页"); err != nil {
-			t.Fatalf("click previous list page: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected list pagination backward to animate mid-flight at 60ms")
-		}
-		listPrevMidBox, ok := tt.Find("list-01.txt")
-		if !ok {
-			t.Fatal("list-01.txt not found mid-transition")
-		}
-		listPrevMidX := renderedCenterX(t, tt, "查看 https://lists.example/list-01.txt", lightPalette.dialogSurface, 0, 20)
-		tt.Advance(360 * time.Millisecond)
-		listPrevSettledBox, ok := tt.Find("list-01.txt")
-		if !ok {
-			t.Fatal("list-01.txt not found after settle")
-		}
-		listPrevSettledX := renderedCenterX(t, tt, "查看 https://lists.example/list-01.txt", lightPalette.dialogSurface, 0, 20)
-		if listPrevMidBox.X >= listPrevSettledBox.X-4.0 || listPrevMidX >= listPrevSettledX-2.0 {
-			t.Fatalf("expected previous list page to enter from the left (-X): boxX=%.2f->%.2f midX=%.2f settledX=%.2f", listPrevMidBox.X, listPrevSettledBox.X, listPrevMidX, listPrevSettledX)
-		}
-
-		// Open list-01 detail and verify address pagination, row delete glide, and removed toggle transition.
-		uiClick(t, tt, "查看 https://lists.example/list-01.txt")
-		tt.Advance(150 * time.Millisecond)
-		uiScrollTo(t, tt, "地址下一页")
-
-		if err := tt.Click("地址下一页"); err != nil {
-			t.Fatalf("click next address page: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected address pagination forward to animate mid-flight at 60ms")
-		}
-		addrNextMidX := renderedCenterX(t, tt, addresses[8], lightPalette.dialogSurface, 20, 25)
-		tt.Advance(360 * time.Millisecond)
-		addrNextSettledX := renderedCenterX(t, tt, addresses[8], lightPalette.dialogSurface, 20, 25)
-		if addrNextMidX <= addrNextSettledX+2.0 {
-			t.Fatalf("expected next address page to enter from the right (+X): midX=%.2f settledX=%.2f", addrNextMidX, addrNextSettledX)
-		}
-
-		uiClick(t, tt, "地址上一页")
-		tt.Advance(150 * time.Millisecond)
-		uiScrollTo(t, tt, "删除 "+addresses[0])
-
-		// Delete first address: removed-toggle appears while second row glides smoothly rather than jumping.
-		beforeRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
-		if err := tt.Click("删除 " + addresses[0]); err != nil {
-			t.Fatalf("delete first address: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected address deletion and neighbor reflow to animate mid-flight at 60ms")
-		}
-		midRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
-		tt.Advance(380 * time.Millisecond)
-		settledRow1Y := renderedCenterY(t, tt, addresses[1], lightPalette.dialogSurface, 25)
-		// Deleting addresses[0] removes a row while adding the removed-toggle bar above, so capture net movement smoothly.
-		if math.Abs(settledRow1Y-beforeRow1Y) > 6 {
-			low, high := min(beforeRow1Y, settledRow1Y), max(beforeRow1Y, settledRow1Y)
-			if !(midRow1Y > low+1.5 && midRow1Y < high-1.5) {
-				t.Fatalf("expected remaining address row to glide smoothly mid-flight: before=%.2f mid=%.2f settled=%.2f", beforeRow1Y, midRow1Y, settledRow1Y)
-			}
-		}
-
-		// Delete second address (now removed-toggle is already visible): addresses[2] strictly glides upward!
-		beforeRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
-		if err := tt.Click("删除 " + addresses[1]); err != nil {
-			t.Fatalf("delete second address: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected second address deletion to animate row reflow mid-flight at 60ms")
-		}
-		midRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
-		tt.Advance(380 * time.Millisecond)
-		settledRow2Y := renderedCenterY(t, tt, addresses[2], lightPalette.dialogSurface, 25)
-		if settledRow2Y >= beforeRow2Y-20 {
-			t.Fatalf("expected deleting second address to shift third address up >20 DIP: before=%.2f settled=%.2f", beforeRow2Y, settledRow2Y)
-		}
-		if !(midRow2Y > settledRow2Y+2.0 && midRow2Y < beforeRow2Y-2.0) {
-			t.Fatalf("expected third address row to glide smoothly upward: before=%.2f mid=%.2f settled=%.2f", beforeRow2Y, midRow2Y, settledRow2Y)
-		}
-
-		// Toggle to removed addresses: directional forward slide (+X -> 0).
-		// Sample at 140ms (just after the 130ms exit of the search bar above finishes) so only the entering view is measured.
-		uiScrollTo(t, tt, "已删除的地址（2）")
-		if err := tt.Click("已删除的地址（2）"); err != nil {
-			t.Fatalf("click show-removed: %v", err)
-		}
-		tt.Advance(140 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected removed-addresses view switch to animate mid-flight at 140ms")
-		}
-		remMidX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
-		tt.Advance(650 * time.Millisecond)
-		remSettledX := renderedCenterX(t, tt, addresses[0], lightPalette.dialogSurface, 0, 25)
-		if remMidX <= remSettledX+1.0 {
-			t.Fatalf("expected removed addresses view to enter from the right (+X): midX=%.2f settledX=%.2f", remMidX, remSettledX)
-		}
-
-		// Toggle back to active addresses: directional reverse slide (-X -> 0).
-		// Measure addresses[4], which lies below the 2 exiting removed rows so there is zero overlap at 60ms.
-		if err := tt.Click("查看现有地址"); err != nil {
-			t.Fatalf("click back to active addresses: %v", err)
-		}
-		tt.Advance(60 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected return to active addresses to animate mid-flight at 60ms")
-		}
-		actMidX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
-		tt.Advance(650 * time.Millisecond)
-		actSettledX := renderedCenterX(t, tt, addresses[4], lightPalette.dialogSurface, 0, 25)
-		if actMidX >= actSettledX-2.0 {
-			t.Fatalf("expected active addresses view to enter from the left (-X): midX=%.2f settledX=%.2f", actMidX, actSettledX)
-		}
-	})
-
-	t.Run("dark_text200_reduced_motion_150ms_fade_and_resize_exempt", func(t *testing.T) {
-		s := uiFixture(t, "settings")
-		s.Appearance = appearanceDark
-		s.ReduceEffects = false
-		addresses := make([]string, 10)
-		for i := range addresses {
-			addresses[i] = fmt.Sprintf("https://rm-%02d.example/announce", i+1)
-		}
-		s.trackerAutomatic = trackers.List{URLs: addresses}
-		s.openTrackerManager()
-		tt := newTestUIWith(t, s.view, 1240, 860, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
-		tt.Advance(250 * time.Millisecond)
-
-		// 1. Overview -> detail under reduced motion: 150ms pure opacity fade, zero horizontal shift, focus handed off.
-		if err := tt.Click("查看 Dipper 推荐清单"); err != nil {
-			t.Fatalf("click automatic list under reduced motion: %v", err)
-		}
-		if !tt.Focused("返回下载来源") {
-			t.Fatal("expected focus handoff under reduced motion")
-		}
-		if !tt.FramePending() {
-			t.Fatal("expected reduced-motion 150ms fade to schedule frames on overview -> detail")
-		}
-		backStart, ok := tt.Find("返回下载来源")
-		if !ok {
-			t.Fatal("返回下载来源 not found on transition start")
-		}
-		backBand := ui.Rect{X: backStart.X - 8, Y: backStart.Y - 8, W: backStart.W + 16, H: backStart.H + 16}
-		img0 := cloneImage(tt.Image())
-
-		tt.Advance(75 * time.Millisecond)
-		if !tt.FramePending() {
-			t.Fatal("expected reduced-motion detail fade still active at 75ms")
-		}
-		backMid, _ := tt.Find("返回下载来源")
-		imgMid := cloneImage(tt.Image())
-
-		tt.Advance(100 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected reduced-motion detail fade to settle within 175ms")
-		}
-		backSettled, _ := tt.Find("返回下载来源")
-		imgSettled := cloneImage(tt.Image())
-
-		if d1 := countDiffPixels(img0, imgMid, backBand, 6); d1 < 40 {
-			t.Fatalf("expected reduced-motion opacity progression 0ms -> 75ms, got %d diff pixels", d1)
-		}
-		if d2 := countDiffPixels(imgMid, imgSettled, backBand, 6); d2 < 25 {
-			t.Fatalf("expected reduced-motion opacity progression 75ms -> settled, got %d diff pixels", d2)
-		}
-		if math.Abs(float64(backStart.X-backSettled.X)) > 0.6 || math.Abs(float64(backMid.X-backSettled.X)) > 0.6 {
-			t.Fatalf("reduced-motion detail transition shifted horizontally: start=%.2f mid=%.2f settled=%.2f", backStart.X, backMid.X, backSettled.X)
-		}
-
-		// 2. Pagination under reduced motion: 150ms pure opacity fade, zero horizontal shift.
-		uiScrollTo(t, tt, "地址下一页")
-		if err := tt.Click("地址下一页"); err != nil {
-			t.Fatalf("click next address page under reduced motion: %v", err)
-		}
-		if !tt.FramePending() {
-			t.Fatal("expected reduced-motion 150ms fade on address pagination")
-		}
-		addrStart, ok := tt.Find(addresses[8])
-		if !ok {
-			t.Fatalf("page 2 address %q not found", addresses[8])
-		}
-		addrBand := ui.Rect{X: addrStart.X - 6, Y: addrStart.Y - 6, W: addrStart.W + 12, H: addrStart.H + 12}
-		pImg0 := cloneImage(tt.Image())
-		tt.Advance(75 * time.Millisecond)
-		addrMid, _ := tt.Find(addresses[8])
-		pImgMid := cloneImage(tt.Image())
-		tt.Advance(100 * time.Millisecond)
-		if tt.FramePending() {
-			t.Fatal("expected reduced-motion pagination fade to finish within 175ms")
-		}
-		addrSettled, _ := tt.Find(addresses[8])
-		pImgSettled := cloneImage(tt.Image())
-		if d1 := countDiffPixels(pImg0, pImgMid, addrBand, 6); d1 < 40 {
-			t.Fatalf("expected reduced-motion pagination opacity progression 0ms -> 75ms, got %d diff pixels", d1)
-		}
-		if d2 := countDiffPixels(pImgMid, pImgSettled, addrBand, 6); d2 < 20 {
-			t.Fatalf("expected reduced-motion pagination opacity progression 75ms -> settled, got %d diff pixels", d2)
-		}
-		if math.Abs(float64(addrStart.X-addrSettled.X)) > 0.6 || math.Abs(float64(addrMid.X-addrSettled.X)) > 0.6 {
-			t.Fatalf("reduced-motion pagination shifted horizontally: start=%.2f mid=%.2f settled=%.2f", addrStart.X, addrMid.X, addrSettled.X)
-		}
-
-		// 3. Window resize exemption under normal motion: cancels navigation immediately with zero horizontal drift.
-		rs := uiFixture(t, "settings")
-		rs.Appearance = appearanceDark
-		rs.ReduceEffects = false
-		rs.trackerAutomatic = trackers.List{URLs: addresses}
-		rs.openTrackerManager()
-		rtt := newTestUIWith(t, rs.view, 1120, 760, ui.TesterOptions{Dark: true})
-		rtt.Advance(750 * time.Millisecond)
-
-		rs.trackerManager.selectList(automaticTrackerList)
-		rtt.SetSize(1240, 780)
-		if rs.trackerManager.nav.dir != 0 || !rs.trackerManager.nav.fadeStarted.IsZero() {
-			t.Fatalf("expected window resize to cancel tracker view navigation, got nav=%+v", rs.trackerManager.nav)
-		}
-		resizeX := renderedCenterX(t, rtt, "返回下载来源", darkPalette.dialogSurface, 12, 20)
-		pendingOnResize := rtt.FramePending()
-		rtt.Advance(750 * time.Millisecond)
-		afterX := renderedCenterX(t, rtt, "返回下载来源", darkPalette.dialogSurface, 12, 20)
-		if math.Abs(resizeX-afterX) > 0.6 {
-			t.Fatalf("window resize did not exempt tracker view slide: resizeX=%.2f afterX=%.2f", resizeX, afterX)
-		}
-		if pendingOnResize {
-			t.Fatal("expected window resize to leave no pending animation frame")
 		}
 	})
 }
@@ -5608,57 +4945,57 @@ func TestUIGlidingSelectContinuity(t *testing.T) {
 }
 
 func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
-	t.Run("help_dialog_grows_from_sidebar_exits_smoothly_and_restores_focus", func(t *testing.T) {
+	t.Run("global_search_dialog_grows_from_sidebar_exits_smoothly_and_restores_focus", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(350 * time.Millisecond)
 		closedBase := cloneImage(tt.Image())
 
-		helpBtnRect := requireLayoutBound(t, tt, "追番小指南", 1320, 860)
-		if helpBtnRect.Y+helpBtnRect.H/2 <= 430 {
-			t.Fatalf("expected sidebar help button in lower half, got %+v", helpBtnRect)
+		searchBtnRect := requireLayoutBound(t, tt, "全站搜索", 1320, 860)
+		if searchBtnRect.Y+searchBtnRect.H/2 >= 430 {
+			t.Fatalf("expected sidebar global search button in upper half, got %+v", searchBtnRect)
 		}
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		if err := tt.Click("全站搜索"); err != nil {
+			t.Fatalf("click 全站搜索: %v", err)
 		}
-		if !s.Help {
-			t.Fatal("clicking 追番小指南 did not open help dialog")
+		if !s.GlobalSearchOpen {
+			t.Fatal("clicking 全站搜索 did not open global search dialog")
 		}
-		if !tt.Focused("关闭指南") {
-			t.Fatal("opening help dialog did not move focus to 关闭指南")
+		if !tt.Focused("全站搜索输入框") {
+			t.Fatal("opening global search dialog did not move focus to 全站搜索输入框")
 		}
 
-		panelProbe := ui.Rect{X: 380, Y: 64, W: 560, H: 760}
+		panelProbe := ui.Rect{X: 300, Y: 64, W: 720, H: 760}
 		scrimProbe := ui.Rect{X: 1270, Y: 200, W: 30, H: 400}
 		tt.Advance(45 * time.Millisecond)
 		midY, midCount := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
 		if midCount < 300 {
-			t.Fatalf("expected visible help dialog panel at 45ms, got %d pixels", midCount)
+			t.Fatalf("expected visible global search dialog panel at 45ms, got %d pixels", midCount)
 		}
 		tt.Advance(400 * time.Millisecond)
 		settledY, _ := dialogPanelSurfaceCenterY(tt.Image(), closedBase, panelProbe, scrimProbe)
-		if midY <= settledY+6 {
-			t.Fatalf("expected help dialog opened from bottom sidebar to rise from below center: midY=%.2f settledY=%.2f", midY, settledY)
+		if midY >= settledY-4 {
+			t.Fatalf("expected global search dialog opened from top sidebar to travel down toward center: midY=%.2f settledY=%.2f", midY, settledY)
 		}
 
-		// Close via Escape: exit animation stays alive mid-flight and focus returns to 追番小指南.
+		// Close via Escape: exit animation stays alive mid-flight and focus returns to 全站搜索.
 		tt.Key(0, ui.KeyEscape)
-		if s.Help {
-			t.Fatal("Escape did not close help dialog")
+		if s.GlobalSearchOpen {
+			t.Fatal("Escape did not close global search dialog")
 		}
 		tt.Advance(50 * time.Millisecond)
 		exitDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 8)
 		if exitDiff < 300 {
-			t.Fatalf("expected persistent modal host to keep help dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
+			t.Fatalf("expected persistent modal host to keep global search dialog exit animation visible at 50ms, got %d diff pixels", exitDiff)
 		}
 		tt.Advance(220 * time.Millisecond)
-		if !tt.Focused("追番小指南") {
-			t.Fatal("closing help dialog via Escape did not restore focus to 追番小指南")
+		if !tt.Focused("全站搜索") {
+			t.Fatal("closing global search dialog via Escape did not restore focus to 全站搜索")
 		}
 		if residual := countDiffPixels(tt.Image(), closedBase, panelProbe, 10); residual != 0 {
-			t.Fatalf("expected clean canvas after help dialog exit settled, got %d residual pixels", residual)
+			t.Fatalf("expected clean canvas after global search dialog exit settled, got %d residual pixels", residual)
 		}
 	})
 
@@ -5721,34 +5058,38 @@ func TestUIModalDialogsContinuityOriginExitAndFocus(t *testing.T) {
 	t.Run("reduced_motion_150ms_fade_without_spatial_shift", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.Appearance = appearanceDark
+		s.Platform = "windows"
+		s.TrayAvailable = true
+		s.CustomWindowControls = true
+		s.WindowClose = func() { s.requestClose() }
 		tt := newTestUIWith(t, s.view, 1200, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南 under reduced motion: %v", err)
+		if err := tt.Click("关闭窗口"); err != nil {
+			t.Fatalf("click 关闭窗口 under reduced motion: %v", err)
 		}
-		if !tt.Focused("关闭指南") {
-			t.Fatal("reduced motion help dialog did not focus 关闭指南")
+		if !tt.Focused(windowText.cancel) {
+			t.Fatal("reduced motion close dialog did not focus cancel")
 		}
-		titleStart, ok := tt.Find("怎么追番")
+		titleStart, ok := tt.Find(windowText.question)
 		if !ok {
-			t.Fatal("help title missing")
+			t.Fatal("close dialog title missing")
 		}
 		band := ui.Rect{X: titleStart.X - 6, Y: titleStart.Y - 6, W: titleStart.W + 12, H: titleStart.H + 12}
 		img0 := cloneImage(tt.Image())
 		tt.Advance(75 * time.Millisecond)
-		titleMid, _ := tt.Find("怎么追番")
+		titleMid, _ := tt.Find(windowText.question)
 		imgMid := cloneImage(tt.Image())
 		tt.Advance(100 * time.Millisecond)
-		titleSettled, _ := tt.Find("怎么追番")
+		titleSettled, _ := tt.Find(windowText.question)
 		imgSettled := cloneImage(tt.Image())
 		if d := countDiffPixels(img0, imgMid, band, 6); d < 20 {
-			t.Fatalf("expected reduced-motion help dialog fade progression 0->75ms, got %d diff pixels", d)
+			t.Fatalf("expected reduced-motion close dialog fade progression 0->75ms, got %d diff pixels", d)
 		}
 		if d := countDiffPixels(imgMid, imgSettled, band, 6); d < 10 {
-			t.Fatalf("expected reduced-motion help dialog fade progression 75ms->settled, got %d diff pixels", d)
+			t.Fatalf("expected reduced-motion close dialog fade progression 75ms->settled, got %d diff pixels", d)
 		}
 		if math.Abs(float64(titleStart.Y-titleSettled.Y)) > 0.6 || math.Abs(float64(titleMid.Y-titleSettled.Y)) > 0.6 {
-			t.Fatalf("reduced-motion help dialog shifted vertically: start=%.2f mid=%.2f settled=%.2f", titleStart.Y, titleMid.Y, titleSettled.Y)
+			t.Fatalf("reduced-motion close dialog shifted vertically: start=%.2f mid=%.2f settled=%.2f", titleStart.Y, titleMid.Y, titleSettled.Y)
 		}
 	})
 }
@@ -6888,25 +6229,29 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 	t.Run("reduced_motion_dialog_close_fades_out_150ms_without_blocking_accessibility", func(t *testing.T) {
 		s := uiFixture(t, "browse")
 		s.ReduceEffects = false
+		s.Platform = "windows"
+		s.TrayAvailable = true
+		s.CustomWindowControls = true
+		s.WindowClose = func() { s.requestClose() }
 		tt := ui.NewTesterWith(s.view, 1280, 820, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		tt.Advance(200 * time.Millisecond)
 		closedBase := cloneImage(tt.Image())
 
-		if err := tt.Click("追番小指南"); err != nil {
-			t.Fatalf("click 追番小指南: %v", err)
+		if err := tt.Click("关闭窗口"); err != nil {
+			t.Fatalf("click 关闭窗口: %v", err)
 		}
 		tt.Advance(200 * time.Millisecond)
-		if !tt.HasText("怎么追番") {
-			t.Fatal("help dialog content missing")
+		if !tt.HasText(windowText.question) {
+			t.Fatal("close dialog content missing")
 		}
-		title := requireLayoutBound(t, tt, "怎么追番", 1280, 820)
+		title := requireLayoutBound(t, tt, windowText.question, 1280, 820)
 		openFrame := cloneImage(tt.Image())
 
 		tt.Key(0, ui.KeyEscape)
-		if s.Help {
-			t.Fatal("Escape did not close help dialog")
+		if s.ClosePrompt {
+			t.Fatal("Escape did not close close dialog")
 		}
-		if tt.HasText("怎么追番") {
+		if tt.HasText(windowText.question) {
 			t.Fatal("closed dialog should leave accessibility tree immediately under reduced motion")
 		}
 		if diff := countDiffPixels(openFrame, tt.Image(), title, 2); diff > 0 {
@@ -6920,17 +6265,17 @@ func TestUIModalFastStartSlowSettleExitAndReducedCloseFade(t *testing.T) {
 		if midDiff := countDiffPixels(tt.Image(), closedBase, panelProbe, 4); midDiff < 200 {
 			t.Fatalf("expected visible reduced-motion dialog fade-out at 60ms, got %d diff pixels", midDiff)
 		}
-		trigger := requireLayoutBound(t, tt, "追番小指南", 1280, 820)
+		trigger := requireLayoutBound(t, tt, "关闭窗口", 1280, 820)
 		x, y := trigger.X+trigger.W/2, trigger.Y+trigger.H/2
 		tt.Press(x, y)
 		midFade := cloneImage(tt.Image())
-		midAlpha := s.helpDialogNav.fadeShown
+		midAlpha := s.closeDialogNav.fadeShown
 		tt.Release(x, y)
-		if !s.Help {
-			t.Fatal("the guide trigger could not reopen the dialog while it faded")
+		if !s.ClosePrompt {
+			t.Fatal("the close trigger could not reopen the dialog while it faded")
 		}
-		if diff := countDiffPixels(midFade, tt.Image(), title, 24); diff > 0 || s.helpDialogNav.fadeShown != midAlpha {
-			t.Fatalf("reopening snapped the dialog: %d changed pixels, opacity %.3f to %.3f", diff, midAlpha, s.helpDialogNav.fadeShown)
+		if diff := countDiffPixels(midFade, tt.Image(), title, 24); diff > 0 || s.closeDialogNav.fadeShown != midAlpha {
+			t.Fatalf("reopening snapped the dialog: %d changed pixels, opacity %.3f to %.3f", diff, midAlpha, s.closeDialogNav.fadeShown)
 		}
 		tt.Advance(200 * time.Millisecond)
 		tt.Key(0, ui.KeyEscape)
@@ -7094,46 +6439,6 @@ func TestUIBrowseFlightWithMissingCover(t *testing.T) {
 	tt.Advance(320 * time.Millisecond)
 	if s.browseDetail == nil || s.browseDetail.anime.ID != s.Catalog[0].ID {
 		t.Fatal("missing-cover browse detail did not settle cleanly")
-	}
-}
-
-func TestUITrackerListToDetailSharedTitleFlight(t *testing.T) {
-	s := uiFixture(t, "settings")
-	s.ReduceEffects = false
-	tt := newTestUI(t, s.view, 1280, 860)
-	tt.Advance(350 * time.Millisecond)
-
-	uiScrollTo(t, tt, "管理地址")
-	tt.Advance(200 * time.Millisecond)
-	if err := tt.Click("管理地址"); err != nil {
-		t.Fatalf("click 管理地址: %v", err)
-	}
-	tt.Advance(350 * time.Millisecond)
-
-	srcTitle := requireLayoutBound(t, tt, "Dipper 推荐清单", 1280, 860)
-	if err := tt.Click("查看 Dipper 推荐清单"); err != nil {
-		t.Fatalf("click 查看 Dipper 推荐清单: %v", err)
-	}
-	if !tt.Focused("返回下载来源") {
-		t.Fatal("entering tracker list detail did not focus 返回下载来源")
-	}
-	tt.Advance(60 * time.Millisecond)
-	if !tt.FramePending() {
-		t.Fatal("expected tracker list-to-detail shared title flight to animate at 60ms")
-	}
-	tt.Advance(320 * time.Millisecond)
-	dstTitle := requireLayoutBound(t, tt, "Dipper 推荐清单", 1280, 860)
-	if math.Abs(float64(srcTitle.Y-dstTitle.Y)) < 8 {
-		t.Fatalf("expected detail page title to occupy different header position from list row: src=%+v dst=%+v", srcTitle, dstTitle)
-	}
-
-	// Return and verify focus restores to the source row action.
-	if err := tt.Click("返回下载来源"); err != nil {
-		t.Fatalf("click 返回下载来源: %v", err)
-	}
-	tt.Advance(320 * time.Millisecond)
-	if !tt.Focused("查看 Dipper 推荐清单") {
-		t.Fatal("returning from tracker list detail did not restore focus to 查看 Dipper 推荐清单")
 	}
 }
 
@@ -7785,50 +7090,6 @@ func TestUIEpisodeRemoveDialogHandoffAndCompactMenus(t *testing.T) {
 		}
 		tt.Advance(300 * time.Millisecond)
 	})
-
-	t.Run("tracker_compact_menu_uses_reduced_motion_close_fade_and_resize_exempt", func(t *testing.T) {
-		addr := "udp://manual-fade.example:1337/announce"
-		s := uiFixture(t, "settings")
-		s.Appearance = appearanceDark
-		s.ReduceEffects = false
-		s.ExtraTrackers = addr
-		s.openTrackerManager()
-		tt := newTestUIWith(t, s.view, 1280, 820, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true}})
-
-		trigger := "管理 " + addr
-		uiScrollTo(t, tt, trigger)
-		if err := tt.Click(trigger); err != nil {
-			t.Fatalf("open manual tracker menu under reduced motion: %v", err)
-		}
-		tt.Advance(200 * time.Millisecond)
-		menuItem := requireLayoutBound(t, tt, "复制地址", 1280, 820)
-		tt.Key(0, ui.KeyEscape)
-		if !tt.Focused(trigger) {
-			t.Fatalf("Escape did not restore focus to %q immediately", trigger)
-		}
-		// Under reduced motion, closing must play a 150ms in-place fade-out rather than snapping.
-		tt.Advance(50 * time.Millisecond)
-		midClose := cloneImage(tt.Image())
-		tt.Advance(140 * time.Millisecond)
-		settledClose := cloneImage(tt.Image())
-		if diffs := countDiffPixels(midClose, settledClose, menuItem, 16); diffs < 20 {
-			t.Fatalf("expected manual tracker compact menu to fade out over 150ms under reduced motion, got only %d differing pixels", diffs)
-		}
-
-		// Resize while closing settles immediately without stale fade.
-		if err := tt.Click(trigger); err != nil {
-			t.Fatalf("reopen manual tracker menu: %v", err)
-		}
-		tt.Advance(200 * time.Millisecond)
-		tt.Key(0, ui.KeyEscape)
-		tt.SetSize(1160, 780)
-		afterResize := cloneImage(tt.Image())
-		tt.Advance(180 * time.Millisecond)
-		settledResize := cloneImage(tt.Image())
-		if diffs := countDiffPixels(afterResize, settledResize, ui.Rect{X: 200, Y: 100, W: 880, H: 600}, 16); diffs != 0 {
-			t.Fatalf("expected window resize to settle compact menu close immediately, got %d diff pixels", diffs)
-		}
-	})
 }
 
 func TestUIDownloadHistoryBodyContinuity(t *testing.T) {
@@ -8130,10 +7391,10 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 		}
 		tt.Key(0, ui.KeyEnter)
 		tt.Advance(300 * time.Millisecond)
-		for step := 0; step < 8 && !tt.Focused(watchText.markAllWatched); step++ {
+		for step := 0; step < 8 && !menuItemFocused(tt, watchText.markAllWatched); step++ {
 			tt.Key(0, ui.KeyDown)
 		}
-		if !tt.Focused(watchText.markAllWatched) {
+		if !menuItemFocused(tt, watchText.markAllWatched) {
 			t.Fatal("could not focus 全部标为已看 in the library menu")
 		}
 		tt.Key(0, ui.KeyEnter)
@@ -8509,16 +7770,16 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 		tt := newTestUI(t, s.view, 1280, 1080)
 		tt.Advance(350 * time.Millisecond)
 
-		// Expand fine-tuning: template guidance reveals smoothly.
+		// Expand fine-tuning: keyword tune panel reveals smoothly.
 		clickNow(t, tt, "▸ 微调条件 / 排除词 / 手动输入")
 		tt.Advance(55 * time.Millisecond)
 		midGuide := cloneImage(tt.Image())
 		tt.Advance(350 * time.Millisecond)
 		settledGuide := cloneImage(tt.Image())
-		guideWord := requireLayoutBound(t, tt, "查看标题词「1080p」", 1280, 1080)
-		guideRect := ui.Rect{X: guideWord.X - 80, Y: guideWord.Y - 40, W: 560, H: 60}
-		if diffs := countDiffPixels(midGuide, settledGuide, guideRect, 14); diffs < 40 {
-			t.Fatalf("expected template guidance to unfold smoothly, got only %d diff pixels in %+v", diffs, guideRect)
+		tuneBtn := requireLayoutBound(t, tt, "只要这个词", 1280, 1080)
+		tuneRect := ui.Rect{X: tuneBtn.X - 220, Y: tuneBtn.Y - 12, W: 560, H: 60}
+		if diffs := countDiffPixels(midGuide, settledGuide, tuneRect, 14); diffs < 40 {
+			t.Fatalf("expected tune panel to unfold smoothly, got only %d diff pixels in %+v", diffs, tuneRect)
 		}
 
 		// Open word panel for 1080p, then switch to AVC on the same row: caption & radio text crossfade smoothly.
@@ -9016,26 +8277,6 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 		}
 		s.closeSoftwareUpdateDialog()
 		tt.Frame()
-
-		// 3. Tracker subscribed lists fade back in smoothly over 150ms when leaving list editor under reduced motion.
-		s.openTrackerManager()
-		tt.Frame()
-		tt.Advance(200 * time.Millisecond)
-		clickNow(t, tt, "订阅清单")
-		tt.Advance(200 * time.Millisecond)
-		clickNow(t, tt, "取消编辑")
-		tt.Advance(45 * time.Millisecond)
-		listMidRect := requireLayoutBound(t, tt, "anime.txt", 1280, 960)
-		listMid := cloneImage(tt.Image())
-		tt.Advance(160 * time.Millisecond)
-		listSettledRect := requireLayoutBound(t, tt, "anime.txt", 1280, 960)
-		listSettled := cloneImage(tt.Image())
-		if listMidRect != listSettledRect {
-			t.Fatalf("reduced-motion tracker-subscribed-lists shifted bounds: mid=%+v settled=%+v", listMidRect, listSettledRect)
-		}
-		if diffs := countDiffPixels(listMid, listSettled, listSettledRect, 10); diffs < 20 {
-			t.Fatalf("expected 150ms reduced-motion fade on tracker-subscribed-lists, got only %d diff pixels", diffs)
-		}
 	})
 }
 

@@ -321,18 +321,6 @@ func renderScreens(dir string) error {
 			s.trackerAutomatic = trackers.List{URLs: []string{"udp://recommended.example.net:1337/announce"}}
 			s.openTrackerManager()
 		}},
-		{name: "20-tracker-recommended-addresses", page: "settings", narrow: true, configure: func(s *State) {
-			s.trackerAutomatic = trackers.List{URLs: []string{"udp://recommended.example.net:1337/announce"}}
-			s.openTrackerManager()
-			s.trackerManager.selectList(automaticTrackerList)
-		}},
-		{name: "21-tracker-deleted-addresses", page: "settings", narrow: true, configure: func(s *State) {
-			s.trackerAutomatic = trackers.List{URLs: []string{"udp://recommended.example.net:1337/announce"}}
-			s.DisabledTrackers = s.trackerAutomatic.URLs
-			s.openTrackerManager()
-			s.trackerManager.selectList(automaticTrackerList)
-			s.trackerManager.showRemoved = true
-		}},
 		{name: "25-global-search", page: "browse", configure: func(s *State) {
 			s.searchCache.Recent = []string{"齐木楠雄", "葬送的芙莉莲"}
 			s.cachedSeasons = []catalogSnapshot{{

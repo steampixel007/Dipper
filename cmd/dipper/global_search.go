@@ -936,7 +936,7 @@ func (s *State) globalSearchDialog(c *ui.Context) {
 				ui.Box(c).TextColor(pal.muted).Shrink(0).Children(func() { icon(c, "search") })
 				sf := ui.TextInput(c.Key("global-search-input"), &s.GlobalSearchQuery).
 					Label("全站搜索输入框").
-					Placeholder("搜索全部番剧，按回车查蜜柑全站").
+					Placeholder("搜索番剧，回车搜全站").
 					Grow(1).MinWidth(0).MinHeight(36).Padding(4, 0).
 					FontSize(textSize(c, textSection)).FontWeight(400).
 					Background(ui.Transparent).Border(0, ui.Transparent).
@@ -1075,7 +1075,7 @@ func (s *State) globalSearchIdleContent(c *ui.Context) {
 	pal := colors(c)
 	if len(s.searchCache.Recent) == 0 {
 		ui.Column(c).Padding(28, 12).Center().Gap(8).Children(func() {
-			caption(c, "输入番剧名称搜索本地缓存，或按回车搜蜜柑全站")
+			caption(c, "输入番剧名称，回车搜全站")
 		})
 		return
 	}
@@ -1125,7 +1125,7 @@ func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []
 		})
 	} else {
 		ui.Column(c).Padding(12, 12, 4).Gap(4).Children(func() {
-			caption(c, "本地缓存中没有匹配番剧")
+			caption(c, "已有番剧中没有匹配")
 		})
 	}
 	s.globalSearchRemoteTrigger(c, trimmed)
@@ -1134,19 +1134,14 @@ func (s *State) globalSearchLocalContent(c *ui.Context, trimmed string, items []
 func (s *State) globalSearchLocalHeader(c *ui.Context, count int) {
 	pal := colors(c)
 	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.Text(c, fmt.Sprintf("本地缓存 · %d", count)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
+		ui.Text(c, fmt.Sprintf("已有番剧 · %d", count)).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
 	})
 }
 
 func (s *State) globalSearchRemoteTrigger(c *ui.Context, trimmed string) {
 	pal := colors(c)
-	origin := s.sourceOriginKey()
-	_, hasFreshCache := s.searchCache.lookup(origin, trimmed, time.Now())
-	actionLabel := fmt.Sprintf("在蜜柑全站搜索「%s」", trimmed)
+	actionLabel := fmt.Sprintf("搜索全站「%s」", trimmed)
 	actionHint := "Enter"
-	if hasFreshCache {
-		actionHint = "已缓存 · Enter"
-	}
 	row := ui.ButtonBase(c.Key("global-search-remote-trigger")).
 		Label(actionLabel).
 		FillWidth().Padding(12, 12).Radius(radiusControl).
@@ -1209,10 +1204,7 @@ func (s *State) globalSearchRemoteContent(c *ui.Context, trimmed string, items [
 func (s *State) globalSearchRemoteHeader(c *ui.Context, count int) {
 	pal := colors(c)
 	ui.Row(c).Padding(4, 12, 0).AlignItems(ui.Center).Gap(8).Children(func() {
-		header := fmt.Sprintf("蜜柑全站 · %d 部番剧", count)
-		if s.GlobalSearchFromCache {
-			header += " · 已缓存"
-		}
+		header := fmt.Sprintf("全站结果 · %d 部番剧", count)
 		ui.Text(c, header).FontSize(textSize(c, textMeta)).FontWeight(500).TextColor(pal.muted)
 		ui.Spacer(c)
 		compactQuiet(c, "global-search-refresh", "刷新", func() {

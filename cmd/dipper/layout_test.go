@@ -91,12 +91,13 @@ func TestTypographyDialogsRemainScrollableAtMinimumWindow(t *testing.T) {
 		dark                      bool
 		prepare                   func(*State)
 	}{
-		{name: "help/light", page: "detail", title: "怎么追番", action: "关闭指南", prepare: func(state *State) { state.Help = true }},
-		{name: "help/dark", page: "detail", title: "怎么追番", action: "关闭指南", dark: true, prepare: func(state *State) { state.Help = true }},
 		{name: "remove", page: "downloads", title: "删除任务和文件？", action: "取消", prepare: func(state *State) {
 			state.RemovePrompt, state.RemoveID = true, state.Downloads[0].ID
 		}},
-		{name: "close", page: "downloads", title: "关闭 Dipper？", action: "取消", prepare: func(state *State) {
+		{name: "close/light", page: "downloads", title: "关闭 Dipper？", action: "取消", prepare: func(state *State) {
+			state.Platform, state.TrayAvailable, state.ClosePrompt = "windows", true, true
+		}},
+		{name: "close/dark", page: "downloads", title: "关闭 Dipper？", action: "取消", dark: true, prepare: func(state *State) {
 			state.Platform, state.TrayAvailable, state.ClosePrompt = "windows", true, true
 		}},
 	}

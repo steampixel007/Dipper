@@ -181,14 +181,17 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 
 	// Typing and pressing Enter fetches Mikan /api/v1/search once.
 	tt.Type("齐木楠雄")
-	uiRequireText(t, tt, "在蜜柑全站搜索「齐木楠雄」")
+	uiRequireText(t, tt, "搜索全站「齐木楠雄」")
+	if tt.HasText("本地缓存") || tt.HasText("已缓存") {
+		t.Fatal("global search should omit cache jargon from user-facing copy")
+	}
 	tt.Key(0, ui.KeyEnter)
 	awaitCoverUpdate(t, updates, func() bool { return !state.GlobalSearchLoading && len(state.GlobalSearchResults) == 4 })
 	tt.Frame()
 	if got := searchCalls.Load(); got != 1 {
 		t.Fatalf("searchCalls = %d, want 1", got)
 	}
-	uiRequireText(t, tt, "蜜柑全站 · 4 部番剧", "齐木楠雄的灾难", "齐木楠雄的灾难 第二季", "齐木楠雄的灾难 再始动篇", "齐木楠雄的灾难 完结篇")
+	uiRequireText(t, tt, "全站结果 · 4 部番剧", "齐木楠雄的灾难", "齐木楠雄的灾难 第二季", "齐木楠雄的灾难 再始动篇", "齐木楠雄的灾难 完结篇")
 
 	// Closing with Escape and reopening shows recent searches; clicking recent query hits cache with 0 new requests.
 	tt.Key(0, ui.KeyEscape)
@@ -211,7 +214,10 @@ func TestUIGlobalSearchModalEndToEndAndCaching(t *testing.T) {
 	if !state.GlobalSearchFromCache {
 		t.Fatal("repeat search did not report cache hit")
 	}
-	uiRequireText(t, tt, "蜜柑全站 · 4 部番剧 · 已缓存", "齐木楠雄的灾难")
+	uiRequireText(t, tt, "全站结果 · 4 部番剧", "齐木楠雄的灾难")
+	if tt.HasText("已缓存") {
+		t.Fatal("cached global search header should not expose 已缓存")
+	}
 
 	// Explicit refresh bypasses cache and requests Mikan again.
 	uiClick(t, tt, "刷新")
@@ -387,7 +393,7 @@ func TestUIGlobalSearchKeyboardAndResponsiveLayout(t *testing.T) {
 			requireLayoutBound(t, tt, "全站搜索输入框", 1040, 720)
 			requireLayoutBound(t, tt, "关闭全站搜索", 1040, 720)
 			requireLayoutBound(t, tt, "预览 星海旅记", 1040, 720)
-			requireLayoutBound(t, tt, "在蜜柑全站搜索「星海」", 1040, 720)
+			requireLayoutBound(t, tt, "搜索全站「星海」", 1040, 720)
 			if output := os.Getenv("DIPPER_VISUAL_EVIDENCE"); output != "" {
 				if err := os.MkdirAll(output, 0755); err != nil {
 					t.Fatal(err)
@@ -600,7 +606,7 @@ func TestUIGlobalSearchCancelWhileLoadingDoesNotShowFakeEmptyOnReopen(t *testing
 	if tt.HasText("没有找到相关番剧") {
 		t.Fatal("reopening after canceling an in-flight search falsely reported zero results")
 	}
-	uiRequireText(t, tt, "在蜜柑全站搜索「未完成搜索」")
+	uiRequireText(t, tt, "搜索全站「未完成搜索」")
 }
 
 func TestGlobalSearchMaterializePreservesKnownWeekday(t *testing.T) {

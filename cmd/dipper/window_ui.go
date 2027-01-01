@@ -10,15 +10,13 @@ const (
 
 var windowText = struct {
 	title, question, ask, background, quit, exitChoice, cancel, remember string
-	backgroundDetail, quitDetail, unavailable, overflow, busy            string
+	backgroundDetail, unavailable, busy                                  string
 	macDetail, closeLabel, preferenceError                               string
 }{
 	title: "窗口与后台运行", question: "关闭 Dipper？", ask: "每次询问",
 	background: "收起到托盘", quit: "退出 Dipper", exitChoice: "退出应用", cancel: "取消", remember: "记住我的选择",
 	backgroundDetail: "收起到托盘后，继续追番和下载。",
-	quitDetail:       "退出后停止追番和下载，下次打开时继续。",
 	unavailable:      "系统托盘不可用，窗口将保持打开。你仍可选择退出 Dipper。",
-	overflow:         "托盘图标可能位于任务栏右下角的“隐藏的图标”中，单击可重新打开窗口。",
 	busy:             "操作正在进行，请稍后再关闭。",
 	macDetail:        "关闭窗口后继续追番和下载，点击 Dock 图标可重新打开。退出 Dipper 或按 ⌘Q 才会停止后台活动。",
 	closeLabel:       "关闭窗口时", preferenceError: "关闭方式保存失败：",
@@ -206,12 +204,10 @@ func (s *State) closeDialog(c *ui.Context) {
 		s.dialogContentWithFooterTransition(c, backdrop, panel, "close", "close-content", 520, radiusSheet, panelTransition, func() {
 			pageTitle(c, windowText.question)
 			ui.Column(c).Gap(8).Children(func() {
-				caption(c, windowText.backgroundDetail)
-				caption(c, windowText.quitDetail)
 				if !s.TrayAvailable {
 					ui.Text(c, windowText.unavailable).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-				} else if s.Platform == "windows" {
-					caption(c, windowText.overflow)
+				} else {
+					caption(c, windowText.backgroundDetail)
 				}
 				if s.SaveError != "" {
 					ui.Text(c, s.SaveError).FontSize(textSize(c, textMeta)).TextColor(pal.errorInk).LineHeight(1.5)

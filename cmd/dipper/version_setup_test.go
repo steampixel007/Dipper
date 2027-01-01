@@ -526,8 +526,14 @@ func TestPickByExampleTitleSetupExtractsDistinguishingKeywordAndDownloads(t *tes
 	tester := newTestUI(t, state.view, 1320, 1000)
 	// Same-signature collision between 国语 and 日语 triggers proactive guidance.
 	uiRequireText(t, tester, "这个版本下有 2 集存在多条不同发布，可能包含未识别的版本差异。")
+	if tester.HasText("来源：蜜柑计划") {
+		t.Fatal("version setup header should not repeat 来源：蜜柑计划")
+	}
 	uiClick(t, tester, "按原标题精确区分")
-	uiRequireText(t, tester, "第 1 步：点一条你想要的资源")
+	uiRequireText(t, tester, "点一条你想要的资源")
+	if tester.HasText("第 1 步") || tester.HasText("系统会照着你选的这条") {
+		t.Fatal("original-title sample picker should omit numbered steps and instructional captions")
+	}
 
 	// Pick the Mandarin sample; system extracts "国语" automatically and matches both cn episodes.
 	uiClick(t, tester, "选择模板 "+rows[2].Title)

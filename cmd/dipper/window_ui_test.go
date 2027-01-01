@@ -28,6 +28,9 @@ func TestWindowCloseAsksAndCancelsWithoutSideEffects(t *testing.T) {
 			s.requestClose()
 			tt := newTestUI(t, s.view, 1040, 720)
 			uiRequireText(t, tt, windowText.question, windowText.background, windowText.quit, windowText.remember)
+			if tt.HasText("退出后停止追番和下载") || tt.HasText("托盘图标可能位于任务栏右下角") {
+				t.Fatal("close dialog should omit redundant explanatory copy")
+			}
 			if !s.ClosePrompt || s.RememberClose || *hidden != 0 || *quit != 0 {
 				t.Fatal("closing must ask before hiding or quitting, with remember unchecked")
 			}

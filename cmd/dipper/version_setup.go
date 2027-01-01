@@ -1328,7 +1328,7 @@ func (s *State) focusedDetailHeader(c *ui.Context, a Anime) ui.Element {
 				if s.versionHero.flight == nil && s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
 					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
 				}
-				s.fadeReselectedVersion(c, caption(c, dayName(a.Day)+" · 来源：蜜柑计划"))
+				s.fadeReselectedVersion(c, caption(c, dayName(a.Day)))
 			})
 		})
 	})

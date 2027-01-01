@@ -349,7 +349,7 @@ type State struct {
 	focusTransferSettings           bool
 	showPlayerPath                  bool
 	FilterFeedback                  string
-	Help, Suggestions               bool
+	Suggestions                     bool
 	RemovePrompt                    bool
 	RemoveID                        string
 	removeGroup                     *downloadGroupRemoval
@@ -491,7 +491,6 @@ type State struct {
 	removePanelMotion              attachedPanelMotion
 	filesDialogNav                 modalDialogNavigation
 	filesPanelMotion               attachedPanelMotion
-	helpDialogNav                  modalDialogNavigation
 	closeDialogNav                 modalDialogNavigation
 	trackerDialogNav               modalDialogNavigation
 	globalSearchDialogNav          modalDialogNavigation

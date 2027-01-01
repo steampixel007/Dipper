@@ -172,10 +172,10 @@ func TestUITopbarOmitsDuplicateHelpAndTitleScalesAboveSection(t *testing.T) {
 	s := uiFixture(t, "browse")
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	if _, found := tt.Find("打开追番指南"); found {
-		t.Fatal("topbar still renders duplicate help button")
+		t.Fatal("topbar still renders help button")
 	}
-	if _, found := tt.Find("追番小指南"); !found {
-		t.Fatal("sidebar help entry is missing")
+	if _, found := tt.Find("追番小指南"); found {
+		t.Fatal("sidebar still renders removed help entry")
 	}
 	// Verify current-season hiding when already on current season with no filters.
 	s.setCurrentSeason()
@@ -521,7 +521,6 @@ func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) 
 		tt := newTestUIWith(t, s.view, width, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
 		requireMinSize(t, tt, ui.RoleButton, "全站搜索", 44, 44)
-		requireMinSize(t, tt, ui.RoleButton, "追番小指南", 44, 44)
 		requireMinSize(t, tt, ui.RoleButton, "上一季", 44, 44)
 		requireMinSize(t, tt, ui.RoleButton, "下一季", 44, 44)
 		requireMinSize(t, tt, ui.RoleButton, "关闭番剧详情", 44, 44)
@@ -549,7 +548,7 @@ func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) 
 	episodes.Downloads[1].Error = "连接中断"
 	ett := newTestUIWith(t, episodes.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	requireMinSize(t, ett, ui.RoleButton, "返回我的追番", 44, 44)
-	requireMinSize(t, ett, ui.RoleButton, "更多操作", 44, 44)
+	requireMinSize(t, ett, ui.RoleMenuButton, "更多操作", 44, 44)
 	requireMinSize(t, ett, ui.RoleButton, "继续 "+episodes.Downloads[0].ID, 44, 44)
 	requireMinSize(t, ett, ui.RoleButton, "重试 "+episodes.Downloads[1].ID, 44, 44)
 	requireMinSize(t, ett, ui.RoleMenuButton, "剧集操作 "+episodes.Downloads[2].ID, 44, 44)
@@ -569,9 +568,4 @@ func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) 
 	dl.FilesID = dl.Downloads[2].ID
 	dtt.Frame()
 	requireMinSize(t, dtt, ui.RoleButton, "关闭文件列表", 44, 44)
-	dl.FilesOpen = false
-
-	dl.Help = true
-	dtt.Frame()
-	requireMinSize(t, dtt, ui.RoleButton, "关闭指南", 44, 44)
 }

@@ -221,7 +221,7 @@ mark is not an icon and is not replaced.
 `accentWash` capsule with `accentInk` text and its outline icon, never a colored
 stripe; healthy unwatched counts on My Follows carry a 4 DIP `accent` dot. A
 count shares the label row at 100% text and moves below it when text is
-enlarged. The bottom holds Settings and the guide.
+enlarged. The bottom holds Settings.
 
 **Buttons, inputs and tabs.**
 
@@ -275,36 +275,17 @@ edge, or the user starts working in it (selecting, typing, dragging).
 - Actions that fix a failure (retry) and the page's primary action are never
   hidden.
 
-### Cascading menus
+### Action menus
 
-A desktop menu whose item opens a submenu implements all three of the following
-together, for parent menu A and submenu B:
-
-1. **Open delay.** B opens after the pointer rests on its item for 120 ms. A
-   click or Right Arrow opens it at once.
-2. **Close delay.** B closes 300 ms after the pointer leaves both A's item and
-   B. Entering either cancels the close. Escape, Left Arrow and a click outside
-   close it at once.
-3. **Safe triangle.** While B is open, take the current pointer position and the
-   top and bottom edge points of B's side nearest A (extended by 8 DIP). While
-   the pointer is inside that triangle and moving toward B, B stays open and the
-   other items it crosses on the way do not take over. Leaving the triangle, or
-   stopping inside A for longer than the open delay, lets the item under the
-   pointer take over.
-
-Up and Down move within a menu, Right enters a submenu and Left or Escape
-leaves it. Reduced motion removes spatial transitions (using 150 ms in-place
-fades) and keeps the timers.
-
-In the episode library's More Actions menu, both levels grow from their
-attached corner after window-edge placement, then shrink back to it. The
-submenu's corner follows its parent row as the main panel moves. Opening
-uses the 280 ms panel spring (200 ms by keyboard), with item fades staggered
-by 25 ms after the panel starts to unfold. Closing uses the standard
-fast-start curve over 160 ms (120 ms by keyboard). Hit targets use the
-settled layout, and closing panels immediately release input and
-accessibility focus. Left and Escape return focus to the opener of the
-closed level. Resizing settles both levels immediately.
+Single-level action menus (`···`, episode row menus, download group menus,
+and download-history menus) grow from their attached
+corner after window-edge placement and shrink back to it. Opening uses the
+280 ms panel spring (200 ms by keyboard), with item fades staggered by 25 ms
+after the panel starts to unfold. Closing uses the standard fast-start curve
+over 160 ms (120 ms by keyboard). Hit targets use the settled layout, and
+closing panels immediately release input and accessibility focus. Escape
+returns focus to the menu trigger, and resizing settles immediately. Reduced
+motion replaces spatial transitions with a 150 ms in-place fade.
 
 ### Motion
 
@@ -402,10 +383,8 @@ interpolation. Do not animate decoration.
    The resource filter button label takes `260 ms` (`190 ms` by keyboard) to
    travel into the filter panel heading as the page returns to the top. Closing
    returns focus to the source button when visible, with the local filter
-   toggle as the fallback. Tracker address search matches rows by address
-   across the reset to page one, taking `220 ms` to filter and `180 ms` to
-   clear. Ordinary pagination still slides by direction.
-4. **Control-anchored panels.** Cascading menus (`···`), row action menus,
+   toggle as the fallback.
+4. **Control-anchored panels.** Action menus (`···`), row action menus,
    `glidingSelect` dropdowns, and word popovers unfold from the trigger's corner
    (`AttachedOrigin`), stagger internal items by `25 ms` (after a `50 ms` open
    settle), and slide a shared `Match` highlight (`180 ms` spring) under pointer
@@ -603,9 +582,8 @@ both themes, at 1320 × 860, at 1040 × 720 and at 200% text. Check on the image
 
 Then:
 
-- drive `ui.Tester` through navigation, playback entry, intent reveals and the
-  cascading menu (including a pointer path inside and outside the safe
-  triangle), and check text contrast;
+- drive `ui.Tester` through navigation, playback entry, intent reveals and
+  action menus, and check text contrast;
 - verify continuity motion invariants: first and last frames match the true
   resting state with no pixel jump on handoff; exercise long and short text,
   missing artwork, first/last items, empty lists, scrolled lists, rapid
