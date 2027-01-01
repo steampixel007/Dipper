@@ -278,7 +278,7 @@ edge, or the user starts working in it (selecting, typing, dragging).
 ### Action menus
 
 Single-level action menus (`···`, episode row menus, download group menus,
-download-history menus, and manual tracker menus) grow from their attached
+and download-history menus) grow from their attached
 corner after window-edge placement and shrink back to it. Opening uses the
 280 ms panel spring (200 ms by keyboard), with item fades staggered by 25 ms
 after the panel starts to unfold. Closing uses the standard fast-start curve
@@ -383,9 +383,7 @@ interpolation. Do not animate decoration.
    The resource filter button label takes `260 ms` (`190 ms` by keyboard) to
    travel into the filter panel heading as the page returns to the top. Closing
    returns focus to the source button when visible, with the local filter
-   toggle as the fallback. Tracker address search matches rows by address
-   across the reset to page one, taking `220 ms` to filter and `180 ms` to
-   clear. Ordinary pagination still slides by direction.
+   toggle as the fallback.
 4. **Control-anchored panels.** Action menus (`···`), row action menus,
    `glidingSelect` dropdowns, and word popovers unfold from the trigger's corner
    (`AttachedOrigin`), stagger internal items by `25 ms` (after a `50 ms` open

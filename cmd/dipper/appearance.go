@@ -422,13 +422,12 @@ var (
 )
 
 type (
-	proxyTestButtonMatch  struct{}
-	posterHeroMatch       struct{ animeID string }
-	animeTitleMatch       struct{ animeID string }
-	followCoverMatch      struct{ subscriptionID string }
-	followTitleMatch      struct{ subscriptionID string }
-	trackerListTitleMatch struct{ key string }
-	menuHighlightMatch    struct{ scope string }
+	proxyTestButtonMatch struct{}
+	posterHeroMatch      struct{ animeID string }
+	animeTitleMatch      struct{ animeID string }
+	followCoverMatch     struct{ subscriptionID string }
+	followTitleMatch     struct{ subscriptionID string }
+	menuHighlightMatch   struct{ scope string }
 )
 
 func (s *State) reducedMotion(c *ui.Context) bool {
@@ -544,27 +543,6 @@ func (s *State) detailHeroTransitions(c *ui.Context, animeID string) (cover, tit
 		return heroCoverTransitionWithSpeed(animeID, keyboard), heroTitleTransitionWithSpeed(animeID, keyboard)
 	}
 	return s.browseDetailHeroTransitions(c, animeID)
-}
-
-func trackerListTitleTransition(key string, keyboard bool) ui.ElementTransition {
-	anim := &panelMotion
-	if keyboard {
-		anim = &libraryKeyboardMotion
-	}
-	return ui.ElementTransition{
-		Colors:       true,
-		Animation:    anim,
-		Match:        trackerListTitleMatch{key: key},
-		Fly:          true,
-		ScaleContent: true,
-	}
-}
-
-func (s *State) trackerViewTransition(c *ui.Context, dir float32, keyboard bool) ui.ElementTransition {
-	if s.windowResized || s.reducedMotion(c) {
-		return ui.ElementTransition{Duration: -1}
-	}
-	return directionalViewTransition(dir, 16, keyboard)
 }
 
 func detailStepTransition(dir float32, animateEnter, keyboard, resized bool) ui.ElementTransition {

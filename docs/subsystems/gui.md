@@ -259,8 +259,7 @@ download-group chevrons with a clipped task reveal and composited translations
 for following groups, `Collapse` enter/exit panels across other disclosures,
 library hero watch-CTA/check-error rows (shifting the episode list smoothly
 with `panelPositionTransition` and returning keyboard focus to the back button
-when `全部标为已看` collapses the CTA), episode resume bars, Tracker subscribed
-lists and removed-address toggles, software-update dialog detail notices,
+when `全部标为已看` collapses the CTA), episode resume bars, software-update dialog detail notices,
 and conditional settings forms (including player path, transfer limits, and
 tray notices),
 staggered empty/body reveals across resource previews, group search,
@@ -272,8 +271,8 @@ keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
 near the container's viewport edge, or active work (such as an open menu).
 Primary actions (`播放`) and failure recovery (`重试`) stay visible at rest.
 Single-level action menus (`cascading_menu.go`, shared by the episode library
-hero's `···` menu, episode row menus, download group menus, download-history
-menus, and manual-tracker row menus) share anchored corner unfolding, `MenuBase`
+hero's `···` menu, episode row menus, download group menus, and download-history
+menus) share anchored corner unfolding, `MenuBase`
 focus/keyboard handling, 25 ms staggered item fades, a sliding highlight
 (`Match`), direct handoff into the files and remove dialogs, and a 150 ms
 in-place exit fade in reduced motion (with no input or accessibility targets on
@@ -407,14 +406,11 @@ so the toolbar and filters stay in place at large text sizes.
 Settings → Download accepts a whole number from 1 to 10 for simultaneous
 tasks and defaults to 3. Enter or Save applies a valid count independently
 of the transfer limits and Tracker settings.
-Settings → Network and Proxy explains what download-source addresses do and
-opens a manager for online lists and manual entries. The XIU2 recommended
-list is the sole default supplemental source.
-Each online list has a detail view with its link, last update, and addresses.
-Search and pagination keep the overview and address details usable with many
-entries. Deleting an address from a list removes it from the current view.
-It can be added back from the deleted-address view. The recommended list can
-also be deleted and added back as a whole. Edits take effect on Save.
+Settings → Advanced → Download opens a single-layer tracker manager modal for
+the XIU2 recommended list toggle, custom online list subscriptions (direct add,
+refresh keeping the last good copy on failure, and delete), and a multi-line
+manual address editor validated and deduplicated on Save. Edits take effect on
+Save.
 `downloads_active_test.go` covers visibility, counts, search, live completion,
 and retained library playback, including a later file in a batch and confirmed
 deletion or redownload through the library. `download_history_test.go` covers
@@ -819,13 +815,13 @@ The upload and sharing card accepts numeric limits for upload bandwidth, seeding
 minutes, and share ratio. Each limit has its own unlimited toggle and keeps its
 last finite value. Explicit save applies the complete transfer draft.
 
-The Network and Proxy card explains how supplemental addresses help find people
-sharing files and opens the address manager. The manager lets users delete
-and add back the recommended list, and add or delete their own addresses and
-list subscriptions. Individual exclusions apply across supplemental sources.
-A new subscription previews its parsed addresses before it enters the draft.
-Saving persists the draft and reconciles supplemental tiers on active tasks.
-Closing the dialog discards the draft.
+Advanced download settings open a single-layer tracker manager modal where users
+can toggle the XIU2 recommended list, add, refresh, or remove custom online list
+subscriptions, and edit manual tracker addresses in a multi-line text area.
+Saving validates and deduplicates manual entries, persists the draft, and
+reconciles supplemental tiers on active tasks while preserving any existing
+legacy exclusions not explicitly re-entered. Closing the dialog discards the
+draft.
 
 ## Startup
 

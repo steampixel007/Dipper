@@ -15,245 +15,27 @@ import (
 	"github.com/steampixel007/Dipper/internal/trackers"
 )
 
-type trackerViewNavigation struct {
-	dir           int
-	keyboard      bool
-	returnListKey string
-	focusBack     bool
-	restoreFocus  bool
-	fadePending   bool
-	fadeStarted   time.Time
-}
-
-type trackerSubViewMotion struct {
-	dir         int
-	keyboard    bool
-	fadePending bool
-	fadeStarted time.Time
-}
-
 type trackerManagerDraft struct {
-	manual          []string
-	lists           []core.TrackerList
-	editing         string
-	input, message  string
-	editIndex       int
-	failed, reading bool
-	preview         core.TrackerList
-	selectedList    string
-	listBrowser     trackerBrowser
-	addressBrowser  trackerBrowser
-	previewBrowser  trackerBrowser
-	automaticOff    bool
-	showRemoved     bool
-	disabled        []string
-	mounted         bool
-	nav             trackerViewNavigation
-	removedNav      trackerSubViewMotion
-	editFocusTarget string
-	editReturnKey   string
-}
-
-const (
-	automaticTrackerList = "automatic"
-)
-
-type trackerBrowser struct {
-	query string
-	page  int
-	// Search resets the logical page while retaining the row container.
-	pageRevision int
-	pageDir      int
-	keyboard     bool
-	fadePending  bool
-	fadeStarted  time.Time
-	searchMotion downloadListMotion
+	automaticOn bool
+	lists       []core.TrackerList
+	listInput   string
+	manualText  string
+	message     string
+	failed      bool
+	reading     bool
 }
 
 func (s *State) openTrackerManager() {
 	s.trackerManager = &trackerManagerDraft{
-		manual:       core.ParseTrackers(s.ExtraTrackers),
-		lists:        slices.Clone(s.TrackerLists),
-		disabled:     slices.Clone(s.DisabledTrackers),
-		automaticOff: s.AutomaticTrackersDisabled,
+		automaticOn: !s.AutomaticTrackersDisabled,
+		lists:       slices.Clone(s.TrackerLists),
+		manualText:  strings.Join(core.ParseTrackers(s.ExtraTrackers), "\n"),
 	}
 	s.trackerManagerOpen = true
 }
 
-func (draft *trackerManagerDraft) selectList(key string) {
-	draft.selectListWithMotion(key, false)
-}
-
-func (draft *trackerManagerDraft) selectListWithMotion(key string, keyboard bool) {
-	previous := draft.selectedList
-	draft.selectedList = key
-	draft.addressBrowser = trackerBrowser{}
-	draft.showRemoved = false
-	draft.removedNav = trackerSubViewMotion{}
-	draft.report("", false)
-	if previous == key {
-		return
-	}
-	if key != "" {
-		draft.nav = trackerViewNavigation{
-			dir:           1,
-			keyboard:      keyboard,
-			returnListKey: key,
-			focusBack:     true,
-			fadePending:   true,
-		}
-		return
-	}
-	returnKey := draft.nav.returnListKey
-	if returnKey == "" {
-		returnKey = previous
-	}
-	draft.nav = trackerViewNavigation{
-		dir:           -1,
-		keyboard:      keyboard,
-		returnListKey: returnKey,
-		restoreFocus:  true,
-		fadePending:   true,
-	}
-}
-
-func (draft *trackerManagerDraft) toggleShowRemoved(keyboard bool) {
-	draft.showRemoved = !draft.showRemoved
-	draft.addressBrowser = trackerBrowser{}
-	dir := -1
-	if draft.showRemoved {
-		dir = 1
-	}
-	draft.removedNav = trackerSubViewMotion{
-		dir:         dir,
-		keyboard:    keyboard,
-		fadePending: true,
-	}
-}
-
-func (draft *trackerManagerDraft) resetMotion() {
-	draft.nav.dir = 0
-	draft.nav.fadePending = false
-	draft.nav.fadeStarted = time.Time{}
-	draft.removedNav = trackerSubViewMotion{}
-	draft.listBrowser.resetMotion()
-	draft.addressBrowser.resetMotion()
-	draft.previewBrowser.resetMotion()
-}
-
-func (browser *trackerBrowser) matches(text string) bool {
-	return strings.Contains(strings.ToLower(text), strings.ToLower(strings.TrimSpace(browser.query)))
-}
-
-func (browser *trackerBrowser) setPage(page, dir int, keyboard bool) {
-	if page < 0 {
-		page = 0
-	}
-	if page == browser.page {
-		return
-	}
-	browser.page = page
-	browser.pageRevision++
-	browser.searchMotion.stop()
-	browser.pageDir = dir
-	browser.keyboard = keyboard
-	browser.fadePending = true
-	browser.fadeStarted = time.Time{}
-}
-
-func (browser *trackerBrowser) resetMotion() {
-	browser.pageDir = 0
-	browser.keyboard = false
-	browser.fadePending = false
-	browser.fadeStarted = time.Time{}
-}
-
-func (browser *trackerBrowser) resetSearchPage() {
-	browser.page = 0
-	browser.resetMotion()
-}
-
-func (browser *trackerBrowser) bounds(count, size int) (start, end, pages int) {
-	pages = max(1, (count+size-1)/size)
-	if browser.page >= pages {
-		browser.page = pages - 1
-		browser.resetMotion()
-	}
-	start = browser.page * size
-	return start, min(count, start+size), pages
-}
-
-func (draft *trackerManagerDraft) setAddressRemoved(address string, removed bool) {
-	if index := slices.Index(draft.disabled, address); index >= 0 {
-		if !removed {
-			draft.disabled = slices.Delete(draft.disabled, index, index+1)
-		}
-	} else if removed {
-		draft.disabled = append(draft.disabled, address)
-	}
-}
-
-func (draft *trackerManagerDraft) edit(kind string, index int, input string) {
-	previousKind := draft.editing
-	draft.editing, draft.editIndex, draft.input = kind, index, input
-	draft.message, draft.failed, draft.preview = "", false, core.TrackerList{}
-	draft.previewBrowser = trackerBrowser{}
-	switch kind {
-	case "manual":
-		draft.editFocusTarget = "tracker-server-input"
-		if index >= 0 && input != "" {
-			draft.editReturnKey = "tracker-server-" + input + "-menu"
-		} else {
-			draft.editReturnKey = "add-tracker-server"
-		}
-	case "list":
-		draft.editFocusTarget = "tracker-list-input"
-		draft.editReturnKey = "add-tracker-list"
-	default:
-		if previousKind != "" {
-			target := draft.editReturnKey
-			if target == "" {
-				if previousKind == "list" {
-					target = "add-tracker-list"
-				} else {
-					target = "add-tracker-server"
-				}
-			}
-			draft.editFocusTarget = target
-			draft.editReturnKey = ""
-		}
-	}
-}
-
 func (draft *trackerManagerDraft) report(message string, failed bool) {
 	draft.message, draft.failed = message, failed
-}
-
-func (draft *trackerManagerDraft) addManual() {
-	if err := core.ValidateTrackers(draft.input); err != nil {
-		var invalid *core.TrackerError
-		if errors.As(err, &invalid) {
-			draft.report("无法识别这个下载来源地址 "+strconv.Quote(invalid.Line)+"。", true)
-		}
-		return
-	}
-	urls := core.ParseTrackers(draft.input)
-	if len(urls) == 0 || (draft.editIndex >= 0 && len(urls) != 1) {
-		draft.report("请填写下载来源地址。编辑时一次只能填写一个地址。", true)
-		return
-	}
-	combined := draft.manual
-	if draft.editIndex >= 0 {
-		combined = slices.Replace(combined, draft.editIndex, draft.editIndex+1, urls...)
-		draft.editReturnKey = "tracker-server-" + urls[0] + "-menu"
-	} else {
-		combined = append(combined, urls...)
-	}
-	draft.manual = core.ParseTrackers(strings.Join(combined, "\n"))
-	for _, address := range urls {
-		draft.setAddressRemoved(address, false)
-	}
-	draft.edit("", -1, "")
 }
 
 func (s *State) fetchTrackerList(ctx context.Context, address string) (core.TrackerList, error) {
@@ -270,27 +52,28 @@ func (s *State) readTrackerList(draft *trackerManagerDraft, index int) {
 	if draft.reading || s.Update == nil {
 		return
 	}
-	address := strings.TrimSpace(draft.input)
+	address := strings.TrimSpace(draft.listInput)
 	if index >= 0 {
+		if index >= len(draft.lists) {
+			return
+		}
 		address = draft.lists[index].URL
 	} else {
-		draft.preview = core.TrackerList{}
-		draft.previewBrowser = trackerBrowser{}
 		if !core.ValidTrackerListURL(address) {
-			draft.report("请输入以 http:// 或 https:// 开头的在线列表链接。", true)
+			draft.report("请输入以 http:// 或 https:// 开头的在线清单链接。", true)
 			return
 		}
 		if slices.ContainsFunc(draft.lists, func(list core.TrackerList) bool { return list.URL == address }) {
-			draft.report("已经订阅了这个列表。", true)
+			draft.report("已经添加了这个清单。", true)
 			return
 		}
 		if len(draft.lists) >= core.MaxTrackerLists {
-			draft.report(fmt.Sprintf("最多可订阅 %d 个列表。", core.MaxTrackerLists), true)
+			draft.report(fmt.Sprintf("最多可添加 %d 份在线清单。", core.MaxTrackerLists), true)
 			return
 		}
 	}
 	draft.reading = true
-	draft.report("正在读取在线列表…", false)
+	draft.report("正在读取在线清单…", false)
 	go func() {
 		list, err := s.fetchTrackerList(s.Ctx, address)
 		s.Update(func() {
@@ -299,7 +82,7 @@ func (s *State) readTrackerList(draft *trackerManagerDraft, index int) {
 			}
 			draft.reading = false
 			if err != nil {
-				message := "无法读取列表。请检查链接和网络，确认它是每行一个地址的纯文本文件。"
+				message := "无法读取清单。请检查链接和网络，确认它是每行一个地址的纯文本文件。"
 				if index >= 0 {
 					message = "更新失败，已保留上次读取的地址。"
 				}
@@ -307,13 +90,18 @@ func (s *State) readTrackerList(draft *trackerManagerDraft, index int) {
 				return
 			}
 			if index >= 0 {
-				list.Disabled = draft.lists[index].Disabled
-				draft.lists[index] = list
-				draft.report("列表已更新，保存修改后生效。", false)
+				target := slices.IndexFunc(draft.lists, func(existing core.TrackerList) bool { return existing.URL == address })
+				if target >= 0 {
+					draft.lists[target] = list
+				}
+				draft.report("清单已更新，保存修改后生效。", false)
 				return
 			}
-			draft.preview = list
-			draft.report("", false)
+			if !slices.ContainsFunc(draft.lists, func(existing core.TrackerList) bool { return existing.URL == list.URL }) {
+				draft.lists = append(draft.lists, list)
+			}
+			draft.listInput = ""
+			draft.report(fmt.Sprintf("已添加清单（%d 个地址），保存修改后生效。", len(list.Trackers)), false)
 		})
 	}()
 }
@@ -342,15 +130,39 @@ func (s *State) saveTrackerSettings(manual string, lists []core.TrackerList, dis
 }
 
 func (s *State) saveTrackerManager(draft *trackerManagerDraft) {
-	if s.Core == nil || s.Busy || draft.reading || draft.editing != "" {
+	if s.Core == nil || s.Busy || draft.reading {
 		return
 	}
-	restoreAutomatic := s.AutomaticTrackersDisabled && !draft.automaticOff
-	if err := s.saveTrackerSettings(strings.Join(draft.manual, "\n"), draft.lists, draft.disabled, draft.automaticOff); err != nil {
+	if err := core.ValidateTrackers(draft.manualText); err != nil {
+		var invalid *core.TrackerError
+		if errors.As(err, &invalid) {
+			draft.report("无法识别这个下载来源地址 "+strconv.Quote(invalid.Line)+"。", true)
+		} else {
+			draft.report("无法识别下载来源地址，请检查格式。", true)
+		}
+		return
+	}
+	manual := core.ParseTrackers(draft.manualText)
+	var disabled []string
+	if len(s.DisabledTrackers) > 0 {
+		manualSet := make(map[string]struct{}, len(manual))
+		for _, address := range manual {
+			manualSet[address] = struct{}{}
+		}
+		for _, address := range s.DisabledTrackers {
+			if _, restored := manualSet[address]; !restored {
+				disabled = append(disabled, address)
+			}
+		}
+	}
+	automaticOff := !draft.automaticOn
+	restoreAutomatic := s.AutomaticTrackersDisabled && !automaticOff
+	if err := s.saveTrackerSettings(strings.Join(manual, "\n"), draft.lists, disabled, automaticOff); err != nil {
 		draft.report("无法保存下载来源设置，请重试。", true)
 		return
 	}
 	s.trackerManagerOpen, s.trackerManager = false, nil
+	s.closeModalDialog(&s.trackerDialogNav)
 	if restoreAutomatic {
 		s.refreshAutomaticTrackerList()
 	}
