@@ -126,7 +126,7 @@ func TestReleaseMetadataUsesExplicitContext(t *testing.T) {
 		{"[组] 番剧 [HEVC Main Level 5]", ReleaseVersion{Video: "HEVC", VideoProfile: "Main", VideoLevel: "5"}},
 		{"[组] 番剧 [WEBRip1080p][简中内封]", ReleaseVersion{Height: 1080, Language: SubtitleSimplified, Source: "WEBRip", Subtitles: "内封"}},
 		{"[组] 番剧 [简中内封][繁中外挂]", ReleaseVersion{Language: SubtitleSimplified | SubtitleTraditional, Ambiguous: true}},
-		{"[组] 番剧 [外挂][ASS/SSA/SRT]", ReleaseVersion{Subtitles: "外挂", SubtitleCodec: "ASS/SSA/SRT"}},
+		{"[组] 番剧 [外挂][ASS/SSA/SRT]", ReleaseVersion{Subtitles: "外挂", SubtitleCodec: "ASS/SRT/SSA"}},
 		{"[组] 番剧 [无字幕][1080p]", ReleaseVersion{Height: 1080, NoSubtitles: true, NoChineseSubtitles: true}},
 		{"[组] Kick Ass [720p][日语配音]", ReleaseVersion{Height: 720}},
 		{"[60FPS Fansubs] 番剧 [720p]", ReleaseVersion{Height: 720}},
@@ -159,6 +159,33 @@ func TestSavedReleaseVersionKeepsLegacyMatching(t *testing.T) {
 	title = "[组] 番剧 - 01 [1080p][7680x4320]"
 	if !Match(title, legacy8K).Matches || !MatchRelease(title, ParseReleaseVersion(title), legacy8K).Matches {
 		t.Fatal("8K detection changed what the existing 1080p rule matched")
+	}
+}
+
+func TestResolutionScanModeRequiresExplicitConflict(t *testing.T) {
+	for _, markers := range []string{"[1920x1080][1080i]", "[1080i][1920x1080]", "[1920x1080][1440x1080i]"} {
+		version := ParseReleaseVersion("[组] 番剧 " + markers)
+		if version.Resolution() != "1080i" || version.Ambiguous {
+			t.Errorf("%s yielded %+v, want unambiguous 1080i", markers, version)
+		}
+	}
+	for _, markers := range []string{"[1920x1080p][1080i]", "[1080i][1920x1080][1080p]", "[1080i][720p]"} {
+		if version := ParseReleaseVersion("[组] 番剧 " + markers); !version.Ambiguous {
+			t.Errorf("%s yielded %+v, want conflicting resolutions", markers, version)
+		}
+	}
+}
+
+func TestReleaseVersionMatchesReorderedSubtitleCodecs(t *testing.T) {
+	first := ParseReleaseVersion("[组] 番剧 - 01 [1080p][PGS][ASS]")
+	nextTitle := "[组] 番剧 - 02 [1080p][ASS][PGS][PGS]"
+	next := ParseReleaseVersion(nextTitle)
+	if first.SubtitleCodec != "ASS/PGS" || next.SubtitleCodec != first.SubtitleCodec {
+		t.Errorf("subtitle codecs changed across episodes: %q and %q, want ASS/PGS", first.SubtitleCodec, next.SubtitleCodec)
+	}
+	rule := Rule{Version: &first, VersionFormat: CurrentReleaseVersionFormat}
+	if !Match(nextTitle, rule).Matches || !MatchRelease(nextTitle, next, rule).Matches {
+		t.Error("reordered subtitle codecs did not match the selected version")
 	}
 }
 

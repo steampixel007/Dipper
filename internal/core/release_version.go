@@ -292,6 +292,16 @@ func isRegexSpace(b byte) bool {
 }
 
 func scanReleaseResolutions(text string, legacy bool, record func(string)) (height int, interlaced, ambiguous bool) {
+	var scanMode byte
+	set := func(nextHeight int, nextMode byte) {
+		if height != nextHeight {
+			ambiguous = ambiguous || height != 0
+			height, scanMode = nextHeight, nextMode
+		} else if nextMode != 0 {
+			ambiguous = ambiguous || !legacy && scanMode != 0 && scanMode != nextMode
+			scanMode = nextMode
+		}
+	}
 	n := len(text)
 	for i := 0; i < n; {
 		if !isASCIIWord(text[i]) || (i > 0 && isASCIIWord(text[i-1])) {
@@ -310,11 +320,7 @@ func scanReleaseResolutions(text string, legacy bool, record func(string)) (heig
 			}
 			if dEnd < n && (text[dEnd] == 'p' || text[dEnd] == 'i') && isASCIIWordEnd(text, dEnd+1) {
 				if h := knownResolutionHeight(text[j:dEnd]); h != 0 && (!legacy || h != 4320) {
-					isInterlaced := text[dEnd] == 'i'
-					if height != 0 && (height != h || (!legacy && interlaced != isInterlaced)) {
-						ambiguous = true
-					}
-					height, interlaced = h, isInterlaced
+					set(h, text[dEnd])
 					i = dEnd + 1
 					continue
 				}
@@ -349,26 +355,16 @@ func scanReleaseResolutions(text string, legacy bool, record func(string)) (heig
 					}
 					if h := knownResolutionHeight(text[hStart:k]); h != 0 && (!legacy || h != 4320) {
 						end := k
+						var nextMode byte
 						if end < n && (text[end] == 'p' || (!legacy && text[end] == 'i')) {
+							nextMode = text[end]
 							end++
 						}
 						if isASCIIWordEnd(text, end) {
 							if record != nil {
 								record(text[i:end])
 							}
-							if height != 0 && height != h {
-								ambiguous = true
-							}
-							if end != k {
-								isInterlaced := text[k] == 'i'
-								if !legacy && height == h && interlaced != isInterlaced {
-									ambiguous = true
-								}
-								interlaced = isInterlaced
-							} else if height != h {
-								interlaced = false
-							}
-							height = h
+							set(h, nextMode)
 							i = end
 							continue
 						}
@@ -380,7 +376,7 @@ func scanReleaseResolutions(text string, legacy bool, record func(string)) (heig
 			i++
 		}
 	}
-	return height, interlaced, ambiguous
+	return height, scanMode == 'i', ambiguous
 }
 
 func releaseLanguage(text string) SubtitleLanguage {

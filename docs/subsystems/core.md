@@ -165,6 +165,11 @@ quarter, anime ID, group ID and title. The offline test requires every year to
 have at least 10 works, 75 titles and 75 explicit marker checks. It reports
 marker results by year and by field.
 
+Dimensions without a scan suffix leave the scan mode unspecified. Only
+conflicting explicit scan modes make an otherwise identical resolution
+ambiguous. Subtitle codecs are deduplicated and sorted before they become
+part of a version signature, so label order does not affect matching.
+
 `testdata/mikan-release-targeted.tsv` records the search term, anime ID, group
 ID and title for 53 additional Mikan search results collected on the same day.
 These cases exercise rare title patterns separately from the catalog sample.

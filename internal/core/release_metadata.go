@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -147,9 +148,10 @@ func enrichReleaseSubtitles(text string, version *ReleaseVersion) {
 			version.Language |= subtitleWordLanguage(word)
 		}
 	}
-	scanReleaseSubtitleCodecs(text, func(_, value string) {
-		version.SubtitleCodec = addReleaseValue(version.SubtitleCodec, value)
-	})
+	var codecs []string
+	scanReleaseSubtitleCodecs(text, func(_, value string) { codecs = append(codecs, value) })
+	slices.Sort(codecs)
+	version.SubtitleCodec = strings.Join(slices.Compact(codecs), "/")
 	version.NoSubtitles = (strings.Contains(text, "无") || strings.Contains(text, "無") || strings.Contains(text, "sub")) &&
 		releaseWithoutSubtitles.MatchString(text)
 	version.NoChineseSubtitles = version.NoSubtitles ||
