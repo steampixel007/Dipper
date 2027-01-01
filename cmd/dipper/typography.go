@@ -138,13 +138,8 @@ func inputHeight(c *ui.Context) float32 {
 	return max(float32(44), textSize(c, textControl)*1.5+20)
 }
 
-func buttonHeight(c *ui.Context) float32 {
-	return max(float32(44), textSize(c, textControl)*1.5+20)
-}
-
-func rowActionHeight(c *ui.Context) float32 {
-	return max(float32(44), textSize(c, textControl)*1.5+20)
-}
+func buttonHeight(c *ui.Context) float32    { return inputHeight(c) }
+func rowActionHeight(c *ui.Context) float32 { return inputHeight(c) }
 
 type modalDialogNavigation struct {
 	origin        ui.Rect
@@ -306,10 +301,6 @@ func (s *State) modalDialogHost(c *ui.Context, dialogKey string, nav *modalDialo
 	})
 }
 
-func (s *State) dialogFrameWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey string, width, radius float32, body func(pad float32), footer func()) {
-	s.dialogFrameWithFooterTransition(c, backdrop, panel, dialogKey, width, radius, s.dialogPanelTransition(c), body, footer)
-}
-
 func compactDialog(c *ui.Context) bool {
 	_, height := c.Size()
 	return textScale(c) > 1.5 || height <= 720
@@ -354,10 +345,6 @@ func (s *State) dialogFrameWithFooterTransition(c *ui.Context, backdrop, panel u
 		ui.Divider(c).Background(pal.line)
 		ui.Row(c).Padding(dialogFooterTopPadding(c), pad, footerPadBottom).Wrap().Justify(ui.End).Gap(12).Children(footer)
 	})
-}
-
-func (s *State) dialogContentWithFooter(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, content, footer func()) {
-	s.dialogContentWithFooterTransition(c, backdrop, panel, dialogKey, scrollKey, width, radius, s.dialogPanelTransition(c), content, footer)
 }
 
 func (s *State) dialogContentWithFooterTransition(c *ui.Context, backdrop, panel ui.Element, dialogKey, scrollKey string, width, radius float32, panelTransition ui.ElementTransition, content, footer func(), measured ...bool) {

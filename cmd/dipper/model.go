@@ -8,7 +8,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/source"
 	"github.com/steampixel007/Dipper/internal/trackers"
-	"github.com/steampixel007/Dipper/internal/update"
 	"math"
 	"path/filepath"
 	"reflect"
@@ -115,13 +114,9 @@ const (
 type Saved struct {
 	Root                      string
 	DownloadLimit             int
-	downloadLimitDraft        string
-	downloadLimitNotice       string
-	downloadLimitError        bool
 	Upload                    string
 	Seed                      string
 	SeedRatio                 string
-	TransferLimits            transferLimits
 	ExtraTrackers             string
 	TrackerLists              []core.TrackerList
 	DisabledTrackers          []string
@@ -129,22 +124,13 @@ type Saved struct {
 	ProxyMode                 int
 	ProxyURL                  string
 	ProxyAuto                 string
-	ProxyFeedback             string
-	ProxyTesting              bool
-	proxyActiveMode           int
-	proxyActiveAddress        string
-	proxyUsername             string
-	proxyPassword             string
 	SourceRoute               string
-	Subscriptions             []Subscription
-	Downloads                 []Download
 	IntroHidden               bool
 	ReduceEffects             bool
 	Appearance                string
 	CloseBehavior             string
 	SoftwareAuto              bool
 	SoftwareAutoDownload      bool
-	SoftwarePending           *softwarePending
 	SoftwareCheckedAt         time.Time
 	SavedVersionLanguage      core.SubtitleLanguage
 	SavedVersionPriority      versionPriority
@@ -190,18 +176,30 @@ type followRemoval struct {
 }
 
 type State struct {
-	Core               *core.Core
-	Engine             downloadEngine
-	Source             *source.Client
-	Ctx                context.Context
-	Update             func(func())
-	Groups, GroupIDs   []string
-	GroupCounts        []int
-	GroupPreviews      [][]source.Resource
-	GroupCountLoading  bool
-	History            []source.Resource
-	HistoryPreviewOnly bool
-	ResourceList       []Resource
+	Core                *core.Core
+	Engine              downloadEngine
+	Source              *source.Client
+	Ctx                 context.Context
+	Update              func(func())
+	Subscriptions       []Subscription
+	Downloads           []Download
+	downloadLimitDraft  string
+	downloadLimitNotice string
+	downloadLimitError  bool
+	TransferLimits      transferLimits
+	ProxyFeedback       string
+	ProxyTesting        bool
+	proxyActiveMode     int
+	proxyActiveAddress  string
+	proxyUsername       string
+	proxyPassword       string
+	Groups, GroupIDs    []string
+	GroupCounts         []int
+	GroupPreviews       [][]source.Resource
+	GroupCountLoading   bool
+	History             []source.Resource
+	HistoryPreviewOnly  bool
+	ResourceList        []Resource
 	// resourceHashes bridges a viewed resource to the info hash the core
 	// resolved for it, so resource rows match downloads by content identity.
 	resourceHashes                                     map[string]string
@@ -498,11 +496,8 @@ type State struct {
 	trackerDialogNav               modalDialogNavigation
 	globalSearchDialogNav          modalDialogNavigation
 	softwareNotesMarkdown          *markdown.Options
-	SoftwareClient                 softwareClient
-	SoftwareExecutable             func() (string, error)
-	SoftwareInstallationOffer      func(context.Context, update.Offer, string, string) (update.Offer, error)
-	OpenSoftwareFile               func(string) error
-	PrepareSoftware                func(context.Context, string, update.Download, []string) (softwareInstaller, error)
+	SoftwareUpdater                softwareUpdater
+	Relaunch                       func()
 }
 
 var seasons = []string{"冬", "春", "夏", "秋"}

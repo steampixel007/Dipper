@@ -94,31 +94,11 @@ func (s *State) trackerDialog(c *ui.Context) {
 }
 
 func (s *State) fadeTrackerMotion(c *ui.Context, host ui.Element, pending *bool, started *time.Time) {
-	if !s.reducedMotion(c) || s.windowResized {
-		*pending = false
-		*started = time.Time{}
-		return
+	startNow := *pending
+	*pending = false
+	if opacity, active := s.stepReducedFade(c, started, startNow, true); active {
+		host.Opacity(opacity)
 	}
-	if *pending {
-		*pending = false
-		*started = c.Now()
-	}
-	if started.IsZero() {
-		return
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(*started)
-	if elapsed >= duration {
-		*started = time.Time{}
-		return
-	}
-	t := float32(elapsed) / float32(duration)
-	if t < 0 {
-		t = 0
-	}
-	// Quadratic ease-out keeps reduced-motion transitions gentle without spatial shift.
-	host.Opacity(1 - (1-t)*(1-t))
-	c.AnimationFrame()
 }
 
 func (draft *trackerManagerDraft) consumeEditFocus(target string, el ui.Element) bool {
@@ -277,7 +257,7 @@ func (s *State) trackerSubscriptionSection(c *ui.Context, draft *trackerManagerD
 				s.fadeTrackerMotion(c, pageHost, &browser.fadePending, &browser.fadeStarted)
 				pageHost.Children(func() {
 					ui.Column(c.Key(fmt.Sprintf("tracker-lists-page-%d", browser.page))).FillWidth().Gap(16).
-						Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
+						Transition(s.trackerViewTransition(c, pageDir, browser.keyboard)).Children(func() {
 						for _, list := range matching[start:end] {
 							name, host := trackerListName(list.URL)
 							s.trackerListRow(c.Key(list.URL), draft, list.URL, name, host, list.Trackers, list.Disabled, true)
@@ -654,7 +634,7 @@ func (s *State) trackerAddressPage(c *ui.Context, revealScope string, browser *t
 	rowScopeReady := s.markReducedScope("tracker-rows:" + revealScope)
 	pageHost.Children(func() {
 		ui.Column(c.Key(fmt.Sprintf("page-%d", browser.pageRevision))).FillWidth().Gap(12).
-			Transition(s.trackerPageTransition(c, pageDir, browser.keyboard)).Children(func() {
+			Transition(s.trackerViewTransition(c, pageDir, browser.keyboard)).Children(func() {
 			for _, address := range matching[start:end] {
 				row := c.Key(fmt.Sprintf("%s-p%d-q%t", address, browser.page, browser.query != ""))
 				item := ui.Row(row).AlignItems(ui.Center).Gap(12).Padding(4, 0)

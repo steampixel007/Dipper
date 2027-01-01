@@ -1888,25 +1888,7 @@ func (s *State) detailHeader(c *ui.Context, a Anime) {
 					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
 				}
 				caption(c, dayName(a.Day))
-				switch {
-				case s.ViewResources:
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-						statusPill(c, "已追番资源", pal.accentInk, pal.accentWash)
-						compactQuiet(c, "fresh-selection", "重新选字幕组", func() {
-							s.EditID = ""
-							s.Backfill = false
-							s.ViewResources = false
-							s.VersionSetup = true
-							s.ChoosingGroup = true
-							s.Group = -1
-							s.Checked = map[string]bool{}
-							s.Keyword = ""
-							s.WordOpen = false
-							s.Rule = Rule{}
-							s.OnlyNew = false
-						}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
-					})
-				case s.Backfill:
+				if s.Backfill {
 					statusPill(c, "下载已有资源", pal.accentInk, pal.accentWash).AlignSelf(ui.Start)
 				}
 			})
@@ -1937,13 +1919,11 @@ func (s *State) detailGroups(c *ui.Context) {
 		card := ui.Row(c.Key("detail-group-selected")).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).Background(pal.accentWash).Gap(8).
 			Transition(s.collapseShiftTransition(c)).Children(func() {
 			ui.Text(c, s.Groups[s.Group]).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.accentInk).LineHeight(1.5).Grow(1).MinWidth(0)
-			if !s.ViewResources {
-				var changeBtn ui.Element
-				changeBtn = compactQuiet(c, "change-group", "更换", func() {
-					s.openDetailGroupPicker(changeBtn.FocusVisible())
-				}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
-				s.consumeDetailStepFocus("group-return", changeBtn)
-			}
+			var changeBtn ui.Element
+			changeBtn = compactQuiet(c, "change-group", "更换", func() {
+				s.openDetailGroupPicker(changeBtn.FocusVisible())
+			}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
+			s.consumeDetailStepFocus("group-return", changeBtn)
 		})
 		s.applyReducedReveal(c, "detail-group-selected", card)
 	}
@@ -1953,7 +1933,7 @@ func (s *State) detailOptions(c *ui.Context) {
 	ui.Column(c).Gap(20).Children(func() {
 		s.detailGroups(c)
 		if s.detailReady() {
-			if s.VersionSetup && !s.Backfill && !s.ViewResources {
+			if s.VersionSetup && !s.Backfill {
 				s.clearReducedReveal("detail-suggestions")
 				s.clearReducedReveal("detail-rule-editor")
 				s.versionOptions(c)
@@ -2640,62 +2620,21 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 				statusPill(c, "正在参考", pal.accentInk, pal.accentWash)
 			}
 			if dupCount > 1 && ok {
-				count := dupCount
-				ep := r.Episode
-				fg, bg := pal.warningInk, pal.warningWash
-				label := fmt.Sprintf("本集匹配 %d 条", count)
-				if s.EpisodeFilter == r.Episode {
-					fg, bg = pal.accentInk, pal.accentWash
-				}
+				label := fmt.Sprintf("本集匹配 %d 条", dupCount)
 				if s.selectsOnePerEpisode() {
-					label = fmt.Sprintf("本集匹配 %d 个版本 · 换一个", count)
-					if s.EpisodeFilter == ep {
+					label = fmt.Sprintf("本集匹配 %d 个版本 · 换一个", dupCount)
+					if s.EpisodeFilter == r.Episode {
 						label = "返回全部集数"
 					}
 				}
 				if !s.selectsOnePerEpisode() || episodeChoice {
-					var filter ui.Element
-					key := labels.filterKey
-					toggle := func() {
-						if motion != nil {
-							s.resourceEpisodeAnchor = r.ID
-							s.resourceFilterKeyboard = filter.FocusVisible()
-							s.resourceFilterFocus = r.ID
-						}
-						s.toggleEpisodeFilter(ep)
-					}
-					filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
-					if motion != nil {
-						motion.bindAction(key, filter, toggle)
-						s.bindResourceFilterFocus(r.ID, filter)
-					}
+					s.resourceEpisodeFilterButton(c, r, labels.filterKey, label, motion)
 				}
 			}
 			if d, idx, found := s.downloadForResource(r); found {
-				switch {
-				case d.Failed:
-					statusPill(c, "失败", pal.warningInk, pal.warningWash)
-				case d.Progress < 1 && d.Stopped:
-					caption(c, "已停止")
-				case d.Progress < 1 && d.Paused:
-					caption(c, "已暂停")
-				case d.Queued:
-					caption(c, "排队中")
-				case d.Progress < 1:
-					statusPill(c, fmt.Sprintf("下载中 %d%%", int(d.Progress*100)), pal.accentInk, pal.accentWash)
-				default:
-					caption(c, "已有任务")
-				}
-				if d.Progress >= 1 && !d.Failed {
-					intentGroupIn(c, row, viewport, working, func() {
-						compactQuiet(c, "play-resource-"+r.ID, s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
-						compactQuiet(c, "open-resource-folder-"+r.ID, "打开文件夹", func() {
-							if s.OpenFolder != nil {
-								s.OpenFolder(d.Folder)
-							}
-						}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
-					})
-				}
+				s.resourceDownloadBadges(c, r, d, idx, func(actions func()) {
+					intentGroupIn(c, row, viewport, working, actions)
+				})
 			}
 			ui.Spacer(c)
 			caption(c, labels.size)
@@ -2750,7 +2689,30 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 	return row
 }
 
-func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, idx int) {
+func (s *State) resourceEpisodeFilterButton(c *ui.Context, r Resource, key, label string, motion *downloadListMotion) {
+	pal := colors(c)
+	ep := r.Episode
+	fg, bg := pal.warningInk, pal.warningWash
+	if s.EpisodeFilter == ep {
+		fg, bg = pal.accentInk, pal.accentWash
+	}
+	var filter ui.Element
+	toggle := func() {
+		if motion != nil {
+			s.resourceEpisodeAnchor = r.ID
+			s.resourceFilterKeyboard = filter.FocusVisible()
+			s.resourceFilterFocus = r.ID
+		}
+		s.toggleEpisodeFilter(ep)
+	}
+	filter = compactQuiet(c, key, label, toggle).TextColor(fg).Background(bg).Padding(4, 8)
+	if motion != nil {
+		motion.bindAction(key, filter, toggle)
+		s.bindResourceFilterFocus(r.ID, filter)
+	}
+}
+
+func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, idx int, wrapActions func(func())) {
 	pal := colors(c)
 	switch {
 	case d.Failed:
@@ -2767,12 +2729,19 @@ func (s *State) resourceDownloadBadges(c *ui.Context, r Resource, d Download, id
 		caption(c, "已有任务")
 	}
 	if d.Progress >= 1 && !d.Failed {
-		compactQuiet(c, "play-resource-"+r.ID, s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
-		compactQuiet(c, "open-resource-folder-"+r.ID, "打开文件夹", func() {
-			if s.OpenFolder != nil {
-				s.OpenFolder(d.Folder)
-			}
-		}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
+		actions := func() {
+			compactQuiet(c, "play-resource-"+r.ID, s.taskLabel(d.ID, playAction, "播放"), func() { s.playDownload(idx) }).Label("播放 " + r.ID).TextColor(pal.accentInk).Disabled(s.taskBusy(d.ID))
+			compactQuiet(c, "open-resource-folder-"+r.ID, "打开文件夹", func() {
+				if s.OpenFolder != nil {
+					s.OpenFolder(d.Folder)
+				}
+			}).Label("打开文件夹 " + r.ID).TextColor(pal.accentInk).Disabled(s.exclusiveBusy() || s.OpenFolder == nil)
+		}
+		if wrapActions != nil {
+			wrapActions(actions)
+		} else {
+			actions()
+		}
 	}
 }
 
@@ -3229,7 +3198,7 @@ func (s *State) following(c *ui.Context, sidebar ui.Element, watch watchSummarie
 			if s.FollowOnlyUnwatched {
 				filterIdx = 1
 			}
-			s.glidingSegmentedWithInput(c, "follow-filter", "追番筛选", filterIdx, filterLabels, followFilterMatch{}, false, func(idx int, keyboard bool) {
+			s.glidingSegmentedWithInput(c, "follow-filter", "追番筛选", filterIdx, filterLabels, false, func(idx int, keyboard bool) {
 				target := idx == 1
 				if s.FollowOnlyUnwatched != target {
 					if target {
@@ -4167,28 +4136,11 @@ func (s *State) fadeDownloadFilterSwitch(c *ui.Context, host ui.Element) {
 	if s.Page != "downloads" || s.DownloadHistory {
 		return
 	}
-	if !s.reducedMotion(c) || s.windowResized {
-		nav.fadePending = false
-		nav.fadeStarted = time.Time{}
-		return
+	startNow := nav.fadePending
+	nav.fadePending = false
+	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active && (nav.disjoint || s.downloadListMotion.duration == 0) {
+		host.Opacity(opacity)
 	}
-	if nav.fadePending {
-		nav.fadePending = false
-		nav.fadeStarted = c.Now()
-	}
-	if nav.fadeStarted.IsZero() {
-		return
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(nav.fadeStarted)
-	if elapsed >= duration {
-		nav.fadeStarted = time.Time{}
-		return
-	}
-	if nav.disjoint || s.downloadListMotion.duration == 0 {
-		host.Opacity(float32(elapsed) / float32(duration))
-	}
-	c.AnimationFrame()
 }
 
 func (s *State) openDownloadHistory(keyboard, slide bool) {
@@ -4252,24 +4204,10 @@ func (s *State) fadeDownloadHistoryNavigation(c *ui.Context, host ui.Element) {
 	if s.Page != "downloads" {
 		return
 	}
-	if !s.reducedMotion(c) || s.windowResized {
-		nav.fadeStarted = time.Time{}
-		return
+	startNow := nav.fadeStarted.IsZero() && nav.dir != 0 && (nav.focusBack || nav.restoreFocus)
+	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active {
+		host.Opacity(opacity)
 	}
-	if nav.fadeStarted.IsZero() {
-		if nav.dir == 0 || (!nav.focusBack && !nav.restoreFocus) {
-			return
-		}
-		nav.fadeStarted = c.Now()
-	}
-	const duration = 150 * time.Millisecond
-	elapsed := c.Now().Sub(nav.fadeStarted)
-	if elapsed >= duration {
-		nav.fadeStarted = time.Time{}
-		return
-	}
-	host.Opacity(float32(elapsed) / float32(duration))
-	c.AnimationFrame()
 }
 
 func (s *State) cachedDownloadRowVersionSummary(d Download) string {
@@ -4616,7 +4554,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 		filterHost.Children(func() {
 			filterView := ui.Column(c.Key(fmt.Sprintf("downloads-filter-view-%d", filterNav.disjointGen))).Fill().MinHeight(0).Gap(outerGap)
 			if !s.windowResized {
-				filterView.Transition(downloadFilterViewTransition(slideDir, filterNav.keyboard))
+				filterView.Transition(directionalViewTransition(slideDir, 16, filterNav.keyboard))
 			}
 			filterView.Children(func() {
 				filterKeyPrefix := fmt.Sprintf("downloads-g%d-", filterNav.disjointGen)

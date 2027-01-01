@@ -224,7 +224,7 @@ func TestUIFullReducedTransitionOnClose(t *testing.T) {
 	})
 	t.Run("software_update", func(t *testing.T) {
 		s := uiFixture(t, "settings")
-		s.SoftwareUpdate.Offer = softwareOffer()
+		s.SoftwareUpdate.Release = softwareTestRelease()
 		tt := newTestUIWith(t, s.view, width, height, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 1.25}})
 		uiScrollTo(t, tt, softwareText.notes)
 		uiClick(t, tt, softwareText.notes)

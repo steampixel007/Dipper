@@ -5,6 +5,10 @@
   "main": "./cmd/dipper",
   "icon": "cmd/dipper/assets/dipper-icon.png",
   "out": ".cache/packages",
+  "updates": {
+    "github": "steampixel007/Dipper",
+    "publicKey": "ULCVFIC7oun3Lm0vzgJQnFLXUgKF8V/4jkkfRpqFIcc="
+  },
   "macos": {
     "signingIdentity": "-",
     "minimumSystemVersion": "12.0",

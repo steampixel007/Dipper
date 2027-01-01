@@ -89,14 +89,64 @@ func (c *Core) PreviewDirectory(anime Anime) (string, error) {
 	return dir, err
 }
 
-func resourceKey(r Resource) string {
+func resourceKeyWithHash(r Resource, hash string) string {
 	if r.ID != "" {
 		return r.ID
 	}
-	if hash, err := ResourceHash(r); err == nil {
+	if hash != "" {
 		return hash
 	}
 	return r.TorrentURL
+}
+
+func resourceKey(r Resource) string {
+	hash, _ := ResourceHash(r)
+	return resourceKeyWithHash(r, hash)
+}
+
+func clearTaskDeliveryState(record *TaskRecord, independent bool) {
+	record.Accepted = false
+	record.Independent = independent
+	record.Removing = false
+	record.RemoveRedownload = false
+	record.Attempts = 0
+	record.LastError = ""
+	record.NextRetry = time.Time{}
+	record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+}
+
+func removalItemOutcome(redownload bool) (ItemStatus, string, bool) {
+	if redownload {
+		return ItemPending, "等待重新下载", false
+	}
+	return ItemSkipped, "已删除下载任务", true
+}
+
+func runBounded(n, maxWorkers int, fn func(index int)) {
+	if n <= 0 {
+		return
+	}
+	if n == 1 || maxWorkers <= 1 {
+		for i := range n {
+			fn(i)
+		}
+		return
+	}
+	workers := min(maxWorkers, n)
+	var nextIdx atomic.Int32
+	var wg sync.WaitGroup
+	for range workers {
+		wg.Go(func() {
+			for {
+				pos := int(nextIdx.Add(1) - 1)
+				if pos >= n {
+					return
+				}
+				fn(pos)
+			}
+		})
+	}
+	wg.Wait()
 }
 
 func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group, rule Rule, history []Resource, selectedIDs []string) (Subscription, error) {
@@ -121,14 +171,7 @@ func (c *Core) CreateSubscription(ctx context.Context, anime Anime, group Group,
 	for i, r := range history {
 		hash, _ := ResourceHash(r)
 		hashes[i] = hash
-		key := r.ID
-		if key == "" {
-			if hash != "" {
-				key = hash
-			} else {
-				key = r.TorrentURL
-			}
-		}
+		key := resourceKeyWithHash(r, hash)
 		if key == "" {
 			return result, errors.New("history resource has no identity")
 		}
@@ -366,10 +409,7 @@ func (c *Core) DownloadExisting(ctx context.Context, id string, history []Resour
 				record, recErr := c.taskByHash(ctx, tx, hash)
 				if recErr == nil {
 					if record.Removing || record.NeedsManualRetry() {
-						record.Accepted, record.Independent = false, false
-						record.Removing, record.RemoveRedownload = false, false
-						record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
-						record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+						clearTaskDeliveryState(&record, false)
 						if err := c.saveTask(ctx, tx, record); err != nil {
 							return err
 						}
@@ -701,10 +741,7 @@ func (c *Core) finishTaskRemoval(ctx context.Context, hash string, redownload bo
 		// saved accepted record that a later startup would replay.
 		ctx = context.WithoutCancel(ctx)
 	}
-	status, reason, read := ItemSkipped, "已删除下载任务", true
-	if redownload {
-		status, reason, read = ItemPending, "等待重新下载", false
-	}
+	status, reason, read := removalItemOutcome(redownload)
 	return errors.Join(removeErr, c.forgetTask(ctx, hash, status, reason, read))
 }
 
@@ -755,14 +792,7 @@ func (c *Core) forgetTask(ctx context.Context, hash string, status ItemStatus, r
 			return ErrTaskNotFound
 		}
 		if status == ItemPending && !hasItem && recordErr == nil {
-			record.Accepted = false
-			record.Independent = true
-			record.Removing = false
-			record.RemoveRedownload = false
-			record.Attempts = 0
-			record.LastError = ""
-			record.NextRetry = time.Time{}
-			record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+			clearTaskDeliveryState(&record, true)
 			return c.saveTask(ctx, tx, record)
 		}
 		return nil
@@ -841,10 +871,7 @@ func (c *Core) recoverRemoval(ctx context.Context, hash string, force bool) {
 			return
 		}
 	}
-	status, reason, read := ItemSkipped, "已删除下载任务", true
-	if record.RemoveRedownload {
-		status, reason, read = ItemPending, "等待重新下载", false
-	}
+	status, reason, read := removalItemOutcome(record.RemoveRedownload)
 	_ = c.forgetTask(ctx, hash, status, reason, read)
 }
 
@@ -938,14 +965,7 @@ func (c *Core) addFeedResources(ctx context.Context, sub Subscription, resources
 		var covered map[int]bool
 		add := func(r Resource) error {
 			hash, _ := ResourceHash(r)
-			key := r.ID
-			if key == "" {
-				if hash != "" {
-					key = hash
-				} else {
-					key = r.TorrentURL
-				}
-			}
+			key := resourceKeyWithHash(r, hash)
 			if key == "" {
 				return errors.New("feed resource has no identity")
 			}
@@ -1176,10 +1196,7 @@ func (c *Core) retryTask(ctx context.Context, hash string, beforeRetry func(Task
 				}
 			}
 		}
-		record.Accepted = false
-		record.Independent = record.Independent || len(updates) == 0
-		record.Attempts, record.LastError, record.NextRetry = 0, "", time.Time{}
-		record.UnownedFile, record.ConflictPath, record.ConflictFolder = false, "", ""
+		clearTaskDeliveryState(&record, record.Independent || len(updates) == 0)
 		return c.saveTask(ctx, tx, record)
 	})
 	if err != nil {
@@ -1422,25 +1439,9 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 		entry.hash, entry.data, entry.resolveErr = resolveResourceWithClient(resolveCtx, c.httpClient, entry.item.Resource)
 		cleanup()
 	}
-	if len(needHTTP) == 1 {
-		runResolve(&toResolve[needHTTP[0]])
-	} else if len(needHTTP) > 1 {
-		workers := min(maxConcurrentMetadata, len(needHTTP))
-		var nextIdx atomic.Int32
-		var wg sync.WaitGroup
-		for range workers {
-			wg.Go(func() {
-				for {
-					pos := int(nextIdx.Add(1) - 1)
-					if pos >= len(needHTTP) {
-						return
-					}
-					runResolve(&toResolve[needHTTP[pos]])
-				}
-			})
-		}
-		wg.Wait()
-	}
+	runBounded(len(needHTTP), maxConcurrentMetadata, func(pos int) {
+		runResolve(&toResolve[needHTTP[pos]])
+	})
 	for i := range toResolve {
 		entry := &toResolve[i]
 		if entry.watchErr != nil {
@@ -1487,15 +1488,39 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 		pendingByHash = buildPendingByHash(s)
 		indexStateRev = c.stateRevision
 	}
+	registerPendingTaskLocked := func(s *diskState, hash string, independent bool) (context.Context, func()) {
+		if c.removing[hash] > 0 {
+			return nil, nil
+		}
+		for _, ref := range pendingByHash[hash] {
+			if onlyID != "" && ref.subID != onlyID {
+				continue
+			}
+			sub, ok := s.Subscriptions[ref.subID]
+			if !ok || sub.Paused {
+				continue
+			}
+			if item, ok := sub.Items[ref.key]; ok && item.Hash == hash && item.Status == ItemPending {
+				return c.registerTaskLocked(ctx, sub.ID, hash)
+			}
+		}
+		// A reset without a surviving subscription keeps its saved task as an
+		// independent intent; it delivers under the caller's context alone.
+		if independent && onlyID == "" {
+			return c.registerTaskLocked(ctx, "", hash)
+		}
+		return nil, nil
+	}
 	var prefetchedErr map[string]error
 	if prefetcher, ok := c.opts.Downloader.(TorrentPrefetcher); ok {
 		type prefetchJob struct {
-			task     DownloadTask
-			ctx      context.Context
-			cleanup  func()
-			data     []byte
-			err      error
-			canceled bool
+			task        DownloadTask
+			independent bool
+			ctx         context.Context
+			cleanup     func()
+			data        []byte
+			err         error
+			canceled    bool
 		}
 		var jobs []prefetchJob
 		checkNow := c.opts.Now()
@@ -1509,7 +1534,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			if record.Task.Resource.TorrentURL == "" || len(resolvedTorrents[record.Task.Hash]) > 0 {
 				continue
 			}
-			jobs = append(jobs, prefetchJob{task: record.Task})
+			jobs = append(jobs, prefetchJob{task: record.Task, independent: record.Independent})
 		}
 		if len(jobs) >= 2 {
 			var active []prefetchJob
@@ -1520,30 +1545,7 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				if err == nil {
 					ensurePendingIndexLocked(s)
 					for _, job := range jobs {
-						if c.removing[job.task.Hash] > 0 {
-							continue
-						}
-						for _, ref := range pendingByHash[job.task.Hash] {
-							if onlyID != "" && ref.subID != onlyID {
-								continue
-							}
-							sub, exists := s.Subscriptions[ref.subID]
-							if !exists || sub.Paused {
-								continue
-							}
-							if item, exists := sub.Items[ref.key]; exists && item.Hash == job.task.Hash && item.Status == ItemPending {
-								job.ctx, job.cleanup = c.registerTaskLocked(ctx, sub.ID, job.task.Hash)
-								break
-							}
-						}
-						if job.ctx == nil && onlyID == "" {
-							for _, record := range snap.Tasks {
-								if record.Task.Hash == job.task.Hash && record.Independent {
-									job.ctx, job.cleanup = c.registerTaskLocked(ctx, "", job.task.Hash)
-									break
-								}
-							}
-						}
+						job.ctx, job.cleanup = registerPendingTaskLocked(s, job.task.Hash, job.independent)
 						if job.ctx != nil {
 							active = append(active, job)
 						}
@@ -1552,24 +1554,12 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 			}
 			c.mu.Unlock()
 			if len(active) >= 2 {
-				workers := min(maxConcurrentMetadata, len(active))
-				var nextIdx atomic.Int32
-				var wg sync.WaitGroup
-				for range workers {
-					wg.Go(func() {
-						for {
-							pos := int(nextIdx.Add(1) - 1)
-							if pos >= len(active) {
-								return
-							}
-							job := &active[pos]
-							job.data, job.err = prefetcher.PrefetchTorrent(job.ctx, job.task)
-							job.canceled = job.ctx.Err() != nil
-							job.cleanup()
-						}
-					})
-				}
-				wg.Wait()
+				runBounded(len(active), maxConcurrentMetadata, func(pos int) {
+					job := &active[pos]
+					job.data, job.err = prefetcher.PrefetchTorrent(job.ctx, job.task)
+					job.canceled = job.ctx.Err() != nil
+					job.cleanup()
+				})
 				for _, job := range active {
 					if len(job.data) > 0 {
 						if resolvedTorrents == nil {
@@ -1621,29 +1611,12 @@ func (c *Core) flushLocked(ctx context.Context, onlyID, onlyHash string, replay,
 				err = ErrClosed
 			} else if ctxErr := ctx.Err(); ctxErr != nil {
 				err = ctxErr
-			} else if c.removing[record.Task.Hash] == 0 {
+			} else {
 				var s *diskState
 				s, err = c.ensureStateLocked(ctx)
 				if err == nil {
 					ensurePendingIndexLocked(s)
-					for _, ref := range pendingByHash[record.Task.Hash] {
-						if onlyID != "" && ref.subID != onlyID {
-							continue
-						}
-						sub, ok := s.Subscriptions[ref.subID]
-						if !ok || sub.Paused {
-							continue
-						}
-						if item, ok := sub.Items[ref.key]; ok && item.Hash == record.Task.Hash && item.Status == ItemPending {
-							deliveryCtx, cleanup = c.registerTaskLocked(ctx, sub.ID, record.Task.Hash)
-							break
-						}
-					}
-					// A reset without a surviving subscription keeps its saved task as an
-					// independent intent; it delivers under the caller's context alone.
-					if deliveryCtx == nil && record.Independent && onlyID == "" {
-						deliveryCtx, cleanup = c.registerTaskLocked(ctx, "", record.Task.Hash)
-					}
+					deliveryCtx, cleanup = registerPendingTaskLocked(s, record.Task.Hash, record.Independent)
 				}
 			}
 			c.mu.Unlock()

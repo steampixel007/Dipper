@@ -15,6 +15,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/steampixel007/Dipper/internal/appdata"
 )
 
 type endpoint struct {
@@ -84,11 +86,7 @@ func own(file *os.File, path string) (*Instance, error) {
 	}
 	i := &Instance{file: file, listener: listener, path: path, endpoint: endpoint{Address: listener.Addr().String(), Token: hex.EncodeToString(token[:]), PID: os.Getpid()}, activations: make(chan struct{}, 1)}
 	body, _ := json.Marshal(i.endpoint)
-	err = os.WriteFile(path+".tmp", body, 0600)
-	if err == nil {
-		err = os.Rename(path+".tmp", path)
-	}
-	if err != nil {
+	if err = appdata.WriteFileAtomic(path, body, 0600); err != nil {
 		i.Close()
 		return nil, err
 	}

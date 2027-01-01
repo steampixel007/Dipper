@@ -18,6 +18,7 @@ try {
 
     $configPath = Join-Path $repoRoot 'mygo.json'
     $versionPath = Join-Path $repoRoot 'cmd/dipper/release_version_generated.go'
+    $changelogPath = $null
     if (Test-Path -LiteralPath $versionPath) { throw "Remove the leftover generated file before packaging: $versionPath" }
     $original = [IO.File]::ReadAllBytes($configPath)
     $originalCgo = $env:CGO_ENABLED
@@ -28,6 +29,31 @@ try {
         $core = ($Version -split '[-+]')[0]
         $config.macos.infoPlist.CFBundleVersion = $core
         $config.macos.infoPlist.CFBundleShortVersionString = $core
+        $publicKey = ''
+        if ($config.ContainsKey('updates') -and $config.updates -is [hashtable] -and $config.updates.ContainsKey('publicKey')) {
+            $publicKey = [string]$config.updates.publicKey
+        }
+        if (-not $publicKey -and $env:MYGO_UPDATER_PUBLIC_KEY) {
+            $publicKey = $env:MYGO_UPDATER_PUBLIC_KEY.Trim()
+        }
+        if ($publicKey) {
+            if (-not $config.ContainsKey('updates') -or $config.updates -isnot [hashtable]) {
+                $config.updates = @{}
+            }
+            $config.updates.publicKey = $publicKey
+            if (-not $config.updates.ContainsKey('github') -or -not $config.updates.github) {
+                $config.updates.github = 'steampixel007/Dipper'
+            }
+            $notesPath = Join-Path $repoRoot "docs/releases/v$Version.md"
+            if (Test-Path -LiteralPath $notesPath) {
+                $cacheDir = Join-Path $repoRoot '.cache'
+                New-Item -ItemType Directory -Force $cacheDir | Out-Null
+                $changelogPath = Join-Path $cacheDir "mygo-changelog-$Version.md"
+                $notes = (Get-Content -LiteralPath $notesPath -Raw).Trim()
+                [IO.File]::WriteAllText($changelogPath, "## $Version`n`n$notes`n")
+                $config.updates.changelog = ".cache/mygo-changelog-$Version.md"
+            }
+        }
         [IO.File]::WriteAllText($configPath, ($config | ConvertTo-Json -Depth 10))
         # MyGo supplies its own linker flags; keep the full tag independently of Apple's numeric bundle version.
         [IO.File]::WriteAllText($versionPath, "package main`n`nfunc init() { version = `"$Version`" }`n")
@@ -38,6 +64,7 @@ try {
         $env:CGO_ENABLED = $originalCgo
         [IO.File]::WriteAllBytes($configPath, $original)
         Remove-Item -LiteralPath $versionPath -ErrorAction SilentlyContinue
+        if ($changelogPath) { Remove-Item -LiteralPath $changelogPath -ErrorAction SilentlyContinue }
     }
 
     $package = Join-Path $repoRoot ".cache/packages/$goos-$goarch"
@@ -66,7 +93,20 @@ try {
             Copy-Item -LiteralPath $dmg[0].FullName -Destination "$dist/$stem.dmg"
         }
     }
-    Get-ChildItem -LiteralPath $dist | Where-Object Name -Like "$stem*" | Select-Object Name, Length
+    $updateArtifacts = @(
+        "update-${goos}-${goarch}.json",
+        "dipper-${Version}-${goos}-${goarch}.tar.gz"
+    )
+    foreach ($name in $updateArtifacts) {
+        $src = Join-Path $package $name
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $dist $name) -Force
+        }
+    }
+    foreach ($delta in @(Get-ChildItem -LiteralPath $package -Filter "dipper-*-to-${Version}-${goos}-${goarch}.delta" -ErrorAction SilentlyContinue)) {
+        Copy-Item -LiteralPath $delta.FullName -Destination (Join-Path $dist $delta.Name) -Force
+    }
+    Get-ChildItem -LiteralPath $dist | Where-Object { $_.Name -Like "$stem*" -or $_.Name -Like "update-${goos}-${goarch}.json" -or $_.Name -Like "dipper-*${Version}-${goos}-${goarch}.*" } | Select-Object Name, Length
 } finally {
     Pop-Location
 }

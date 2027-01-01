@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -18,7 +17,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/core"
 	"github.com/steampixel007/Dipper/internal/player"
 	"github.com/steampixel007/Dipper/internal/source"
-	"github.com/steampixel007/Dipper/internal/update"
 )
 
 type sourceRoute struct {
@@ -58,7 +56,7 @@ func (s *State) sourceLabel(origin string) string {
 }
 
 func newState(dir string) *State {
-	s := &State{Dir: dir, ConfigDir: dir, Platform: runtime.GOOS, Appearance: appearanceLight, CloseBehavior: closeAsk, Page: "browse", Day: -1, Group: -1, Checked: map[string]bool{}, KnownAnime: map[string]Anime{}, detailCache: map[string]cachedDetail{}, WatchByFile: map[string]core.WatchRecord{}, knownCompletion: map[string]bool{}, notifyBatches: map[string]*notifyBatch{}, notifyDebounce: 3 * time.Second, DownloadExistingChoice: true, PlayerMode: player.ModeAuto, NotifyDownloadComplete: true, Ctx: context.Background(), SourceRoutes: defaultSourceRoutes, SoftwareAuto: true, SoftwareClient: update.NewClient(), SoftwareExecutable: os.Executable, OpenSoftwareFile: update.OpenDownloaded}
+	s := &State{Dir: dir, ConfigDir: dir, Platform: runtime.GOOS, Appearance: appearanceLight, CloseBehavior: closeAsk, Page: "browse", Day: -1, Group: -1, Checked: map[string]bool{}, KnownAnime: map[string]Anime{}, detailCache: map[string]cachedDetail{}, WatchByFile: map[string]core.WatchRecord{}, knownCompletion: map[string]bool{}, notifyBatches: map[string]*notifyBatch{}, notifyDebounce: 3 * time.Second, DownloadExistingChoice: true, PlayerMode: player.ModeAuto, NotifyDownloadComplete: true, Ctx: context.Background(), SourceRoutes: defaultSourceRoutes, SoftwareAuto: true, SoftwareUpdater: mygoSoftwareUpdater{}}
 	if dir != "" {
 		s.CoverDir = filepath.Join(dir, "covers")
 	}

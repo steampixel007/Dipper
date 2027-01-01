@@ -115,7 +115,7 @@ func (s *State) paintDownloadDetailTitle(c *ui.Context) {
 					p.AnimationFrame()
 					return
 				}
-				progress := downloadHistoryTitleEase(browseUnit(float32(elapsed) / float32(m.duration)))
+				progress := elasticCapsuleCurve(browseUnit(float32(elapsed) / float32(m.duration)))
 				if progress > .999 {
 					progress = 1
 				}

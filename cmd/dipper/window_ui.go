@@ -112,7 +112,7 @@ func (s *State) restoreAfterQuitVeto() {
 }
 
 func (s *State) prepareAppQuit() bool {
-	if !s.saveBeforeClose() || !s.commitSoftwareUpdate() {
+	if !s.saveBeforeClose() {
 		s.restoreAfterQuitVeto()
 		return false
 	}

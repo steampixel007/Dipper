@@ -11,7 +11,7 @@ that has drifted from the code is a bug in the page.
 | [downloader](downloader.md) | The embedded BT engine, transfer policy, seeding limits, storage layout and resume | `internal/downloader/` |
 | [source](source.md) | Reading the catalog, search results and releases from Public API v1, and polling RSS | `internal/source/` |
 | [instance](instance.md) | One owner per data directory, and forwarding a second launch to the running window | `internal/instance/` |
-| [update](update.md) | Stable release discovery, verified downloads, and Windows portable replacement | `internal/update/` |
+| [update](update.md) | Signed auto-updates, delta downloads, and relaunch via `mygo.Updater` | `cmd/dipper/software_update_ui.go` |
 | [player](player.md) | External player detection (`mpv` / `IINA`), second-level resume, and JSON IPC progress tracking | `internal/player/` |
 | [gui](gui.md) | The native window, its pages, and the state it renders | `cmd/dipper/` |
 

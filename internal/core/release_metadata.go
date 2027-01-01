@@ -46,32 +46,30 @@ var (
 	)
 )
 
+func recordPatternMatches(text string, cat uint8, pattern *regexp.Regexp, record func(uint8, string)) {
+	for _, word := range pattern.FindAllString(text, -1) {
+		record(cat, word)
+	}
+}
+
 func recordReleaseMetadataTags(title string, record func(uint8, string)) {
 	text := Normalize(title)
 	if strings.ContainsAny(text, "x×*") {
 		scanReleaseResolutions(text, false, func(word string) { record(tagCatResolution, word) })
 	}
 	if hasNamedReleaseResolution(text) {
-		for _, word := range releaseNamedResolution.FindAllString(text, -1) {
-			record(tagCatResolution, word)
-		}
+		recordPatternMatches(text, tagCatResolution, releaseNamedResolution, record)
 	}
 	if strings.Contains(text, "bd1") || strings.Contains(text, "bd2") || strings.Contains(text, "bd7") ||
 		strings.Contains(text, "web1") || strings.Contains(text, "web2") || strings.Contains(text, "ai2") ||
 		strings.Contains(text, "80i") || strings.Contains(text, "76i") {
-		for _, word := range releaseCompoundQuality.FindAllString(text, -1) {
-			record(tagCatResolution, word)
-		}
+		recordPatternMatches(text, tagCatResolution, releaseCompoundQuality, record)
 	}
 	if strings.Contains(text, "fps") {
-		for _, word := range releaseFrameRate.FindAllString(text, -1) {
-			record(tagCatMetadata, word)
-		}
+		recordPatternMatches(text, tagCatMetadata, releaseFrameRate, record)
 	}
 	if strings.Contains(text, "sdr") {
-		for _, word := range releaseSDR.FindAllString(text, -1) {
-			record(tagCatHDR, word)
-		}
+		recordPatternMatches(text, tagCatHDR, releaseSDR, record)
 	}
 	if strings.Contains(text, "profile") || hasRelease10BitProfile(text) || strings.Contains(text, "tier") ||
 		strings.Contains(text, "@") || strings.Contains(text, "level") ||
@@ -86,15 +84,11 @@ func recordReleaseMetadataTags(title string, record func(uint8, string)) {
 		strings.Contains(text, "德文") || strings.Contains(text, "日文") || strings.Contains(text, "英文") ||
 		strings.Contains(text, "意大利文") || strings.Contains(text, "日字") ||
 		strings.Contains(text, "无字") || strings.Contains(text, "無字") || strings.Contains(text, "无中") || strings.Contains(text, "無中") {
-		for _, word := range releaseExtraSubtitleTags.FindAllString(text, -1) {
-			record(tagCatSubtitle, word)
-		}
+		recordPatternMatches(text, tagCatSubtitle, releaseExtraSubtitleTags, record)
 	}
 	if strings.Contains(text, "日繁") || strings.Contains(text, "中内") || strings.Contains(text, "中內") ||
 		strings.Contains(text, "中外") {
-		for _, word := range releaseEastAsianSubtitle.FindAllString(text, -1) {
-			record(tagCatSubtitle, word)
-		}
+		recordPatternMatches(text, tagCatSubtitle, releaseEastAsianSubtitle, record)
 	}
 	scanReleaseSubtitleCodecs(text, func(word, _ string) { record(tagCatMetadata, word) })
 }

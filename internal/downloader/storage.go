@@ -623,22 +623,29 @@ func (d *diskTorrent) evictIdle(now time.Time) {
 	}
 }
 
-func (d *diskTorrent) releaseWriters() error {
-	d.poolMu.Lock()
+func (d *diskTorrent) drainCachedLocked(writersOnly bool) []*pooledFile {
 	var toClose []*pooledFile
 	for cur := d.lruHead; cur != nil; {
 		next := cur.next
-		if cur.writable {
+		if !writersOnly || cur.writable {
 			d.removeCachedLocked(cur)
 			if cur.refs == 0 {
 				toClose = append(toClose, cur)
 			} else {
 				d.retiredOpen++
-				d.retiredWritersOpen++
+				if cur.writable {
+					d.retiredWritersOpen++
+				}
 			}
 		}
 		cur = next
 	}
+	return toClose
+}
+
+func (d *diskTorrent) releaseWriters() error {
+	d.poolMu.Lock()
+	toClose := d.drainCachedLocked(true)
 	d.poolMu.Unlock()
 
 	err := d.finishClosing(toClose, 0, 0)
@@ -653,20 +660,7 @@ func (d *diskTorrent) releaseWriters() error {
 
 func (d *diskTorrent) releaseFiles() error {
 	d.poolMu.Lock()
-	var toClose []*pooledFile
-	for cur := d.lruHead; cur != nil; {
-		next := cur.next
-		d.removeCachedLocked(cur)
-		if cur.refs == 0 {
-			toClose = append(toClose, cur)
-		} else {
-			d.retiredOpen++
-			if cur.writable {
-				d.retiredWritersOpen++
-			}
-		}
-		cur = next
-	}
+	toClose := d.drainCachedLocked(false)
 	d.poolMu.Unlock()
 
 	err := d.finishClosing(toClose, 0, 0)
@@ -693,20 +687,7 @@ func (d *diskTorrent) Close() error {
 		return nil
 	}
 	d.closed = true
-	var toClose []*pooledFile
-	for cur := d.lruHead; cur != nil; {
-		next := cur.next
-		d.removeCachedLocked(cur)
-		if cur.refs == 0 {
-			toClose = append(toClose, cur)
-		} else {
-			d.retiredOpen++
-			if cur.writable {
-				d.retiredWritersOpen++
-			}
-		}
-		cur = next
-	}
+	toClose := d.drainCachedLocked(false)
 	d.poolCond.Broadcast()
 	d.poolMu.Unlock()
 

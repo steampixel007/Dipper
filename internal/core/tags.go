@@ -91,6 +91,15 @@ func ReleaseTags(title string) []string {
 		// Match ASCII word-bounded tags in one pass; multi-word compound tags
 		// (h.264/h.265, web-dl/web-rip, b-global, at-x, hdr10+, dolby.?vision)
 		// inspect the immediate separator and following word.
+		if len(word) >= 2 && (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]) {
+			if word[0] == 'v' {
+				record(tagCatFlags, word)
+			} else {
+				record(tagCatFlags, "v"+word[1:])
+			}
+			i = next
+			continue
+		}
 		switch len(word) {
 		case 1:
 			lc := word[0]
@@ -120,12 +129,6 @@ func ReleaseTags(title string) []string {
 			case asciiEqualLower(word, "at") && end+2 <= n && title[end] == '-' && asciiEqualLower(title[end+1:end+2], "x") && isASCIIWordEnd(title, end+2):
 				record(tagCatStreaming, "at-x")
 				next = end + 2
-			case (word[0] == 'v' || word[0] == 'V') && word[1] >= '0' && word[1] <= '9':
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 3:
 			switch {
@@ -163,12 +166,6 @@ func ReleaseTags(title string) []string {
 				record(tagCatFlags, "chs")
 			case asciiEqualLower(word, "cht"):
 				record(tagCatFlags, "cht")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 4:
 			switch {
@@ -204,12 +201,6 @@ func ReleaseTags(title string) []string {
 				record(tagCatHDR, "dovi")
 			case asciiEqualLower(word, "big5"):
 				record(tagCatFlags, "big5")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 5:
 			switch {
@@ -250,12 +241,6 @@ func ReleaseTags(title string) []string {
 						next = end + rw + 6
 					}
 				}
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 6:
 			switch {
@@ -265,12 +250,6 @@ func ReleaseTags(title string) []string {
 				record(tagCatSource, "dvdrip")
 			case asciiEqualLower(word, "disney"):
 				record(tagCatStreaming, "disney")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 7:
 			switch {
@@ -280,23 +259,10 @@ func ReleaseTags(title string) []string {
 				record(tagCatStreaming, "bahamut")
 			case asciiEqualLower(word, "netflix"):
 				record(tagCatStreaming, "netflix")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 8:
-			switch {
-			case asciiEqualLower(word, "bilibili"):
+			if asciiEqualLower(word, "bilibili") {
 				record(tagCatStreaming, "bilibili")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 11:
 			switch {
@@ -304,30 +270,10 @@ func ReleaseTags(title string) []string {
 				record(tagCatStreaming, "crunchyroll")
 			case asciiEqualLower(word, "dolbyvision"):
 				record(tagCatHDR, "dolbyvision")
-			case (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]):
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		case 12:
 			if asciiEqualLower(word[:5], "dolby") && asciiEqualLower(word[6:], "vision") {
 				record(tagCatHDR, Normalize(word))
-			} else if (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]) {
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
-			}
-		default:
-			if len(word) >= 2 && (word[0] == 'v' || word[0] == 'V') && isAllDigits(word[1:]) {
-				if word[0] == 'v' {
-					record(tagCatFlags, word)
-				} else {
-					record(tagCatFlags, "v"+word[1:])
-				}
 			}
 		}
 		i = next

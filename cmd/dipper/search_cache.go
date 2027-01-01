@@ -162,40 +162,11 @@ func (disk *searchCacheDisk) writeSeq(ctx context.Context, dir string, seq uint6
 		return
 	}
 	removeStaleTemps(dir, searchCacheTempPrefix, time.Hour)
-	data, err := json.Marshal(payload)
-	if err != nil {
-		return
-	}
-	for len(data) > searchCacheLimit && len(payload.Entries) > 1 {
-		nextLen := len(payload.Entries) * searchCacheLimit / len(data)
-		if nextLen >= len(payload.Entries) {
-			nextLen = len(payload.Entries) - 1
-		}
-		if nextLen < 1 {
-			nextLen = 1
-		}
-		payload.Entries = payload.Entries[:nextLen]
-		data, err = json.Marshal(payload)
-		if err != nil {
-			return
-		}
-	}
-	if len(data) > searchCacheLimit {
-		return
-	}
-	file, err := os.CreateTemp(dir, searchCacheTempPrefix+"*")
-	if err != nil {
-		return
-	}
-	defer os.Remove(file.Name())
-	_, err = file.Write(data)
-	closeErr := file.Close()
-	if err != nil || closeErr != nil {
-		return
-	}
-	if ctx.Err() == nil {
-		if os.Rename(file.Name(), filepath.Join(dir, searchCacheFilename)) == nil {
-			disk.writtenSeq = seq
-		}
+	if writeBoundedJSONCache(ctx, dir, searchCacheTempPrefix, searchCacheFilename, searchCacheLimit,
+		func() ([]byte, error) { return json.Marshal(payload) },
+		func() int { return len(payload.Entries) },
+		func(n int) { payload.Entries = payload.Entries[:n] },
+	) {
+		disk.writtenSeq = seq
 	}
 }

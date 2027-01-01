@@ -68,13 +68,8 @@ func (s *State) setKnownAnime(id string, anime Anime) {
 }
 
 type globalSearchPreview struct {
-	anime   Anime
-	groups  []source.Group
-	loaded  bool
-	loading bool
-	failed  bool
-	cancel  context.CancelFunc
-	scroll  ui.ScrollState
+	animeDetailState
+	scroll ui.ScrollState
 }
 
 // Resolve one visible result at a time so scrolling and explicit previews
@@ -487,7 +482,7 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 	if !s.GlobalSearchLoading {
 		s.setKnownAnime(anime.ID, anime)
 	}
-	preview := &globalSearchPreview{anime: anime}
+	preview := &globalSearchPreview{animeDetailState: animeDetailState{anime: anime}}
 	s.globalSearchPreview = preview
 	if cached, ok := s.cachedDetail(anime.ID); ok {
 		cachedAnime := fromAnime(cached.Anime)
@@ -501,60 +496,10 @@ func (s *State) previewGlobalSearchAnime(anime Anime) {
 }
 
 func (s *State) loadGlobalSearchPreview(preview *globalSearchPreview) {
-	if s.Source == nil || preview == nil {
+	if preview == nil {
 		return
 	}
-	if preview.cancel != nil {
-		preview.cancel()
-		preview.cancel = nil
-	}
-	client, id := s.Source, preview.anime.ID
-	if preview.failed {
-		s.forgetMetadata(id)
-	}
-	origin := client.Origin()
-	ctx, cancel := context.WithCancel(s.Ctx)
-	metadata, hasMetadata := s.cachedMetadata(id)
-	preview.cancel = cancel
-	preview.loading, preview.failed = true, false
-	go func() {
-		result, err := fetchDetail(ctx, client, id, metadata, hasMetadata)
-		s.Update(func() {
-			if ctx.Err() != nil || s.globalSearchPreview != preview || origin != s.sourceOriginKey() {
-				return
-			}
-			cancel()
-			preview.cancel = nil
-			preview.loading = false
-			preview.failed = err != nil
-			if err != nil {
-				s.forgetMetadata(id)
-				return
-			}
-			fetched := fromAnime(result.Anime)
-			if fetched.Day < 0 {
-				fetched.Day = preview.anime.Day
-			}
-			preview.anime = mergeAnimeDetails(fetched, preview.anime)
-			preview.groups = slices.Clone(result.Groups)
-			preview.loaded = true
-			s.cacheDetail(id, origin, result)
-			known, ok := s.KnownAnime[id]
-			if !ok {
-				known = preview.anime
-			} else {
-				known.Cover = fetched.Cover
-				known.Summary = fetched.Summary
-				known.BroadcastStart = fetched.BroadcastStart
-				known.OfficialURL = fetched.OfficialURL
-				known.BangumiURL = fetched.BangumiURL
-				if fetched.Day >= 0 {
-					known.Day = fetched.Day
-				}
-			}
-			s.setKnownAnime(id, known)
-		})
-	}()
+	s.loadAnimeDetail(&preview.animeDetailState, func() bool { return s.globalSearchPreview == preview }, true)
 }
 
 func (s *State) globalSearchReturnPage() string {
@@ -1093,112 +1038,17 @@ func (s *State) globalSearchPreviewPane(c *ui.Context, preview *globalSearchPrev
 					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
 						ui.Text(c, anime.Title).
 							FontSize(textSize(c, textSection)).FontWeight(700).LineHeight(1.35).TextColor(pal.ink)
-						var metaParts []string
-						if anime.Day >= 0 {
-							metaParts = append(metaParts, dayName(anime.Day))
-						}
-						if start := formatBroadcastStart(anime.BroadcastStart); start != "" {
-							metaParts = append(metaParts, start)
-						}
-						if len(metaParts) > 0 {
-							caption(c, strings.Join(metaParts, " · "))
-						}
-						if following {
-							ui.Row(c).Wrap().AlignItems(ui.Center).Gap(4).Children(func() {
-								ui.Box(c).Size(statusDotSize, statusDotSize).Radius(statusDotRadius).Background(pal.accent).Shrink(0)
-								ui.Text(c, "已追番").FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.accentInk)
-							})
-							if groupsText := followedGroupsText(subs); groupsText != "" {
-								caption(c, "正在追："+groupsText)
-							}
-						}
+						animeDetailMeta(c, anime, subs, false, true)
 					})
 				})
-
-				ui.Column(c).Gap(12).Children(func() {
-					heading(c, "简介")
-					switch {
-					case anime.Summary != "":
-						ui.Text(c, anime.Summary).FontSize(textSize(c, textBody)).FontWeight(400).LineHeight(1.5).TextColor(pal.ink)
-					case preview.loading:
-						caption(c, "正在加载简介…")
-					case preview.failed:
-						caption(c, "简介加载失败")
-						compactQuiet(c, "retry-global-preview-summary", "重试", func() {
-							s.loadGlobalSearchPreview(preview)
-						}).AlignSelf(ui.Start)
-					default:
-						caption(c, "暂无简介")
-					}
+				s.animeDetailSections(c, &preview.animeDetailState, subs, animeDetailSectionOptions{
+					keyPrefix:      "global-preview",
+					focusHoverChip: true,
+					onRetry:        func() { s.loadGlobalSearchPreview(preview) },
+					onSelectGroup: func(group source.Group, _ ui.Element) {
+						s.jumpGlobalSearchGroup(anime, group.ID)
+					},
 				})
-
-				switch {
-				case preview.loaded:
-					ui.Column(c).Gap(12).Children(func() {
-						if len(preview.groups) > 0 {
-							heading(c, fmt.Sprintf("字幕组（%d）", len(preview.groups)))
-							ui.Row(c).Wrap().Gap(8).Children(func() {
-								for _, group := range preview.groups {
-									g := group
-									followedGroup := slices.ContainsFunc(subs, func(sub Subscription) bool { return sub.GroupID == g.ID })
-									btn := ui.ButtonBase(c.Key("global-preview-group-"+g.ID)).
-										Label("选择字幕组 "+g.Name).
-										Tooltip("查看「"+g.Name+"」的资源").
-										Padding(4, 12).Radius(radiusSmall).Cursor(ui.CursorPointer).
-										FontSize(textSize(c, textMeta)).FontWeight(500).
-										Disabled(s.exclusiveBusy())
-									if followedGroup {
-										btn.Background(pal.accentWash).Border(1, pal.outline).TextColor(pal.accentInk)
-									} else {
-										btn.Background(pal.surface).Border(1, pal.line).TextColor(pal.ink)
-									}
-									if btn.Hovered() || btn.FocusVisible() {
-										btn.Background(pal.surfaceHover).BorderColor(pal.hoverLine)
-									}
-									tactile(btn).Children(func() {
-										ui.Text(c, g.Name)
-									}).OnClick(func() {
-										s.jumpGlobalSearchGroup(anime, g.ID)
-									})
-								}
-							})
-						} else {
-							heading(c, "字幕组")
-							caption(c, "暂无字幕组发布资源")
-						}
-					})
-				case preview.loading:
-					ui.Column(c).Gap(12).Children(func() {
-						heading(c, "字幕组")
-						caption(c, "正在加载字幕组…")
-					})
-				case preview.failed:
-					ui.Column(c).Gap(12).Children(func() {
-						heading(c, "字幕组")
-						caption(c, "字幕组加载失败")
-						compactQuiet(c, "retry-global-preview-groups", "重新加载字幕组", func() {
-							s.loadGlobalSearchPreview(preview)
-						}).AlignSelf(ui.Start)
-					})
-				}
-
-				if anime.BangumiURL != "" || anime.OfficialURL != "" {
-					ui.Column(c).Gap(12).Children(func() {
-						heading(c, "相关链接")
-						ui.Row(c).Wrap().Gap(8).Children(func() {
-							if anime.BangumiURL != "" {
-								compactSecondary(c, "global-preview-bangumi-link", "Bangumi 番组计划", func() {
-									s.openExternalURL(anime.BangumiURL)
-								}).Disabled(s.OpenURL == nil)
-							}
-							if anime.OfficialURL != "" {
-								compactSecondary(c, "global-preview-official-link", "官方网站", func() {
-									s.openExternalURL(anime.OfficialURL)
-								}).Disabled(s.OpenURL == nil)
-							}
-						})
-					})
-				}
 			})
 		})
 		bottomScrollEdge(c, pal.dialogSurface)

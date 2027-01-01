@@ -169,16 +169,7 @@ func ResourceHash(r Resource) (string, error) {
 var torrentHTTPClient = newTorrentHTTPClient()
 
 func newTorrentHTTPClient() *http.Client {
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		Transport: &http.Transport{
-			Proxy:               proxy.Func,
-			ForceAttemptHTTP2:   true,
-			MaxIdleConns:        16,
-			MaxIdleConnsPerHost: 4,
-			IdleConnTimeout:     90 * time.Second,
-		},
-	}
+	return proxy.NewHTTPClient(30 * time.Second)
 }
 
 func resolveHash(ctx context.Context, r Resource) (string, error) {

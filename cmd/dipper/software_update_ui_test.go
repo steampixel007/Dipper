@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,34 +16,31 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
-	"github.com/steampixel007/Dipper/internal/update"
+	"github.com/steampixel007/Dipper/internal/proxy"
 )
 
-type softwareClientFixture struct {
-	check    func(context.Context) (update.Offer, error)
-	download func(context.Context, update.Offer, string, func(int64, int64)) (update.Download, error)
+type softwareUpdaterFixture struct {
+	enabled bool
+	check   func(context.Context) (*softwareRelease, error)
 }
 
-func (client softwareClientFixture) Check(ctx context.Context, _, _, _ string) (update.Offer, error) {
-	return client.check(ctx)
+func (f softwareUpdaterFixture) Enabled() bool { return f.enabled }
+
+func (f softwareUpdaterFixture) Check(ctx context.Context) (*softwareRelease, error) {
+	if f.check == nil {
+		return nil, nil
+	}
+	return f.check(ctx)
 }
 
-func (client softwareClientFixture) Download(ctx context.Context, offer update.Offer, dir string, progress func(int64, int64)) (update.Download, error) {
-	return client.download(ctx, offer, dir, progress)
+func softwareTestRelease() softwareRelease {
+	return softwareRelease{
+		Version: "9.0.0",
+		Notes:   "## 更新内容\n\n- 支持签名增量更新\n- 查看 [发布页](https://example.com/release) 或跳转 [细节](#details)\n\n### 细节 {#details}\n\n![忽略远端图片](https://127.0.0.1:1/never-fetched.png)",
+	}
 }
-
-type softwareInstallerFixture struct {
-	commits, aborts atomic.Int32
-	err             error
-}
-
-func (installer *softwareInstallerFixture) Commit() error {
-	installer.commits.Add(1)
-	return installer.err
-}
-
-func (installer *softwareInstallerFixture) Abort() { installer.aborts.Add(1) }
 
 func softwareFixture(t *testing.T) (*State, *ui.Tester, chan func()) {
 	t.Helper()
@@ -50,7 +50,6 @@ func softwareFixture(t *testing.T) (*State, *ui.Tester, chan func()) {
 	s.Ctx = ctx
 	queue := make(chan func(), 32)
 	s.Update = func(fn func()) { queue <- fn }
-	s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
 	tt := newTestUI(t, func(c *ui.Context) {
 		if !s.SoftwareUpdate.Dialog {
 			s.softwareUpdateSettings(c)
@@ -75,730 +74,367 @@ func softwareApply(t *testing.T, tt *ui.Tester, queue chan func()) {
 	}
 }
 
-func softwareRequireFailure(t *testing.T, tt *ui.Tester, update softwareUpdate) {
+func softwareDrain(t *testing.T, tt *ui.Tester, queue chan func(), done func() bool) {
 	t.Helper()
-	if update.Error == "" || update.Status != "" {
-		t.Fatalf("software failure must use only the error field: status=%q error=%q", update.Status, update.Error)
-	}
-	if count := strings.Count(strings.Join(tt.Texts(), "\n"), update.Error); count != 1 {
-		t.Fatalf("software failure rendered %d times, want once: %q", count, update.Error)
-	}
-}
-
-func softwareOffer() update.Offer {
-	asset := update.Asset{
-		Name: "dipper_9.0.0_windows_amd64.zip", Size: 100,
-		URL: "https://github.com/steampixel007/Dipper/releases/download/v9.0.0/dipper_9.0.0_windows_amd64.zip",
-	}
-	return update.Offer{
-		Available: true, Portable: true,
-		Release: update.Release{Tag: "v9.0.0", Notes: "Release notes fixture", Assets: []update.Asset{asset}},
-		Package: asset,
+	deadline := time.After(5 * time.Second)
+	for !done() {
+		select {
+		case fn := <-queue:
+			fn()
+			tt.Frame()
+		case <-deadline:
+			t.Fatal("timed out waiting for software update state")
+		}
 	}
 }
 
-func TestSoftwareSettingsManualCheckAndDownloadClicks(t *testing.T) {
+func TestUISoftwareUpdateCheckDownloadAndRelaunch(t *testing.T) {
+	oldVersion := version
+	version = "0.5.0"
+	t.Cleanup(func() { version = oldVersion })
+
 	s, tt, queue := softwareFixture(t)
-	var checks, downloads atomic.Int32
-	dir := filepath.Join(s.Dir, "download")
-	s.SoftwareClient = softwareClientFixture{
-		check: func(context.Context) (update.Offer, error) {
+	var relaunched atomic.Int32
+	var openedURL string
+	s.Relaunch = func() { relaunched.Add(1) }
+	s.OpenURL = func(raw string) { openedURL = raw }
+
+	installStarted := make(chan struct{}, 1)
+	finishInstall := make(chan struct{})
+	s.SoftwareUpdater = softwareUpdaterFixture{
+		enabled: true,
+		check: func(context.Context) (*softwareRelease, error) {
+			rel := softwareTestRelease()
+			rel.Install = func(ctx context.Context, progress func(downloaded, total int64)) error {
+				installStarted <- struct{}{}
+				progress(50, 100)
+				<-finishInstall
+				progress(100, 100)
+				return nil
+			}
+			return &rel, nil
+		},
+	}
+
+	uiClick(t, tt, softwareText.check)
+	softwareApply(t, tt, queue)
+	if !s.SoftwareUpdate.Available || displayVersionTag(s.SoftwareUpdate.Release.Version) != "v9.0.0" {
+		t.Fatalf("unexpected check state: %+v", s.SoftwareUpdate)
+	}
+	uiRequireText(t, tt, "v9.0.0", "更新内容", "支持签名增量更新", softwareText.download)
+
+	// External Markdown link routes through OpenURL, and #anchor updates Anchor in place.
+	s.softwareNotesMarkdown.OnLink("https://example.com/release")
+	if openedURL != "https://example.com/release" {
+		t.Fatalf("external link opened %q, want https://example.com/release", openedURL)
+	}
+	s.softwareNotesMarkdown.OnLink("#details")
+	if s.softwareNotesMarkdown.Anchor != "#details" {
+		t.Fatalf("anchor = %q, want #details", s.softwareNotesMarkdown.Anchor)
+	}
+
+	// Start download & install.
+	uiClick(t, tt, softwareText.download)
+	<-installStarted
+	softwareDrain(t, tt, queue, func() bool { return s.SoftwareUpdate.Progress == 50 && s.SoftwareUpdate.Total == 100 })
+	if !s.SoftwareUpdate.Busy {
+		t.Fatal("expected busy state while installing")
+	}
+
+	close(finishInstall)
+	softwareDrain(t, tt, queue, func() bool { return !s.SoftwareUpdate.Busy })
+	if !s.SoftwareUpdate.Installed {
+		t.Fatalf("expected installed state after Install succeeded: %+v", s.SoftwareUpdate)
+	}
+	uiRequireText(t, tt, softwareText.install, softwareText.ready)
+
+	// Clicking 重启更新 saves preferences and calls Relaunch.
+	uiClick(t, tt, softwareText.install)
+	if relaunched.Load() != 1 {
+		t.Fatalf("relaunch count = %d, want 1", relaunched.Load())
+	}
+}
+
+func TestUISoftwareUpdateAutoCheckThrottleAndAutoDownload(t *testing.T) {
+	oldVersion := version
+	version = "0.5.0"
+	t.Cleanup(func() { version = oldVersion })
+
+	s := uiFixture(t, "browse")
+	ctx, cancel := context.WithCancel(context.Background())
+	s.Ctx = ctx
+	queue := make(chan func(), 32)
+	s.Update = func(fn func()) { queue <- fn }
+	var checks, installs, relaunched atomic.Int32
+	s.Relaunch = func() { relaunched.Add(1) }
+	s.SoftwareAuto = true
+	s.SoftwareAutoDownload = true
+	s.SoftwareUpdater = softwareUpdaterFixture{
+		enabled: true,
+		check: func(context.Context) (*softwareRelease, error) {
 			checks.Add(1)
-			return softwareOffer(), nil
-		},
-		download: func(_ context.Context, offer update.Offer, _ string, progress func(int64, int64)) (update.Download, error) {
-			downloads.Add(1)
-			os.Mkdir(dir, 0700)
-			progress(50, 100)
-			return update.Download{Directory: dir, Package: filepath.Join(dir, offer.Package.Name), Executable: filepath.Join(dir, "Dipper.exe")}, nil
-		},
-	}
-	uiRequireText(t, tt, softwareText.title, softwareText.current+"："+updateVersionLabel(version), softwareText.check)
-	uiClick(t, tt, softwareText.check)
-	if !s.SoftwareUpdate.Busy || !s.SoftwareUpdate.Dialog {
-		t.Fatal("manual check click did not show pending operation")
-	}
-	softwareApply(t, tt, queue)
-	uiRequireText(t, tt, "Release notes fixture", softwareText.download)
-	if checks.Load() != 1 || !s.SoftwareUpdate.Available {
-		t.Fatal("manual check did not invoke software release client")
-	}
-	uiClick(t, tt, softwareText.download)
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Progress != 50 {
-		t.Fatal("download progress not rendered through update loop")
-	}
-	softwareApply(t, tt, queue)
-	uiRequireText(t, tt, softwareText.install)
-	if downloads.Load() != 1 || s.SoftwareUpdate.Installer != nil || s.SoftwareUpdate.Installing || s.SoftwareUpdate.Downloaded.Executable == "" {
-		t.Fatal("download must retain verified bytes without starting helper or quitting")
-	}
-	uiClick(t, tt, softwareText.installLater)
-	if s.SoftwareUpdate.Downloaded.Executable == "" || s.SoftwareUpdate.Dialog {
-		t.Fatal("postponing installation discarded downloaded update")
-	}
-}
-
-func TestSoftwareAutomaticDailyAndPreferencePersistence(t *testing.T) {
-	oldVersion := version
-	version = "0.1.2"
-	defer func() { version = oldVersion }()
-	s, tt, queue := softwareFixture(t)
-	var calls atomic.Int32
-	s.SoftwareAuto = true
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		calls.Add(1)
-		return update.Offer{}, errors.New("offline fixture")
-	}}
-	s.startAutomaticSoftwareCheck()
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Error != "" || s.SoftwareUpdate.Status != "" || s.SoftwareUpdate.Dialog {
-		t.Fatal("automatic check failure interrupted the user")
-	}
-	s.startAutomaticSoftwareCheck()
-	pref, err := readPreferences(s.Dir)
-	if calls.Load() != 1 || err != nil || pref.SoftwareCheckedAt.IsZero() {
-		t.Fatalf("automatic attempt not limited/persisted daily: calls=%d pref=%+v %v", calls.Load(), pref, err)
-	}
-	uiClick(t, tt, softwareText.automatic)
-	pref, err = readPreferences(s.Dir)
-	if s.SoftwareAuto || err != nil || pref.SoftwareAuto == nil || *pref.SoftwareAuto {
-		t.Fatal("automatic check switch did not persist disabled choice")
-	}
-	s.SoftwareCheckedAt = time.Now().Add(-48 * time.Hour)
-	s.startAutomaticSoftwareCheck()
-	if calls.Load() != 1 {
-		t.Fatal("disabled automatic checks still contacted releases")
-	}
-	uiClick(t, tt, softwareText.check)
-	softwareApply(t, tt, queue)
-	if !strings.Contains(s.SoftwareUpdate.Error, softwareText.networkAdvice) || !s.SoftwareUpdate.Dialog {
-		t.Fatal("manual failure omitted actionable explanation")
-	}
-	uiRequireText(t, tt, softwareText.retry)
-	uiClick(t, tt, softwareText.retry)
-	softwareApply(t, tt, queue)
-	if calls.Load() != 3 {
-		t.Fatal("manual retry did not retry release lookup")
-	}
-	s.SoftwareUpdate.Dialog = false
-	tt.Frame()
-	os.Mkdir(filepath.Join(s.Dir, "preferences.json.tmp"), 0700)
-	uiClick(t, tt, softwareText.automatic)
-	if s.SoftwareAuto || s.SaveError == "" {
-		t.Fatal("failed switch write changed persisted automatic preference")
-	}
-}
-
-func TestSoftwareAutomaticCheckTreatsFutureTimestampAsDue(t *testing.T) {
-	oldVersion := version
-	version = "0.1.2"
-	defer func() { version = oldVersion }()
-	s, tt, queue := softwareFixture(t)
-	var calls atomic.Int32
-	s.SoftwareAuto = true
-	s.SoftwareCheckedAt = time.Now().Add(48 * time.Hour)
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		calls.Add(1)
-		return update.Offer{}, nil
-	}}
-	s.startAutomaticSoftwareCheck()
-	softwareApply(t, tt, queue)
-	if calls.Load() != 1 {
-		t.Fatal("a future last-check timestamp suppressed the daily automatic check")
-	}
-	if !s.SoftwareCheckedAt.Before(time.Now().Add(time.Hour)) {
-		t.Fatalf("automatic check did not replace the invalid future timestamp: %v", s.SoftwareCheckedAt)
-	}
-}
-
-func TestSoftwareReadinessErrorSurvivesAutomaticCheck(t *testing.T) {
-	oldVersion := version
-	version = "0.1.2"
-	defer func() { version = oldVersion }()
-	s, tt, queue := softwareFixture(t)
-	s.SoftwareAuto = true
-	s.SoftwareUpdate.StartupError = softwareText.startupError
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		return softwareOffer(), nil
-	}}
-	tt.Frame()
-	uiRequireText(t, tt, softwareText.startupError)
-	s.startAutomaticSoftwareCheck()
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.StartupError != softwareText.startupError {
-		t.Fatal("automatic check cleared the post-update readiness failure")
-	}
-	uiRequireText(t, tt, softwareText.startupError)
-}
-
-func TestSoftwareUpdateFailureReportShownOnRestart(t *testing.T) {
-	s, tt, _ := softwareFixture(t)
-	stage := filepath.Join(s.Dir, ".dipper-update-failed")
-	if err := os.Mkdir(stage, 0700); err != nil {
-		t.Fatal(err)
-	}
-	message := "software update failed: authorization denied"
-	reportPath := filepath.Join(stage, "failure.json")
-	if err := os.WriteFile(reportPath, []byte(`{"message":"`+message+`"}`), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.restoreSoftwareFailure(filepath.Join(s.Dir, "Dipper.exe")); err != nil {
-		t.Fatal(err)
-	}
-	if s.SoftwareUpdate.StartupError != message {
-		t.Fatalf("startup error = %q, want reported failure", s.SoftwareUpdate.StartupError)
-	}
-	tt.Frame()
-	uiRequireText(t, tt, message)
-	notice := newTestUI(t, func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
-	notice.Frame()
-	uiRequireText(t, notice, message)
-	if _, err := os.Stat(reportPath); !os.IsNotExist(err) {
-		t.Fatalf("consumed failure report remains: %v", err)
-	}
-}
-
-func TestSoftwareUpdateFailureReportReadErrorUsesGenericNotice(t *testing.T) {
-	s, tt, _ := softwareFixture(t)
-	stage := filepath.Join(s.Dir, ".dipper-update-failed")
-	if err := os.Mkdir(stage, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(stage, "failure.json"), []byte("{"), 0600); err != nil {
-		t.Fatal(err)
-	}
-
-	if err := s.restoreSoftwareFailure(filepath.Join(s.Dir, "Dipper.exe")); err == nil {
-		t.Fatal("malformed failure report was accepted")
-	}
-	if s.SoftwareUpdate.StartupError != softwareText.startupError {
-		t.Fatalf("startup error = %q, want generic recovery guidance", s.SoftwareUpdate.StartupError)
-	}
-	tt.Frame()
-	uiRequireText(t, tt, softwareText.startupError)
-}
-
-func TestSoftwareManualFailureDoesNotBecomeGlobalNotice(t *testing.T) {
-	oldVersion := version
-	version = "0.1.2"
-	defer func() { version = oldVersion }()
-	s := uiFixture(t, "settings")
-	ctx, cancel := context.WithCancel(context.Background())
-	s.Ctx = ctx
-	queue := make(chan func(), 8)
-	s.Update = func(fn func()) { queue <- fn }
-	s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		return update.Offer{}, errors.New("offline fixture")
-	}}
-	tt := newTestUI(t, s.view, 1040, 720)
-	t.Cleanup(func() {
-		s.abortSoftwareUpdate()
-		cancel()
-	})
-
-	uiScrollTo(t, tt, softwareText.check)
-	uiClick(t, tt, softwareText.check)
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Error == "" || !s.SoftwareUpdate.Dialog {
-		t.Fatal("manual release failure was not kept in the software dialog")
-	}
-	notice := newTestUI(t, func(c *ui.Context) { s.softwareNotice(c) }, 1040, 720)
-	notice.Frame()
-	if notice.HasText(s.SoftwareUpdate.Error) {
-		t.Fatal("manual release failure leaked into the global software notice")
-	}
-	s.SoftwareUpdate.StartupError = "update readiness failed fixture"
-	notice.Frame()
-	uiRequireText(t, notice, "update readiness failed fixture")
-}
-
-func TestSoftwareCancelDropsStaleCheckAndDownload(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	release := make(chan struct{})
-	finished := make(chan struct{})
-	s.SoftwareClient = softwareClientFixture{check: func(ctx context.Context) (update.Offer, error) {
-		defer close(finished)
-		<-release
-		return softwareOffer(), nil
-	}}
-	uiClick(t, tt, softwareText.check)
-	uiClick(t, tt, softwareText.cancel)
-	close(release)
-	<-finished
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Available || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Status != softwareText.cancelled {
-		t.Fatal("stale canceled check resurrected an update notice")
-	}
-	downloadRelease := make(chan struct{})
-	dir := filepath.Join(s.Dir, "late-download")
-	s.SoftwareClient = softwareClientFixture{download: func(ctx context.Context, _ update.Offer, _ string, progress func(int64, int64)) (update.Download, error) {
-		<-downloadRelease
-		os.Mkdir(dir, 0700)
-		return update.Download{Directory: dir}, nil
-	}}
-	s.SoftwareUpdate.Available, s.SoftwareUpdate.Offer = true, softwareOffer()
-	tt.Frame()
-	uiClick(t, tt, softwareText.download)
-	uiClick(t, tt, softwareText.cancel)
-	close(downloadRelease)
-	softwareApply(t, tt, queue)
-	if _, err := os.Stat(dir); !os.IsNotExist(err) {
-		t.Fatal("stale canceled download retained files")
-	}
-	if s.SoftwareUpdate.Downloaded.Directory != "" || s.SoftwareUpdate.Busy {
-		t.Fatal("stale download replaced canceled UI state")
-	}
-}
-
-func TestSoftwareCancelDuringPreparationLeavesRetryableState(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	first, second := &softwareInstallerFixture{}, &softwareInstallerFixture{}
-	preparing := make(chan struct{})
-	release := make(chan struct{})
-	var calls atomic.Int32
-	s.PrepareSoftware = func(context.Context, string, update.Download, []string) (softwareInstaller, error) {
-		if calls.Add(1) == 1 {
-			close(preparing)
-			<-release
-			return first, nil
-		}
-		return second, nil
-	}
-	dir := filepath.Join(s.Dir, "staged")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	executable := filepath.Join(dir, "Dipper.exe")
-	if err := os.WriteFile(executable, []byte("fixture executable"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s.SoftwareUpdate = softwareUpdate{
-		Available: true,
-		Offer:     softwareOffer(),
-		Downloaded: update.Download{
-			Directory:  dir,
-			Executable: executable,
-			Package:    filepath.Join(dir, "update.zip"),
+			rel := softwareTestRelease()
+			rel.Install = func(ctx context.Context, progress func(int64, int64)) error {
+				installs.Add(1)
+				progress(100, 100)
+				return nil
+			}
+			return &rel, nil
 		},
 	}
-	tt.Frame()
-	uiClick(t, tt, softwareText.install)
-	select {
-	case <-preparing:
-	case <-time.After(5 * time.Second):
-		t.Fatal("installation preparation did not start")
-	}
-	if !s.SoftwareUpdate.Busy || !s.SoftwareUpdate.Installing {
-		t.Fatal("installation preparation did not expose its pending state")
-	}
-	tt.Frame()
-	uiClick(t, tt, softwareText.cancel)
-	close(release)
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installing || s.SoftwareUpdate.Installer != nil {
-		t.Fatalf("cancelling preparation left installation stuck: busy=%v installing=%v installer=%v", s.SoftwareUpdate.Busy, s.SoftwareUpdate.Installing, s.SoftwareUpdate.Installer)
-	}
-	if first.aborts.Load() != 1 || s.SoftwareUpdate.Status != softwareText.cancelled {
-		t.Fatalf("cancelling preparation did not abort the helper: abort=%d status=%q", first.aborts.Load(), s.SoftwareUpdate.Status)
-	}
-	if s.SoftwareUpdate.Downloaded.Executable != executable {
-		t.Fatal("cancelling preparation discarded the verified download")
-	}
-	if _, err := os.Stat(executable); err != nil {
-		t.Fatalf("cancelling preparation removed downloaded bytes: %v", err)
-	}
-	uiRequireText(t, tt, softwareText.install)
-	uiClick(t, tt, softwareText.install)
-	softwareApply(t, tt, queue)
-	if calls.Load() != 2 || s.SoftwareUpdate.Installer != second || !s.SoftwareUpdate.Installing {
-		t.Fatalf("cancelled preparation was not retryable: calls=%d installer=%v installing=%v", calls.Load(), s.SoftwareUpdate.Installer, s.SoftwareUpdate.Installing)
-	}
-}
-
-func TestSoftwareInstallClickAndQuitVeto(t *testing.T) {
-	for _, scenario := range []string{"success", "save", "busy", "commit", "prepare", "ordinary"} {
-		t.Run(scenario, func(t *testing.T) {
-			s, tt, queue := softwareFixture(t)
-			installer := &softwareInstallerFixture{}
-			prepares, quits, shutdowns, shows := 0, 0, 0, 0
-			s.ShowWindow = func() { shows++ }
-			s.PrepareSoftware = func(_ context.Context, target string, downloaded update.Download, args []string) (softwareInstaller, error) {
-				if target != filepath.Join(s.Dir, "Dipper.exe") || downloaded.Executable == "" {
-					return nil, errors.New("lost installation context")
-				}
-				prepares++
-				if scenario == "prepare" {
-					return nil, errors.New("fixture folder unwritable")
-				}
-				if scenario == "save" {
-					os.Mkdir(filepath.Join(s.Dir, "preferences.json.tmp"), 0700)
-				}
-				return installer, nil
-			}
-			s.Quit = func() {
-				quits++
-				if s.prepareAppQuit() {
-					shutdowns++
-				}
-			}
-			dir := filepath.Join(s.Dir, "staged")
-			os.Mkdir(dir, 0700)
-			s.SoftwareUpdate = softwareUpdate{
-				Available: true, Offer: softwareOffer(),
-				Downloaded: update.Download{Directory: dir, Executable: filepath.Join(dir, "Dipper.exe"), Package: filepath.Join(dir, "update.zip")},
-			}
-			if scenario == "commit" {
-				installer.err = errors.New("helper unavailable")
-			}
-			if scenario == "busy" {
-				s.Busy = true
-			}
-			tt.Frame()
-			if scenario == "ordinary" {
-				s.SoftwareUpdate.Installer = installer
-				if !s.prepareAppQuit() || installer.commits.Load() != 0 || installer.aborts.Load() != 1 {
-					t.Fatal("ordinary quit committed a postponed update")
-				}
-				return
-			}
-			uiClick(t, tt, softwareText.install)
-			if scenario == "busy" {
-				if prepares != 0 || quits != 0 {
-					t.Fatal("busy app started installation")
-				}
-				return
-			}
-			softwareApply(t, tt, queue)
-			if scenario == "save" || scenario == "commit" {
-				softwareApply(t, tt, queue)
-				if shutdowns != 0 || installer.aborts.Load() == 0 || s.SoftwareUpdate.Committed || s.SoftwareUpdate.Installing || shows != 1 {
-					t.Fatalf("quit veto did not abort replacement and restore window: shutdown=%d abort=%d shows=%d", shutdowns, installer.aborts.Load(), shows)
-				}
-			} else if scenario == "prepare" {
-				if quits != 0 || s.SoftwareUpdate.Error == "" || s.SoftwareUpdate.Downloaded.Directory == "" || s.SoftwareUpdate.Busy {
-					t.Fatal("prepare failure lost retryable download or quit")
-				}
-				softwareRequireFailure(t, tt, s.SoftwareUpdate)
-			} else if shutdowns != 1 || installer.commits.Load() != 1 || !s.SoftwareUpdate.Committed || quits != 1 {
-				t.Fatal("confirmed install failed to commit once before graceful shutdown")
-			}
-			if scenario == "commit" {
-				softwareRequireFailure(t, tt, s.SoftwareUpdate)
-			}
-		})
-	}
-}
-
-func TestSoftwareFailedCheckHidesUnavailableRelease(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	s.SoftwareUpdate = softwareUpdate{
-		Available: true,
-		Offer:     softwareOffer(),
-		Status:    softwareText.available + "v9.0.0",
-		Dialog:    true,
-	}
-	tt.Frame()
-	uiRequireText(t, tt, "Release notes fixture")
-	s.SoftwareUpdate.Dialog = false
-	tt.Frame()
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		offer := softwareOffer()
-		offer.Package = update.Asset{}
-		return offer, errors.New("release asset fixture unavailable")
-	}}
-	uiClick(t, tt, softwareText.check)
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Available || s.SoftwareUpdate.Offer.Release.Tag != "" {
-		t.Fatal("failed check retained an uninstallable release offer")
-	}
-	if tt.HasText("Release notes fixture") {
-		t.Fatalf("failed check did not replace stale release details: %q", tt.Texts())
-	}
-	softwareRequireFailure(t, tt, s.SoftwareUpdate)
-	uiRequireText(t, tt, softwareText.retry)
-}
-
-func TestSoftwareDownloadFailureIsActionableAndRenderedOnce(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	s.SoftwareUpdate = softwareUpdate{Available: true, Manual: true, Dialog: true, Offer: softwareOffer()}
-	s.SoftwareClient = softwareClientFixture{download: func(context.Context, update.Offer, string, func(int64, int64)) (update.Download, error) {
-		return update.Download{}, errors.New("checksum fixture mismatch")
-	}}
-	tt.Frame()
-	uiClick(t, tt, softwareText.download)
-	softwareApply(t, tt, queue)
-	if !s.SoftwareUpdate.Available || s.SoftwareUpdate.Downloaded.Package != "" {
-		t.Fatal("download failure discarded the release or invented a package")
-	}
-	softwareRequireFailure(t, tt, s.SoftwareUpdate)
-	if !strings.Contains(s.SoftwareUpdate.Error, "checksum fixture mismatch") {
-		t.Fatalf("download failure omitted its cause: %q", s.SoftwareUpdate.Error)
-	}
-	uiRequireText(t, tt, softwareText.retry)
-}
-
-func TestSoftwareCancellationClearsStaleFailure(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	s.SoftwareUpdate = softwareUpdate{Available: true, Manual: true, Dialog: true, Offer: softwareOffer()}
-	s.SoftwareClient = softwareClientFixture{download: func(context.Context, update.Offer, string, func(int64, int64)) (update.Download, error) {
-		return update.Download{}, errors.New("offline fixture")
-	}}
-	tt.Frame()
-	uiClick(t, tt, softwareText.download)
-	softwareApply(t, tt, queue)
-	softwareRequireFailure(t, tt, s.SoftwareUpdate)
-
-	release := make(chan struct{})
-	s.SoftwareClient = softwareClientFixture{download: func(context.Context, update.Offer, string, func(int64, int64)) (update.Download, error) {
-		<-release
-		return update.Download{}, context.Canceled
-	}}
-	uiClick(t, tt, softwareText.retry)
-	if s.SoftwareUpdate.Error != "" || s.SoftwareUpdate.Status != softwareText.downloading {
-		t.Fatalf("retry retained a stale failure: status=%q error=%q", s.SoftwareUpdate.Status, s.SoftwareUpdate.Error)
-	}
-	uiClick(t, tt, softwareText.cancel)
-	close(release)
-	softwareApply(t, tt, queue)
-	if s.SoftwareUpdate.Busy || s.SoftwareUpdate.Error != "" || s.SoftwareUpdate.Status != softwareText.cancelled {
-		t.Fatalf("cancellation retained stale failure: busy=%v status=%q error=%q", s.SoftwareUpdate.Busy, s.SoftwareUpdate.Status, s.SoftwareUpdate.Error)
-	}
-}
-
-func TestSoftwareQuitVetoPreservesVerifiedDownload(t *testing.T) {
-	s, tt, queue := softwareFixture(t)
-	installer := &softwareInstallerFixture{}
-	dir := filepath.Join(s.Dir, "verified-download")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "update.zip"), []byte("verified fixture"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	shows := 0
-	s.ShowWindow = func() { shows++ }
-	s.SoftwareUpdate = softwareUpdate{
-		Available:  true,
-		Installing: true,
-		Installer:  installer,
-		Offer:      softwareOffer(),
-		Downloaded: update.Download{Directory: dir, Package: filepath.Join(dir, "update.zip")},
-	}
-	s.restoreAfterQuitVeto()
-	softwareApply(t, tt, queue)
-	if installer.aborts.Load() != 1 || s.SoftwareUpdate.Installing || shows != 1 {
-		t.Fatalf("quit veto did not cancel replacement and restore the window: abort=%d installing=%v shows=%d", installer.aborts.Load(), s.SoftwareUpdate.Installing, shows)
-	}
-	if s.SoftwareUpdate.Downloaded.Directory != dir {
-		t.Fatal("quit veto discarded the verified download")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "update.zip")); err != nil {
-		t.Fatalf("verified download was deleted: %v", err)
-	}
-}
-
-func TestSoftwareOfficialPackageOpensOnlyAfterExplicitClick(t *testing.T) {
-	s, tt, _ := softwareFixture(t)
-	path := filepath.Join(s.Dir, "official-installer.fixture")
-	os.WriteFile(path, []byte("harmless installer fixture"), 0600)
-	digest, _ := update.Digest(path)
-	s.SoftwareUpdate.Downloaded = update.Download{Package: path, PackageSHA256: digest}
-	opened := 0
-	s.OpenSoftwareFile = func(actual string) error {
-		if actual != path {
-			t.Fatal("opened an unexpected package")
-		}
-		opened++
-		return nil
-	}
-	tt.Frame()
-	if opened != 0 {
-		t.Fatal("installer opened automatically")
-	}
-	uiClick(t, tt, softwareText.manualInstall)
-	if opened != 1 || s.SoftwareUpdate.Status != softwareText.manualDetail {
-		t.Fatal("explicit official package click did not open verified file")
-	}
-	os.WriteFile(path, []byte("changed after download"), 0600)
-	uiClick(t, tt, softwareText.manualInstall)
-	if opened != 1 || s.SoftwareUpdate.Error == "" {
-		t.Fatal("opened tampered downloaded installer")
-	}
-}
-
-func TestSoftwareSettingsPageManualCheckAtMinimumWindowSize(t *testing.T) {
-	oldVersion := version
-	version = "0.1.2"
-	defer func() { version = oldVersion }()
-	s := uiFixture(t, "settings")
-	s.Platform = "windows"
-	ctx, cancel := context.WithCancel(context.Background())
-	s.Ctx = ctx
-	queue := make(chan func(), 8)
-	s.Update = func(fn func()) { queue <- fn }
-	s.SoftwareExecutable = func() (string, error) { return filepath.Join(s.Dir, "Dipper.exe"), nil }
-	var checks atomic.Int32
-	s.SoftwareClient = softwareClientFixture{check: func(context.Context) (update.Offer, error) {
-		checks.Add(1)
-		return softwareOffer(), nil
-	}}
-	tt := newTestUI(t, s.view, 1040, 720)
-	t.Cleanup(func() {
-		s.abortSoftwareUpdate()
-		cancel()
-	})
-	uiRequireText(t, tt, softwareText.title, softwareText.current+"："+version)
-	uiScrollTo(t, tt, softwareText.check)
-	uiClick(t, tt, softwareText.check)
-	if !s.SoftwareUpdate.Dialog || !s.SoftwareUpdate.Busy {
-		t.Fatal("manual check on the full settings page did not open its pending dialog")
-	}
-	softwareApply(t, tt, queue)
-	if checks.Load() != 1 || !s.SoftwareUpdate.Available || s.SoftwareUpdate.Offer.Release.Tag != "v9.0.0" {
-		t.Fatalf("full settings page check did not apply the release offer: calls=%d available=%v offer=%+v", checks.Load(), s.SoftwareUpdate.Available, s.SoftwareUpdate.Offer)
-	}
-	uiRequireText(t, tt, "Release notes fixture", softwareText.download, softwareText.available+version+" → v9.0.0")
-}
-
-func TestSoftwareUpdateDialogRendersMarkdownNotes(t *testing.T) {
-	var imageRequests atomic.Int32
-	imgServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		imageRequests.Add(1)
-		w.WriteHeader(http.StatusOK)
-	}))
-	defer imgServer.Close()
-
-	s := uiFixture(t, "settings")
-	s.Platform = "windows"
-	var openedURLs []string
-	s.OpenURL = func(raw string) { openedURLs = append(openedURLs, raw) }
-
-	offer := softwareOffer()
-	offer.Release.Notes = strings.Join([]string{
-		"## 更新内容",
-		"",
-		"- **重点修复**：保存 `preferences.json` 后生效，详见 [更新详情](https://github.com/steampixel007/Dipper/pull/92)",
-		"- 查看 [忽略链接](javascript:alert(1)) 与 [跳到说明](#details)",
-		"- 对比记录：https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3",
-		"",
-		"![版本截图](" + imgServer.URL + "/release.png)",
-		"",
-		"```sh",
-		"dipper --version",
-		"```",
-		"",
-		"### Details",
-		"",
-		"| 平台 | 说明 |",
-		"| --- | --- |",
-		"| Windows | 自动更新 |",
-	}, "\n")
-	s.SoftwareUpdate = softwareUpdate{
-		Available: true,
-		Manual:    true,
-		Dialog:    true,
-		Offer:     offer,
-	}
-
 	tt := newTestUI(t, s.view, 1320, 860)
-	tt.Frame()
+	t.Cleanup(func() {
+		s.abortSoftwareUpdate()
+		cancel()
+	})
 
-	if _, ok := tt.AccessByRole(ui.RoleHeading, "更新内容"); !ok {
-		t.Fatalf("markdown heading was not rendered with heading role; texts=%q", tt.Texts())
+	// First startup check discovers v9.0.0 and installs it in the background without opening the dialog.
+	s.startAutomaticSoftwareCheck()
+	softwareDrain(t, tt, queue, func() bool { return s.SoftwareUpdate.Installed && !s.SoftwareUpdate.Busy })
+	if checks.Load() != 1 || installs.Load() != 1 {
+		t.Fatalf("expected 1 check and 1 install, got checks=%d installs=%d", checks.Load(), installs.Load())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleHeading, "Details"); !ok {
-		t.Fatalf("markdown subheading was not rendered with heading role; texts=%q", tt.Texts())
+	if s.SoftwareUpdate.Dialog {
+		t.Fatal("background auto-download unexpectedly opened the update dialog")
 	}
-	if tt.HasText("## 更新内容") || tt.HasText("**重点修复**") {
-		t.Fatalf("raw markdown syntax leaked into release notes: %q", tt.Texts())
-	}
-	uiRequireText(t, tt, "重点修复", "preferences.json", "dipper --version", "Windows", "自动更新")
-	if _, ok := tt.AccessByRole(ui.RoleColumnHeader, "平台"); !ok {
-		t.Fatalf("markdown table header was not rendered: texts=%q", tt.Texts())
-	}
-	if _, ok := tt.AccessByRole(ui.RoleImage, "版本截图"); !ok {
-		t.Fatalf("markdown image alt placeholder was not rendered: texts=%q", tt.Texts())
-	}
-	if imageRequests.Load() != 0 {
-		t.Fatalf("release notes fetched remote image %d times without proxy opt-in", imageRequests.Load())
+	if s.SoftwareCheckedAt.IsZero() {
+		t.Fatal("expected SoftwareCheckedAt to be persisted")
 	}
 
-	if err := tt.Click("更新详情"); err != nil {
-		t.Fatalf("click markdown link: %v", err)
-	}
-	if err := tt.Click("https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3"); err != nil {
-		t.Fatalf("click autolink: %v", err)
-	}
-	if err := tt.Click("忽略链接"); err != nil {
-		t.Fatalf("click unsafe link: %v", err)
-	}
-	if err := tt.Click("跳到说明"); err != nil {
-		t.Fatalf("click anchor link: %v", err)
+	// Ready notice appears in the top bar and triggers relaunch directly when clicked.
+	restartLabel := fmt.Sprintf(softwareText.downloadedRestart, "v9.0.0")
+	uiRequireText(t, tt, restartLabel, softwareText.notes)
+	uiClick(t, tt, restartLabel)
+	if relaunched.Load() != 1 {
+		t.Fatalf("clicking ready banner relaunched %d times, want 1", relaunched.Load())
 	}
 
-	wantURLs := []string{
-		"https://github.com/steampixel007/Dipper/pull/92",
-		"https://github.com/steampixel007/Dipper/compare/v0.2.2...v0.2.3",
-	}
-	if !slices.Equal(openedURLs, wantURLs) {
-		t.Fatalf("opened external URLs = %q, want %q", openedURLs, wantURLs)
-	}
-	if got := tt.OpenedURLs(); len(got) != 0 {
-		t.Fatalf("markdown links bypassed State.OpenURL: %q", got)
+	// Within 24h, a fresh state with saved preferences skips the automatic check.
+	s.SoftwareUpdate = softwareUpdate{}
+	s.startAutomaticSoftwareCheck()
+	if checks.Load() != 1 {
+		t.Fatalf("24h throttle did not skip repeat automatic check: checks=%d", checks.Load())
 	}
 }
 
-func TestSoftwareUpdateDialogMarkdownThemesAndEmptyNotes(t *testing.T) {
-	for _, tc := range []struct {
-		name       string
-		appearance string
-		scale      float32
-		notes      string
-		wantText   string
-		wantHead   string
-	}{
-		{
-			name:       "empty-fallback",
-			appearance: appearanceLight,
-			scale:      1,
-			notes:      "   \n\t  ",
-			wantText:   softwareText.noNotes,
+func TestUISoftwareUpdateCancelAndStaleRevision(t *testing.T) {
+	oldVersion := version
+	version = "0.5.0"
+	t.Cleanup(func() { version = oldVersion })
+
+	s, tt, queue := softwareFixture(t)
+	started := make(chan struct{}, 1)
+	canceled := make(chan struct{}, 1)
+	s.SoftwareUpdater = softwareUpdaterFixture{
+		enabled: true,
+		check: func(context.Context) (*softwareRelease, error) {
+			rel := softwareTestRelease()
+			rel.Install = func(ctx context.Context, _ func(int64, int64)) error {
+				started <- struct{}{}
+				<-ctx.Done()
+				canceled <- struct{}{}
+				return ctx.Err()
+			}
+			return &rel, nil
 		},
-		{
-			name:       "dark-and-scaled",
-			appearance: appearanceDark,
-			scale:      2,
-			notes:      "## 夜间模式说明\n\n- 支持 **Markdown** 与 `200%` 缩放",
-			wantText:   "200%",
-			wantHead:   "夜间模式说明",
+	}
+
+	uiClick(t, tt, softwareText.check)
+	softwareApply(t, tt, queue)
+	uiClick(t, tt, softwareText.download)
+	<-started
+
+	uiClick(t, tt, softwareText.cancel)
+	<-canceled
+	if s.SoftwareUpdate.Busy || s.SoftwareUpdate.Installed || s.SoftwareUpdate.Status != softwareText.cancelled {
+		t.Fatalf("unexpected state after cancel: %+v", s.SoftwareUpdate)
+	}
+	// Drain any stale callback posted by the canceled goroutine and verify it does not overwrite state.
+	for len(queue) > 0 {
+		(<-queue)()
+	}
+	tt.Frame()
+	if s.SoftwareUpdate.Error != "" || s.SoftwareUpdate.Status != softwareText.cancelled {
+		t.Fatalf("stale canceled callback mutated state: %+v", s.SoftwareUpdate)
+	}
+}
+
+func TestUISoftwareUpdateRelaunchSaveVetoRestoresWindow(t *testing.T) {
+	s, tt, queue := softwareFixture(t)
+	// Point ConfigDir at a file so savePreferences fails and vetoes relaunch.
+	blocker := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(blocker, []byte("x"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	s.ConfigDir = blocker
+	var shown, relaunched atomic.Int32
+	s.ShowWindow = func() { shown.Add(1) }
+	s.Relaunch = func() { relaunched.Add(1) }
+	s.SoftwareUpdate = softwareUpdate{
+		Available: true,
+		Installed: true,
+		Release:   softwareTestRelease(),
+		Dialog:    true,
+	}
+	tt.Frame()
+
+	uiClick(t, tt, softwareText.install)
+	if relaunched.Load() != 0 {
+		t.Fatalf("save failure must veto relaunch, got %d calls", relaunched.Load())
+	}
+	softwareApply(t, tt, queue)
+	if shown.Load() != 1 {
+		t.Fatalf("quit veto must restore window visibility, got %d calls", shown.Load())
+	}
+	if !s.SoftwareUpdate.Installed {
+		t.Fatal("save veto cleared installed update state")
+	}
+}
+
+func TestUISoftwareUpdateDisabledAndQuietAutoFailure(t *testing.T) {
+	oldVersion := version
+	t.Cleanup(func() { version = oldVersion })
+
+	// Development build: automatic check stays silent without calling Check; manual check explains why.
+	version = "dev"
+	s, tt, queue := softwareFixture(t)
+	var calls atomic.Int32
+	s.SoftwareUpdater = softwareUpdaterFixture{
+		enabled: false,
+		check: func(context.Context) (*softwareRelease, error) {
+			calls.Add(1)
+			return nil, mygo.ErrUpdatesDisabled
 		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s := uiFixture(t, "settings")
-			s.Platform = "windows"
-			s.Appearance = tc.appearance
-			offer := softwareOffer()
-			offer.Release.Notes = tc.notes
-			s.SoftwareUpdate = softwareUpdate{
-				Available: true,
-				Manual:    true,
-				Dialog:    true,
-				Offer:     offer,
+	}
+	s.startAutomaticSoftwareCheck()
+	if calls.Load() != 0 || s.SoftwareUpdate.Busy || s.SoftwareUpdate.Error != "" {
+		t.Fatalf("disabled updater should not run automatic checks: calls=%d state=%+v", calls.Load(), s.SoftwareUpdate)
+	}
+	uiClick(t, tt, softwareText.check)
+	if !s.SoftwareUpdate.Dialog || s.SoftwareUpdate.Status != softwareText.disabled {
+		t.Fatalf("manual check on dev build: dialog=%v status=%q", s.SoftwareUpdate.Dialog, s.SoftwareUpdate.Status)
+	}
+
+	// Packaged build where updater is disabled (e.g. .deb in /opt): shows unavailable guidance.
+	version = "0.5.0"
+	s.closeSoftwareUpdateDialog()
+	tt.Frame()
+	uiClick(t, tt, softwareText.check)
+	if s.SoftwareUpdate.Status != softwareText.unavailable {
+		t.Fatalf("manual check on read-only install: status=%q, want %q", s.SoftwareUpdate.Status, softwareText.unavailable)
+	}
+
+	// Automatic check failure stays quiet; manual check failure surfaces error + retry.
+	s.closeSoftwareUpdateDialog()
+	s.SoftwareUpdate = softwareUpdate{}
+	s.SoftwareUpdater = softwareUpdaterFixture{
+		enabled: true,
+		check:   func(context.Context) (*softwareRelease, error) { return nil, errors.New("dial timeout") },
+	}
+	s.checkSoftware(false)
+	softwareApply(t, tt, queue)
+	if s.SoftwareUpdate.Error != "" || s.SoftwareUpdate.Dialog {
+		t.Fatalf("automatic check failure should stay quiet: %+v", s.SoftwareUpdate)
+	}
+	uiClick(t, tt, softwareText.check)
+	softwareApply(t, tt, queue)
+	if !strings.Contains(s.SoftwareUpdate.Error, "dial timeout") {
+		t.Fatalf("manual check failure did not report error: %q", s.SoftwareUpdate.Error)
+	}
+	uiRequireText(t, tt, softwareText.retry)
+}
+
+func TestSoftwareUpdateHTTPClientUsesConfiguredProxy(t *testing.T) {
+	t.Cleanup(func() { proxy.Configure(proxy.ModeDirect, "") })
+
+	var proxied atomic.Int32
+	proxyServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxied.Add(1)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer proxyServer.Close()
+
+	proxy.Configure(proxy.ModeCustom, proxyServer.URL)
+	client := newSoftwareUpdateHTTPClient()
+	resp, err := client.Get("http://updates.example.invalid/update-windows-amd64.json")
+	if err != nil {
+		t.Fatalf("request through configured proxy failed: %v", err)
+	}
+	resp.Body.Close()
+	if proxied.Load() != 1 {
+		t.Fatalf("expected updater HTTP client to route through configured proxy, got %d requests", proxied.Load())
+	}
+}
+
+func TestLegacyUpdateRestartHandshake(t *testing.T) {
+	token := strings.Repeat("a1", 32)
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	received := make(chan string, 2)
+	go func() {
+		for _, pair := range [][2]string{
+			{"authorize:" + token, "authorized"},
+			{"ready:" + token, "accepted"},
+		} {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
 			}
-			tt := ui.NewTester(s.view, 1040, 720)
-			if tc.scale != 1 {
-				tt.SetPreferences(ui.Preferences{TextScale: tc.scale})
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			line = strings.TrimSuffix(line, "\n")
+			received <- line
+			if line == pair[0] {
+				_, _ = fmt.Fprintln(conn, pair[1])
+			} else {
+				_, _ = fmt.Fprintln(conn, "rejected")
 			}
-			tt.Frame()
-			uiRequireText(t, tt, tc.wantText)
-			if tc.wantHead != "" {
-				if _, ok := tt.AccessByRole(ui.RoleHeading, tc.wantHead); !ok {
-					t.Fatalf("heading %q missing under %s scale=%.1f; texts=%q", tc.wantHead, tc.appearance, tc.scale, tt.Texts())
-				}
-			}
-		})
+			conn.Close()
+		}
+	}()
+
+	if err := authorizeLegacyUpdateRestart(ln.Addr().String(), token); err != nil {
+		t.Fatalf("authorizeLegacyUpdateRestart: %v", err)
+	}
+	if err := notifyLegacyUpdateReady(ln.Addr().String(), token); err != nil {
+		t.Fatalf("notifyLegacyUpdateReady: %v", err)
+	}
+	if got := <-received; got != "authorize:"+token {
+		t.Fatalf("first handshake message = %q, want authorize:%s", got, token)
+	}
+	if got := <-received; got != "ready:"+token {
+		t.Fatalf("second handshake message = %q, want ready:%s", got, token)
+	}
+
+	// Non-loopback addresses and malformed tokens must be rejected without dialing.
+	if err := authorizeLegacyUpdateRestart("192.0.2.1:1234", token); err == nil {
+		t.Fatal("expected non-loopback handshake address to be rejected")
+	}
+	if err := notifyLegacyUpdateReady(ln.Addr().String(), "short"); err == nil {
+		t.Fatal("expected malformed handshake token to be rejected")
+	}
+
+	// Empty flags are a no-op for ordinary launches.
+	if err := authorizeLegacyUpdateRestart("", ""); err != nil {
+		t.Fatalf("empty authorize handshake failed: %v", err)
+	}
+	if err := notifyLegacyUpdateReady("", ""); err != nil {
+		t.Fatalf("empty ready handshake failed: %v", err)
+	}
+
+	// Transitional helper flags are stripped from os.Args while preserving user flags.
+	filtered := stripLegacyUpdateArgs([]string{
+		"--data", "/tmp/dipper",
+		"--software-update-ready-address", "127.0.0.1:4321",
+		"--software-update-ready-token=" + token,
+		"--source", "https://mikanime.tv",
+	})
+	want := []string{"--data", "/tmp/dipper", "--source", "https://mikanime.tv"}
+	if !slices.Equal(filtered, want) {
+		t.Fatalf("stripLegacyUpdateArgs = %v, want %v", filtered, want)
 	}
 }

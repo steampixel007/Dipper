@@ -94,9 +94,9 @@ func (c *windowsPipeConn) isClosed() bool {
 	return c.closed
 }
 
-func (c *windowsPipeConn) Read(p []byte) (int, error) {
-	c.rmu.Lock()
-	defer c.rmu.Unlock()
+func (c *windowsPipeConn) overlappedIO(mu *sync.Mutex, ev windows.Handle, fn func(windows.Handle, *uint32, *windows.Overlapped) error) (int, error) {
+	mu.Lock()
+	defer mu.Unlock()
 
 	h, err := c.acquire()
 	if err != nil {
@@ -104,8 +104,6 @@ func (c *windowsPipeConn) Read(p []byte) (int, error) {
 	}
 	defer c.release()
 
-	ev := c.readEv
-	var tempEv bool
 	if ev != 0 {
 		if err := windows.ResetEvent(ev); err != nil {
 			return 0, err
@@ -115,10 +113,8 @@ func (c *windowsPipeConn) Read(p []byte) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		tempEv = true
 		defer windows.CloseHandle(ev)
 	}
-	_ = tempEv
 
 	if c.beforeSubmit != nil {
 		c.beforeSubmit()
@@ -127,72 +123,36 @@ func (c *windowsPipeConn) Read(p []byte) (int, error) {
 	var ov windows.Overlapped
 	ov.HEvent = ev
 	var n uint32
-	err = windows.ReadFile(h, p, &n, &ov)
+	err = fn(h, &n, &ov)
 	if errors.Is(err, windows.ERROR_IO_PENDING) {
 		if c.isClosed() {
 			_ = windows.CancelIoEx(h, &ov)
 		}
 		err = windows.GetOverlappedResult(h, &ov, &n, true)
 	}
-	if err != nil {
-		if errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) || errors.Is(err, windows.ERROR_HANDLE_EOF) {
-			if n > 0 {
-				return int(n), nil
-			}
-			return 0, io.EOF
-		}
-		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) && c.isClosed() {
-			return int(n), os.ErrClosed
-		}
-		return int(n), err
+	if err != nil && errors.Is(err, windows.ERROR_OPERATION_ABORTED) && c.isClosed() {
+		return int(n), os.ErrClosed
 	}
-	return int(n), nil
+	return int(n), err
+}
+
+func (c *windowsPipeConn) Read(p []byte) (int, error) {
+	n, err := c.overlappedIO(&c.rmu, c.readEv, func(h windows.Handle, done *uint32, ov *windows.Overlapped) error {
+		return windows.ReadFile(h, p, done, ov)
+	})
+	if err != nil && (errors.Is(err, windows.ERROR_BROKEN_PIPE) || errors.Is(err, windows.ERROR_PIPE_NOT_CONNECTED) || errors.Is(err, windows.ERROR_HANDLE_EOF)) {
+		if n > 0 {
+			return n, nil
+		}
+		return 0, io.EOF
+	}
+	return n, err
 }
 
 func (c *windowsPipeConn) Write(p []byte) (int, error) {
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-
-	h, err := c.acquire()
-	if err != nil {
-		return 0, err
-	}
-	defer c.release()
-
-	ev := c.writeEv
-	if ev != 0 {
-		if err := windows.ResetEvent(ev); err != nil {
-			return 0, err
-		}
-	} else {
-		ev, err = windows.CreateEvent(nil, 1, 0, nil)
-		if err != nil {
-			return 0, err
-		}
-		defer windows.CloseHandle(ev)
-	}
-
-	if c.beforeSubmit != nil {
-		c.beforeSubmit()
-	}
-
-	var ov windows.Overlapped
-	ov.HEvent = ev
-	var n uint32
-	err = windows.WriteFile(h, p, &n, &ov)
-	if errors.Is(err, windows.ERROR_IO_PENDING) {
-		if c.isClosed() {
-			_ = windows.CancelIoEx(h, &ov)
-		}
-		err = windows.GetOverlappedResult(h, &ov, &n, true)
-	}
-	if err != nil {
-		if errors.Is(err, windows.ERROR_OPERATION_ABORTED) && c.isClosed() {
-			return int(n), os.ErrClosed
-		}
-		return int(n), err
-	}
-	return int(n), nil
+	return c.overlappedIO(&c.wmu, c.writeEv, func(h windows.Handle, done *uint32, ov *windows.Overlapped) error {
+		return windows.WriteFile(h, p, done, ov)
+	})
 }
 
 func (c *windowsPipeConn) Close() error {
