@@ -213,10 +213,35 @@ func TestReleaseVersionMatchesEquivalentChineseSubtitleLabels(t *testing.T) {
 	}
 }
 
+func TestReleaseVersionMatchesEquivalentFrameRates(t *testing.T) {
+	for _, test := range []struct {
+		first, next, want string
+		matches           bool
+	}{
+		{"60fps", "60.000FPS", "60", true},
+		{"59.940fps", "59.94FPS", "59.94", true},
+		{"59.94fps", "60.000FPS", "60", false},
+	} {
+		first := ParseReleaseVersion("[Group] Anime - 01 [1080p][" + test.first + "]")
+		nextTitle := "[Group] Anime - 02 [1080p][" + test.next + "]"
+		next := ParseReleaseVersion(nextTitle)
+		if next.FrameRate != test.want {
+			t.Errorf("%q yielded frame rate %q, want %q", test.next, next.FrameRate, test.want)
+		}
+		rule := Rule{Version: &first, VersionFormat: CurrentReleaseVersionFormat}
+		if got := Match(nextTitle, rule).Matches; got != test.matches {
+			t.Errorf("Match for %q and %q = %t, want %t", test.first, test.next, got, test.matches)
+		}
+		if got := MatchRelease(nextTitle, next, rule).Matches; got != test.matches {
+			t.Errorf("MatchRelease for %q and %q = %t, want %t", test.first, test.next, got, test.matches)
+		}
+	}
+}
+
 func TestReleaseMetadataTagsStayLiteral(t *testing.T) {
-	title := "[组] 番剧 [1920X1080][AVC High@L4.1][简日繁多语MKV][PGS][50FPS]"
+	title := "[组] 番剧 [1920X1080][AVC High@L4.1][简日繁多语MKV][PGS][50.000FPS]"
 	tags := ReleaseTags(title)
-	for _, word := range []string{"1920x1080", "@l4.1", "简日繁多语", "pgs", "50fps"} {
+	for _, word := range []string{"1920x1080", "@l4.1", "简日繁多语", "pgs", "50.000fps"} {
 		if !slices.Contains(tags, word) {
 			t.Errorf("tags %v lack %q", tags, word)
 		}

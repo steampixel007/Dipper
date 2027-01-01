@@ -224,6 +224,12 @@ func enrichReleasePicture(text string, version *ReleaseVersion) {
 	}
 	if strings.Contains(text, "fps") {
 		version.FrameRate = firstReleaseCapture(text, releaseFrameRate)
+		if whole, fraction, decimal := strings.Cut(version.FrameRate, "."); decimal {
+			version.FrameRate = whole
+			if fraction = strings.TrimRight(fraction, "0"); fraction != "" {
+				version.FrameRate += "." + fraction
+			}
+		}
 	}
 	if strings.Contains(text, "profile") || hasRelease10BitProfile(text) || strings.Contains(text, "@") || strings.Contains(text, "level") {
 		if word := releaseVideoProfile.FindString(text); word != "" {
