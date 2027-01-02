@@ -2182,7 +2182,7 @@ func TestUIDetailStepReorderAndWordPanelContinuity(t *testing.T) {
 		}
 
 		// Group picker search smoothly reorders matching row into the first slot.
-		kitaujiBefore := requireLayoutBound(t, tt, "选择字幕组 北宇治字幕组", 1280, 900)
+		kitaujiBefore := requireLayoutBound(t, tt, "北宇治字幕组", 1280, 900)
 		huanyingBefore := requireLayoutBound(t, tt, "选择字幕组 幻樱字幕组", 1280, 900)
 		if huanyingBefore.Y <= kitaujiBefore.Y+20 {
 			t.Fatalf("expected 幻樱字幕组 below 北宇治字幕组 before search: %v vs %v", huanyingBefore, kitaujiBefore)

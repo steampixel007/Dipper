@@ -99,6 +99,7 @@ public-network downloads.
 | [12-seed-settings.png](assets/ui/12-seed-settings.png) | Seeding-duration choice |
 | [30-watch-undo.png](assets/ui/30-watch-undo.png) | Batch watched undo at 200% text |
 | [33-version-setup-large-text.png](assets/ui/33-version-setup-large-text.png) | Version setup at 200% text |
+| [36-version-picker.png](assets/ui/36-version-picker.png) | Compare versions across subtitle groups |
 | [34-sharing-settings-large-text.png](assets/ui/34-sharing-settings-large-text.png) | Sharing settings at 200% text |
 | [14-following-check-failure.png](assets/ui/14-following-check-failure.png) | Failed follow check and retry |
 

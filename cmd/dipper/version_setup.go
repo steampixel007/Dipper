@@ -265,12 +265,17 @@ func (s *State) setupVersionsFrom(preview *groupPreviewEntry) {
 		return
 	}
 	if !s.TitleSetup {
-		if s.ManualVersion && s.Rule.Version != nil && slices.ContainsFunc(s.Versions, func(option versionOption) bool {
-			return option.ReleaseVersion == *s.Rule.Version
-		}) {
-			s.OnlyMatches = true
-			s.Checked = map[string]bool{}
-			s.initSelection()
+		if s.ManualVersion && s.Rule.Version != nil {
+			if slices.ContainsFunc(s.Versions, func(option versionOption) bool {
+				return option.ReleaseVersion == *s.Rule.Version
+			}) {
+				s.pickVersion(*s.Rule.Version, true)
+			} else {
+				s.Rule = Rule{}
+				s.Checked = map[string]bool{}
+				s.ManualVersion = false
+				s.versionOptionsOpen = true
+			}
 			return
 		}
 		s.applyRecommendedVersion()
@@ -1200,7 +1205,7 @@ func radioDot(c *ui.Context, active bool) {
 }
 
 func (s *State) setVersionLanguage(lang core.SubtitleLanguage) {
-	s.versionOptionsOpen = true
+	s.versionOptionsOpen = !s.ChoosingGroup
 	if s.VersionLanguage == lang {
 		return
 	}
@@ -1211,7 +1216,7 @@ func (s *State) setVersionLanguage(lang core.SubtitleLanguage) {
 }
 
 func (s *State) setVersionPriority(priority versionPriority) {
-	s.versionOptionsOpen = true
+	s.versionOptionsOpen = !s.ChoosingGroup
 	s.VersionPriority = priority
 	s.ManualVersion = false
 	s.ShowAllVersions = false
@@ -1301,7 +1306,11 @@ func (s *State) focusedDetail(c *ui.Context, a Anime) {
 										s.focusedCard(c, func() {
 											var cancelBtn ui.Element
 											ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-												heading(c, "选择字幕组")
+												if s.comparingVersions() {
+													heading(c, "选择观看版本")
+												} else {
+													heading(c, "选择字幕组")
+												}
 												ui.Spacer(c)
 												if s.hasGroup() {
 													cancelBtn = compactQuiet(c, "cancel-choose-group", "返回", func() {
@@ -1411,7 +1420,7 @@ func (s *State) focusedGroupStrip(c *ui.Context) {
 	pal := colors(c)
 	ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
 		caption(c, "字幕组："+s.Groups[s.Group])
-		if len(s.Groups) > 1 {
+		if len(s.Groups) > 1 || (!s.TitleSetup && s.Rule.Version != nil) {
 			var btn ui.Element
 			btn = compactSecondary(c, "change-group", "更换", func() {
 				s.openDetailGroupPicker(btn.FocusVisible())
@@ -1421,19 +1430,76 @@ func (s *State) focusedGroupStrip(c *ui.Context) {
 	})
 }
 
+func (s *State) versionPreferencesBar(c *ui.Context, showPriority bool) {
+	ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
+		languages := []core.SubtitleLanguage{0, core.SubtitleSimplified, core.SubtitleTraditional}
+		ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+			caption(c, "字幕")
+			s.glidingSegmentedWithInput(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, false, func(index int, keyboard bool) {
+				s.setupPreferenceKeyboard = keyboard
+				s.setVersionLanguage(languages[index])
+			})
+		})
+		if showPriority {
+			activePriority := int(s.VersionPriority)
+			if s.ManualVersion {
+				activePriority = -1
+			}
+			ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				caption(c, "偏好")
+				s.glidingSegmentedWithInput(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, false, func(index int, keyboard bool) {
+					s.setupPreferenceKeyboard = keyboard
+					s.setVersionPriority(versionPriority(index))
+				})
+			})
+		}
+	})
+}
+
+func (s *State) versionTechnicalToggle(c *ui.Context) {
+	label := "查看版本技术信息"
+	if s.showVersionTechnical {
+		label = "收起版本技术信息"
+	}
+	s.disclosureToggle(c, "toggle-version-technical", label, label, s.showVersionTechnical, false, colors(c).accentInk, func() {
+		s.showVersionTechnical = !s.showVersionTechnical
+	}).AlignSelf(ui.Start)
+}
+
+func (s *State) titleRulesButton(c *ui.Context) {
+	var titleRulesBtn ui.Element
+	titleRulesBtn = compactQuiet(c, "switch-title-rules", "都不是想要的？按原标题自选", func() {
+		s.ChoosingGroup = false
+		s.versionOptionsOpen = true
+		s.switchVersionModeWithMotion(true, titleRulesBtn.FocusVisible())
+	}).TextColor(colors(c).accentInk)
+	s.consumeDetailStepFocus("version-return", titleRulesBtn)
+}
+
+func (s *State) matchingVersions(versions []versionOption) ([]int, map[string]int) {
+	if len(versions) == 0 {
+		return nil, nil
+	}
+	var matchingIndices []int
+	labels := make(map[string]int)
+	for index, option := range versions {
+		if versionMatchesLanguage(option, s.VersionLanguage) {
+			matchingIndices = append(matchingIndices, index)
+			labels[versionCoreLabel(option.ReleaseVersion)]++
+		}
+	}
+	return matchingIndices, labels
+}
+
 func (s *State) focusedVersionCard(c *ui.Context) {
 	pal := colors(c)
 	recommended := s.recommendedVersion()
+	matchingIndices, labels := s.matchingVersions(s.Versions)
 	selected := -1
-	var matchingIndices []int
-	labels := make(map[string]int)
-	for index, option := range s.Versions {
-		if versionMatchesLanguage(option, s.VersionLanguage) {
-			if s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion {
-				selected = index
-			}
-			matchingIndices = append(matchingIndices, index)
-			labels[versionCoreLabel(option.ReleaseVersion)]++
+	for _, i := range matchingIndices {
+		if s.Rule.Version != nil && *s.Rule.Version == s.Versions[i].ReleaseVersion {
+			selected = i
+			break
 		}
 	}
 	summary := selected >= 0 && !s.versionOptionsOpen
@@ -1442,13 +1508,9 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 			heading(c, "观看版本")
 			ui.Spacer(c)
 			s.focusedGroupStrip(c)
-			if selected >= 0 {
-				label := "调整版本"
-				if s.versionOptionsOpen {
-					label = "收起选项"
-				}
-				s.disclosureToggle(c, "version-options", label, label, s.versionOptionsOpen, false, pal.accentInk, func() {
-					s.versionOptionsOpen = !s.versionOptionsOpen
+			if selected >= 0 && s.versionOptionsOpen {
+				s.disclosureToggle(c, "version-options", "收起选项", "收起选项", true, false, pal.accentInk, func() {
+					s.versionOptionsOpen = false
 				}).MinHeight(buttonHeight(c))
 			}
 		})
@@ -1487,29 +1549,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 		motion.ownsSearchExits = true
 
 		if !singleUnified && len(s.Versions) > 0 {
-			ui.Row(c).Wrap().Gap(20).AlignItems(ui.Center).Children(func() {
-				languages := []core.SubtitleLanguage{0, core.SubtitleSimplified, core.SubtitleTraditional}
-				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-					caption(c, "字幕")
-					s.glidingSegmentedWithInput(c, "focused-language", "字幕", slices.Index(languages, s.VersionLanguage), []string{"不限", "简体", "繁体"}, false, func(index int, keyboard bool) {
-						s.setupPreferenceKeyboard = keyboard
-						s.setVersionLanguage(languages[index])
-					})
-				})
-				if len(matchingIndices) > 1 {
-					activePriority := int(s.VersionPriority)
-					if s.ManualVersion {
-						activePriority = -1
-					}
-					ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-						caption(c, "偏好")
-						s.glidingSegmentedWithInput(c, "focused-priority", "偏好", activePriority, []string{"画质", "兼容性", "省空间"}, false, func(index int, keyboard bool) {
-							s.setupPreferenceKeyboard = keyboard
-							s.setVersionPriority(versionPriority(index))
-						})
-					})
-				}
-			})
+			s.versionPreferencesBar(c, len(matchingIndices) > 1)
 		}
 
 		switch {
@@ -1533,12 +1573,6 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 					})
 					if alt := s.alternativeGroupWithLanguage(s.VersionLanguage); alt >= 0 {
 						compactSecondary(c, "switch-alt-group", fmt.Sprintf("切到「%s」（含%s）", s.Groups[alt], langText), func() { s.chooseGroup(alt) }).TextColor(pal.accentInk).BorderColor(pal.accent).Background(pal.accentWash)
-					}
-					if len(s.Groups) > 1 {
-						var openPickerBtn ui.Element
-						openPickerBtn = compactQuiet(c, "open-group-picker-empty", "更换字幕组", func() {
-							s.openDetailGroupPicker(openPickerBtn.FocusVisible())
-						}).TextColor(pal.accentInk)
 					}
 				})
 			})
@@ -1575,13 +1609,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 				}
 			}
 			if s.VersionPriority != preferCompatibility && hasHiddenDetails {
-				label := "查看版本技术信息"
-				if s.showVersionTechnical {
-					label = "收起版本技术信息"
-				}
-				s.disclosureToggle(c, "toggle-version-technical", label, label, s.showVersionTechnical, false, pal.accentInk, func() {
-					s.showVersionTechnical = !s.showVersionTechnical
-				}).AlignSelf(ui.Start)
+				s.versionTechnicalToggle(c)
 			}
 			if len(matchingIndices) > initialVersionLimit {
 				toggleLabel := fmt.Sprintf("展开更多版本（另有 %d 个）", len(matchingIndices)-initialVersionLimit)
@@ -1616,11 +1644,7 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 			}
 			ui.Spacer(c)
 			if len(s.Versions) > 0 {
-				var titleRulesBtn ui.Element
-				titleRulesBtn = compactQuiet(c, "switch-title-rules", "都不是想要的？按原标题自选", func() {
-					s.switchVersionModeWithMotion(true, titleRulesBtn.FocusVisible())
-				}).TextColor(pal.accentInk)
-				s.consumeDetailStepFocus("version-return", titleRulesBtn)
+				s.titleRulesButton(c)
 			}
 		})
 	})
@@ -1669,24 +1693,41 @@ func (s *State) versionCollisionWarning(c *ui.Context) {
 	s.applyReducedReveal(c, "version-collision-warning", warn)
 }
 
+type versionChoice struct {
+	key, groupName                              string
+	option                                      versionOption
+	active, recommended, ambiguous, previewOnly bool
+}
+
 func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, recommended, ambiguous bool) {
+	choice := versionChoice{
+		key: versionChoiceKey(option.ReleaseVersion), option: option, active: active,
+		recommended: recommended, ambiguous: ambiguous, previewOnly: s.HistoryPreviewOnly,
+	}
+	s.renderVersionChoice(c, &s.setupVersionMotion, choice, func(bool) {
+		s.pickVersion(option.ReleaseVersion, !recommended)
+	})
+}
+
+func (s *State) renderVersionChoice(c *ui.Context, motion *downloadListMotion, choice versionChoice, onPick func(bool)) {
+	option, active := choice.option, choice.active
 	pal := colors(c)
 	coreText := versionCoreLabel(option.ReleaseVersion)
 	techText := versionTechLabel(option.ReleaseVersion)
-	metrics := versionMetricsLabel(option, s.HistoryPreviewOnly)
-	accLabel := coreText + " · " + metrics
-	if techText != "" {
-		accLabel = versionLabel(option.ReleaseVersion) + " · " + metrics
+	metrics := versionMetricsLabel(option, choice.previewOnly)
+	accLabel := versionLabel(option.ReleaseVersion) + " · " + metrics
+	if choice.groupName != "" {
+		accLabel = choice.groupName + " · " + accLabel
 	}
-	if recommended {
+	if choice.recommended {
 		accLabel = "推荐 · " + accLabel
 	}
-	key := versionChoiceKey(option.ReleaseVersion)
+	key := choice.key
 	row := ui.Box(c.Key(key + "-row")).FillWidth()
-	if s.setupVersionMotion.duration == 0 {
+	if motion.duration == 0 {
 		row.Transition(reorderRowTransition(s.windowResized))
 	}
-	s.setupVersionMotion.capture(key, "", row, nil)
+	motion.capture(key, "", row, nil)
 	row.Children(func() {
 		btn := ui.ButtonBase(c.Key(key)).Label(accLabel).
 			Row().FillWidth().Gap(12).AlignItems(ui.Start).Padding(12, 16).Radius(radiusControl).
@@ -1696,13 +1737,20 @@ func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, re
 		} else if btn.Hovered() {
 			btn.BorderColor(pal.hoverLine).Background(pal.surfaceHover)
 		}
-		pick := func() { s.pickVersion(option.ReleaseVersion, !recommended) }
-		s.setupVersionMotion.bindAction(key, btn, pick)
+		pick := func() { onPick(btn.FocusVisible()) }
+		if choice.groupName != "" {
+			btn.Disabled(s.exclusiveBusy())
+			s.consumeDetailStepFocus("group-picker", btn)
+		}
+		motion.bindAction(key, btn, pick)
 		tactile(btn).Children(func() {
 			ui.Box(c).Padding(4, 0, 0, 0).Children(func() { radioDot(c, active) })
 			ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
 				ui.Row(c).Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
-					if recommended {
+					if choice.groupName != "" {
+						ui.Text(c, choice.groupName).FontSize(textSize(c, textBody)).FontWeight(600).TextColor(pal.ink)
+					}
+					if choice.recommended {
 						pillBg := pal.sunken
 						if active {
 							pillBg = pal.surface
@@ -1713,7 +1761,7 @@ func (s *State) versionChoiceRow(c *ui.Context, option versionOption, active, re
 					ui.Spacer(c)
 					tabular(caption(c, metrics))
 				})
-				if techText != "" && (s.showVersionTechnical || ambiguous || s.VersionPriority == preferCompatibility) {
+				if techText != "" && (s.showVersionTechnical || choice.ambiguous || s.VersionPriority == preferCompatibility) {
 					caption(c, techText)
 				}
 			})

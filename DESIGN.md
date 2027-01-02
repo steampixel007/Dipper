@@ -509,9 +509,11 @@ Every page obeys the rules above. What is specific to each:
    loaded detail, and followed anime also offer 进入剧集库. Back restores its
    reading position.
 2. **Choose and follow.** The anime title, release group and watch version lead
-   with unnumbered section headings (`观看版本`, `已播出的 N 集`). Version
-   choices show resolution, subtitle language, episode coverage and typical size
-   with tabular numerals. Encoding, container and similar technical fields
+   with unnumbered section headings (`观看版本`, `已播出的 N 集`). The summary
+   offers one `更换` action. Each recognized choice shows its subtitle group,
+   resolution, subtitle language, episode coverage and typical size with
+   tabular numerals. Picking a row returns to the summary with both the group
+   and version selected. Encoding, container and similar technical fields
    expand on request and appear immediately when needed to distinguish versions
    or assess playback compatibility. Download all aired episodes or follow
    future updates with one confirmation. The anchored footer sits flat on

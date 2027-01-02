@@ -439,8 +439,12 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   or HEVC/MKV-only groups, falls back gracefully when sizes are unknown, and
   warns when non-revision same-episode releases collide under one signature.
   The initial summary shows the selected version and its episode coverage.
-  调整版本 reveals language, priority, alternative versions and original-title
-  rules. Changing language or priority and using 查看全部语言 after a missing
+  更换 opens one searchable list of versions across subtitle groups, with
+  language and priority controls and access to original-title rules. Each
+  recognized row selects both the group and the version. Partial histories
+  show preview counts and preserve the chosen version when full history arrives.
+  Followed groups open their saved rules. Changing language or priority
+  and using 查看全部语言 after a missing
   language keep the options expanded. 收起选项 keeps the user's selection
   and any collision warning visible.
   Technical fields are disclosed on request, on compatibility priority,
