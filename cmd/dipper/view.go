@@ -1214,15 +1214,14 @@ func (s *State) browseCatalog(c *ui.Context, width float32, split bool) {
 				s.browseGridMotion.emptyFade(emptyHost)
 				emptyHost.Children(func() {
 					clearAction := func() {
-						if s.Day != -1 {
-							s.DayDirection = -1
-						} else {
-							s.DayDirection = 0
-						}
 						s.DayKeyboard = false
-						s.browseSearchChanged = strings.TrimSpace(s.Search) != ""
+						s.DayDirection = 0
+						s.browseSearchChanged = trimmedSearch != ""
+						if !s.browseSearchChanged && s.Day != -1 {
+							s.DayDirection = -1
+							s.Day = -1
+						}
 						s.Search = ""
-						s.Day = -1
 						s.resetBrowseScroll()
 					}
 					if trimmedSearch == "" {
@@ -1377,18 +1376,26 @@ func (s *State) browseToolbar(c *ui.Context, split bool) {
 	})
 }
 
+func (s *State) browseDay() int {
+	if strings.TrimSpace(s.Search) != "" {
+		return -1
+	}
+	return s.Day
+}
+
 func (s *State) browseDays(c *ui.Context) {
 	pal := colors(c)
+	searching := strings.TrimSpace(s.Search) != ""
 	bottomMargin := float32(24)
 	if textScale(c) > 1.5 {
 		bottomMargin = 16
 	}
 	ui.Row(c).Wrap().AlignItems(ui.Center).Gap(4).Margin(0, 0, bottomMargin, 0).Children(func() {
 		days := []int{-1, 1, 2, 3, 4, 5, 6, 0}
-		selected := slices.Index(days, s.Day)
+		selected := slices.Index(days, s.browseDay())
 		weekdays := ui.SegmentedBase(c.Key("weekday"), &selected, len(days))
 		weekdayKeyboard := weekdays.Track.FocusVisible()
-		weekdays.Track.Label("星期").Wrap().Shrink(1).MinWidth(0).Gap(4).Children(func() {
+		weekdays.Track.Label("星期").Wrap().Shrink(1).MinWidth(0).Gap(4).Disabled(searching).Children(func() {
 			var activeDay ui.Element
 			activeDayKey := ""
 			for index, label := range []string{"全部", "周一", "周二", "周三", "周四", "周五", "周六", "周日"} {
@@ -1429,7 +1436,7 @@ func (s *State) browseDays(c *ui.Context) {
 			s.resetBrowseScroll()
 		})
 		ui.Spacer(c)
-		if !s.isCurrentSeason() || s.Day != -1 || strings.TrimSpace(s.Search) != "" {
+		if !s.isCurrentSeason() || s.Day != -1 || searching {
 			var curBtn ui.Element
 			curBtn = compactQuiet(c, "current-season", "回到当季", func() {
 				s.SeasonKeyboard = curBtn.FocusVisible()
@@ -1517,7 +1524,7 @@ func (s *State) animeCard(c *ui.Context, a Anime, width float32) ui.Element {
 			if captureTitle {
 				motion.capturePosterPart(title, a.ID, titleFont)
 			}
-			if s.Day == -1 {
+			if s.browseDay() == -1 {
 				caption(c, dayName(a.Day))
 			}
 		})
@@ -4404,8 +4411,8 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 				sf.Focus()
 				s.focusSearch = false
 			}
-			if queued > 0 {
-				tabular(caption(c, fmt.Sprintf("%d 个下载任务", len(visible)))).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
+			if query != "" && len(visible) > 0 {
+				tabular(caption(c, fmt.Sprintf("%d 个匹配任务", len(visible)))).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 			}
 			ui.Spacer(c)
 			if queued > 0 && (active > 0 || resumable > 0) {
@@ -4994,19 +5001,10 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 						})
 					}
 					listMotion.measureViewport(dlScroll)
-					policyText := "全局上传上限 " + s.Upload + "；完成后" + s.seedStopRule() + "。"
-					policyBtn := ui.ButtonBase(c.Key("download-policy-link")).
-						Label(policyText).Tooltip("前往设置修改上传与分享限额").
-						Padding(4, 8, 4, 0).Radius(radiusSmall).AlignSelf(ui.Start).Cursor(ui.CursorPointer)
-					if policyBtn.Hovered() {
-						policyBtn.Background(pal.chrome)
-					}
-					tactile(policyBtn).Children(func() {
-						ui.Text(c, policyText).FontSize(textSize(c, textMeta)).FontWeight(400).LineHeight(1.5).TextColor(pal.muted)
-					}).OnClick(func() {
+					compactQuiet(c, "download-policy-link", "上传与分享设置", func() {
 						s.showAdvancedSettings, s.focusTransferSettings = true, true
 						s.enterPage("settings")
-					})
+					}).Padding(compactPaddingY, compactPaddingX, compactPaddingY, 0).AlignSelf(ui.Start).TextColor(pal.accentInk)
 				})
 			})
 		})
@@ -5162,6 +5160,7 @@ func (s *State) settings(c *ui.Context) {
 					}).Disabled(s.Busy || s.PickFolder == nil)
 				})
 			})
+			s.subtitlePreferenceSettings(c)
 			ui.Column(c.Key("settings-section-player")).FillWidth().Transition(s.panelPositionTransition(c)).Children(func() {
 				s.playerSettings(c)
 			})

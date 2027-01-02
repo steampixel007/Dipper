@@ -510,12 +510,15 @@ avoiding `DialogBase` teardown before exit transitions finish), and
 Every page obeys the rules above. What is specific to each:
 
 1. **Browse.** The season title, then the year, season, and search controls on
-   one wrapping row, then weekday tabs, then the poster grid. No hint strip. The
-   detail panel opens beside the grid, or as a dialog at narrow widths, with the
-   cover, title, update day, premiere date, follow state (with followed subtitle
-   group names), synopsis, available subtitle groups and external links; its
-   body scrolls on its own, its primary action reuses the loaded detail, and
-   followed anime also offer 进入剧集库. Back restores its reading position.
+   one wrapping row, then weekday tabs, then the poster grid. A title query
+   searches the full season. The weekday control shows `全部` and is disabled
+   until the query is cleared, when the previous weekday selection returns. No
+   hint strip. The detail panel opens beside the grid, or as a dialog at narrow
+   widths, with the cover, title, update day, premiere date, follow state (with
+   followed subtitle group names), synopsis, available subtitle groups and
+   external links. Its body scrolls on its own, its primary action reuses the
+   loaded detail, and followed anime also offer 进入剧集库. Back restores its
+   reading position.
 2. **Choose and follow.** The anime title, release group and watch version lead
    with unnumbered section headings (`观看版本`, `已播出的 N 集`). Version
    choices show resolution, subtitle language, episode coverage and typical size
@@ -554,15 +557,15 @@ Every page obeys the rules above. What is specific to each:
    effects. Each row's single primary transfer action (`暂停`, `继续`,
    `停止分享`, or `重试`) stays visible at rest while secondary row actions
    appear on intent.
-6. **Settings.** Appearance, download location, playback, notifications,
+6. **Settings.** Appearance, download location, subtitle language order, playback, notifications,
    window behavior and updates lead inside a `720 DIP` maximum-width column with
    standard left-label/value and right-action row alignment separated by subtle
    `line` hairlines between sibling rows. Advanced download parameters,
    trackers, source routes, upload/sharing and proxy settings expand together
    under 高级设置. Automatic player detection reports the result and makes
-   custom path editing optional. The download sharing-policy link reveals and
-   scrolls to the appropriate settings. Saved light, dark and system preferences
-   apply at once.
+   custom path editing optional. 上传与分享设置 below the download queue opens
+   the settings at the current upload limit and sharing rules. Saved light,
+   dark and system preferences apply at once.
 
 Close-window behavior keeps the existing ask, background or quit preference.
 Platform-specific close and activation behavior is not a visual decision.

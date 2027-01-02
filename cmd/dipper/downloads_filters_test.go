@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -67,6 +68,10 @@ func TestUIDownloadEmptySearchRetainsFilterContext(t *testing.T) {
 	s.DownloadFilter, s.DownloadSearch = downloadsStopped, "找不到"
 	tt := newTestUI(t, s.view, 1040, 720)
 	uiRequireText(t, tt, "没有匹配的下载", "全部 2", "下载中 0", "分享中 0", "已暂停 1", "失败 0", "已停止 1")
+	texts := tt.Texts()
+	if slices.Contains(texts, "0 个下载任务") || slices.Contains(texts, "0 个匹配任务") {
+		t.Error("empty search repeats its result count beside the search field")
+	}
 	uiClick(t, tt, "清除搜索")
 	if s.DownloadSearch != "" || s.DownloadFilter != downloadsStopped {
 		t.Fatalf("clear search changed context: search=%q filter=%d", s.DownloadSearch, s.DownloadFilter)
@@ -82,6 +87,30 @@ func TestUIDownloadEmptySearchRetainsFilterContext(t *testing.T) {
 	uiRequireText(t, tt, "暂停资源", "1 个下载任务，已暂停 1")
 	if tt.HasText("停止资源") {
 		t.Fatal("stopped resource belongs to paused filter")
+	}
+}
+
+func TestUIDownloadToolbarShowsOnlySearchMatchCount(t *testing.T) {
+	s := uiFixture(t, "downloads")
+	tt := newTestUI(t, s.view, 1320, 860)
+	texts := tt.Texts()
+	if slices.Contains(texts, "3 个下载任务") || slices.Contains(texts, "3 个匹配任务") {
+		t.Error("unfiltered queue repeats the total beside the search field")
+	}
+	uiRequireText(t, tt, "全部 3", "下载中 2")
+	uiClick(t, tt, "搜索下载")
+	tt.Type("720p")
+	uiRequireText(t, tt, "1 个匹配任务", "全部 3", "分享中 1")
+	uiClick(t, tt, "清空搜索")
+	texts = tt.Texts()
+	if slices.Contains(texts, "1 个匹配任务") || slices.Contains(texts, "3 个下载任务") || slices.Contains(texts, "3 个匹配任务") {
+		t.Error("clearing search did not remove the toolbar match count")
+	}
+	uiClick(t, tt, "分享中")
+	uiRequireText(t, tt, "分享中 1")
+	texts = tt.Texts()
+	if slices.Contains(texts, "1 个下载任务") || slices.Contains(texts, "1 个匹配任务") {
+		t.Error("status-only filter repeats the selected status count beside search")
 	}
 }
 

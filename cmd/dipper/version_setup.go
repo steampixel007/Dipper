@@ -29,6 +29,26 @@ type versionOption struct {
 	typicalBytes int64
 }
 
+type versionPreferences struct {
+	filter   core.SubtitleLanguage
+	priority versionPriority
+	order    subtitleLanguageOrder
+}
+
+type versionRanking struct {
+	versionPreferences
+	mainstreamMin int
+	preferredMin  int
+}
+
+func (s *State) versionPreferences() versionPreferences {
+	prefs := versionPreferences{filter: s.VersionLanguage, priority: s.VersionPriority}
+	if prefs.filter == core.SubtitleUnknown {
+		prefs.order = s.SubtitleLanguages
+	}
+	return prefs
+}
+
 type detailStep string
 
 const (
@@ -277,6 +297,24 @@ func mainstreamEpisodeThreshold(versions []versionOption, language core.Subtitle
 	return max(2, (maxEpisodes+1)/2)
 }
 
+func (order subtitleLanguageOrder) maxEpisodes(versions []versionOption) int {
+	maxEpisodes := 0
+	for _, option := range versions {
+		if !option.manualOnly && order.rank(option.Language) > 0 {
+			maxEpisodes = max(maxEpisodes, option.episodes)
+		}
+	}
+	return maxEpisodes
+}
+
+func (prefs versionPreferences) ranking(versions []versionOption) versionRanking {
+	rank := versionRanking{versionPreferences: prefs, mainstreamMin: mainstreamEpisodeThreshold(versions, prefs.filter)}
+	if prefs.order[0] != core.SubtitleUnknown {
+		rank.preferredMin = max(0, prefs.order.maxEpisodes(versions)-1)
+	}
+	return rank
+}
+
 func compatibilityScore(option versionOption) int {
 	score := 0
 	switch option.Container {
@@ -359,16 +397,36 @@ func codecCompressionRank(video string) int {
 	}
 }
 
-func compareVersionOptions(left, right versionOption, language core.SubtitleLanguage, priority versionPriority, mainstreamMin int) int {
+func (rank versionRanking) compare(left, right versionOption) int {
 	if left.manualOnly != right.manualOnly {
 		if left.manualOnly {
 			return -1
 		}
 		return 1
 	}
-	if mainstreamMin > 0 {
-		leftMain := left.episodes >= mainstreamMin
-		rightMain := right.episodes >= mainstreamMin
+	leftRank, rightRank := 0, 0
+	if rank.order[0] != core.SubtitleUnknown && !left.manualOnly {
+		leftRank, rightRank = rank.order.rank(left.Language), rank.order.rank(right.Language)
+	}
+	if leftRank > 0 || rightRank > 0 {
+		if leftRank == 0 || rightRank == 0 {
+			if leftRank > 0 {
+				return 1
+			}
+			return -1
+		}
+		leftClose := left.episodes >= rank.preferredMin
+		rightClose := right.episodes >= rank.preferredMin
+		if !leftClose || !rightClose {
+			if order := cmp.Compare(left.episodes, right.episodes); order != 0 {
+				return order
+			}
+		} else if order := cmp.Compare(leftRank, rightRank); order != 0 {
+			return order
+		}
+	} else if rank.mainstreamMin > 0 {
+		leftMain := left.episodes >= rank.mainstreamMin
+		rightMain := right.episodes >= rank.mainstreamMin
 		if leftMain != rightMain {
 			if leftMain {
 				return 1
@@ -376,9 +434,8 @@ func compareVersionOptions(left, right versionOption, language core.SubtitleLang
 			return -1
 		}
 	}
-	if language == core.SubtitleUnknown {
-		leftChinese := hasChineseSubtitles(left.Language)
-		rightChinese := hasChineseSubtitles(right.Language)
+	if leftRank == 0 && rightRank == 0 && rank.filter == core.SubtitleUnknown {
+		leftChinese, rightChinese := hasChineseSubtitles(left.Language), hasChineseSubtitles(right.Language)
 		if leftChinese != rightChinese {
 			if leftChinese {
 				return 1
@@ -386,7 +443,7 @@ func compareVersionOptions(left, right versionOption, language core.SubtitleLang
 			return -1
 		}
 	}
-	switch priority {
+	switch rank.priority {
 	case preferCompatibility:
 		if order := cmp.Compare(compatibilityScore(left), compatibilityScore(right)); order != 0 {
 			return order
@@ -425,41 +482,49 @@ func compareVersionOptions(left, right versionOption, language core.SubtitleLang
 	return cmp.Compare(left.count, right.count)
 }
 
-func recommendedVersionIn(versions []versionOption, language core.SubtitleLanguage, priority versionPriority) int {
-	mainstreamMin := mainstreamEpisodeThreshold(versions, language)
+func (rank versionRanking) recommended(versions []versionOption) int {
 	best := -1
 	for index, option := range versions {
-		if !versionMatchesLanguage(option, language) {
+		if !versionMatchesLanguage(option, rank.filter) {
 			continue
 		}
-		if best < 0 || compareVersionOptions(option, versions[best], language, priority, mainstreamMin) > 0 {
+		if best < 0 || rank.compare(option, versions[best]) > 0 {
 			best = index
 		}
 	}
 	return best
 }
 
-func (s *State) sortVersions() {
-	if len(s.Versions) <= 1 {
-		return
-	}
-	language, priority := s.VersionLanguage, s.VersionPriority
-	mainstreamMin := mainstreamEpisodeThreshold(s.Versions, language)
-	slices.SortStableFunc(s.Versions, func(left, right versionOption) int {
-		leftMatch := versionMatchesLanguage(left, language)
-		rightMatch := versionMatchesLanguage(right, language)
+func (rank versionRanking) sort(versions []versionOption) {
+	slices.SortStableFunc(versions, func(left, right versionOption) int {
+		leftMatch := versionMatchesLanguage(left, rank.filter)
+		rightMatch := versionMatchesLanguage(right, rank.filter)
 		if leftMatch != rightMatch {
 			if leftMatch {
 				return -1
 			}
 			return 1
 		}
-		return -compareVersionOptions(left, right, language, priority, mainstreamMin)
+		return -rank.compare(left, right)
 	})
 }
 
+func (s *State) sortVersions() {
+	if len(s.Versions) > 1 {
+		s.currentVersionRanking().sort(s.Versions)
+	}
+}
+
+func (s *State) currentVersionRanking() versionRanking {
+	rank := s.versionPreferences().ranking(s.Versions)
+	if rank.order == s.selectedGroupCoverage.order {
+		rank.preferredMin = max(rank.preferredMin, s.selectedGroupCoverage.minimum)
+	}
+	return rank
+}
+
 func (s *State) recommendedVersion() int {
-	return recommendedVersionIn(s.Versions, s.VersionLanguage, s.VersionPriority)
+	return s.currentVersionRanking().recommended(s.Versions)
 }
 
 func (s *State) applyRecommendedVersion() {
@@ -507,8 +572,7 @@ type groupPreviewEntry struct {
 	versions       []versionOption
 	sortedVersions []versionOption
 	sortedBestVer  int
-	sortedLang     core.SubtitleLanguage
-	sortedPrio     versionPriority
+	sortedRank     versionRanking
 	sortedReady    bool
 	episodeCount   int
 	collections    int
@@ -517,11 +581,16 @@ type groupPreviewEntry struct {
 	hashes         map[string]string
 }
 
+type subtitleCoverage struct {
+	order   subtitleLanguageOrder
+	minimum int
+}
+
 type bestDefaultGroupCache struct {
 	ready     bool
 	signature uint64
-	language  core.SubtitleLanguage
-	priority  versionPriority
+	prefs     versionPreferences
+	coverage  subtitleCoverage
 	result    int
 }
 
@@ -639,32 +708,25 @@ func (s *State) groupPreviewSortedVersions(index int) ([]versionOption, int) {
 	if len(data.versions) == 0 {
 		return nil, -1
 	}
-	lang, prio := s.VersionLanguage, s.VersionPriority
-	if data.sortedReady && data.sortedLang == lang && data.sortedPrio == prio {
+	prefs := s.versionPreferences()
+	rank := prefs.ranking(data.versions)
+	if cache := s.bestDefaultGroupCache; cache.ready && cache.result == index && cache.prefs == prefs {
+		rank.preferredMin = max(rank.preferredMin, cache.coverage.minimum)
+	}
+	if data.sortedReady && data.sortedRank == rank {
 		return data.sortedVersions, data.sortedBestVer
 	}
 	versions := slices.Clone(data.versions)
-	mainstreamMin := mainstreamEpisodeThreshold(versions, lang)
-	slices.SortStableFunc(versions, func(left, right versionOption) int {
-		lm, rm := versionMatchesLanguage(left, lang), versionMatchesLanguage(right, lang)
-		if lm != rm {
-			if lm {
-				return -1
-			}
-			return 1
-		}
-		return -compareVersionOptions(left, right, lang, prio, mainstreamMin)
-	})
-	bestVer := recommendedVersionIn(versions, lang, prio)
+	rank.sort(versions)
+	bestVer := rank.recommended(versions)
 	if bestVer < 0 {
-		bestVer = recommendedVersionIn(versions, core.SubtitleUnknown, prio)
+		bestVer = (versionPreferences{priority: prefs.priority}).ranking(versions).recommended(versions)
 	}
 	if index >= 0 && index < len(s.groupPreviewCache) && s.groupPreviewCache[index].ready {
 		entry := &s.groupPreviewCache[index]
 		entry.sortedVersions = versions
 		entry.sortedBestVer = bestVer
-		entry.sortedLang = lang
-		entry.sortedPrio = prio
+		entry.sortedRank = rank
 		entry.sortedReady = true
 	}
 	return versions, bestVer
@@ -706,7 +768,7 @@ func (s *State) allGroupsPreviewSignature() uint64 {
 	return hash
 }
 
-func (s *State) evaluateGroupCandidateFor(index int, language core.SubtitleLanguage, priority versionPriority) groupCandidate {
+func (s *State) evaluateGroupCandidate(index int, groupRank versionRanking) groupCandidate {
 	cand := groupCandidate{index: index}
 	if index < len(s.GroupCounts) {
 		cand.count = s.GroupCounts[index]
@@ -723,27 +785,32 @@ func (s *State) evaluateGroupCandidateFor(index int, language core.SubtitleLangu
 	data := s.groupPreviewData(index)
 	versions := data.versions
 	cand.hasVersions = len(versions) > 0
-	for _, option := range versions {
-		if language != core.SubtitleUnknown && option.Language&language != 0 {
-			cand.langTier = 2
-			break
+	prefs := groupRank.versionPreferences
+	if cand.hasVersions {
+		rank := prefs.ranking(versions)
+		rank.preferredMin = max(rank.preferredMin, groupRank.preferredMin)
+		best := rank.recommended(versions)
+		if best < 0 {
+			best = (versionPreferences{priority: prefs.priority}).ranking(versions).recommended(versions)
 		}
-		if hasChineseSubtitles(option.Language) && cand.langTier < 1 {
-			cand.langTier = 1
+		cand.bestOption = versions[best]
+		cand.bestEpisodes = cand.bestOption.episodes
+	}
+	if !cand.bestOption.manualOnly && prefs.order.rank(cand.bestOption.Language) > 0 {
+		cand.langTier = 2
+	} else {
+		for _, option := range versions {
+			if prefs.filter != core.SubtitleUnknown && versionMatchesLanguage(option, prefs.filter) {
+				cand.langTier = 2
+				break
+			}
+			if hasChineseSubtitles(option.Language) {
+				cand.langTier = 1
+			}
 		}
 	}
 	if cand.langTier == 0 && index < len(s.Groups) && isRawGroupName(s.Groups[index]) {
 		cand.rawPenalty = true
-	}
-	if cand.hasVersions {
-		lang := language
-		if recommendedVersionIn(versions, lang, priority) < 0 {
-			lang = core.SubtitleUnknown
-		}
-		if best := recommendedVersionIn(versions, lang, priority); best >= 0 {
-			cand.bestOption = versions[best]
-			cand.bestEpisodes = cand.bestOption.episodes
-		}
 	}
 	if cand.bestEpisodes == 0 {
 		cand.bestEpisodes = data.episodeCount
@@ -751,11 +818,7 @@ func (s *State) evaluateGroupCandidateFor(index int, language core.SubtitleLangu
 	return cand
 }
 
-func (s *State) evaluateGroupCandidate(index int) groupCandidate {
-	return s.evaluateGroupCandidateFor(index, s.VersionLanguage, s.VersionPriority)
-}
-
-func compareGroupCandidates(left, right groupCandidate, language core.SubtitleLanguage, priority versionPriority) int {
+func compareGroupCandidates(left, right groupCandidate, rank versionRanking) int {
 	if left.nonEmpty != right.nonEmpty {
 		if left.nonEmpty {
 			return 1
@@ -778,7 +841,7 @@ func compareGroupCandidates(left, right groupCandidate, language core.SubtitleLa
 		return -1
 	}
 	maxEp := max(left.bestEpisodes, right.bestEpisodes)
-	if maxEp >= 3 {
+	if maxEp >= 3 && (rank.order[0] == core.SubtitleUnknown || left.langTier < 2) {
 		threshold := max(2, (maxEp+1)/2)
 		leftMain, rightMain := left.bestEpisodes >= threshold, right.bestEpisodes >= threshold
 		if leftMain != rightMain {
@@ -789,7 +852,7 @@ func compareGroupCandidates(left, right groupCandidate, language core.SubtitleLa
 		}
 	}
 	if left.hasVersions && right.hasVersions {
-		if order := compareVersionOptions(left.bestOption, right.bestOption, language, priority, 0); order != 0 {
+		if order := rank.compare(left.bestOption, right.bestOption); order != 0 {
 			return order
 		}
 	}
@@ -810,14 +873,15 @@ func (s *State) bestDefaultGroup() int {
 		return -1
 	}
 	sig := s.allGroupsPreviewSignature()
+	prefs := s.versionPreferences()
 	if s.bestDefaultGroupCache.ready &&
 		s.bestDefaultGroupCache.signature == sig &&
-		s.bestDefaultGroupCache.language == s.VersionLanguage &&
-		s.bestDefaultGroupCache.priority == s.VersionPriority {
+		s.bestDefaultGroupCache.prefs == prefs {
 		return s.bestDefaultGroupCache.result
 	}
 	hasPreviews := slices.ContainsFunc(s.GroupPreviews, func(rows []source.Resource) bool { return len(rows) > 0 })
 	bestIndex := -1
+	rank := versionRanking{versionPreferences: prefs}
 	if !hasPreviews {
 		for index, count := range s.GroupCounts {
 			if index < len(s.GroupIDs) && s.GroupIDs[index] != "" && count >= 0 && (bestIndex < 0 || count > s.GroupCounts[bestIndex]) {
@@ -825,13 +889,20 @@ func (s *State) bestDefaultGroup() int {
 			}
 		}
 	} else {
+		if prefs.order[0] != core.SubtitleUnknown {
+			for index, id := range s.GroupIDs {
+				if id != "" && index < len(s.Groups) {
+					rank.preferredMin = max(rank.preferredMin, prefs.order.maxEpisodes(s.groupPreviewData(index).versions)-1)
+				}
+			}
+		}
 		var bestCand groupCandidate
 		for index := range s.Groups {
 			if index >= len(s.GroupIDs) || s.GroupIDs[index] == "" {
 				continue
 			}
-			cand := s.evaluateGroupCandidate(index)
-			if bestIndex < 0 || compareGroupCandidates(cand, bestCand, s.VersionLanguage, s.VersionPriority) > 0 {
+			cand := s.evaluateGroupCandidate(index, rank)
+			if bestIndex < 0 || compareGroupCandidates(cand, bestCand, rank) > 0 {
 				bestIndex = index
 				bestCand = cand
 			}
@@ -840,8 +911,8 @@ func (s *State) bestDefaultGroup() int {
 	s.bestDefaultGroupCache = bestDefaultGroupCache{
 		ready:     true,
 		signature: sig,
-		language:  s.VersionLanguage,
-		priority:  s.VersionPriority,
+		prefs:     prefs,
+		coverage:  subtitleCoverage{order: prefs.order, minimum: rank.preferredMin},
 		result:    bestIndex,
 	}
 	return bestIndex
@@ -861,15 +932,16 @@ func (s *State) alternativeGroupWithLanguage(language core.SubtitleLanguage) int
 	}
 	bestIndex := -1
 	var bestCand groupCandidate
+	rank := versionRanking{versionPreferences: versionPreferences{filter: language, priority: s.VersionPriority}}
 	for index := range s.Groups {
 		if index == s.Group || index >= len(s.GroupIDs) || s.GroupIDs[index] == "" {
 			continue
 		}
-		cand := s.evaluateGroupCandidateFor(index, language, s.VersionPriority)
+		cand := s.evaluateGroupCandidate(index, rank)
 		if cand.langTier < 2 {
 			continue
 		}
-		if bestIndex < 0 || compareGroupCandidates(cand, bestCand, language, s.VersionPriority) > 0 {
+		if bestIndex < 0 || compareGroupCandidates(cand, bestCand, rank) > 0 {
 			bestIndex = index
 			bestCand = cand
 		}

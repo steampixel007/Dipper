@@ -78,6 +78,7 @@ type preferences struct {
 	SoftwareAutoDownload   bool
 	SoftwareCheckedAt      time.Time
 	VersionLanguage        string
+	SubtitleLanguages      []string `json:",omitempty"`
 	VersionPriority        string
 	PlayerMode             string
 	PlayerPath             string
@@ -301,8 +302,9 @@ func (s *State) loadPreferences() error {
 	}
 	s.SourceRoute = s.sourceLabel(origin)
 	s.SavedVersionLanguage = parseVersionLanguagePref(pref.VersionLanguage)
+	s.SubtitleLanguages = parseSubtitleLanguageOrder(pref.SubtitleLanguages)
 	s.SavedVersionPriority = parseVersionPriorityPref(pref.VersionPriority)
-	s.VersionLanguage = s.SavedVersionLanguage
+	s.VersionLanguage = s.defaultVersionLanguage()
 	s.VersionPriority = s.SavedVersionPriority
 	s.PlayerMode = player.NormalizeMode(pref.PlayerMode)
 	s.PlayerPath = strings.TrimSpace(pref.PlayerPath)
@@ -349,6 +351,7 @@ func (s *State) savePreferences() error {
 		SoftwareAutoDownload:   s.SoftwareAutoDownload,
 		SoftwareCheckedAt:      s.SoftwareCheckedAt,
 		VersionLanguage:        versionLanguagePref(s.SavedVersionLanguage),
+		SubtitleLanguages:      s.SubtitleLanguages.names(false),
 		VersionPriority:        versionPriorityPref(s.SavedVersionPriority),
 		PlayerMode:             player.NormalizeMode(s.PlayerMode),
 		PlayerPath:             strings.TrimSpace(s.PlayerPath),
@@ -364,12 +367,21 @@ func (s *State) savePreferences() error {
 }
 
 func (s *State) saveVersionPreferences() {
-	s.SavedVersionLanguage = s.VersionLanguage
+	if s.SubtitleLanguages[0] == core.SubtitleUnknown {
+		s.SavedVersionLanguage = s.VersionLanguage
+	}
 	s.SavedVersionPriority = s.VersionPriority
 	if s.ConfigDir == "" {
 		return
 	}
 	_ = s.savePreferences()
+}
+
+func (s *State) defaultVersionLanguage() core.SubtitleLanguage {
+	if s.SubtitleLanguages[0] != core.SubtitleUnknown {
+		return core.SubtitleUnknown
+	}
+	return s.SavedVersionLanguage
 }
 
 func readPreferences(dir string) (preferences, error) {

@@ -133,6 +133,7 @@ type Saved struct {
 	SoftwareAutoDownload      bool
 	SoftwareCheckedAt         time.Time
 	SavedVersionLanguage      core.SubtitleLanguage
+	SubtitleLanguages         subtitleLanguageOrder
 	SavedVersionPriority      versionPriority
 	PlayerMode                string
 	PlayerPath                string
@@ -315,6 +316,8 @@ type State struct {
 	Versions                        []versionOption
 	VersionLanguage                 core.SubtitleLanguage
 	VersionPriority                 versionPriority
+	selectedGroupCoverage           subtitleCoverage
+	showSubtitleLanguageOrder       bool
 	ManualVersion                   bool
 	UnclassifiedCount               int
 	CollectionCount                 int

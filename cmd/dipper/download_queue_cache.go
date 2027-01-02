@@ -559,16 +559,17 @@ type browseCatalogCache struct {
 
 func (s *State) filteredCatalogSnapshot() ([]Anime, []string) {
 	trimmed := strings.TrimSpace(s.Search)
+	day := s.browseDay()
 	cache := s.browseCatalogCache
 	var sig uint64
 	useRevision := s.catalogContentRevision != 0 && len(s.catalogNormalizedTitles) == len(s.Catalog)
 	if useRevision {
-		if cache.ready && cache.revision == s.catalogContentRevision && cache.day == s.Day && cache.search == trimmed {
+		if cache.ready && cache.revision == s.catalogContentRevision && cache.day == day && cache.search == trimmed {
 			return cache.filtered, cache.filteredIDs
 		}
 	} else {
 		sig = browseCatalogSignature(s.Catalog)
-		if cache.ready && cache.signature == sig && cache.day == s.Day && cache.search == trimmed {
+		if cache.ready && cache.signature == sig && cache.day == day && cache.search == trimmed {
 			return cache.filtered, cache.filteredIDs
 		}
 		if len(s.catalogNormalizedTitles) != len(s.Catalog) || cache.normSignature != sig {
@@ -582,12 +583,12 @@ func (s *State) filteredCatalogSnapshot() ([]Anime, []string) {
 
 	query := normalize(trimmed)
 	var filtered []Anime
-	if s.Day < 0 && query == "" {
+	if day < 0 && query == "" {
 		filtered = s.Catalog
 	} else {
 		filtered = make([]Anime, 0, len(s.Catalog))
 		for i, a := range s.Catalog {
-			if s.Day >= 0 && a.Day != s.Day {
+			if day >= 0 && a.Day != day {
 				continue
 			}
 			if query != "" && !strings.Contains(s.catalogNormalizedTitles[i], query) {
@@ -602,7 +603,7 @@ func (s *State) filteredCatalogSnapshot() ([]Anime, []string) {
 	}
 	next := browseCatalogCache{
 		ready:         true,
-		day:           s.Day,
+		day:           day,
 		search:        trimmed,
 		filtered:      filtered,
 		filteredIDs:   filteredIDs,

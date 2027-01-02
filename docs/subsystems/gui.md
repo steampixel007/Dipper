@@ -439,8 +439,14 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   saved language and priority — and skips the `History` request completely when
   the selected group is not truncated. A truncated group renders its preview
   recommendation immediately while blocking submission until its full history
-  loads. Language and priority choices persist in `preferences.json` using ASCII
-  keys. Recommendation ranks mainstream episode-coverage versions ahead of
+  loads. Settings saves an ordered list of acceptable subtitle languages in
+  `preferences.json`. With an order set, new setups rank versions within one
+  episode of the best available coverage by that order. Each version uses its
+  own episode count and its highest-ranked subtitle language. Versions without
+  a listed language remain available, and the existing ranking provides a
+  fallback when no playable version matches. An explicit language filter takes
+  precedence for the current title. Version priority also persists using an
+  ASCII key. Recommendation ranks mainstream episode-coverage versions ahead of
   sparse one-off releases, grades compatibility without rejecting untagged MP4
   or HEVC/MKV-only groups, falls back gracefully when sizes are unknown, and
   warns when non-revision same-episode releases collide under one signature.
@@ -553,9 +559,10 @@ missing pending RSS releases), returning to the originating page on
 Back. Escape steps back from narrow drill-in or dismisses the overlay, and
 `Ctrl+K` / `⌘K` toggles it closed.
 The browse page uses MyGo's SearchField (`筛选本季番剧`): typing or clearing resets the
-catalog scroll to the top, the field has a built-in clear button, and an empty
-local search offers `去蜜柑全站搜索` beside `清除筛选` to jump straight into
-global search with the typed query.
+catalog scroll to the top. Nonblank queries match titles across the season and
+temporarily disable the weekday control. Both the field's built-in clear
+button and the no-results `清除筛选` action restore the selected weekday.
+The no-results state also offers `去蜜柑全站搜索` with the typed query.
 Year, season, and search share one band above a text-only weekday row.
 Season and weekday choices use MyGo segmented controls, so the
 poster grid keeps the visual weight; `browse_layout_test.go` pins that
@@ -596,8 +603,9 @@ binary path) and `更新提醒` (desktop completion notifications with per-anime
 The automatic player mode reports the detection result and expands path
 editing on request; the saved path retains its meaning in automatic mode.
 Advanced download parameters, trackers, source routes, transfer and proxy
-settings live under 高级设置. The download policy link opens this section and
-scrolls to 上传与分享.
+settings live under 高级设置. The 上传与分享设置 link below the download queue
+opens advanced settings and scrolls to 上传与分享, where the current upload
+limit and sharing rules are shown.
 Startup-completed downloads seed the baseline without firing notifications;
 clicking a live completion notification restores the window and opens that
 anime's episode library. Notification dispatch snapshots the cover URL on the UI
@@ -621,12 +629,14 @@ Paused and stopped transfers are never running marks: resource rows and
 download groups label them 已暂停 / 已停止, the follow card skips them when
 deciding 下载中, and the pause-all toggle counts only transfers that are
 actually running. The download filter resets its scroll on every filter
-change, including filters whose list renders empty. A SearchField beside the speed summary
-filters groups by anime title or release title, case/width-insensitive;
-typing resets the download scroll, and a search with no matches offers its own
-empty state with 清除搜索. Each anime group has a MyGo disclosure with
-session-only state, so a fresh start lists every group open. A closed group
-removes its download rows from keyboard navigation. Rows inside a group sort by episode
+change, including filters whose list renders empty. The queue toolbar's SearchField
+filters groups by anime title or release title, case/width-insensitive.
+Typing resets the download scroll. A search with results shows the matching
+task count beside the field. The status filters show queue-wide counts, and
+a search with no matches offers an empty state with 清除搜索. Each anime group
+has a MyGo disclosure with session-only state, so a fresh start lists every
+group open. A closed group removes its download rows from keyboard navigation.
+Rows inside a group sort by episode
 number like the resource preview — numeric ascending, releases without an
 episode last, ties keeping task order — so a season reads top to bottom. A row whose episode is known
 shows a 第 N 集 badge beside its transfer status.

@@ -189,9 +189,9 @@ func TestUXDownloadsLargeTextCanReachFirstTransfer(t *testing.T) {
 	if !ok || filters.H <= 0 {
 		t.Fatal("missing download filters")
 	}
-	footer, ok := tt.Find("全局上传上限 " + s.Upload + "；完成后" + s.seedStopRule() + "。")
+	footer, ok := tt.Find("上传与分享设置")
 	if !ok || footer.H <= 0 {
-		t.Fatal("missing transfer policy footer")
+		t.Fatal("missing transfer settings link")
 	}
 	top, bottom := filters.Y+filters.H+18, footer.Y-18
 	if bottom <= top {

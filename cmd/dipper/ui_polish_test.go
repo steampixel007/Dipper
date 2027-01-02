@@ -104,7 +104,7 @@ func TestUIBrowseDetailGroupChipOpensSelectedGroup(t *testing.T) {
 	}
 }
 
-func TestUIDownloadsDeduplicatesSharedFolderAndPolicyLinksToSettings(t *testing.T) {
+func TestUIDownloadsDeduplicatesSharedFolderAndLinksToTransferSettings(t *testing.T) {
 	s := uiFixture(t, "downloads")
 	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 
@@ -119,10 +119,14 @@ func TestUIDownloadsDeduplicatesSharedFolderAndPolicyLinksToSettings(t *testing.
 		t.Fatalf("shared folder appeared %d times, want 1 in group summary", occurrences)
 	}
 
-	policy := "全局上传上限 " + s.Upload + "；完成后" + s.seedStopRule() + "。"
-	uiClick(t, tt, policy)
+	for _, text := range tt.Texts() {
+		if strings.HasPrefix(text, "全局上传上限 ") {
+			t.Errorf("download footer still shows the transfer policy: %q", text)
+		}
+	}
+	uiClick(t, tt, "上传与分享设置")
 	if s.Page != "settings" {
-		t.Fatalf("clicking policy footer opened %q, want settings", s.Page)
+		t.Fatalf("clicking transfer settings opened %q, want settings", s.Page)
 	}
 	requireLayoutBound(t, tt, "上传与分享", 1320, 860)
 	requireLayoutBound(t, tt, "全局上传上限", 1320, 860)
