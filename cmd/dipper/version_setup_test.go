@@ -124,6 +124,23 @@ func TestChangeVersionAcrossGroups(t *testing.T) {
 	}
 }
 
+func TestFullHistoryKeepsManualVersionEpisodeFilter(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	rows := []source.Resource{
+		{ID: "a1", Title: "[甲组] 星海旅记 - 01 [1080p][CHS][AVC].mp4"},
+		{ID: "a1v2", Title: "[甲组] 星海旅记 - 01v2 [1080p][CHS][AVC].mp4"},
+		{ID: "a2", Title: "[甲组] 星海旅记 - 02 [1080p][CHS][AVC].mp4"},
+	}
+	s.setPreviewHistory(computeGroupPreviewEntry(rows[:2]))
+	s.pickVersion(s.Versions[0].ReleaseVersion, true)
+	s.toggleEpisodeFilter("01")
+	s.setHistory(rows)
+	if s.EpisodeFilter != "01" {
+		t.Fatalf("full history interrupted the episode comparison: filter = %q", s.EpisodeFilter)
+	}
+}
+
 func TestVersionSummaryKeepsChosenVersion(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Subscriptions, s.Downloads = nil, nil

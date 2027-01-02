@@ -269,7 +269,9 @@ func (s *State) setupVersionsFrom(preview *groupPreviewEntry) {
 			if slices.ContainsFunc(s.Versions, func(option versionOption) bool {
 				return option.ReleaseVersion == *s.Rule.Version
 			}) {
-				s.pickVersion(*s.Rule.Version, true)
+				s.OnlyMatches = true
+				s.Checked = map[string]bool{}
+				s.initSelection()
 			} else {
 				s.Rule = Rule{}
 				s.Checked = map[string]bool{}
