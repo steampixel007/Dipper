@@ -60,7 +60,8 @@ anime-to-download index to recalculate progress for affected follows. Changes
 to speed and progress update cached speed totals by the transfer delta and
 refresh sizes and ETAs for affected groups on the next queue read. Queue rows
 survive these ticks. Status and folder changes rebuild the grouping, while
-queue membership, failure state or task order changes also rebuild history.
+queue membership, failure state or task order changes also invalidate the
+cached download totals.
 Submission plans survive transfer updates until the task list, completion
 or failure state changes.
 Playback, marking and undo apply committed file and task changes in order,
@@ -82,7 +83,7 @@ Resource lookups use the current projection's hash and resource ID indexes,
 with resolved content identity taking precedence. Episode parsing is reused
 for unchanged release titles. Resource sorting, rule matching, collision counts,
 episode choices, submission plans, filtered following lists, download queue
-snapshots, download sidebar/speed/history aggregates, subscription follow-set
+snapshots, download sidebar counts and speed totals, subscription follow-set
 and failure counts, episode library projections (including duplicate-episode
 version labels and next-episode selection), browse catalog normalized titles and
 filtered views, subtitle-group preview summaries and alternative-language
@@ -121,8 +122,8 @@ snapshots UI state and runs `PlayableFiles` playlist assembly and player
 startup inside `runAction` off the UI thread, matching `playDownloadWithOptions`.
 
 Global search reuses its matching results until the query, active origin,
-season, remote results, catalog or followed anime change. Download queues,
-download history, and search result lists with at least 48 visible records use
+season, remote results, catalog or followed anime change. Download queues and
+search result lists with at least 48 visible records use
 keyed virtual rows to build the viewport and overscan (flattening large download
 queues into group header, group summary, and task rows), retaining focused rows
 as needed. Their scroll positions, keyboard selection, and row actions use the
@@ -271,8 +272,8 @@ keyboard Tab-reachable), revealed on pointer hover, `FocusWithin`, scrolling
 near the container's viewport edge, or active work (such as an open menu).
 Primary actions (`播放`) and failure recovery (`重试`) stay visible at rest.
 Single-level action menus (`cascading_menu.go`, shared by the episode library
-hero's `···` menu, episode row menus, download group menus, and download-history
-menus) share anchored corner unfolding, `MenuBase`
+hero's `···` menu, episode row menus, and download group menus) share anchored
+corner unfolding, `MenuBase`
 focus/keyboard handling, 25 ms staggered item fades, a sliding highlight
 (`Match`), direct handoff into the files and remove dialogs, and a 150 ms
 in-place exit fade in reduced motion (with no input or accessibility targets on
@@ -379,19 +380,8 @@ the existing handlers and confirmation dialog. Navigation counts, status
 counts, group totals, and search all use the same queue membership. The sharing
 filter excludes paused completed tasks, which belong under paused. A sharing
 task with zero current upload speed remains in the queue. When only finished
-tasks remain, the empty state points to 下载记录, a secondary history view on
-the downloads page. It lists every hidden finished task regardless of whether
-its subscription still exists and keeps its own scroll position; management
-uses the same file, playback, deletion, and redownload handlers as the queue and
-episode library. The back action restores the current queue, while entering the
-downloads page from navigation always returns to it. Within Downloads, `download_history_motion.go` paints one title between the
-queue entry and the history heading using their measured baselines while fading
-the outgoing body out across 0–30% and revealing the incoming body across
-45–100% with matching directional drift and mid-flight takeover. The count fades
-in place and uses the current queue layout on return. The real controls keep their layout
-and receive focus on navigation. If the entry disappears, return settles
-immediately and restores focus to the Downloads sidebar control. Reduced motion
-uses the existing `150 ms` in-place fade, and resizing settles directly.
+tasks remain, the empty state links to My Follows. Files kept after cancelling
+a follow remain in their download folder.
 Batch controls show the number of eligible tasks across the entire queue
 or the selected anime, including tasks hidden by search and filters.
 Batch pause includes queued tasks, which have their own 排队中 filter and badge.
@@ -413,9 +403,7 @@ manual address editor validated and deduplicated on Save. Edits take effect on
 Save.
 `downloads_active_test.go` covers visibility, counts, search, live completion,
 and retained library playback, including a later file in a batch and confirmed
-deletion or redownload through the library. `download_history_test.go` covers
-management after unsubscribing, cancellation, retained destinations on
-redownload, and selecting a later file without a follow.
+deletion or redownload through the library.
 
 Download sizes are projected from the stored raw byte count; legacy MB fields
 are used only when that count is absent. A group total is called known only
@@ -651,8 +639,8 @@ available in a collapsed group whenever it has eligible tasks. A failed pause
 is reported after the remaining tasks have been attempted. 批量删除 in the same
 header confirms the anime and the number of tasks in the current queue,
 including those hidden by search or a status filter. It deletes those tasks
-and their files using the single-task removal path. Tasks already in download
-history and tasks added after the prompt opened stay in place. The batch
+and their files using the single-task removal path. Tasks whose sharing has
+already ended and tasks added after the prompt opened stay in place. The batch
 continues after a failure and reports it when all attempts finish.
 New transfers share a fansub folder under the anime directory, and legacy
 transfers keep their saved hash directory.

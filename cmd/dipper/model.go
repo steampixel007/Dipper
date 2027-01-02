@@ -393,9 +393,6 @@ type State struct {
 	followGridMotion                gridContinuity
 	EpisodesScroll                  ui.ScrollState
 	DownloadScroll                  ui.ScrollState
-	DownloadHistory                 bool
-	DownloadHistoryScroll           ui.ScrollState
-	downloadHistoryList             ui.ListState
 	downloadQueueList               ui.ListState
 	SettingsScroll                  ui.ScrollState
 	settingsTitle                   scrollTitleMotion
@@ -405,7 +402,6 @@ type State struct {
 	lastRenderedPage                string
 	pageFadeStarted                 time.Time
 	revealFades                     map[string]revealFadeState
-	downloadHistoryNav              downloadHistoryNavigation
 	downloadDetailNav               downloadDetailNavigation
 	downloadDetailTitle             downloadDetailTitleMotion
 	followDetailNav                 followDetailNavigation

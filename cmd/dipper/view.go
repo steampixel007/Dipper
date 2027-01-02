@@ -445,7 +445,7 @@ func (s *State) view(c *ui.Context) {
 	defer s.syncCovers()
 	winW, winH := c.Size()
 	s.windowResized = s.lastWindowW > 0 && (winW != s.lastWindowW || winH != s.lastWindowH)
-	if s.Page != "downloads" || s.DownloadHistory {
+	if s.Page != "downloads" {
 		s.downloadListMotion = downloadListMotion{}
 	}
 	s.lastWindowW, s.lastWindowH = winW, winH
@@ -556,7 +556,6 @@ func (s *State) view(c *ui.Context) {
 	}
 	s.paintResourceTitle(c)
 	s.paintVersionHero(c)
-	s.paintDownloadHistoryTitle(c)
 	s.paintDownloadDetailTitle(c)
 	if !s.reducedMotion(c) {
 		s.wordMenu, s.wordMenuAnchor = rowMenuMotionState{}, ""
@@ -598,13 +597,13 @@ func (s *State) view(c *ui.Context) {
 		c.OnShortcut(primaryMod, ui.KeyK, func() {
 			s.openGlobalSearch("", ui.Rect{}, "sidebar-global-search", true, false)
 		})
-		if s.Page == "browse" || s.Page == "following" || (s.Page == "downloads" && !s.DownloadHistory) {
+		if s.Page == "browse" || s.Page == "following" || s.Page == "downloads" {
 			c.OnShortcut(primaryMod, ui.KeyF, func() { s.focusSearch = true })
 			if !c.FocusTakesText() {
 				c.OnShortcut(0, ui.KeySlash, func() { s.focusSearch = true })
 			}
 		}
-		if s.Page == "detail" || s.Page == "episodes" || (s.Page == "downloads" && s.DownloadHistory) {
+		if s.Page == "detail" || s.Page == "episodes" {
 			changingGroup := s.Page == "detail" && s.ChoosingGroup && s.hasGroup()
 			goBack := func() {
 				if changingGroup {
@@ -616,15 +615,11 @@ func (s *State) view(c *ui.Context) {
 					s.leaveDetail(true)
 				case "episodes":
 					s.leaveLibrary(true)
-				case "downloads":
-					if s.DownloadHistory {
-						s.closeDownloadHistory(true)
-					}
 				}
 			}
 			backMod, backKey := s.backShortcut()
 			c.OnShortcut(backMod, backKey, goBack)
-			if changingGroup || (s.Page == "episodes" && !s.LibraryMenuOpen) || (s.Page == "downloads" && s.DownloadHistory) {
+			if changingGroup || (s.Page == "episodes" && !s.LibraryMenuOpen) {
 				c.OnShortcut(0, ui.KeyEscape, goBack)
 			}
 		}
@@ -950,9 +945,6 @@ func (s *State) topbarScrollY() float32 {
 	case "following":
 		return s.FollowScroll.Y
 	case "downloads":
-		if s.DownloadHistory {
-			return s.DownloadHistoryScroll.Y
-		}
 		return s.DownloadScroll.Y
 	case "detail":
 		return s.ResourceScroll.Y
@@ -1015,15 +1007,6 @@ func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
 			}
 		}
 		return spec
-	case "downloads":
-		if s.DownloadHistory {
-			return topbarTitleSpec{
-				primary:       "下载 / 下载记录",
-				primaryKey:    "topbar-title-downloads-history",
-				primaryAlways: true,
-			}
-		}
-		return topbarTitleSpec{}
 	default:
 		return topbarTitleSpec{}
 	}
@@ -1602,12 +1585,6 @@ func sidebarPageOrder(page string) int {
 func (s *State) enterPage(page string) {
 	s.sidebarKeyboard = false
 	if page == "downloads" {
-		if s.Page == "downloads" && s.DownloadHistory {
-			s.closeDownloadHistory(false)
-			return
-		}
-		s.DownloadHistory = false
-		s.downloadHistoryNav = downloadHistoryNavigation{}
 		s.downloadFilterNav = downloadFilterNavigation{}
 	}
 	if page == "settings" {
@@ -1626,7 +1603,6 @@ func (s *State) enterPage(page string) {
 	} else {
 		s.pageNavDir = 0
 	}
-	s.downloadHistoryNav = downloadHistoryNavigation{}
 	s.downloadFilterNav = downloadFilterNavigation{}
 	s.detailStepNav = detailStepNavigation{}
 	s.wordPanel = wordPanelMotion{}
@@ -2978,7 +2954,6 @@ func (s *State) removeDialog(c *ui.Context) {
 	open := s.RemovePrompt
 	var measured measuredModalPanel
 	if strings.HasPrefix(s.removeDialogNav.triggerKey, "remove-") ||
-		strings.HasPrefix(s.removeDialogNav.triggerKey, downloadHistoryMenuPrefix) ||
 		strings.HasPrefix(s.removeDialogNav.triggerKey, episodeMenuPrefix) {
 		measured = measuredModalPanel{motion: &s.removePanelMotion, pointerDuration: panelMotion.Spring.Duration, keyboardDuration: libraryKeyboardMotion.Spring.Duration}
 	}
@@ -4026,15 +4001,6 @@ func (s *State) restoreDownloadDetailFocus(c *ui.Context, target, sidebar ui.Ele
 	}
 }
 
-type downloadHistoryNavigation struct {
-	dir          int
-	keyboard     bool
-	focusBack    bool
-	restoreFocus bool
-	fadeStarted  time.Time
-	title        downloadHistoryTitleMotion
-}
-
 type downloadFilterNavigation struct {
 	dir         int
 	keyboard    bool
@@ -4123,79 +4089,12 @@ func (s *State) selectDownloadFilter(filter DownloadFilter, keyboard bool) {
 
 func (s *State) fadeDownloadFilterSwitch(c *ui.Context, host ui.Element) {
 	nav := &s.downloadFilterNav
-	if s.Page != "downloads" || s.DownloadHistory {
+	if s.Page != "downloads" {
 		return
 	}
 	startNow := nav.fadePending
 	nav.fadePending = false
 	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active && (nav.disjoint || s.downloadListMotion.duration == 0) {
-		host.Opacity(opacity)
-	}
-}
-
-func (s *State) openDownloadHistory(keyboard, slide bool) {
-	dir := 0
-	if slide {
-		dir = 1
-	}
-	s.DownloadHistory = true
-	s.DownloadHistoryScroll = ui.ScrollState{}
-	s.downloadHistoryList = ui.ListState{}
-	s.downloadFilterNav = downloadFilterNavigation{}
-	title := s.downloadHistoryNav.title
-	title.begin(keyboard, slide)
-	s.downloadHistoryNav = downloadHistoryNavigation{
-		dir:       dir,
-		keyboard:  keyboard,
-		focusBack: true,
-		title:     title,
-	}
-}
-
-func (s *State) closeDownloadHistory(keyboard bool) {
-	if !s.DownloadHistory {
-		return
-	}
-	s.DownloadHistory = false
-	s.downloadFilterNav = downloadFilterNavigation{}
-	title := s.downloadHistoryNav.title
-	title.begin(keyboard, true)
-	s.downloadHistoryNav = downloadHistoryNavigation{
-		dir:          -1,
-		keyboard:     keyboard,
-		restoreFocus: true,
-		title:        title,
-	}
-}
-
-func (s *State) focusDownloadHistoryBack(back ui.Element) {
-	if s.downloadHistoryNav.focusBack && back.Valid() {
-		s.downloadHistoryNav.focusBack = false
-		back.Focus(ui.FocusOptions{PreventScroll: true})
-	}
-}
-
-func (s *State) restoreDownloadHistoryFocus(historyBtn, sidebar ui.Element) {
-	if !s.downloadHistoryNav.restoreFocus {
-		return
-	}
-	s.downloadHistoryNav.restoreFocus = false
-	target := sidebar
-	if historyBtn.Valid() {
-		target = historyBtn
-	}
-	if target.Valid() {
-		target.Focus(ui.FocusOptions{PreventScroll: true})
-	}
-}
-
-func (s *State) fadeDownloadHistoryNavigation(c *ui.Context, host ui.Element) {
-	nav := &s.downloadHistoryNav
-	if s.Page != "downloads" {
-		return
-	}
-	startNow := nav.fadeStarted.IsZero() && nav.dir != 0 && (nav.focusBack || nav.restoreFocus)
-	if opacity, active := s.stepReducedFade(c, &nav.fadeStarted, startNow, false); active {
 		host.Opacity(opacity)
 	}
 }
@@ -4242,58 +4141,16 @@ func downloadRowVersionSummary(d Download) string {
 }
 
 func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
-	nav := &s.downloadHistoryNav
-	if s.windowResized {
-		nav.dir = 0
-	}
-	nav.title.prepare(c, s.windowResized || s.reducedMotion(c))
 	pal := colors(c)
 	insetX := pageInsetX(c)
 	topPad, outerGap, groupGap := float32(36), float32(20), float32(40)
 	if textScale(c) > 1.5 {
-		if s.DownloadHistory {
-			topPad = 24
-		} else {
-			topPad, outerGap, groupGap = 16, 12, 24
-		}
+		topPad, outerGap, groupGap = 16, 12, 24
 	}
-	bodyDir := float32(nav.dir)
-	bodyTransition := downloadHistoryBodyTransition(bodyDir, nav.keyboard, s.reducedMotion(c), s.windowResized)
 	host := ui.Column(c.Key("downloads-view-host")).Grow(1).MinHeight(0).FillWidth().Padding(topPad, 0, 0).Gap(outerGap)
-	s.fadeDownloadHistoryNavigation(c, host)
 	host.Children(func() {
-		if s.DownloadHistory {
-			hidden := s.downloadStatsSnapshot().historyIndices
-			var backBtn ui.Element
-			defer func() {
-				rnav := &s.removeDialogNav
-				if strings.HasPrefix(rnav.triggerKey, downloadHistoryMenuPrefix) {
-					s.restoreModalDialogFocus(rnav, s.RemovePrompt, rnav.triggerKey, backBtn)
-				}
-			}()
-			motion := &s.downloadHistoryNav.title
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(16).Padding(0, insetX, 0).Children(func() {
-				title := pageTitle(c.Key("download-history-title"), downloadHistoryHeading).IgnoreInput(true)
-				motion.measureTitle(c, title, true, pal.ink)
-				ui.Spacer(c)
-				backBtn = compactQuiet(c, "download-history-back", "返回当前下载", func() {
-					s.closeDownloadHistory(backBtn.FocusVisible())
-				}).TextColor(pal.accentInk).Opacity(motion.bodyEnterOpacity())
-				s.applyBackKeyShortcuts(backBtn, true)
-				s.focusDownloadHistoryBack(backBtn)
-			})
-			bodyHost := ui.Box(c.Key("downloads-body-host")).Grow(1).MinHeight(0).FillWidth().Clip()
-			if !s.windowResized && !s.reducedMotion(c) && bodyDir != 0 {
-				bodyHost.ChildExit(ui.Motion{X: -12 * bodyDir})
-			}
-			bodyHost.Children(func() {
-				s.downloadHistoryBody(c, hidden, insetX, bodyTransition)
-			})
-			return
-		}
-		var historyBtn, returnDetailBtn, search ui.Element
+		var returnDetailBtn, search ui.Element
 		defer func() {
-			s.restoreDownloadHistoryFocus(historyBtn, sidebar)
 			s.restoreDownloadDetailFocus(c, returnDetailBtn, sidebar)
 			rnav := &s.removeDialogNav
 			if !s.RemovePrompt && rnav.restoreFocus && strings.HasPrefix(rnav.triggerKey, "remove-") && search.Valid() {
@@ -4302,71 +4159,26 @@ func (s *State) downloads(c *ui.Context, sidebar ui.Element) {
 			}
 		}()
 		queue := s.downloadQueueSnapshot(normalize(strings.TrimSpace(s.DownloadSearch)))
-		queued, finished := queue.queued, queue.finished
 		if s.DownloadFilterLast != s.DownloadFilter {
 			s.DownloadFilterLast = s.DownloadFilter
 			s.DownloadScroll = ui.ScrollState{}
 			s.downloadQueueList = ui.ListState{}
 		}
-		motion := &s.downloadHistoryNav.title
-		if finished == 0 {
-			motion.stop()
-		}
 		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(24).Padding(0, insetX, 0).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(12).Grow(1).Children(func() {
-				heading := pageTitle(c, "下载")
-				if motion.duration != 0 {
-					heading.Opacity(browseUnit((motion.progress - .5) / .5))
-				}
-				if finished > 0 {
-					btn := ui.ButtonBase(c.Key("download-history")).
-						Label(fmt.Sprintf("下载记录 %d", finished)).
-						Padding(compactPaddingY, compactPaddingX).
-						Radius(radiusSmall).
-						Gap(4).
-						AlignItems(ui.Center).
-						FontSize(textSize(c, textControl)).
-						FontWeight(500).
-						TextColor(pal.accentInk).
-						Cursor(ui.CursorPointer)
-					if btn.Hovered() {
-						btn.Background(pal.chrome)
-					}
-					if motion.duration == 0 {
-						tactile(btn)
-					} else {
-						btn.Transition(hoverTransition)
-					}
-					btn.Children(func() {
-						title := ui.Text(c.Key("download-history-title-src"), downloadHistoryHeading).SingleLine().IgnoreInput(true)
-						motion.measureTitle(c, title, false, pal.accentInk)
-						value := strconv.Itoa(finished)
-						count := tabular(ui.Text(c.Key("download-history-count"), value)).SingleLine()
-						motion.measureCount(c, count, value, pal.accentInk)
-					}).OnClick(func() {
-						s.openDownloadHistory(btn.FocusVisible(), true)
-					})
-					historyBtn = btn
-				}
-			})
-			speedOpacity := motion.bodyEnterOpacity()
-			ui.Column(c).Gap(4).Opacity(speedOpacity).Children(func() {
+			ui.Row(c).Grow(1).Children(func() { pageTitle(c, "下载") })
+			ui.Column(c).Gap(4).Children(func() {
 				caption(c, "总下载速度")
 				tabular(ui.Text(c, speedText(s.downloadSpeed(), false))).FontSize(textSize(c, textSection)).FontWeight(600).TextColor(pal.accentInk).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 			})
-			ui.Column(c).Gap(4).Opacity(speedOpacity).Children(func() {
+			ui.Column(c).Gap(4).Children(func() {
 				caption(c, "总上传速度")
 				tabular(ui.Text(c, speedText(s.uploadSpeed(), true))).FontSize(textSize(c, textSection)).FontWeight(600).TextColor(pal.ink).ContentTransition(ui.ContentTransition{Numeric: true, Animation: &contentMotion})
 			})
 		})
-		bodyHost := ui.Box(c.Key("downloads-body-host")).Grow(1).MinHeight(0).FillWidth().Clip()
-		if !s.windowResized && !s.reducedMotion(c) && bodyDir != 0 {
-			bodyHost.ChildExit(ui.Motion{X: -12 * bodyDir})
-		}
-		bodyHost.Children(func() {
-			s.downloadQueueBody(c, insetX, outerGap, groupGap, queue, bodyTransition, &returnDetailBtn, &search)
+		ui.Box(c.Key("downloads-body-host")).Grow(1).MinHeight(0).FillWidth().Clip().Children(func() {
+			s.downloadQueueBody(c, insetX, outerGap, groupGap, queue, &returnDetailBtn, &search)
 		})
-		s.downloadListMotion.paint(c, "download-list-motion", queued > 0)
+		s.downloadListMotion.paint(c, "download-list-motion", queue.queued > 0)
 	})
 }
 
@@ -4389,14 +4201,14 @@ func (s *State) batchButton(c *ui.Context, key, label string, action func()) ui.
 	return button.Disabled(s.Busy)
 }
 
-func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap float32, queue downloadQueueCache, bodyTransition ui.ElementTransition, returnDetailBtn, search *ui.Element) {
+func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap float32, queue downloadQueueCache, returnDetailBtn, search *ui.Element) {
 	pal := colors(c)
 	listMotion := &s.downloadListMotion
 	active, resumable, queued := queue.active, queue.resumable, queue.queued
 	winW, _ := c.Size()
 	availW := winW - sidebarWidth - insetX*2
 	summaryBesideTitle := availW >= 840
-	queueBody := ui.Column(c.Key("downloads-queue-body")).Fill().MinHeight(0).Padding(0, insetX, 20).Gap(outerGap).Transition(bodyTransition)
+	queueBody := ui.Column(c.Key("downloads-queue-body")).Fill().MinHeight(0).Padding(0, insetX, 20).Gap(outerGap)
 	queueBody.Children(func() {
 		query := queue.query
 		visible := queue.visible
@@ -4497,10 +4309,10 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 		}
 		listMotion.sync(c, s.viewFrame, filterQuery, s.downloadFilterNav.disjointGen, ids, searchDuration, reflowDuration, s.reducedMotion(c), s.windowResized)
 		if queued == 0 {
-			key, title, message, action := "downloads-idle-empty", "当前没有进行中的任务", "已结束的任务可在上方「下载记录」中查看。", "我的追番"
+			key, title, action := "downloads-idle-empty", "当前没有进行中的任务", "我的追番"
 			page := "following"
 			if len(s.Downloads) == 0 {
-				key, title, message, action = "downloads-empty", "还没有下载任务", "", "浏览番剧"
+				key, title, action = "downloads-empty", "还没有下载任务", "浏览番剧"
 				page = "browse"
 			}
 			otherKey := "downloads-empty"
@@ -4519,7 +4331,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 			listMotion.measureViewport(host)
 			listMotion.capture(key, "", host, nil)
 			host.Children(func() {
-				s.empty(c, title, message, action, func() { s.enterPage(page) })
+				s.empty(c, title, "", action, func() { s.enterPage(page) })
 			})
 			return
 		}
@@ -5011,116 +4823,7 @@ func (s *State) downloadQueueBody(c *ui.Context, insetX, outerGap, groupGap floa
 	})
 }
 
-const downloadHistoryMenuPrefix = "download-history-menu-"
-
 const virtualListThreshold = 48
-
-func (s *State) downloadHistoryBody(c *ui.Context, hidden []int, insetX float32, bodyTransition ui.ElementTransition) {
-	pal := colors(c)
-	motion := &s.downloadHistoryNav.title
-	histBody := ui.Box(c.Key("downloads-history-body")).Fill().MinHeight(0).Padding(0, insetX, 24).Transition(bodyTransition)
-	histBody.Children(func() {
-		if len(hidden) == 0 {
-			s.clearReducedReveal("download-history-list")
-			empty := func() {
-				var emptyBack ui.Element
-				emptyBack = s.empty(c, "还没有下载记录", "", "返回当前下载", func() {
-					s.closeDownloadHistory(emptyBack.FocusVisible())
-				})
-			}
-			if motion.duration != 0 {
-				ui.Column(c.Key("downloads-history-empty")).Grow(1).FillWidth().Children(empty)
-			} else {
-				s.listEmptyHost(c, "downloads-history-empty", "downloads-history-empty", true, empty)
-			}
-			return
-		}
-		s.clearReducedReveal("downloads-history-empty")
-		buildRow := func(c *ui.Context, pos int) {
-			idx := hidden[pos]
-			d := s.Downloads[idx]
-			if pos > 0 {
-				ui.Divider(c.Key("download-history-sep-" + d.ID)).Background(pal.line).Transition(reorderRowTransition(s.windowResized))
-			}
-			title := s.anime(d.AnimeID).Title
-			if title == "" {
-				title = d.Title
-			}
-			row := ui.Column(c.Key("download-history-"+d.ID)).Padding(16, 12).Gap(8).Radius(radiusControl).Transition(reorderRowTransition(s.windowResized))
-			menuOpen := ui.Local(row, rowMenuOpenKey{}, func() bool { return false })
-			if row.Hovered() || *menuOpen {
-				row.Background(pal.chrome)
-			}
-			row.Children(func() {
-				ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-					heading(c, title)
-					if label := releaseLabel(d.Episode, d.Title); label != "" {
-						caption(c, label)
-					}
-					ui.Spacer(c)
-					busy := s.taskBusy(d.ID)
-					menuKey := downloadHistoryMenuPrefix + d.ID
-					var menuTrigger ui.Element
-					menuTrigger = s.compactRowActionMenu(
-						c,
-						menuKey,
-						"管理",
-						"下载记录操作 "+d.ID,
-						menuOpen,
-						busy,
-						ui.AnchorBottomEnd,
-						ui.AnchorTopEnd,
-						[]cascadingMenuItem{
-							{Key: "files", Label: "查看文件", Disabled: busy, ActionFrom: func(item ui.Element) {
-								s.beginModalDialog(&s.filesDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
-								s.openFiles(idx)
-							}},
-							{Key: "play", Label: "播放", Disabled: busy, Action: func() { s.playDownload(idx) }},
-							{Key: "open-folder", Label: "打开文件夹", Disabled: busy || s.OpenFolder == nil || d.Folder == "", Action: func() { s.OpenFolder(d.Folder) }},
-							{Key: "remove-divider", Separator: true},
-							{Key: "remove", Label: "删除或重新下载", Disabled: s.Busy, Danger: true, ActionFrom: func(item ui.Element) {
-								s.beginModalDialog(&s.removeDialogNav, menuKey, item.Bounds(), item.FocusVisible() || menuTrigger.FocusVisible())
-								s.RemovePrompt, s.RemoveID = true, d.ID
-							}},
-						},
-						true,
-					)
-					s.trackFilesPanelTrigger(menuKey, menuTrigger)
-					s.restoreModalDialogFocus(&s.filesDialogNav, s.FilesOpen, menuKey, menuTrigger)
-					if s.removeDialogNav.triggerKey == menuKey && menuTrigger.InView() && !menuTrigger.IsDisabled() {
-						s.removePanelMotion.returnTo = menuTrigger.Bounds()
-						s.restoreModalDialogFocus(&s.removeDialogNav, s.RemovePrompt, menuKey, menuTrigger)
-					}
-				})
-				mono(ui.Text(c, d.Title)).SingleLine().Tooltip(d.Title).FontSize(textSize(c, textMeta)).TextColor(pal.muted).LineHeight(1.5).FillWidth().MinWidth(0)
-				tabular(caption(c, fmt.Sprintf("已完成 %s，分享已结束", byteSizeText(sizeBytes(d.Bytes, d.MB)))))
-				mono(caption(c, "保存位置："+d.Folder))
-			})
-		}
-		var histScroll ui.Element
-		if len(hidden) >= virtualListThreshold {
-			histScroll = ui.List(c.Key("download-history-list"), &s.downloadHistoryList, len(hidden)).
-				TrackScroll(&s.DownloadHistoryScroll).Grow(1).MinHeight(0).
-				ItemKey(func(pos int) any { return s.Downloads[hidden[pos]].ID })
-			histScroll.Rows(func(row ui.ListRow) {
-				ui.Column(row.Context).Gap(0).FillWidth().Children(func() { buildRow(row.Context, row.Index) })
-			})
-		} else {
-			histScroll = ui.Scroll(c.Key("download-history-list")).TrackScroll(&s.DownloadHistoryScroll).Grow(1).MinHeight(0)
-			histScroll.Children(func() {
-				ui.Column(c).Gap(0).Children(func() {
-					for pos := range hidden {
-						buildRow(c, pos)
-					}
-				})
-			})
-		}
-		if motion.duration == 0 {
-			histScroll.Transition(s.listBodyTransition(c, true))
-			s.applyReducedReveal(c, "download-history-list", histScroll)
-		}
-	})
-}
 
 func (s *State) settings(c *ui.Context) {
 	pal := colors(c)

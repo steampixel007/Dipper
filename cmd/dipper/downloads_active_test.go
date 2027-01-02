@@ -43,6 +43,12 @@ func TestUIDownloadsHideFinishedSharing(t *testing.T) {
 			}
 			if !scenario.visible {
 				uiRequireText(t, tt, "当前没有进行中的任务", "我的追番")
+				if tt.HasText("已结束的任务可在上方「下载记录」中查看。") {
+					t.Error("empty queue points to download history")
+				}
+				if _, ok := tt.Find("下载记录 1"); ok {
+					t.Error("empty queue still offers download history")
+				}
 				uiClick(t, tt, "我的追番")
 				if s.Page != "following" {
 					t.Fatalf("finished downloads did not lead to follows: page=%q", s.Page)
@@ -61,6 +67,9 @@ func TestUIDownloadsFinishedSharingDoesNotLeakIntoSearchOrCounts(t *testing.T) {
 	}
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "2", "全部 2", "下载中 1", "分享中 1", "2 个下载任务，下载中 1，分享中 1")
+	if _, ok := tt.Find("下载记录 1"); ok {
+		t.Error("active queue still offers download history")
+	}
 	if !slices.Contains(tt.Texts(), "2") || slices.Contains(tt.Texts(), "3") {
 		t.Fatal("navigation count does not match the queue")
 	}

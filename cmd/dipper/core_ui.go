@@ -531,7 +531,7 @@ func sameTransferOrder(previous, current []downloader.Snapshot) bool {
 func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 	previous := s.projectedSnapshots
 	sameOrder := sameTransferOrder(previous, snapshots)
-	watchChanged, completionChanged, historyChanged := !sameOrder, !sameOrder, !sameOrder
+	watchChanged, completionChanged, queueStatsChanged := !sameOrder, !sameOrder, !sameOrder
 	queueChanged := false
 	var changedAnime map[string]bool
 	if sameOrder {
@@ -561,7 +561,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 			if old.DownSpeed != current.DownSpeed || old.UpSpeed != current.UpSpeed {
 				s.downloadStatsCache.updateSpeeds(old, current)
 			}
-			historyChanged = historyChanged || old.Failed != current.Failed || downloadInQueue(old) != downloadInQueue(current)
+			queueStatsChanged = queueStatsChanged || old.Failed != current.Failed || downloadInQueue(old) != downloadInQueue(current)
 			watchChanged = watchChanged || completedChanged
 			completionChanged = completionChanged || watchChanged || old.Failed != current.Failed
 		}
@@ -590,7 +590,7 @@ func (s *State) projectTransfers(snapshots []downloader.Snapshot) {
 		s.resourceListCache.planReady = false
 		s.observeDownloadCompletions(s.Downloads)
 	}
-	if historyChanged {
+	if queueStatsChanged {
 		s.invalidateDownloadQueueCache()
 	} else if queueChanged {
 		s.invalidateDownloadQueueRows()
