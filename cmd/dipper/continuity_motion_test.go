@@ -188,11 +188,15 @@ func TestUIVersionEditSegmentsGlide(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ReduceEffects = false
 	s.Editing = true
+	s.EditID = s.Subscriptions[0].ID
 	s.VersionSetup = true
 	s.TitleSetup = false
 	s.Backfill = false
 	s.ViewResources = false
 	s.setupVersions()
+	s.Rule = Rule{Version: &s.Versions[0].ReleaseVersion, VersionFormat: core.CurrentReleaseVersionFormat}
+	s.TitleSetup = false
+	s.ChoosingGroup = true
 
 	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(350 * time.Millisecond)
@@ -224,8 +228,8 @@ func TestUISuggestedWordSegmentsGlide(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ReduceEffects = false
 	s.VersionSetup = false
-	s.Backfill = false
-	s.ViewResources = false
+	s.Backfill = true
+	s.ViewResources = true
 	s.Suggestions = true
 	s.SuggestedResource = s.ResourceList[0]
 
@@ -943,8 +947,8 @@ func TestUIWordPopoverContinuity(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.ReduceEffects = false
 	s.VersionSetup = false
-	s.Backfill = false
-	s.ViewResources = false
+	s.Backfill = true
+	s.ViewResources = true
 	tt := newTestUI(t, s.view, 1320, 860)
 	tt.Advance(350 * time.Millisecond)
 
@@ -4826,8 +4830,8 @@ func TestUICascadingMenuAndWordPopoverReducedMotionAndFocus(t *testing.T) {
 	t.Run("word_popover_reduced_motion_150ms_fade_and_escape_focus_return", func(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.VersionSetup = false
-		s.ViewResources = false
-		s.Backfill = false
+		s.ViewResources = true
+		s.Backfill = true
 		s.ChoosingGroup = false
 		s.ReduceEffects = false
 		s.ResourceList = []Resource{
@@ -6839,15 +6843,17 @@ func TestUILibraryWatchedAndCheckErrorContinuity(t *testing.T) {
 	})
 }
 
-func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
+func TestUIEditDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
 	newEditDetailState := func(t *testing.T, title string) *State {
 		t.Helper()
 		s := uiFixture(t, "detail")
 		s.ReduceEffects = false
 		s.Editing = true
-		s.VersionSetup = false
+		s.EditID = s.Subscriptions[0].ID
+		s.VersionSetup = true
 		s.ViewResources = false
 		s.Backfill = false
+		s.ShowEpisodeDetails = true
 		a := s.anime(s.AnimeID)
 		a.Title = title
 		s.KnownAnime[a.ID] = a
@@ -6858,22 +6864,27 @@ func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
 		}
 		var rows []Resource
 		for i := 1; i <= 14; i++ {
-			rows = append(rows, Resource{ID: fmt.Sprintf("edit-res-%d", i), Title: fmt.Sprintf("[测试组] %s - %02d [1080p]", title, i), Episode: fmt.Sprintf("%02d", i), MB: 400})
+			rows = append(rows, Resource{ID: fmt.Sprintf("edit-res-%d", i), Title: fmt.Sprintf("[测试组] %s - %02d [1080p][简体]", title, i), Episode: fmt.Sprintf("%02d", i), MB: 400})
 		}
 		s.ResourceList = rows
+		s.setupVersions()
+		if len(s.Versions) > 0 {
+			s.Rule = Rule{Version: &s.Versions[0].ReleaseVersion, VersionFormat: core.CurrentReleaseVersionFormat}
+			s.TitleSetup = false
+		}
 		return s
 	}
 
 	t.Run("long_wrapped_title_flies_between_page_heading_and_topbar_both_directions", func(t *testing.T) {
-		longTitle := "经典编辑订阅详情页超长折行番剧标题测试用于验证单一标题连续吸顶与回滚"
+		longTitle := "统一编辑订阅详情页超长折行番剧标题测试用于验证单一标题连续吸顶与回滚"
 		s := newEditDetailState(t, longTitle)
 		tt := newTestUI(t, s.view, 1280, 820)
 		tt.Advance(350 * time.Millisecond)
 		tt.Frame()
 
 		m := &s.resourceTitle
-		if !m.active || m.page != "detail-edit" {
-			t.Fatalf("expected resourceTitleMotion active for classic detail-edit, got active=%v page=%q", m.active, m.page)
+		if !m.active || m.page != "version" {
+			t.Fatalf("expected resourceTitleMotion active for unified edit detail, got active=%v page=%q", m.active, m.page)
 		}
 		if m.progress != 0 || m.pageOpacity != 1 || m.barOpacity != 0 {
 			t.Fatalf("expected resting scroll state progress=0 pageOpacity=1 barOpacity=0, got progress=%.2f page=%.2f bar=%.2f", m.progress, m.pageOpacity, m.barOpacity)
@@ -6915,12 +6926,13 @@ func TestUIClassicDetailScrollTitleContinuousTopbarHandoff(t *testing.T) {
 		s := newEditDetailState(t, "短标题补下测试")
 		s.Editing = false
 		s.Backfill = true
+		s.ViewResources = true
 		s.Appearance = appearanceDark
 		tt := ui.NewTesterWith(s.view, 1180, 780, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 
 		m := &s.resourceTitle
-		if !m.active || m.page != "detail-edit" {
-			t.Fatalf("expected active detail-edit title motion at 200%% text scale, got active=%v page=%q", m.active, m.page)
+		if !m.active || m.page != "detail" {
+			t.Fatalf("expected active detail title motion at 200%% text scale, got active=%v page=%q", m.active, m.page)
 		}
 		s.ResourceScroll.Y = 140
 		tt.Frame()
@@ -7252,14 +7264,15 @@ func TestUIVersionAndTitleSetupInlineDisclosuresAndChipFlight(t *testing.T) {
 	})
 }
 
-func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
-	newClassicDetailState := func(t *testing.T) *State {
+func TestUIUnifiedEditAndResourceFilterContinuity(t *testing.T) {
+	newEditDetailState := func(t *testing.T) *State {
 		t.Helper()
 		s := uiFixture(t, "detail")
 		s.ReduceEffects = false
-		s.VersionSetup = false
+		s.VersionSetup = true
 		s.ViewResources = false
 		s.Editing = true
+		s.EditID = s.Subscriptions[0].ID
 		s.Backfill = false
 		s.ChoosingGroup = false
 		s.Suggestions = false
@@ -7271,7 +7284,7 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		s.GroupIDs = []string{"g-kitauji", "g-nekomoe", "g-huanying"}
 		s.GroupCounts = []int{4, 4, 4}
 		s.Group = 0
-		s.Rule = Rule{All: []string{"1080p"}}
+		s.Subscriptions = []Subscription{{ID: s.EditID, AnimeID: s.AnimeID, GroupID: "g-kitauji", GroupName: "北宇治字幕组"}}
 		s.ResourceList = []Resource{
 			{
 				ID:        "res-ep1-a",
@@ -7306,6 +7319,9 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 				Tokens:    []string{"720p", "AVC", "简日"},
 			},
 		}
+		s.setupVersions()
+		s.Rule = Rule{Version: &s.Versions[0].ReleaseVersion, VersionFormat: core.CurrentReleaseVersionFormat}
+		s.TitleSetup = false
 		return s
 	}
 
@@ -7316,158 +7332,85 @@ func TestUIClassicSplitDetailPaneAndResourceFilterContinuity(t *testing.T) {
 		}
 	}
 
-	t.Run("split_pane_group_picker_suggestions_version_mode_and_resource_flip", func(t *testing.T) {
-		s := newClassicDetailState(t)
+	t.Run("unified_edit_picker_title_mode_and_resource_filter_continuity", func(t *testing.T) {
+		s := newEditDetailState(t)
 		tt := newTestUI(t, s.view, 1280, 960)
 		tt.Advance(350 * time.Millisecond)
 
-		// 1. Opening inline group picker collapses smoothly inside the left pane and moves focus to 搜索字幕组.
+		// 1. Opening unified picker in edit mode moves focus into 搜索字幕组 and returns focus to 更换.
 		clickNow(t, tt, "更换")
 		if !tt.Focused("搜索字幕组") {
-			t.Fatalf("opening classic detail groupPicker did not focus 搜索字幕组")
+			t.Fatalf("opening unified edit picker did not focus 搜索字幕组")
 		}
-		tt.Advance(50 * time.Millisecond)
-		midPicker := cloneImage(tt.Image())
 		tt.Advance(320 * time.Millisecond)
-		settledPicker := cloneImage(tt.Image())
-		pickerBox := requireLayoutBound(t, tt, "搜索字幕组", 1280, 960)
-		leftPane := ui.Rect{X: 0, Y: pickerBox.Y - 12, W: 304, H: 240}
-		if diffs := countDiffPixels(midPicker, settledPicker, leftPane, 14); diffs < 60 {
-			t.Fatalf("expected classic detail groupPicker to unfold smoothly inside left pane, got only %d diff pixels", diffs)
-		}
-		// Selecting the group closes picker and restores focus back to 更换.
-		clickNow(t, tt, "北宇治字幕组")
+		clickNow(t, tt, "返回")
 		tt.Advance(320 * time.Millisecond)
 		if s.ChoosingGroup || !tt.Focused("更换") {
-			t.Fatalf("selecting group did not close picker and restore focus to 更换: choosing=%v focused=%v", s.ChoosingGroup, tt.Focused("更换"))
+			t.Fatalf("closing edit picker did not restore focus to 更换: choosing=%v focused=%v", s.ChoosingGroup, tt.Focused("更换"))
 		}
 
-		// 2. Classic split-pane resource list runs resourceListMotion clipped to the right pane.
+		// 2. Switching to original-title mode and returning stays inside unified single-column setup.
+		clickNow(t, tt, "更换")
+		tt.Advance(320 * time.Millisecond)
+		clickNow(t, tt, "都不是想要的？按原标题自选")
+		tt.Advance(320 * time.Millisecond)
+		if !s.TitleSetup {
+			t.Fatalf("expected TitleSetup enabled after clicking 按原标题自选")
+		}
+		clickNow(t, tt, "← 返回版本推荐")
+		tt.Advance(320 * time.Millisecond)
+		if s.TitleSetup {
+			t.Fatalf("expected 返回版本推荐 to leave TitleSetup")
+		}
+
+		// 3. ViewResources resource list runs resourceListMotion and keyboard toggle timing.
+		s.Editing = false
+		s.Backfill = true
+		s.ViewResources = true
+		s.VersionSetup = false
+		s.Rule = Rule{All: []string{"1080p"}}
+		tt.Frame()
+		tt.Advance(350 * time.Millisecond)
+
 		m := &s.resourceListMotion
 		clickNow(t, tt, "只看匹配")
 		if m.duration != gridSearchDuration {
-			t.Fatalf("classic split pointer 只看匹配 duration = %v, want %v", m.duration, gridSearchDuration)
-		}
-		if m.viewport.X < 280 || m.viewport.W <= 0 {
-			t.Fatalf("expected split resourceListMotion viewport strictly in right pane (X>=280), got %+v", m.viewport)
+			t.Fatalf("ViewResources pointer 只看匹配 duration = %v, want %v", m.duration, gridSearchDuration)
 		}
 		tt.Advance(80 * time.Millisecond)
 		tt.Frame()
 		midShown := m.shown.pieces["res-ep1-a"]
 		if !browseRectVisible(midShown.box) {
-			t.Fatalf("expected retained resource row res-ep1-a painted during split filter transition, got %+v", midShown.box)
+			t.Fatalf("expected retained resource row res-ep1-a painted during filter transition, got %+v", midShown.box)
 		}
-		// Mid-flight reverse retargets from current frame.
 		clickNow(t, tt, "只看匹配")
 		if m.duration != gridSearchDuration {
 			t.Fatalf("mid-flight reverse 只看匹配 did not restart motion: duration=%v", m.duration)
 		}
 		tt.Advance(320 * time.Millisecond)
-
-		// Keyboard toggle on 只看匹配 uses 180ms.
-		for steps := 0; steps < 35 && !tt.Focused("只看匹配"); steps++ {
-			tt.Key(0, ui.KeyTab)
-		}
-		if !tt.Focused("只看匹配") {
-			t.Fatalf("could not Tab to 只看匹配 in classic split detail")
-		}
-		tt.Key(0, ui.KeySpace)
-		if m.duration != gridKeyboardReflowDuration {
-			t.Fatalf("classic split keyboard 只看匹配 duration = %v, want %v", m.duration, gridKeyboardReflowDuration)
-		}
-		tt.Advance(320 * time.Millisecond)
-		// Restore OnlyMatches = true and test EpisodeFilter motion.
-		s.OnlyMatches = true
-		tt.Frame()
-		tt.Advance(320 * time.Millisecond)
-		clickNow(t, tt, "本集匹配 2 条")
-		if s.EpisodeFilter != "01" || m.duration != gridSearchDuration {
-			t.Fatalf("classic split EpisodeFilter did not activate resourceListMotion: filter=%q duration=%v", s.EpisodeFilter, m.duration)
-		}
-		tt.Advance(320 * time.Millisecond)
-		clickNow(t, tt, "清除")
-		tt.Advance(320 * time.Millisecond)
-
-		// 3. Opening 按此资源筛选 transitions the left options pane smoothly to detail-suggestions.
-		clickNow(t, tt, resourceSuggestionLabel+" res-ep1-a")
-		tt.Advance(50 * time.Millisecond)
-		midSug := cloneImage(tt.Image())
-		tt.Advance(320 * time.Millisecond)
-		settledSug := cloneImage(tt.Image())
-		sugClose := requireLayoutBound(t, tt, "完成筛选", 1280, 960)
-		sugArea := ui.Rect{X: 0, Y: max(float32(0), sugClose.Y-260), W: 304, H: 320}
-		if diffs := countDiffPixels(midSug, settledSug, sugArea, 14); diffs < 60 {
-			t.Fatalf("expected classic detail suggestions panel to unfold smoothly inside left pane, got only %d diff pixels", diffs)
-		}
-		clickNow(t, tt, "完成筛选")
-		tt.Advance(320 * time.Millisecond)
-
-		// 4. Classic versionOptions mode switch (版本推荐 <-> 按原标题追番) collapses smoothly and hands focus.
-		s.VersionSetup = true
-		s.TitleSetup = false
-		s.Editing = true // keeps focusedVersionSetup()==false so classic versionOptions renders
-		s.setupVersions()
-		tt.Frame()
-		tt.Advance(350 * time.Millisecond)
-
-		clickNow(t, tt, "按原标题追番")
-		if !s.TitleSetup || !tt.Focused("返回版本推荐") {
-			t.Fatalf("classic versionOptions switch to TitleSetup did not focus 返回版本推荐: titleSetup=%v focused=%v", s.TitleSetup, tt.Focused("返回版本推荐"))
-		}
-		tt.Advance(50 * time.Millisecond)
-		midTitleOpt := cloneImage(tt.Image())
-		tt.Advance(320 * time.Millisecond)
-		settledTitleOpt := cloneImage(tt.Image())
-		backRec := requireLayoutBound(t, tt, "返回版本推荐", 1280, 960)
-		optArea := ui.Rect{X: 0, Y: backRec.Y, W: 304, H: 240}
-		if diffs := countDiffPixels(midTitleOpt, settledTitleOpt, optArea, 14); diffs < 60 {
-			t.Fatalf("expected classic versionOptions title-mode panel to unfold smoothly, got only %d diff pixels", diffs)
-		}
-		clickNow(t, tt, "返回版本推荐")
-		tt.Advance(320 * time.Millisecond)
-		if s.TitleSetup || !tt.Focused("按原标题追番") {
-			t.Fatalf("classic versionOptions return did not focus 按原标题追番: titleSetup=%v focused=%v", s.TitleSetup, tt.Focused("按原标题追番"))
-		}
 	})
 
-	t.Run("page_scroll_dark_text200_reduced_motion_and_resize_exempt", func(t *testing.T) {
-		s := newClassicDetailState(t)
+	t.Run("dark_text200_reduced_motion_and_resize_exempt", func(t *testing.T) {
+		s := newEditDetailState(t)
 		s.Appearance = appearanceDark
 		s.Backfill = true
+		s.ViewResources = true
 		s.Editing = false
+		s.VersionSetup = false
+		s.Rule = Rule{All: []string{"1080p"}}
+		s.OnlyMatches = true
 		tt := newTestUIWith(t, s.view, 1180, 1100, ui.TesterOptions{Dark: true, Preferences: ui.Preferences{ReduceMotion: true, TextScale: 2}})
 		tt.Advance(200 * time.Millisecond)
 
-		// Reduced-motion groupPicker fades in place over 150ms without displacement.
-		clickNow(t, tt, "更换")
-		if !tt.Focused("搜索字幕组") {
-			t.Fatalf("reduced-motion classic groupPicker did not focus 搜索字幕组")
-		}
-		tt.Advance(45 * time.Millisecond)
-		midRect := requireLayoutBound(t, tt, "搜索字幕组", 1180, 1100)
-		midImg := cloneImage(tt.Image())
-		tt.Advance(160 * time.Millisecond)
-		settledRect := requireLayoutBound(t, tt, "搜索字幕组", 1180, 1100)
-		settledImg := cloneImage(tt.Image())
-		if midRect != settledRect {
-			t.Fatalf("reduced-motion classic groupPicker shifted bounds: mid=%+v settled=%+v", midRect, settledRect)
-		}
-		if diffs := countDiffPixels(midImg, settledImg, settledRect, 10); diffs < 25 {
-			t.Fatalf("expected 150ms reduced-motion opacity fade on classic groupPicker, got only %d diff pixels", diffs)
-		}
-		clickNow(t, tt, "北宇治字幕组")
-		tt.Advance(200 * time.Millisecond)
-
-		// Reduced-motion page-scroll resource filter runs 150ms reduced fade, and window resize settles immediately.
 		m := &s.resourceListMotion
 		s.OnlyMatches = false
 		tt.Frame()
 		if m.duration != gridReducedDuration {
-			t.Fatalf("reduced-motion page-scroll resource filter duration = %v, want %v", m.duration, gridReducedDuration)
+			t.Fatalf("reduced-motion resource filter duration = %v, want %v", m.duration, gridReducedDuration)
 		}
 		tt.SetSize(1280, 960)
 		if m.duration != 0 {
-			t.Fatalf("expected window resize to settle classic resourceListMotion immediately, got duration=%v", m.duration)
+			t.Fatalf("expected window resize to settle resourceListMotion immediately, got duration=%v", m.duration)
 		}
 	})
 }
@@ -7521,9 +7464,9 @@ func TestUISettingsDialogsTrackerAndPopoverEdgePolish(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.ReduceEffects = false
 		s.VersionSetup = false
-		s.ViewResources = false
-		s.Editing = true
-		s.Backfill = false
+		s.ViewResources = true
+		s.Editing = false
+		s.Backfill = true
 		s.Rule = Rule{All: []string{"1080p"}}
 		s.ResourceList = []Resource{
 			{
@@ -7746,11 +7689,12 @@ func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
 		}
 	})
 
-	t.Run("classic_version_options_segmented_tracks_hug_content", func(t *testing.T) {
+	t.Run("edit_version_picker_segmented_tracks_hug_content", func(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.ReduceEffects = false
 		s.VersionSetup = true
 		s.Editing = true
+		s.EditID = s.Subscriptions[0].ID
 		s.Backfill = false
 		s.ViewResources = false
 		s.TitleSetup = false
@@ -7763,14 +7707,24 @@ func TestUIViewResourcesOverlayAlignmentAndClassicSegmentedWidth(t *testing.T) {
 				Published: "2026-10-05 02:45",
 				Bytes:     588 * 1000 * 1000,
 			},
+			{
+				ID:        "res-2",
+				Title:     "[LoliHouse] 星海旅记 - 01 [720p][AVC][简日内嵌]",
+				Episode:   "01",
+				Published: "2026-10-05 02:45",
+				Bytes:     320 * 1000 * 1000,
+			},
 		}
 		s.setupVersions()
+		s.Rule = Rule{Version: &s.Versions[0].ReleaseVersion, VersionFormat: core.CurrentReleaseVersionFormat}
+		s.TitleSetup = false
+		s.ChoosingGroup = true
 		tt := newTestUI(t, s.view, 1280, 900)
 		tt.Advance(350 * time.Millisecond)
 
 		for _, pair := range [][2]string{
-			{"选字幕语言", "繁体"},
-			{"优先考虑", "省空间"},
+			{"字幕", "繁体"},
+			{"偏好", "省空间"},
 		} {
 			track := requireLayoutBound(t, tt, pair[0], 1280, 900)
 			lastSeg := requireLayoutBound(t, tt, pair[1], 1280, 900)

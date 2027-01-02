@@ -116,6 +116,7 @@ func TestUploadLimitRoundTripsEveryStoredByteRate(t *testing.T) {
 
 func TestResourceRowUsesRawBytes(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	r := s.ResourceList[0]
 	r.Bytes, r.MB = 1_250_001, 486
 	s.ResourceList = []Resource{r}

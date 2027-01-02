@@ -571,8 +571,12 @@ func (s *State) resourceFilterKey() string {
 	return fmt.Sprintf("%s\x00%t\x00%t\x00%t\x00%x", s.EpisodeFilter, s.OnlyMatches, s.OnlyDownloaded, s.OnlyNew, hashRule(resourceHashOffset, s.Rule))
 }
 
+func (s *State) viewingResources() bool {
+	return s.Backfill || s.ViewResources
+}
+
 func (s *State) initSelection() {
-	if s.Backfill || (s.VersionSetup && s.TitleSetup && !hasTitleConditions(s.Rule)) {
+	if s.viewingResources() || s.Editing || (s.VersionSetup && s.TitleSetup && !hasTitleConditions(s.Rule)) {
 		return
 	}
 	if s.focusedVersionSetup() && !s.DownloadExistingChoice {

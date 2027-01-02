@@ -26,7 +26,11 @@ func TestUIGroupSetupAndResourcesKeepSynopsisInBrowse(t *testing.T) {
 				state.Group = -1
 			}
 			tester := newTestUIWith(t, state.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scenario.textScale, ReduceMotion: true}})
-			uiRequireText(t, tester, title.Title, "字幕组", "可下载资源")
+			if scenario.resources {
+				uiRequireText(t, tester, title.Title, "可下载资源")
+			} else {
+				uiRequireText(t, tester, title.Title, "选择字幕组")
+			}
 			for _, text := range []string{"番剧简介", title.Summary, "查看完整简介"} {
 				if tester.HasText(text) {
 					t.Errorf("subtitle group or resource page repeats the synopsis: %q", text)

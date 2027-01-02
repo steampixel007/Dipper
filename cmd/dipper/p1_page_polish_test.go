@@ -189,25 +189,25 @@ func TestUIGroupPickerDefaultsToRecommendedPreviewWithoutBlankPlaceholder(t *tes
 			})
 
 			if tt.HasText("先选择一个字幕组。") {
-				t.Fatal("group picker still renders blank placeholder instead of default group preview")
+				t.Fatal("group picker still renders blank placeholder")
 			}
 			if tt.HasText("请先加载字幕组和资源") {
 				t.Fatal("group picker footer still claims groups/resources are unloaded when candidates are ready")
 			}
-			uiRequireText(t, tt, "版本预览", "近期发布", "选择此字幕组", "1080p · 简繁中文")
+			uiRequireText(t, tt, "选择字幕组", "推荐", "1080p · 简繁中文 · MKV", "12 条资源")
 			if tt.HasText("开启自动追番") {
 				t.Fatal("the group picker offered a second primary action")
 			}
 
 			// Preview must not mutate active selection state before user confirmation.
 			if s.Group != -1 {
-				t.Fatalf("default group preview mutated s.Group = %d, want -1", s.Group)
+				t.Fatalf("default group picker mutated s.Group = %d, want -1", s.Group)
 			}
 
-			// Clicking the preview CTA selects the recommended group.
-			uiClick(t, tt, "选择此字幕组")
+			// Clicking the recommended group selects it.
+			uiClick(t, tt, "选择字幕组 回归测试组丁")
 			if s.Group != 3 {
-				t.Fatalf("clicking preview CTA selected group %d, want recommended group 3", s.Group)
+				t.Fatalf("clicking recommended group selected %d, want 3", s.Group)
 			}
 		})
 	}

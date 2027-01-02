@@ -332,6 +332,17 @@ func (s *State) focusedTitleSetup(c *ui.Context) {
 		return
 	}
 	s.focusedTitleRuleCard(c)
+	if s.Editing {
+		if hasTitleConditions(s.Rule) || s.canSaveDetailRule() {
+			section := ui.Column(c.Key("focused-title-episodes-section")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
+				s.focusedEditMatchesPreview(c)
+			})
+			s.applyReducedReveal(c, "focused-title-episodes-section", section)
+		} else {
+			s.clearReducedReveal("focused-title-episodes-section")
+		}
+		return
+	}
 	if hasTitleConditions(s.Rule) {
 		section := ui.Column(c.Key("focused-title-episodes-section")).FillWidth().Transition(s.collapseShiftTransition(c)).Children(func() {
 			s.focusedEpisodesCard(c)
@@ -502,7 +513,11 @@ func (s *State) focusedTitleRuleCard(c *ui.Context) {
 			})
 		} else {
 			s.clearReducedReveal("scope:title-rule-chips")
-			caption(c, "添加至少一个标题词后即可追番。")
+			if s.canSaveDetailRule() {
+				caption(c, "当前不限制标题词，将自动下载该字幕组的全部新发布。")
+			} else {
+				caption(c, "添加至少一个标题词后即可追番。")
+			}
 		}
 
 		if s.FilterFeedback != "" {

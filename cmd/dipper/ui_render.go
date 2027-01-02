@@ -163,6 +163,20 @@ func groupPreviewRenderFixture(s *State) {
 	s.precomputeGroupPreviews()
 }
 
+func editFollowRenderFixture(s *State) {
+	groupPreviewRenderFixture(s)
+	s.setHistory(s.GroupPreviews[0])
+	s.EditID = s.Subscriptions[0].ID
+	s.Editing = true
+	s.DetailReturn = "following"
+	s.Rule = Rule{
+		Version:       &s.Versions[0].ReleaseVersion,
+		VersionFormat: core.CurrentReleaseVersionFormat,
+	}
+	s.setupVersions()
+	s.Notice = ""
+}
+
 func versionPickerRenderFixture(s *State) {
 	s.Subscriptions, s.Downloads = nil, nil
 	groupPreviewRenderFixture(s)
@@ -262,12 +276,9 @@ func renderScreens(dir string) error {
 		{name: "24-download-group-removal", page: "downloads", menu: "下载分组操作 星海旅记", click: "批量删除 星海旅记"},
 		{name: "05-settings", page: "settings"},
 		{name: "06-source-error", page: "browse", configure: func(s *State) { s.SourceError = "无法连接番剧来源，请检查网络后重试。" }},
-		{name: "07-backfill", page: "detail", configure: func(s *State) {
-			s.Editing, s.EditID = true, s.Subscriptions[0].ID
-			s.Rule = cloneRule(s.Subscriptions[0].Rule)
-			s.beginBackfill()
-			s.Checked[s.ResourceList[0].ID] = true
-		}},
+		{name: "07-edit-follow", page: "detail", configure: editFollowRenderFixture},
+		{name: "07-edit-follow-narrow", page: "detail", narrow: true, configure: editFollowRenderFixture},
+		{name: "07-edit-follow-large-text", page: "detail", narrow: true, textScale: 2, configure: editFollowRenderFixture},
 		{name: "11-view-resources", page: "detail", configure: func(s *State) {
 			s.EditID = s.Subscriptions[0].ID
 			s.Backfill = true

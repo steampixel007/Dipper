@@ -164,7 +164,7 @@ func TestUIGroupSearchRemainsClearableAfterListShrinks(t *testing.T) {
 		if len(groups) == 1 {
 			uiRequireText(t, tester, "选择字幕组 ANi")
 		} else {
-			uiRequireText(t, tester, "来源暂未提供字幕组。")
+			uiRequireText(t, tester, "暂无字幕组")
 		}
 	}
 }

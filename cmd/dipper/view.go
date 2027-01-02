@@ -458,7 +458,7 @@ func (s *State) view(c *ui.Context) {
 	s.prepareLibraryCoverMotion(c)
 	s.prepareGridMotions(c)
 	s.prepareResourceTitle(c)
-	if s.Page != "detail" || !s.ViewResources {
+	if s.Page != "detail" || !s.viewingResources() {
 		s.resourceSuggestionMotion = resourceSuggestionMotion{}
 	}
 	s.prepareDownloadDetailTitle(c)
@@ -709,7 +709,7 @@ func (s *State) sidebar(c *ui.Context, unwatchedTotal int) ui.Element {
 			selected = "downloads"
 		case s.DetailReturn == "settings":
 			selected = "settings"
-		case s.ViewResources && s.DetailReturn != browseDetailReturn:
+		case s.viewingResources() && s.DetailReturn != browseDetailReturn:
 			selected = "following"
 		default:
 			selected = "browse"
@@ -961,18 +961,24 @@ func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
 	switch s.Page {
 	case "detail":
 		label := "浏览番剧 / 开始追番"
-		if s.Backfill {
-			if s.ViewResources {
-				switch s.DetailReturn {
-				case browseDetailReturn, "browse":
-					label = "浏览番剧 / 查看资源"
-				case "downloads":
-					label = "下载 / 查看资源"
-				default:
-					label = "我的追番 / 查看资源"
-				}
-			} else {
-				label = "浏览番剧 / 下载已有资源"
+		switch {
+		case s.viewingResources():
+			switch s.DetailReturn {
+			case browseDetailReturn, "browse":
+				label = "浏览番剧 / 查看资源"
+			case "downloads":
+				label = "下载 / 查看资源"
+			default:
+				label = "我的追番 / 查看资源"
+			}
+		case s.Editing:
+			switch s.DetailReturn {
+			case browseDetailReturn, "browse":
+				label = "浏览番剧 / 修改条件"
+			case "downloads":
+				label = "下载 / 修改条件"
+			default:
+				label = "我的追番 / 修改条件"
 			}
 		}
 		spec := topbarTitleSpec{
@@ -981,7 +987,7 @@ func (s *State) topbarSpec(c *ui.Context) topbarTitleSpec {
 			primaryAlways: true,
 		}
 		a := s.anime(s.AnimeID)
-		if a.Title != "" && (s.focusedVersionSetup() || s.ViewResources || detailUsesPageScroll(c, a)) {
+		if a.Title != "" {
 			spec.secondary = a.Title
 			spec.secondaryKey = "topbar-detail-anime-" + a.ID
 			spec.collapseProgress = scrollCollapseProgress(s.ResourceScroll.Y, topbarSubpageCollapseStart, topbarSubpageCollapseEnd)
@@ -1664,65 +1670,11 @@ func (s *State) listEmptyHost(c *ui.Context, key, revealKey string, stagger bool
 
 func (s *State) detail(c *ui.Context) {
 	a := s.anime(s.AnimeID)
-	if s.focusedVersionSetup() {
-		s.focusedDetail(c, a)
-		return
-	}
-	if s.ViewResources {
+	if s.viewingResources() {
 		s.viewResourcesDetail(c, a)
 		return
 	}
-	pal := colors(c)
-	insetX := pageInsetX(c)
-	_, height := c.Size()
-	ui.Column(c).Grow(1).MinHeight(0).Children(func() {
-		if detailUsesPageScroll(c, a) {
-			scroll := ui.Scroll(c.Key("detail-content")).TrackScroll(&s.ResourceScroll).Grow(1).MinHeight(0)
-			s.resourceTitle.viewport = scroll
-			if s.versionHero.page == "detail-edit" {
-				s.versionHero.viewport = scroll
-			}
-			scroll.Children(func() {
-				ui.Column(c).Padding(16, insetX, 32).Gap(24).Children(func() {
-					s.detailHeader(c, a)
-					s.detailOptions(c)
-					s.detailPreview(c, true)
-					s.detailFooter(c, true)
-				})
-			})
-			s.measureResourceRows(c, scroll)
-			s.mountGroupSearchMotion(c, scroll)
-			if s.resourceListMotion.frame == s.viewFrame {
-				s.resourceListMotion.measureViewport(scroll)
-				s.resourceListMotion.paint(c, "resource-list-motion", true)
-			}
-		} else {
-			headerScroll := ui.Scroll(c.Key("detail-header")).MaxHeight(height * .25).MinHeight(0)
-			if s.versionHero.page == "detail-edit" {
-				s.versionHero.viewport = headerScroll
-			}
-			headerScroll.Children(func() {
-				s.detailHeader(c, a)
-			})
-			ui.Box(c).Grow(1).MinHeight(0).Children(func() {
-				ui.Row(c).Fill().MinHeight(0).Gap(0).Children(func() {
-					scroll := ui.Scroll(c.Key("detail-options")).Width(336).FillHeight().Padding(24, 24, 48, insetX).BorderWidth(0, 1, 0, 0).BorderColor(pal.line).Children(func() {
-						s.detailOptions(c)
-					})
-					s.mountGroupSearchMotion(c, scroll)
-					s.detailPreview(c, false)
-				})
-				if s.hasMoreBelow(s.ResourceScroll) {
-					bottomScrollEdge(c, pal.canvas)
-				}
-			})
-			s.detailFooter(c, false)
-		}
-	})
-}
-
-func detailUsesPageScroll(c *ui.Context, a Anime) bool {
-	return textScale(c) > 1 || len([]rune(a.Title)) > 24
+	s.focusedDetail(c, a)
 }
 
 func (s *State) viewResourcesDetail(c *ui.Context, a Anime) {
@@ -1831,109 +1783,6 @@ func (s *State) viewResourcesHeader(c *ui.Context, a Anime) {
 	})
 }
 
-func (s *State) detailHeader(c *ui.Context, a Anime) {
-	pal := colors(c)
-	coverTransition, titleTransition := s.detailHeroTransitions(c, a.ID)
-	ui.Column(c).Padding(20, pageInsetX(c), 16).Gap(16).Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Children(func() {
-			s.detailBackButton(c)
-		})
-		ui.Row(c).Wrap().Gap(16).AlignItems(ui.Start).Children(func() {
-			coverBox := ui.Box(c.Key("detail-cover-" + a.ID)).Radius(coverRadius).
-				Transition(coverTransition).Children(func() {
-				s.featuredCover(c, a, 56, 76)
-			})
-			s.trackVersionHero(coverBox, ui.Element{})
-			ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-				title := pageTitle(c.Key("detail-title-"+a.ID), a.Title).Transition(titleTransition)
-				if s.browseDetailNav.animeID == a.ID || s.followDetailNav.animeID == a.ID {
-					title.ContentTransition(ui.ContentTransition{Morph: true})
-				}
-				s.trackVersionHero(ui.Element{}, title)
-				if detailUsesPageScroll(c, a) {
-					s.resourcePageTitle(title)
-				}
-				if s.DetailReturn == "downloads" && s.downloadDetailNav.animeID == a.ID && s.ResourceScroll.Y <= topbarSubpageCollapseStart {
-					s.trackDownloadDetailTitle(c, title, ui.Element{}, a.ID, pageTitleFont(c))
-				}
-				caption(c, dayName(a.Day))
-				if s.Backfill {
-					statusPill(c, "下载已有资源", pal.accentInk, pal.accentWash).AlignSelf(ui.Start)
-				}
-			})
-		})
-	})
-}
-
-func (s *State) detailGroups(c *ui.Context) {
-	pal := colors(c)
-	heading(c, "字幕组")
-	if s.DetailLoading {
-		s.clearReducedReveal("detail-group-picker")
-		s.clearReducedReveal("detail-group-selected")
-		caption(c, "正在加载字幕组…")
-	} else if s.DetailError != "" {
-		s.clearReducedReveal("detail-group-picker")
-		s.clearReducedReveal("detail-group-selected")
-		ui.Text(c, s.DetailError).FontSize(textSize(c, textMeta)).TextColor(pal.warningInk).LineHeight(1.5)
-		compactSecondary(c, "retry-detail", "重试加载字幕组", s.refreshDetail).Disabled(s.exclusiveBusy())
-	} else if !s.hasGroup() || s.ChoosingGroup {
-		s.clearReducedReveal("detail-group-selected")
-		picker := ui.Column(c.Key("detail-group-picker")).FillWidth().Gap(12).Transition(s.collapseShiftTransition(c)).Children(func() {
-			s.groupPicker(c)
-		})
-		s.applyReducedReveal(c, "detail-group-picker", picker)
-	} else {
-		s.clearReducedReveal("detail-group-picker")
-		card := ui.Row(c.Key("detail-group-selected")).AlignItems(ui.Center).Padding(12, 16).Radius(radiusControl).Background(pal.accentWash).Gap(8).
-			Transition(s.collapseShiftTransition(c)).Children(func() {
-			ui.Text(c, s.Groups[s.Group]).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.accentInk).LineHeight(1.5).Grow(1).MinWidth(0)
-			var changeBtn ui.Element
-			changeBtn = compactQuiet(c, "change-group", "更换", func() {
-				s.openDetailGroupPicker(changeBtn.FocusVisible())
-			}).TextColor(pal.accentInk).Disabled(s.exclusiveBusy())
-			s.consumeDetailStepFocus("group-return", changeBtn)
-		})
-		s.applyReducedReveal(c, "detail-group-selected", card)
-	}
-}
-
-func (s *State) detailOptions(c *ui.Context) {
-	ui.Column(c).Gap(20).Children(func() {
-		s.detailGroups(c)
-		if s.detailReady() {
-			if s.VersionSetup && !s.Backfill {
-				s.clearReducedReveal("detail-suggestions")
-				s.clearReducedReveal("detail-rule-editor")
-				s.versionOptions(c)
-			} else if s.Suggestions {
-				s.clearReducedReveal("detail-version-recommend")
-				s.clearReducedReveal("detail-version-title")
-				s.clearReducedReveal("detail-rule-editor")
-				panel := ui.Column(c.Key("detail-suggestions")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
-					heading(c, "你想要什么版本")
-					s.titlePreferences(c)
-				})
-				s.applyReducedReveal(c, "detail-suggestions", panel)
-			} else {
-				s.clearReducedReveal("detail-version-recommend")
-				s.clearReducedReveal("detail-version-title")
-				s.clearReducedReveal("detail-suggestions")
-				panel := ui.Column(c.Key("detail-rule-editor")).FillWidth().Gap(16).Transition(s.collapseShiftTransition(c)).Children(func() {
-					heading(c, "你想要什么版本")
-					s.ruleEditor(c)
-				})
-				s.applyReducedReveal(c, "detail-rule-editor", panel)
-			}
-		} else {
-			s.clearReducedReveal("detail-version-recommend")
-			s.clearReducedReveal("detail-version-title")
-			s.clearReducedReveal("detail-suggestions")
-			s.clearReducedReveal("detail-rule-editor")
-		}
-	})
-}
-
 func (s *State) detailPreview(c *ui.Context, embedded bool) {
 	pal := colors(c)
 	column := ui.Column(c).MinWidth(0).Gap(16)
@@ -1968,7 +1817,7 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 			} else {
 				s.clearReducedReveal("episode-filter-bar")
 			}
-			if s.detailReady() && (!s.VersionSetup || !s.TitleSetup) {
+			if s.detailReady() {
 				onlyMatches := ui.Checkbox(c.Key("only-matches"), &s.OnlyMatches, "只看匹配")
 				if onlyMatches.Changed() && onlyMatches.FocusVisible() {
 					s.resourceFilterKeyboard = true
@@ -1987,7 +1836,7 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 				onlyDownloaded.OnChange(func() {
 					s.resourceFilterKeyboard = onlyDownloaded.FocusVisible()
 				})
-				if s.ViewResources && s.EditID != "" && (s.OnlyNew || s.hasNewRelease()) {
+				if s.viewingResources() && s.EditID != "" && (s.OnlyNew || s.hasNewRelease()) {
 					onlyNew := ui.Checkbox(c.Key("only-new"), &s.OnlyNew, "只看新资源")
 					if onlyNew.Changed() && onlyNew.FocusVisible() {
 						s.resourceFilterKeyboard = true
@@ -2010,7 +1859,7 @@ func (s *State) detailPreview(c *ui.Context, embedded bool) {
 		} else if !s.hasGroup() && s.GroupCountLoading {
 			pageLoading(c, "正在加载各字幕组资源数量…")
 		} else if !s.hasGroup() {
-			s.groupPreviewPane(c, embedded)
+			caption(c, "请先选择字幕组。")
 		} else if s.HistoryLoading {
 			pageLoading(c, "正在加载发布记录…")
 		} else if s.HistoryError != "" {
@@ -2111,27 +1960,6 @@ func (s *State) ruleEditor(c *ui.Context) {
 		}
 		compactQuiet(c, "clear-rules", "重置全部条件", func() { s.applyRule(Rule{}, "重置全部条件"); s.WordOpen = false }).TextColor(pal.muted).AlignSelf(ui.Start)
 	})
-}
-
-func (s *State) tagChip(c *ui.Context, key, word string) {
-	pal := colors(c)
-	choice := s.wordChoice(word)
-	col, bg := pal.muted, ui.Transparent
-	if choice == wordWant {
-		col, bg = pal.accentInk, pal.accentWash
-	} else if choice == wordAvoid {
-		col, bg = pal.muted, pal.sunken
-	}
-	b := compactQuiet(c, key, word, func() { s.WordAnchor = key; s.WordOpen = true }).
-		Label("筛选 "+word).Padding(4, 8).Radius(radiusSmall).Background(bg).TextColor(col).Tooltip("选择只要、不要，或移除条件")
-	if choice != wordUnrestricted {
-		b.Border(1, pal.line)
-	} else if b.Hovered() {
-		b.Background(pal.chrome).TextColor(pal.ink)
-	}
-	if s.WordAnchor == key {
-		s.wordPopover(c, b, key, word)
-	}
 }
 
 func (s *State) wordChip(c *ui.Context, key, word string) {
@@ -2271,8 +2099,6 @@ func (s *State) quickFilter(c *ui.Context) {
 
 func (s *State) preview(c *ui.Context, embedded bool) {
 	pal := colors(c)
-	versionMode := s.VersionSetup && !s.Backfill && !s.ViewResources
-	manual := versionMode && s.TitleSetup
 	insetX := pageInsetX(c)
 	previewBlock := func(fn func()) {
 		if embedded {
@@ -2282,54 +2108,40 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		ui.Column(c).Padding(0, insetX, 0, 24).Gap(12).Children(fn)
 	}
 	previewBlock(func() {
-		if versionMode {
-			if !manual {
-				s.versionSummary(c)
-				if s.Rule.Version == nil {
-					return
-				}
+		s.quickFilter(c)
+		expanded := s.ShowViewRuleEditor || s.Suggestions
+		textLabel, accessLabel := "临时筛选条件", "▸ 临时筛选条件"
+		if expanded {
+			textLabel, accessLabel = "收起临时筛选", "▾ 收起临时筛选"
+		}
+		suggestion := &s.resourceSuggestionMotion
+		suggestion.toggle = s.disclosureToggle(c, "toggle-view-rule-editor", textLabel, accessLabel, expanded, true, pal.muted, func() {
+			if s.Suggestions {
+				s.Suggestions = false
+				s.ShowViewRuleEditor = false
+				return
 			}
+			s.ShowViewRuleEditor = !s.ShowViewRuleEditor
+		}).AlignSelf(ui.Start)
+		if s.Suggestions {
+			s.clearReducedReveal("view-rule-editor-panel")
+			panel := ui.Column(c.Key("view-suggestions-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
+				Children(func() {
+					s.titlePreferences(c)
+				})
+			suggestion.capture(c, panel, s.reducedMotion(c), s.windowResized)
+		} else if s.ShowViewRuleEditor {
+			s.clearReducedReveal("view-suggestions-panel")
+			panel := ui.Column(c.Key("view-rule-editor-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
+				Transition(s.collapseShiftTransition(c)).Children(func() {
+				s.ruleEditor(c)
+			})
+			s.applyReducedReveal(c, "view-rule-editor-panel", panel)
 		} else {
-			s.quickFilter(c)
-			if s.ViewResources {
-				expanded := s.ShowViewRuleEditor || s.Suggestions
-				textLabel, accessLabel := "临时筛选条件", "▸ 临时筛选条件"
-				if expanded {
-					textLabel, accessLabel = "收起临时筛选", "▾ 收起临时筛选"
-				}
-				suggestion := &s.resourceSuggestionMotion
-				suggestion.toggle = s.disclosureToggle(c, "toggle-view-rule-editor", textLabel, accessLabel, expanded, true, pal.muted, func() {
-					if s.Suggestions {
-						s.Suggestions = false
-						s.ShowViewRuleEditor = false
-						return
-					}
-					s.ShowViewRuleEditor = !s.ShowViewRuleEditor
-				}).AlignSelf(ui.Start)
-				if s.Suggestions {
-					s.clearReducedReveal("view-rule-editor-panel")
-					panel := ui.Column(c.Key("view-suggestions-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
-						Children(func() {
-							s.titlePreferences(c)
-						})
-					suggestion.capture(c, panel, s.reducedMotion(c), s.windowResized)
-				} else if s.ShowViewRuleEditor {
-					s.clearReducedReveal("view-suggestions-panel")
-					panel := ui.Column(c.Key("view-rule-editor-panel")).FillWidth().Padding(16, 20).Radius(radiusControl).Background(pal.surface).Border(1, pal.line).
-						Transition(s.collapseShiftTransition(c)).Children(func() {
-						s.ruleEditor(c)
-					})
-					s.applyReducedReveal(c, "view-rule-editor-panel", panel)
-				} else {
-					s.clearReducedReveal("view-suggestions-panel")
-					s.clearReducedReveal("view-rule-editor-panel")
-				}
-			}
+			s.clearReducedReveal("view-suggestions-panel")
+			s.clearReducedReveal("view-rule-editor-panel")
 		}
 	})
-	if versionMode && !manual && s.Rule.Version == nil {
-		return
-	}
 	n, eps, _ := s.matchSummary()
 	matches := s.matchingResources()
 	choices, byEpisode := s.episodeChoices(matches)
@@ -2378,37 +2190,35 @@ func (s *State) preview(c *ui.Context, embedded bool) {
 		} else {
 			s.clearReducedReveal("preview-zero-matches")
 		}
-		if !s.Editing && !manual {
-			selected, _ := s.selected()
-			all := ui.CheckOff
-			switch {
-			case len(selected) > 0 && len(selected) == len(choices):
-				all = ui.CheckOn
-			case len(selected) > 0:
-				all = ui.CheckMixed
-			}
-			label := "全选匹配资源"
-			if s.selectsOnePerEpisode() {
-				label = "全选符合条件的集数"
-			}
-			ui.Row(c).AlignItems(ui.Center).Children(func() {
-				ui.CheckboxState(c.Key("select-all"), &all, label).FontSize(textSize(c, textControl)).Disabled(n == 0).OnChange(func() {
-					for _, resource := range choices {
-						s.setResourceChecked(resource, all == ui.CheckOn)
-					}
-				})
-				ui.Spacer(c)
-				compactQuiet(c, "select-none", "清空选择", func() {
-					for _, r := range s.resources() {
-						s.Checked[r.ID] = false
-					}
-				}).TextColor(pal.muted)
-			})
+		selected, _ := s.selected()
+		all := ui.CheckOff
+		switch {
+		case len(selected) > 0 && len(selected) == len(choices):
+			all = ui.CheckOn
+		case len(selected) > 0:
+			all = ui.CheckMixed
 		}
+		label := "全选匹配资源"
+		if s.selectsOnePerEpisode() {
+			label = "全选符合条件的集数"
+		}
+		ui.Row(c).AlignItems(ui.Center).Children(func() {
+			ui.CheckboxState(c.Key("select-all"), &all, label).FontSize(textSize(c, textControl)).Disabled(n == 0).OnChange(func() {
+				for _, resource := range choices {
+					s.setResourceChecked(resource, all == ui.CheckOn)
+				}
+			})
+			ui.Spacer(c)
+			compactQuiet(c, "select-none", "清空选择", func() {
+				for _, r := range s.resources() {
+					s.Checked[r.ID] = false
+				}
+			}).TextColor(pal.muted)
+		})
 	})
 	var resourceViewport ui.Rect
 	renderRows := func() {
-		visible, dupCounts, ids := s.previewResourceRows(manual, byEpisode)
+		visible, dupCounts, ids := s.previewResourceRows(false, byEpisode)
 		labels := s.resourceListCache.rowLabels
 		motion := &s.resourceListMotion
 		if (motion.frame != s.viewFrame && motion.frame+1 != s.viewFrame) || s.resourceListAnimeID != s.AnimeID {
@@ -2618,42 +2428,29 @@ func (s *State) resourceRow(c *ui.Context, r Resource, labels resourceRowLabels,
 			published = "发布时间未知"
 		}
 		caption(c, published)
-		if !s.VersionSetup {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-				if !s.ViewResources {
-					for i, word := range r.Tokens {
-						s.tagChip(c, fmt.Sprintf("tag-%s-%d", r.ID, i), word)
-					}
-				} else {
-					caption(c, reason)
-				}
-				ui.Spacer(c)
-				intentGroupIn(c, row, viewport, working, func() {
-					var button, label ui.Element
-					button, label = compactQuietLabel(c, "suggest-"+r.ID, resourceSuggestionLabel, func() {
-						if s.ViewResources {
-							font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
-							s.resourceSuggestionMotion.begin(r.ID, button, label, font, pal.accentInk)
-						}
-						s.WordOpen = false
-						s.SuggestedResource = r
-						s.Suggestions = true
-						s.ResourceScroll = ui.ScrollState{}
-					})
-					button.Label(resourceSuggestionLabel + " " + r.ID).TextColor(pal.accentInk)
-					if s.ViewResources && s.resourceSuggestionMotion.id == r.ID {
-						motion := &s.resourceSuggestionMotion
-						motion.trigger, motion.triggerText = button, label
-						if !motion.start.IsZero() {
-							label.TextColor(ui.Transparent)
-						}
-					}
-				})
-			})
-		}
-		if !s.ViewResources {
+		ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
 			caption(c, reason)
-		}
+			ui.Spacer(c)
+			intentGroupIn(c, row, viewport, working, func() {
+				var button, label ui.Element
+				button, label = compactQuietLabel(c, "suggest-"+r.ID, resourceSuggestionLabel, func() {
+					font := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 500}
+					s.resourceSuggestionMotion.begin(r.ID, button, label, font, pal.accentInk)
+					s.WordOpen = false
+					s.SuggestedResource = r
+					s.Suggestions = true
+					s.ResourceScroll = ui.ScrollState{}
+				})
+				button.Label(resourceSuggestionLabel + " " + r.ID).TextColor(pal.accentInk)
+				if s.resourceSuggestionMotion.id == r.ID {
+					motion := &s.resourceSuggestionMotion
+					motion.trigger, motion.triggerText = button, label
+					if !motion.start.IsZero() {
+						label.TextColor(ui.Transparent)
+					}
+				}
+			})
+		})
 	})
 	return row
 }
@@ -2720,7 +2517,6 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 	if pickingFirstGroup || (s.ChoosingGroup && focused) {
 		return
 	}
-	changingGroup := s.ChoosingGroup && s.hasGroup()
 	pal := colors(c)
 	var plan submissionPlan
 	if s.detailPreviewReady() {
@@ -2731,7 +2527,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 	centeredWidth := float32(0)
 	if focused {
 		centeredWidth = 760
-	} else if s.ViewResources {
+	} else if s.viewingResources() {
 		centeredWidth = 840
 	}
 	allRecognizedEpisodes := len(resources) > 0
@@ -2759,7 +2555,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 			content.Children(func() {
 				ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(16).Children(func() {
 					ui.Column(c).Grow(1).MinWidth(0).Gap(8).Children(func() {
-						showFocusedSummary := focused && s.detailReady() && s.canSaveDetailRule() && allRecognizedEpisodes
+						showFocusedSummary := focused && !s.Editing && s.detailReady() && s.canSaveDetailRule() && allRecognizedEpisodes
 						if showFocusedSummary {
 							pillText := fmt.Sprintf("%d 集 · %s", len(resources), resourceSizes(resources))
 							pillFont := ui.Font{Family: c.Theme().Font, Size: textSize(c, textControl), Weight: 600, Features: "tnum"}
@@ -2789,7 +2585,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 							if s.Editing {
 								title = "保存后，只下载以后发布的资源"
 							}
-							if s.Backfill {
+							if s.viewingResources() {
 								title = fmt.Sprintf("本次下载 %d 个资源，%s", len(resources), resourceSizes(resources))
 								if len(resources) == 0 {
 									title = "请选择要下载的已有资源"
@@ -2798,9 +2594,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 									}
 								}
 							}
-							if changingGroup {
-								title = "当前字幕组：" + s.Groups[s.Group]
-							} else if !s.detailReady() {
+							if !s.detailReady() {
 								title = "请先加载字幕组和资源"
 								if s.HistoryLoading && s.HistoryPreviewOnly {
 									title = "正在加载完整剧集…"
@@ -2825,13 +2619,6 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 						}
 						mono(caption(c, "保存到："+s.targetFolder()))
 					})
-					if changingGroup {
-						var cancel ui.Element
-						cancel = secondary(c, "cancel-choose-group", "取消更换", func() {
-							s.closeDetailGroupPicker(cancel.FocusVisible())
-						})
-						return
-					}
 					label := "下载并追番"
 					if len(resources) == 0 {
 						label = "开启自动追番"
@@ -2839,7 +2626,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 					if s.Editing {
 						label = "保存追番条件"
 					}
-					if s.Backfill {
+					if s.viewingResources() {
 						label = "下载选中资源"
 					}
 					label = s.actionLabel(followButtonKey, label)
@@ -2853,10 +2640,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 							s.enterPage("downloads")
 						}).Disabled(s.exclusiveBusy())
 					}
-					if s.Editing {
-						compactQuiet(c, "begin-backfill", "下载已有资源", s.beginBackfill).TextColor(pal.accentInk).Disabled(!s.detailReady() || s.Busy)
-					}
-					disabled := !s.canSaveDetailRule() || s.Busy || (s.Backfill && len(resources) == 0)
+					disabled := !s.canSaveDetailRule() || s.Busy || (s.viewingResources() && len(resources) == 0)
 					cta := primaryControl(c, followButtonKey).Label(label).MinWidth(136).
 						Padding(8, controlPaddingX).Disabled(disabled)
 					if disabled {
@@ -2868,7 +2652,7 @@ func (s *State) detailFooter(c *ui.Context, embedded bool) {
 							ContentTransition(s.contentTextTransition(c))
 					}).OnClick(s.commit)
 				})
-				if s.Backfill {
+				if s.viewingResources() {
 					if sub, ok := s.subscription(s.EditID); ok && sub.Paused {
 						caption(c, "追番已暂停；现在只会排队，恢复追番后开始下载。")
 					}

@@ -25,8 +25,8 @@ func TestUXDetailLargeTextStartsWithGroupChoice(t *testing.T) {
 	}
 
 	uiClick(t, tt, target)
-	if _, ok := tt.Find("可下载资源"); !ok {
-		t.Fatalf("choosing a group did not reveal the resource preview; texts=%q", tt.Texts())
+	if _, ok := tt.Find("观看版本"); !ok {
+		t.Fatalf("choosing a group did not reveal version setup; texts=%q", tt.Texts())
 	}
 }
 
@@ -80,18 +80,19 @@ func TestUXDetailLongTitleAtNormalTextScrollsAsOnePage(t *testing.T) {
 	if !ok {
 		t.Fatalf("missing long detail title; texts=%q", tt.Texts())
 	}
-	target := "可下载资源"
+	target := "选择字幕组 " + s.Groups[3]
 	if _, ok := tt.Find(target); !ok {
-		t.Fatalf("missing resource preview %q; texts=%q", target, tt.Texts())
+		t.Fatalf("missing group choice %q; texts=%q", target, tt.Texts())
 	}
 	before := heading.Y
-	uiScrollTo(t, tt, target)
+	s.ResourceScroll.Y = 120
+	tt.Frame()
 	heading, ok = tt.Find(title)
 	if !ok {
 		t.Fatalf("long detail title disappeared after scrolling; texts=%q", tt.Texts())
 	}
 	if heading.Y >= before {
-		t.Fatalf("scrolling to the resource preview left the long title pinned in a separate clipped header: before=%+v after=%+v", before, heading)
+		t.Fatalf("scrolling left the long title pinned in a separate clipped header: before=%+v after=%+v", before, heading)
 	}
 }
 

@@ -258,147 +258,17 @@ func (s *State) groupPicker(c *ui.Context) {
 			if hasHiddenDetails && s.VersionPriority != preferCompatibility {
 				s.versionTechnicalToggle(c)
 			}
-			if len(s.Versions) > 0 && slices.Contains(matches, s.Group) {
+			if (len(s.Versions) > 0 || (s.Editing && s.Rule.Version != nil)) && slices.Contains(matches, s.Group) {
 				ui.Spacer(c)
 				caption(c, s.Groups[s.Group])
-				s.titleRulesButton(c)
-			}
-		})
-	}
-}
-
-func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
-	pal := colors(c)
-	matches := s.filteredGroupIndices()
-	idx := s.previewGroupIndex(matches)
-	if idx < 0 || idx >= len(s.Groups) {
-		msg := "暂未找到可选字幕组。"
-		if strings.TrimSpace(s.GroupSearch) != "" {
-			msg = "没有找到匹配的字幕组。"
-		}
-		ui.Column(c).Grow(1).Center().Children(func() {
-			caption(c, msg)
-		})
-		return
-	}
-	name := s.Groups[idx]
-	recommended := s.bestDefaultGroup()
-	followed := idx < len(s.GroupIDs) && s.followedGroup(s.GroupIDs[idx])
-	count := -1
-	if idx < len(s.GroupCounts) {
-		count = s.GroupCounts[idx]
-	}
-	truncated := count < 0
-	data := s.groupPreviewData(idx)
-	var summaryParts []string
-	switch {
-	case count > 0:
-		summaryParts = append(summaryParts, fmt.Sprintf("%d 条资源", count))
-	case count == 0:
-		summaryParts = append(summaryParts, "0 条资源")
-	default:
-		summaryParts = append(summaryParts, "发布记录待加载")
-	}
-	if data.episodeCount > 0 {
-		summaryParts = append(summaryParts, fmt.Sprintf("覆盖 %d 集", data.episodeCount))
-	}
-	if data.summary != "" {
-		summaryParts = append(summaryParts, data.summary)
-	}
-	disabled := s.exclusiveBusy() || idx >= len(s.GroupIDs) || s.GroupIDs[idx] == ""
-
-	renderBody := func() {
-		ui.Column(c.Key("group-preview-pane")).FillWidth().Gap(20).Children(func() {
-			ui.Row(c).Wrap().AlignItems(ui.Center).Gap(12).Children(func() {
-				ui.Column(c).Grow(1).MinWidth(0).Gap(4).Children(func() {
-					ui.Row(c).Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-						heading(c, name)
-						if followed {
-							statusPill(c, "正在追", pal.accentInk, pal.accentWash)
-						} else if idx == recommended && len(s.Groups) > 1 {
-							statusPill(c, "推荐", pal.accentInk, pal.accentWash)
-						}
-					})
-					tabular(caption(c, strings.Join(summaryParts, " · ")))
-				})
-				var confirm ui.Element
-				confirm = primary(c, "confirm-preview-group", "选择此字幕组", func() {
-					s.chooseGroup(idx)
-					s.requestDetailStepFocus("group-return", confirm.FocusVisible())
-				}).Disabled(disabled)
-			})
-
-			if versions, bestVer := s.groupPreviewSortedVersions(idx); len(versions) > 0 {
-				limit := min(4, len(versions))
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, "版本预览").FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.muted)
-					ui.Column(c).FillWidth().Gap(0).Children(func() {
-						for pos, opt := range versions[:limit] {
-							if pos > 0 {
-								ui.Divider(c).Background(pal.line)
-							}
-							ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Padding(12, 0).Children(func() {
-								if pos == bestVer {
-									statusPill(c, "推荐", pal.accentInk, pal.accentWash)
-								}
-								ui.Text(c, versionCoreLabel(opt.ReleaseVersion)).FontSize(textSize(c, textBody)).FontWeight(500).TextColor(pal.ink)
-								if tech := versionTechLabel(opt.ReleaseVersion); tech != "" {
-									caption(c, tech)
-								}
-								ui.Spacer(c)
-								tabular(caption(c, versionMetricsLabel(opt, truncated)))
-							})
-						}
-					})
-				})
-			}
-
-			if len(data.resources) > 0 {
-				limit := min(3, len(data.resources))
-				ui.Column(c).FillWidth().Gap(8).Children(func() {
-					ui.Text(c, "近期发布").FontSize(textSize(c, textControl)).FontWeight(600).TextColor(pal.muted)
-					ui.Column(c).FillWidth().Gap(0).Children(func() {
-						for pos, res := range data.resources[:limit] {
-							if pos > 0 {
-								ui.Divider(c).Background(pal.line)
-							}
-							ui.Column(c).FillWidth().Gap(4).Padding(12, 0).Children(func() {
-								ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
-									tabular(ui.Text(c, releaseLabelOrUnknown(res.Episode, res.Title))).FontSize(textSize(c, textControl)).FontWeight(500).TextColor(pal.ink)
-									ui.Spacer(c)
-									if res.Published != "" {
-										tabular(caption(c, res.Published))
-									}
-									if bytes := sizeBytes(res.Bytes, res.MB); bytes > 0 {
-										tabular(caption(c, byteSizeText(bytes)))
-									} else {
-										caption(c, "大小未知")
-									}
-								})
-								ui.Text(c, res.Title).FontSize(textSize(c, textMeta)).LineHeight(1.5).TextColor(pal.muted)
-							})
-						}
-					})
-				})
-			} else {
-				switch {
-				case count == 0:
-					caption(c, "该字幕组暂无已发布资源，选择后可在有新发布时自动追番。")
-				case count > 0:
-					tabular(caption(c, fmt.Sprintf("共有 %d 条发布记录，选择此字幕组以加载完整列表。", count)))
-				default:
-					caption(c, "选择此字幕组以加载完整发布记录。")
+				if len(s.Versions) > 0 {
+					s.titleRulesButton(c)
+				} else {
+					s.titleRulesButtonWithLabel(c, "按原标题自选")
 				}
 			}
 		})
 	}
-
-	if embedded {
-		ui.Column(c).FillWidth().Padding(0, 0, 24).Children(renderBody)
-		return
-	}
-	insetX := pageInsetX(c)
-	ui.Scroll(c.Key("group-preview-scroll")).Grow(1).MinHeight(0).Padding(0, insetX, 48, 24).Children(renderBody)
 }
 
 func (s *State) mountGroupSearchMotion(c *ui.Context, scroll ui.Element) {
