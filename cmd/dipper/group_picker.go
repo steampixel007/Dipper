@@ -181,7 +181,6 @@ func (s *State) groupPicker(c *ui.Context) {
 					s.chooseGroupWithVersion(idx, &choice.option.ReleaseVersion)
 					s.versionOptionsOpen = false
 					s.GroupSearch = ""
-					s.ResourceScroll = ui.ScrollState{}
 					s.requestDetailStepFocus("group-return", keyboard)
 				})
 				continue

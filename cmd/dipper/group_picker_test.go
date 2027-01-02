@@ -25,6 +25,25 @@ func TestGroupChangeKeyboardReturnsToVersion(t *testing.T) {
 	}
 }
 
+func TestVersionPickerReselectPreservesScroll(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	s.setupVersions()
+	s.ShowEpisodeDetails = true
+	tt := newTestUI(t, s.view, 1040, 720)
+	uiClick(t, tt, "更换")
+	tt.Scroll(600, 460, 0, 60)
+	tt.Frame()
+	before := s.ResourceScroll.Y
+	if before <= 0 {
+		t.Fatal("version picker did not scroll")
+	}
+	uiClick(t, tt, versionCoreLabel(*s.Rule.Version))
+	if s.ChoosingGroup || s.ResourceScroll.Y != before {
+		t.Fatalf("reselecting the current version moved the viewport from %v to %v", before, s.ResourceScroll.Y)
+	}
+}
+
 func TestGroupChangeCannotSubmitPreviousSelection(t *testing.T) {
 	s, engine, updates, _ := submissionFixture(t, false)
 	s.Groups = append(s.Groups, "其他字幕组")
