@@ -97,7 +97,7 @@ Open the [latest release](https://github.com/steampixel007/Dipper/releases/lates
 | **Smart matching** | Remembers subtitle language (`不限`/`简体`/`繁体`) and priority (`画质`/`兼容性`/`省空间`), prefers `v2` revisions, alerts when different releases share an episode, supports single-episode swaps, and includes two-step pick-by-example (`按原标题自选`). |
 | **Transfer & seeding** | Adjustable download concurrency (`1–10`, default `3`), shared upload cap (default `1 MiB/s`), and customizable seeding time/ratio limits (pauses, sleep, and offline periods don't count). |
 | **Network & sources** | Switch Mikan routes with live testing, use system or custom authenticated proxies, and manage Trackers with built-in XIU2 presets and online lists. |
-| **Playback & library** | Auto-detects `mpv` / `IINA` with a 3-second resume rewind, `全部 / 待看` unwatched filter, batch mark-as-watched, batched desktop completion notifications, retained download history by default with optional deletion of exclusive downloads when unsubscribing, file picker, and **在文件夹中显示** (Show in folder). |
+| **Playback & library** | Auto-detects `mpv` / `IINA` with a 3-second resume rewind, `全部 / 待看` unwatched filter, batch mark-as-watched, batched desktop completion notifications, keeps local files by default with optional deletion of exclusive downloads when unsubscribing, file picker, and **在文件夹中显示** (Show in folder). |
 | **In-app updates** | Optional daily checks and background downloads for stable GitHub releases, verified before a clean one-click restart update. |
 
 </details>

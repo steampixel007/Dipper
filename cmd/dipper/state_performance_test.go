@@ -202,7 +202,7 @@ func TestQueueTicksKeepRowsAndRefreshGroupTotals(t *testing.T) {
 	s.DownloadFilter = downloadsDownloading
 	before := s.downloadQueueSnapshot("")
 	rows := s.downloadQueueRows(before)
-	stats := s.downloadStatsSnapshot()
+	s.downloadStatsSnapshot()
 	summary := before.groups[0].summary
 	next := append([]downloader.Snapshot(nil), first...)
 	next[0].DownloadSpeed, next[0].UploadSpeed = 200_000, 500_000
@@ -212,8 +212,8 @@ func TestQueueTicksKeepRowsAndRefreshGroupTotals(t *testing.T) {
 	after := s.downloadQueueSnapshot("")
 	updated := s.downloadStatsSnapshot()
 	if len(after.visible) != 3 || &after.visible[0] != &before.visible[0] ||
-		&s.downloadQueueRows(after)[0] != &rows[0] || &stats.historyIndices[0] != &updated.historyIndices[0] {
-		t.Fatal("speed and progress rebuilt queue rows or history")
+		&s.downloadQueueRows(after)[0] != &rows[0] {
+		t.Fatal("speed and progress rebuilt queue rows")
 	}
 	group := after.groups[0]
 	if group.done != 50_000_040 || group.bytes != 100_000_100 || group.summary == summary ||
@@ -230,7 +230,7 @@ func TestQueueTicksKeepRowsAndRefreshGroupTotals(t *testing.T) {
 	}
 }
 
-func TestProgressRefreshKeepsDownloadHistory(t *testing.T) {
+func TestProgressRefreshKeepsDownloadStats(t *testing.T) {
 	s, initial := transferProjectionFixture(12, 48)
 	first := append([]downloader.Snapshot(nil), initial...)
 	for i := 1; i < len(first); i++ {
@@ -248,17 +248,17 @@ func TestProgressRefreshKeepsDownloadHistory(t *testing.T) {
 		s.downloadStatsSnapshot()
 	})
 	if allocs != 0 {
-		t.Errorf("two progress ticks with unchanged history allocated %.0f times", allocs)
+		t.Errorf("two progress ticks with unchanged queue membership allocated %.0f times", allocs)
 	}
 	stats := s.downloadStatsSnapshot()
-	if stats.totalDownSpeed != .25 || len(stats.historyIndices) != len(first)-1 || s.Subscriptions[0].Progress != 47.5/48 || s.Subscriptions[1].Progress != 1 {
-		t.Fatalf("speed=%g history=%d progress=%g,%g", stats.totalDownSpeed, len(stats.historyIndices), s.Subscriptions[0].Progress, s.Subscriptions[1].Progress)
+	if stats.totalDownSpeed != .25 || stats.queuedCount != 1 || s.Subscriptions[0].Progress != 47.5/48 || s.Subscriptions[1].Progress != 1 {
+		t.Fatalf("speed=%g queue=%d progress=%g,%g", stats.totalDownSpeed, stats.queuedCount, s.Subscriptions[0].Progress, s.Subscriptions[1].Progress)
 	}
 	first[48].Error = "disk error"
 	s.projectTransfers(first)
 	stats = s.downloadStatsSnapshot()
-	if stats.failedCount != 1 || stats.queuedCount != 2 || len(stats.historyIndices) != len(first)-2 || s.Subscriptions[1].Completed != 47 {
-		t.Fatalf("failed=%d queue=%d history=%d completed=%d", stats.failedCount, stats.queuedCount, len(stats.historyIndices), s.Subscriptions[1].Completed)
+	if stats.failedCount != 1 || stats.queuedCount != 2 || s.Subscriptions[1].Completed != 47 {
+		t.Fatalf("failed=%d queue=%d completed=%d", stats.failedCount, stats.queuedCount, s.Subscriptions[1].Completed)
 	}
 }
 
@@ -374,30 +374,4 @@ func TestResourceIndexUsesResolvedHashAndTracksProjection(t *testing.T) {
 	if _, found := s.downloadLookup.byHash["resolved"]; found {
 		t.Fatal("removed download remains indexed")
 	}
-}
-
-func TestUIVirtualDownloadHistoryReachesLastRecord(t *testing.T) {
-	s := followingHistoryFixture(12, 48)
-	s.Page, s.DownloadHistory = "downloads", true
-	folder := t.TempDir()
-	for i := range s.Downloads {
-		s.Downloads[i].Stopped = true
-		s.Downloads[i].Title = fmt.Sprintf("History record %04d", i)
-		s.Downloads[i].Folder = folder
-	}
-	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	tt.Advance(500 * time.Millisecond)
-	if tt.HasText(s.Downloads[len(s.Downloads)-1].Title) {
-		t.Fatal("offscreen history was built")
-	}
-	s.downloadHistoryList.ScrollTo(len(s.Downloads)-1, ui.End)
-	tt.Frame()
-	tt.Frame()
-	if s.DownloadHistoryScroll.Y <= 0 {
-		t.Fatal("history did not scroll")
-	}
-	last := s.Downloads[len(s.Downloads)-1]
-	uiRequireText(t, tt, last.Title)
-	uiClick(t, tt, "下载记录操作 "+last.ID)
-	uiRequireText(t, tt, "查看文件", "删除或重新下载")
 }

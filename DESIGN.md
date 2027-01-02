@@ -277,10 +277,9 @@ edge, or the user starts working in it (selecting, typing, dragging).
 
 ### Action menus
 
-Single-level action menus (`···`, episode row menus, download group menus,
-and download-history menus) grow from their attached
-corner after window-edge placement and shrink back to it. Opening uses the
-280 ms panel spring (200 ms by keyboard), with item fades staggered by 25 ms
+Single-level action menus (`···`, episode row menus, and download group menus)
+grow from their attached corner after window-edge placement and shrink back to
+it. Opening uses the 280 ms panel spring (200 ms by keyboard), with item fades staggered by 25 ms
 after the panel starts to unfold. Closing uses the standard fast-start curve
 over 160 ms (120 ms by keyboard). Hit targets use the settled layout, and
 closing panels immediately release input and accessibility focus. Escape
@@ -337,13 +336,6 @@ interpolation. Do not animate decoration.
    single-line slot, and reduced motion fades the two positions in place in
    about `150 ms`. The episode library uses the same path when enlarged text
    puts the hero inside its scrolling viewport.
-   In Downloads, the history entry label scales around its baseline into the
-   history heading and retraces the path on return. The drawing starts from the
-   last visible title on interruption. This flight uses
-   `cubic-bezier(.32, .72, 0, 1)` for `240 ms` with the pointer or `180 ms` with
-   the keyboard. The count fades at the queue entry, with the latest count
-   appearing after halfway on return. Both navigation controls land at their
-   final hit targets immediately.
 2. **Card and modal expansion.** Browse posters expand into the right split
    drawer (wide windows) or centered dialog (narrow windows) on an opaque
    `dialogSurface`, scaling a single high-resolution title bitmap without a
@@ -362,9 +354,6 @@ interpolation. Do not animate decoration.
    The queue's remove confirmation grows from the task button and reverses
    toward it on dismissal. If the task leaves the queue, the panel fades in
    place and focus returns to the download search field.
-   The download-history confirmation grows from the selected menu item and
-   returns to the row's management button. When that button is unavailable,
-   the panel fades in place and focus returns to the history back button.
 3. **Search, filtering, and list reveals.** Filtering and search keep toolbars
    anchored, translate retained items from old to new bounds (`ease-in-out`),
    fade departing items out early (`0–30%`), fade arriving items in late
@@ -390,7 +379,7 @@ interpolation. Do not animate decoration.
    settle), and slide a shared `Match` highlight (`180 ms` spring) under pointer
    or keyboard selection. Inserting, removing, or reordering rows shifts
    siblings smoothly into place without jumping. With reduced motion, the
-   episode row and download-history management menus and word popovers fade in
+   episode row management menus and word popovers fade in
    place over `150 ms` in either direction, releasing focus and input immediately on
    close. Reopening continues from the current opacity. With standard motion,
    the episode management menu reverses from its last painted size and keeps

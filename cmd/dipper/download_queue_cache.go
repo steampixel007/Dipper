@@ -65,7 +65,6 @@ type downloadQueueCache struct {
 	active         int
 	resumable      int
 	queued         int
-	finished       int
 }
 
 func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
@@ -104,7 +103,6 @@ func (s *State) downloadQueueSnapshot(query string) downloadQueueCache {
 			}
 		}
 		if !downloadInQueue(d) {
-			cache.finished++
 			continue
 		}
 		cache.queued++
@@ -268,7 +266,6 @@ type downloadStatsCache struct {
 	failedCount    int
 	totalDownSpeed float64
 	totalUpSpeed   float64
-	historyIndices []int
 }
 
 func (cache *downloadStatsCache) updateSpeeds(old, current Download) {
@@ -296,7 +293,7 @@ func (s *State) downloadStatsSnapshot() downloadStatsCache {
 		ready:     true,
 		signature: cache.signature,
 	}
-	for i, d := range s.Downloads {
+	for _, d := range s.Downloads {
 		cache.totalDownSpeed += d.DownSpeed
 		cache.totalUpSpeed += d.UpSpeed
 		if downloadInQueue(d) {
@@ -304,8 +301,6 @@ func (s *State) downloadStatsSnapshot() downloadStatsCache {
 			if d.Failed {
 				cache.failedCount++
 			}
-		} else {
-			cache.historyIndices = append(cache.historyIndices, i)
 		}
 	}
 	s.downloadStatsCache = cache
