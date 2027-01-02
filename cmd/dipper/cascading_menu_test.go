@@ -27,9 +27,6 @@ func TestLibraryMenuFlattenedActionsAndKeyboard(t *testing.T) {
 	if _, ok := tt.Find("文件与记录"); ok {
 		t.Fatal("flattened library menu must not render cascading submenu trigger 文件与记录")
 	}
-	if _, ok := tt.Find("查看下载记录"); ok {
-		t.Fatal("flattened library menu must not expose cross-anime 查看下载记录")
-	}
 	requireLayoutBound(t, tt, "打开番剧文件夹", 1320, 860)
 	requireLayoutBound(t, tt, "查看下载任务", 1320, 860)
 

@@ -383,10 +383,8 @@ func TestSidebarDownloadStatsFollowedSetAndBrowseCatalogCaches(t *testing.T) {
 		t.Fatalf("subscription stats mismatch: %+v", subStats)
 	}
 	dlStats1 := s.downloadStatsSnapshot()
-	dlStats2 := s.downloadStatsSnapshot()
-	if dlStats1.queuedCount != 2 || dlStats1.failedCount != 1 || len(dlStats1.historyIndices) != 1 ||
-		s.downloadSpeed() != 2 || s.uploadSpeed() != 0.5 ||
-		&dlStats1.historyIndices[0] != &dlStats2.historyIndices[0] {
+	if dlStats1.queuedCount != 2 || dlStats1.failedCount != 1 ||
+		s.downloadSpeed() != 2 || s.uploadSpeed() != 0.5 {
 		t.Fatalf("download stats mismatch: %+v", dlStats1)
 	}
 

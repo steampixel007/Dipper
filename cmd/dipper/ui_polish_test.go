@@ -459,18 +459,6 @@ func TestUIPlatformShortcutsAndKeyShortcutsMetadata(t *testing.T) {
 			t.Fatalf("⌘[ from library went to %q, want following", s.Page)
 		}
 
-		s.Page = "downloads"
-		s.DownloadHistory = true
-		tt.Frame()
-		backHist, ok := tt.AccessByRole(ui.RoleButton, "返回当前下载")
-		if !ok || backHist.KeyShortcuts != wantLibKeys {
-			t.Fatalf("darwin history back = %+v, want KeyShortcuts=%q", backHist, wantLibKeys)
-		}
-		tt.Key(ui.Super, ui.KeyBracketLeft)
-		tt.Frame()
-		if s.DownloadHistory {
-			t.Fatal("⌘[ did not leave download history on darwin")
-		}
 	})
 
 	t.Run("windows", func(t *testing.T) {

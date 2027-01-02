@@ -133,32 +133,6 @@ func checkVersionSetupHero(t *testing.T, width int) {
 	}
 }
 
-func TestUIHistoryMenuFadesOutAndReopensWithReducedMotion(t *testing.T) {
-	s := uiFixture(t, "downloads")
-	s.Downloads = s.Downloads[2:3]
-	s.Downloads[0].Stopped = true
-	tt := newTestUI(t, s.view, 1320, 840)
-	uiClick(t, tt, "下载记录 1")
-	label := "下载记录操作 " + s.Downloads[0].ID
-	closed := cloneImage(tt.Image())
-	uiClick(t, tt, label)
-	region := requireLayoutBound(t, tt, "删除或重新下载", 1320, 840)
-	open := cloneImage(tt.Image())
-	tt.Key(0, ui.KeyEscape)
-	tt.Advance(64 * time.Millisecond)
-	tt.Frame()
-	middle := cloneImage(tt.Image())
-	if diff := countDiffPixels(closed, middle, region, 12); diff < 35 ||
-		countDiffPixels(open, middle, region, 12) < 35 || !tt.Focused(label) {
-		t.Fatalf("closed history menu did not keep a fading image and return focus: %d differing pixels", diff)
-	}
-	tt.Key(0, ui.KeyEnter)
-	if diff := countDiffPixels(middle, tt.Image(), region, 15); diff > 20 {
-		t.Fatalf("reopening the history menu changed %d pixels of its last visible frame", diff)
-	}
-	uiRequireText(t, tt, "删除或重新下载")
-}
-
 func TestUILibraryHeadingMovesThroughTheTopbarGap(t *testing.T) {
 	s := uiFixture(t, "episodes")
 	s.LibraryID = s.Subscriptions[0].ID
@@ -482,48 +456,5 @@ func TestUISlowSeasonLoadDoesNotHoldExitingGridAgain(t *testing.T) {
 	tt.Frame()
 	if len(m.held) != 0 {
 		t.Fatal("another season change brought the outgoing grid back")
-	}
-}
-
-func TestUIHistoryRemovalPanelUsesTheMenuItemAndReturnsFocus(t *testing.T) {
-	s := uiFixture(t, "downloads")
-	s.ReduceEffects = false
-	s.Downloads = s.Downloads[2:3]
-	s.Downloads[0].Stopped = true
-	tt := newTestUI(t, s.view, 1320, 860)
-	uiClick(t, tt, "下载记录 1")
-	trigger := "下载记录操作 " + s.Downloads[0].ID
-	openPanel := func() {
-		t.Helper()
-		uiClick(t, tt, trigger)
-		item := requireLayoutBound(t, tt, "删除或重新下载", 1320, 860)
-		if err := tt.Click("删除或重新下载"); err != nil {
-			t.Fatal(err)
-		}
-		tt.Advance(64 * time.Millisecond)
-		tt.Frame()
-		m := &s.removePanelMotion
-		source := m.from.box
-		if !source.Contains(item.X+item.W/2, item.Y+item.H/2) ||
-			m.shown.box.W <= source.W || !tt.Focused("取消") {
-			t.Fatalf("confirmation did not grow from the menu item or focus the safe action: item=%+v source=%+v shown=%+v", item, source, m.shown.box)
-		}
-	}
-	openPanel()
-	tt.Key(0, ui.KeyEscape)
-	if !tt.Focused(trigger) {
-		t.Fatal("confirmation did not return focus to its surviving management trigger")
-	}
-	tt.Advance(350 * time.Millisecond)
-	openPanel()
-	m := &s.removePanelMotion
-	opening := m.shown.box
-	s.Downloads = nil
-	tt.Frame()
-	tt.Advance(64 * time.Millisecond)
-	tt.Frame()
-	if m.duration != gridReducedDuration || m.shown.box != opening || !tt.Focused("返回当前下载") {
-		t.Fatalf("when the row vanished, the panel did not fade from its visible bounds and focus history back: duration=%v want=%+v shown=%+v",
-			m.duration, opening, m.shown.box)
 	}
 }

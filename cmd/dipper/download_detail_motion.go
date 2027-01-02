@@ -18,9 +18,6 @@ type downloadDetailTitleMotion struct {
 func (s *State) prepareDownloadDetailTitle(c *ui.Context) {
 	m := &s.downloadDetailTitle
 	page := s.Page
-	if page == "downloads" && s.DownloadHistory {
-		page = ""
-	}
 	if s.reducedMotion(c) || s.windowResized {
 		*m = downloadDetailTitleMotion{page: page}
 		return

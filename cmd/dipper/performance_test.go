@@ -565,7 +565,7 @@ func TestDownloadQueueSnapshotReusesCache(t *testing.T) {
 	if &first.groups[0].indices[0] != &second.groups[0].indices[0] {
 		t.Fatal("unchanged download queue rebuilt group indexes")
 	}
-	if first.active != second.active || first.queued != second.queued || first.finished != second.finished {
+	if first.active != second.active || first.queued != second.queued {
 		t.Fatalf("unchanged download queue changed its cached counts: first=%+v second=%+v", first, second)
 	}
 

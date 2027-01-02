@@ -304,10 +304,10 @@ func (s *State) rowActionMenuPopup(c *ui.Context, menu ui.MenuParts, trigger ui.
 	if !*open {
 		removeHandoff := itemActed && s.RemovePrompt &&
 			((s.removeDialogNav.triggerKey == key &&
-				(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix) || strings.HasPrefix(key, "remove-group-menu-"))) ||
+				(strings.HasPrefix(key, episodeMenuPrefix) || strings.HasPrefix(key, "remove-group-menu-"))) ||
 				(strings.HasPrefix(key, "library-menu-popup-") && s.removeDialogNav.triggerKey == "remove-follow-"+strings.TrimPrefix(key, "library-menu-popup-")))
 		filesHandoff := itemActed && s.FilesOpen && s.filesDialogNav.triggerKey == key &&
-			(strings.HasPrefix(key, downloadHistoryMenuPrefix) || strings.HasPrefix(key, episodeMenuPrefix))
+			strings.HasPrefix(key, episodeMenuPrefix)
 		if removeHandoff || filesHandoff {
 			panel.Transition(ui.ElementTransition{Duration: -1}).Opacity(0).IgnoreInput(true).AccessHidden(true)
 			*st = rowMenuMotionState{}
