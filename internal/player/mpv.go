@@ -666,7 +666,7 @@ func (m *Manager) Launch(ctx context.Context, target Detected, opts LaunchOption
 		ctx = context.Background()
 	}
 	ipcPath := newIPCPath(randomSessionID())
-	args := BuildArgs(target.Kind, ipcPath, opts.FilePath, opts.ResumeSec)
+	args := BuildArgs(target.Kind, ipcPath, opts)
 	cmd := exec.Command(target.Path, args...)
 	if err := cmd.Start(); err != nil {
 		cleanupIPC(ipcPath)

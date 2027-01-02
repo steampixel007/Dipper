@@ -17,7 +17,7 @@ import (
 
 func TestBuildArgsAndResumeBacktrack(t *testing.T) {
 	// Below MinResumeSec starts from the beginning (no --start flag).
-	args := BuildArgs(KindMPV, `\\.\pipe\test`, `C:\anime\-ep01.mkv`, 3.5)
+	args := BuildArgs(KindMPV, `\\.\pipe\test`, LaunchOptions{FilePath: `C:\anime\-ep01.mkv`, ResumeSec: 3.5})
 	for _, a := range args {
 		if strings.HasPrefix(a, "--start=") {
 			t.Fatalf("unexpected --start for sub-threshold resume: %v", args)
@@ -28,7 +28,7 @@ func TestBuildArgsAndResumeBacktrack(t *testing.T) {
 	}
 
 	// Mid-episode rewinds 3 seconds for context.
-	args = BuildArgs(KindMPV, `\\.\pipe\test`, `ep02.mkv`, 754.0)
+	args = BuildArgs(KindMPV, `\\.\pipe\test`, LaunchOptions{FilePath: "ep02.mkv", ResumeSec: 754.0})
 	if !slices.Contains(args, "--start=751.0") {
 		t.Fatalf("args = %v, want --start=751.0", args)
 	}
@@ -37,9 +37,34 @@ func TestBuildArgsAndResumeBacktrack(t *testing.T) {
 	}
 
 	// IINA translates flags to --mpv-* equivalents.
-	iinaArgs := BuildArgs(KindIINA, "/tmp/test.sock", "/anime/ep03.mkv", 120.0)
+	iinaArgs := BuildArgs(KindIINA, "/tmp/test.sock", LaunchOptions{FilePath: "/anime/ep03.mkv", ResumeSec: 120.0})
 	if !slices.Contains(iinaArgs, "--mpv-input-ipc-server=/tmp/test.sock") || !slices.Contains(iinaArgs, "--mpv-start=117.0") {
 		t.Fatalf("iina args = %v", iinaArgs)
+	}
+}
+
+func TestBuildMPVArgsSuppressesAutoloadForManagedPlaylist(t *testing.T) {
+	const episode = "ep02.mkv"
+	const autoloadOverride = "--script-opt=autoload-disabled=yes"
+	for _, tc := range []struct {
+		name     string
+		kind     Kind
+		playlist []string
+		want     bool
+	}{
+		{name: "mpv playlist", kind: KindMPV, playlist: []string{"ep01.mkv", episode, "ep03.mkv"}, want: true},
+		{name: "mpv single entry", kind: KindMPV, playlist: []string{episode}},
+		{name: "mpv no playlist", kind: KindMPV},
+		{name: "IINA playlist", kind: KindIINA, playlist: []string{"ep01.mkv", episode}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := BuildArgs(tc.kind, "ipc", LaunchOptions{FilePath: episode, Playlist: tc.playlist})
+			// Only flags before the path separator are interpreted by the player.
+			flags := args[:slices.Index(args, "--")]
+			if got := slices.Contains(flags, autoloadOverride); got != tc.want {
+				t.Fatalf("mpv autoload suppressed = %t, want %t for playlist %v", got, tc.want, tc.playlist)
+			}
+		})
 	}
 }
 
