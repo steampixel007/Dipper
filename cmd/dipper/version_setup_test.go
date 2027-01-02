@@ -63,25 +63,96 @@ func TestMissingLanguageRecoveryKeepsVersionsExpanded(t *testing.T) {
 			}
 			uiClick(t, tt, "省空间")
 			uiClick(t, tt, "收起选项")
-			if !tt.HasText("调整版本") || tt.HasText("省空间") || s.Rule.Version == nil || s.Rule.Version.Height != 720 {
+			if !tt.HasText("更换") || tt.HasText("省空间") || s.Rule.Version == nil || s.Rule.Version.Height != 720 {
 				t.Fatal("explicit collapse did not keep the chosen preference")
 			}
 		})
 	}
 }
 
+func TestChangeVersionAcrossGroups(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	s.Groups, s.GroupIDs = []string{"甲组", "乙组"}, []string{"a", "b"}
+	s.GroupCounts = []int{1, 2}
+	s.GroupPreviews = [][]source.Resource{
+		{{ID: "a1", Title: "[甲组] 星海旅记 - 01 [1080p][CHS][AVC].mp4"}},
+		{
+			{ID: "b1", Title: "[乙组] 星海旅记 - 01 [1080p][CHS][AVC].mp4"},
+			{ID: "b2", Title: "[乙组] 星海旅记 - 01 [720p][CHS][AVC].mp4"},
+		},
+	}
+	s.setHistory(s.GroupPreviews[0])
+	tt := newTestUI(t, s.view, 1320, 860)
+	uiClick(t, tt, "更换")
+	const other = "乙组 · 720p · 简体中文 · AVC · MP4 · 共 1 集"
+	uiRequireText(t, tt, "选择观看版本", "1080p · 简体中文", other)
+	uiClick(t, tt, other)
+	if s.Group != 1 || s.ChoosingGroup || s.Rule.Version == nil || s.Rule.Version.Height != 720 || !tt.Focused("更换") {
+		t.Fatalf("version pick did not return to the chosen group and version: group=%d version=%+v", s.Group, s.Rule.Version)
+	}
+	if ids := s.planSubmission().IDs; !slices.Equal(ids, []string{"b2"}) {
+		t.Fatalf("download plan after switching = %v", ids)
+	}
+	uiRequireText(t, tt, "字幕组：乙组", "720p · 简体中文")
+	if tt.HasText("调整版本") || tt.HasText("1080p · 简体中文") {
+		t.Fatal("summary still shows a second picker or another version")
+	}
+	s.setDownloadExisting(false)
+	uiClick(t, tt, "更换")
+	uiClick(t, tt, "甲组")
+	if s.Group != 0 || s.DownloadExistingChoice || len(s.planSubmission().IDs) != 0 {
+		t.Fatal("changing group lost the future-only choice")
+	}
+
+	s.GroupCounts[1] = 3
+	uiClick(t, tt, "更换")
+	uiClick(t, tt, "搜索字幕组")
+	tt.Type("乙组")
+	uiClick(t, tt, "乙组 · 720p · 简体中文 · AVC · MP4 · 已预览 1 集")
+	if !s.HistoryPreviewOnly || s.canSaveDetailRule() {
+		t.Fatal("a partial result allowed submission")
+	}
+	full := append(slices.Clone(s.GroupPreviews[1]), source.Resource{ID: "b3", Title: "[乙组] 星海旅记 - 02 [1080p][CHS][AVC].mp4"})
+	s.setHistory(full)
+	if !s.canSaveDetailRule() || s.Rule.Version.Height != 720 || len(s.planSubmission().IDs) != 0 {
+		t.Fatal("full history replaced the chosen version or selected existing episodes")
+	}
+	s.setHistory(full[:1])
+	if s.Rule.Version != nil || s.canSaveDetailRule() {
+		t.Fatal("a vanished manual choice was silently replaced")
+	}
+}
+
+func TestFullHistoryKeepsManualVersionEpisodeFilter(t *testing.T) {
+	s := uiFixture(t, "detail")
+	s.Subscriptions, s.Downloads = nil, nil
+	rows := []source.Resource{
+		{ID: "a1", Title: "[甲组] 星海旅记 - 01 [1080p][CHS][AVC].mp4"},
+		{ID: "a1v2", Title: "[甲组] 星海旅记 - 01v2 [1080p][CHS][AVC].mp4"},
+		{ID: "a2", Title: "[甲组] 星海旅记 - 02 [1080p][CHS][AVC].mp4"},
+	}
+	s.setPreviewHistory(computeGroupPreviewEntry(rows[:2]))
+	s.pickVersion(s.Versions[0].ReleaseVersion, true)
+	s.toggleEpisodeFilter("01")
+	s.setHistory(rows)
+	if s.EpisodeFilter != "01" {
+		t.Fatalf("full history interrupted the episode comparison: filter = %q", s.EpisodeFilter)
+	}
+}
+
 func TestVersionSummaryKeepsChosenVersion(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Subscriptions, s.Downloads = nil, nil
+	s.Groups, s.GroupIDs = s.Groups[:1], s.GroupIDs[:1]
 	s.setupVersions()
 	tt := newTestUI(t, s.view, 1040, 720)
 	if tt.HasText("720p") || tt.HasText("省空间") {
 		t.Fatal("the initial recommendation still shows other versions and preferences")
 	}
 	uiRequireText(t, tt, "1080p · 简体中文", "下载并追番")
-	uiClick(t, tt, "调整版本")
+	uiClick(t, tt, "更换")
 	uiClick(t, tt, "720p · 简体中文")
-	uiClick(t, tt, "收起选项")
 	uiRequireText(t, tt, "720p · 简体中文", "下载并追番")
 	if s.Rule.Version == nil || s.Rule.Version.Height != 720 || tt.HasText("1080p") || tt.HasText("省空间") {
 		t.Fatal("collapsing the options lost the manual selection")
@@ -93,7 +164,7 @@ func TestUIVersionTechnicalDetailsDisclosure(t *testing.T) {
 	s.Subscriptions, s.Downloads = nil, nil
 	s.setupVersions()
 	tt := newTestUI(t, s.view, 1320, 1000)
-	uiClick(t, tt, "调整版本")
+	uiClick(t, tt, "更换")
 	var technical []string
 	for _, version := range s.Versions {
 		if label := versionTechLabel(version.ReleaseVersion); label != "" {
@@ -235,7 +306,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 		tt := newTestUI(t, s.view, 1320, 1000)
 		uiRequireText(t, tt, "2160p · 繁体中文", "正在加载完整剧集…")
 		uiClick(t, tt, "更换")
-		uiClick(t, tt, "选择字幕组 较少资源组")
+		uiClick(t, tt, "较少资源组")
 		close(releaseHistory)
 		if !s.detailReady() || s.GroupIDs[s.Group] != "2" || len(s.History) != 1 {
 			t.Fatalf("switching to complete non-truncated group should be instant: ready=%v group=%d rows=%d", s.detailReady(), s.Group, len(s.History))
@@ -280,7 +351,7 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 				width = 960
 			}
 			tt := newTestUI(t, s.view, width, 1000)
-			uiClick(t, tt, "调整版本")
+			uiClick(t, tt, "更换")
 			var expected []string
 			if mode == "recommended" {
 				uiClick(t, tt, "简体")
@@ -295,11 +366,13 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 				if s.Rule.Version == nil || s.Rule.Version.Container != "MP4" {
 					t.Fatalf("compatibility did not prefer MP4/AVC: %+v", s.Rule.Version)
 				}
-				uiClick(t, tt, "720p · 简体中文 · HEVC · MKV · 共 1 集 · 约 178.26 MB/集")
+				uiClick(t, tt, "最多资源组 · 720p · 简体中文 · HEVC · MKV · 共 1 集 · 约 178.26 MB/集")
 				if s.Rule.Version == nil || s.Rule.Version.Height != 720 || !s.ManualVersion {
 					t.Fatalf("manual version choice did not override recommendation: %+v manual=%v", s.Rule.Version, s.ManualVersion)
 				}
+				uiClick(t, tt, "更换")
 				uiClick(t, tt, "兼容性")
+				uiClick(t, tt, "返回")
 				if s.ManualVersion {
 					t.Fatal("clicking a priority did not clear manual override")
 				}

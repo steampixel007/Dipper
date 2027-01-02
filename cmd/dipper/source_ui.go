@@ -933,6 +933,10 @@ func (s *State) loadGroupHistory(index int) {
 }
 
 func (s *State) chooseGroup(index int) {
+	s.chooseGroupWithVersion(index, nil)
+}
+
+func (s *State) chooseGroupWithVersion(index int, version *core.ReleaseVersion) {
 	if s.ViewResources {
 		return
 	}
@@ -940,8 +944,23 @@ func (s *State) chooseGroup(index int) {
 		return
 	}
 	if s.Group != index {
+		futureOnly := s.comparingVersions() && !s.DownloadExistingChoice
 		s.setGroup(index)
+		if !s.Editing {
+			s.DownloadExistingChoice = !futureOnly
+			if version != nil {
+				// Publish the explicit choice before loading either a preview or full history.
+				s.Rule = Rule{Version: version, VersionFormat: core.CurrentReleaseVersionFormat}
+				s.ManualVersion = true
+			}
+		}
 		s.loadGroupHistory(index)
+	} else if version != nil && !s.Editing {
+		if s.Rule.Version == nil || *s.Rule.Version != *version {
+			s.pickVersion(*version, true)
+		} else if s.HistoryPreviewOnly {
+			s.ManualVersion = true
+		}
 	}
 	s.ChoosingGroup = false
 }

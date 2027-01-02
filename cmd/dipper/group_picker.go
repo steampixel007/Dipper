@@ -16,20 +16,18 @@ func groupRowKey(groupIDs []string, index int) string {
 	return fmt.Sprintf("group-%d", index)
 }
 
-func (s *State) filteredGroupIndices() ([]int, []string) {
+func (s *State) filteredGroupIndices() []int {
 	query := ""
 	if s.GroupSearch != "" {
 		query = strings.TrimSpace(normalize(s.GroupSearch))
 	}
 	matches := make([]int, 0, len(s.Groups))
-	keys := make([]string, 0, len(s.Groups))
 	for index, name := range s.Groups {
 		if query == "" || strings.Contains(normalize(name), query) {
 			matches = append(matches, index)
-			keys = append(keys, groupRowKey(s.GroupIDs, index))
 		}
 	}
-	return matches, keys
+	return matches
 }
 
 func (s *State) previewGroupIndex(matches []int) int {
@@ -50,12 +48,85 @@ func (s *State) previewGroupIndex(matches []int) int {
 	return -1
 }
 
+func (s *State) comparingVersions() bool {
+	return s.focusedVersionSetup() && s.hasGroup() && !s.TitleSetup
+}
+
+type groupPickerRow struct {
+	index  int
+	choice *versionChoice
+}
+
+func (s *State) groupVersions(idx int) (versions []versionOption, recommended int, partial bool) {
+	if idx == s.Group {
+		return s.Versions, s.recommendedVersion(), s.HistoryPreviewOnly
+	}
+	if idx >= len(s.GroupIDs) || s.GroupIDs[idx] == "" || s.followedGroup(s.GroupIDs[idx]) {
+		return nil, -1, false
+	}
+	versions, recommended = s.groupPreviewSortedVersions(idx)
+	partial = idx >= len(s.GroupCounts) || idx >= len(s.GroupPreviews) || len(s.GroupPreviews[idx]) != s.GroupCounts[idx]
+	return versions, recommended, partial
+}
+
+func (s *State) groupPickerRows(matches []int, compare bool, recommended int) ([]groupPickerRow, []string, int) {
+	rows := make([]groupPickerRow, 0, len(matches))
+	keys := make([]string, 0, len(matches))
+	groupCount := 0
+	for _, idx := range matches {
+		key := groupRowKey(s.GroupIDs, idx)
+		var versions []versionOption
+		var best int
+		var partial bool
+		if compare {
+			versions, best, partial = s.groupVersions(idx)
+		}
+		indices, labels := s.matchingVersions(versions)
+		if len(indices) == 0 {
+			if len(versions) > 0 && (!partial || idx == s.Group) {
+				continue
+			}
+			// Followed groups and incomplete previews still need the group-level action.
+			groupCount++
+			rows = append(rows, groupPickerRow{index: idx})
+			keys = append(keys, key)
+			continue
+		}
+		groupCount++
+		for _, i := range indices {
+			option := versions[i]
+			choice := &versionChoice{
+				key:         key + "-" + versionChoiceKey(option.ReleaseVersion),
+				groupName:   s.Groups[idx],
+				option:      option,
+				previewOnly: partial,
+				active:      idx == s.Group && s.Rule.Version != nil && *s.Rule.Version == option.ReleaseVersion,
+				recommended: idx == recommended && i == best,
+				ambiguous:   labels[versionCoreLabel(option.ReleaseVersion)] > 1,
+			}
+			rows = append(rows, groupPickerRow{index: idx, choice: choice})
+			keys = append(keys, choice.key)
+		}
+	}
+	return rows, keys, groupCount
+}
+
 func (s *State) groupPicker(c *ui.Context) {
 	pal := colors(c)
 	query := strings.TrimSpace(normalize(s.GroupSearch))
-	matches, keys := s.filteredGroupIndices()
+	matches := s.filteredGroupIndices()
 	recommended := s.bestDefaultGroup()
 	previewIdx := s.previewGroupIndex(matches)
+	compare := s.comparingVersions()
+	rows, keys, groupCount := s.groupPickerRows(matches, compare, recommended)
+	if compare {
+		if len(s.Groups) > 1 || len(s.Versions) > 1 || s.VersionLanguage != 0 {
+			s.versionPreferencesBar(c, len(rows) > 1)
+		}
+		if len(rows) == 0 {
+			keys = []string{"empty"}
+		}
+	}
 	motion := &s.groupListMotion
 	if motion.frame+1 != s.viewFrame || s.groupListAnimeID != s.AnimeID {
 		*motion = downloadListMotion{}
@@ -65,21 +136,31 @@ func (s *State) groupPicker(c *ui.Context) {
 	if query == "" {
 		duration = 180 * time.Millisecond
 	}
-	motion.sync(c, s.viewFrame, query, 0, keys, duration, 0, s.reducedMotion(c), s.windowResized)
+	motionQuery := query
+	if compare {
+		motionQuery = fmt.Sprintf("%s/%d/%d", query, s.VersionLanguage, s.VersionPriority)
+		if s.setupPreferenceKeyboard {
+			duration = gridKeyboardReflowDuration
+		}
+		s.setupPreferenceKeyboard = false
+	}
+	motion.sync(c, s.viewFrame, motionQuery, 0, keys, duration, 0, s.reducedMotion(c), s.windowResized)
 	if len(s.Groups) > 1 || s.GroupSearch != "" {
 		search := applyControlShadow(c, ui.SearchField(c.Key("group-search"), &s.GroupSearch)).Label("搜索字幕组").Placeholder("输入字幕组名称").FillWidth().MinHeight(inputHeight(c)).Radius(radiusSmall).Background(pal.surface).Disabled(s.exclusiveBusy())
 		s.consumeDetailStepFocus("group-picker", search)
-		if query == "" {
-			tabular(caption(c, fmt.Sprintf("%d 个字幕组", len(s.Groups))))
+		if query == "" && groupCount == len(s.Groups) {
+			tabular(caption(c, fmt.Sprintf("%d 个字幕组", groupCount)))
 		} else {
-			tabular(caption(c, fmt.Sprintf("找到 %d / %d 个字幕组", len(matches), len(s.Groups))))
+			tabular(caption(c, fmt.Sprintf("找到 %d / %d 个字幕组", groupCount, len(s.Groups))))
 		}
 	}
-	if len(matches) == 0 {
+	if len(rows) == 0 {
 		emptyBox := ui.Box(c.Key("group-picker-empty")).FillWidth()
 		motion.capture("empty", "", emptyBox, nil)
 		emptyBox.Children(func() {
-			if query != "" {
+			if len(matches) > 0 {
+				caption(c, "没有找到符合字幕偏好的版本。")
+			} else if query != "" {
 				caption(c, "没有找到这个字幕组。")
 			} else {
 				caption(c, "来源暂未提供字幕组。")
@@ -87,11 +168,24 @@ func (s *State) groupPicker(c *ui.Context) {
 		})
 		return
 	}
+	hasHiddenDetails := false
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
-		for matchPos, index := range matches {
-			idx := index
-			name := s.Groups[idx]
+		for matchPos, item := range rows {
+			idx := item.index
 			rowKey := keys[matchPos]
+			if choice := item.choice; choice != nil {
+				if !choice.ambiguous && versionTechLabel(choice.option.ReleaseVersion) != "" {
+					hasHiddenDetails = true
+				}
+				s.renderVersionChoice(c, motion, *choice, func(keyboard bool) {
+					s.chooseGroupWithVersion(idx, &choice.option.ReleaseVersion)
+					s.versionOptionsOpen = false
+					s.GroupSearch = ""
+					s.requestDetailStepFocus("group-return", keyboard)
+				})
+				continue
+			}
+			name := s.Groups[idx]
 			selected := s.Group == idx
 			previewed := !s.hasGroup() && idx == previewIdx
 			row := ui.Box(c.Key(rowKey + "-row")).FillWidth()
@@ -159,11 +253,23 @@ func (s *State) groupPicker(c *ui.Context) {
 			})
 		}
 	})
+	if compare {
+		ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(8).Children(func() {
+			if hasHiddenDetails && s.VersionPriority != preferCompatibility {
+				s.versionTechnicalToggle(c)
+			}
+			if len(s.Versions) > 0 && slices.Contains(matches, s.Group) {
+				ui.Spacer(c)
+				caption(c, s.Groups[s.Group])
+				s.titleRulesButton(c)
+			}
+		})
+	}
 }
 
 func (s *State) groupPreviewPane(c *ui.Context, embedded bool) {
 	pal := colors(c)
-	matches, _ := s.filteredGroupIndices()
+	matches := s.filteredGroupIndices()
 	idx := s.previewGroupIndex(matches)
 	if idx < 0 || idx >= len(s.Groups) {
 		msg := "暂未找到可选字幕组。"
