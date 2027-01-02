@@ -258,10 +258,14 @@ func (s *State) groupPicker(c *ui.Context) {
 			if hasHiddenDetails && s.VersionPriority != preferCompatibility {
 				s.versionTechnicalToggle(c)
 			}
-			if len(s.Versions) > 0 && slices.Contains(matches, s.Group) {
+			if (len(s.Versions) > 0 || (s.Editing && s.Rule.Version != nil)) && slices.Contains(matches, s.Group) {
 				ui.Spacer(c)
 				caption(c, s.Groups[s.Group])
-				s.titleRulesButton(c)
+				if len(s.Versions) > 0 {
+					s.titleRulesButton(c)
+				} else {
+					s.titleRulesButtonWithLabel(c, "按原标题自选")
+				}
 			}
 		})
 	}

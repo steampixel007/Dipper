@@ -720,4 +720,56 @@ func TestUIEditSubscriptionUsesUnifiedSingleColumnVersionFlow(t *testing.T) {
 			t.Fatalf("title-rule edit rendered legacy or new-follow download controls; texts=%q", tt.Texts())
 		}
 	})
+
+	t.Run("unrecognized_saved_version_keeps_title_rule_fallback_reachable", func(t *testing.T) {
+		s, engine, updates, saved := submissionFixture(t, true)
+		s.Subscriptions = []Subscription{{
+			ID:        saved.ID,
+			AnimeID:   s.AnimeID,
+			GroupID:   "submission-group",
+			GroupName: "新字幕组",
+			Folder:    filepath.Join(s.Root, "提交测试"),
+		}}
+		// History has releases without recognized version metadata (no resolution/codec/container/subtitle tags).
+		s.History = []source.Resource{
+			{ID: "u1", Title: "[新字幕组] 提交测试 - 01 [国语版]", Published: "2026/10/01 20:00", Size: 420e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 31)},
+			{ID: "u2", Title: "[新字幕组] 提交测试 - 02 [国语版]", Published: "2026/10/08 20:00", Size: 430e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 32)},
+		}
+		s.setResourceList(buildResources(s.History))
+		obsolete := core.ReleaseVersion{Height: 1080, Language: core.SubtitleSimplified}
+		s.EditID = saved.ID
+		s.Editing = true
+		s.DetailReturn = "following"
+		s.Rule = Rule{Version: &obsolete, VersionFormat: core.CurrentReleaseVersionFormat}
+		s.setupVersions()
+		if len(s.Versions) != 0 {
+			t.Fatalf("expected zero recognized versions in fixture, got %d", len(s.Versions))
+		}
+
+		tt := newTestUI(t, s.view, 1320, 860)
+		// Saved version summary must still keep the title-rule fallback reachable directly.
+		uiRequireText(t, tt, "当前追番版本", "按原标题自选")
+
+		// Opening the group picker must also keep the title-rule fallback reachable when no versions are recognized.
+		uiClick(t, tt, "更换")
+		uiRequireText(t, tt, "按原标题自选")
+		uiClick(t, tt, "返回")
+
+		// Switch from the obsolete version rule to title-based filtering from the saved-version summary and save.
+		uiClick(t, tt, "按原标题自选")
+		if !s.TitleSetup {
+			t.Fatal("clicking 按原标题自选 did not enter title setup")
+		}
+		uiRequireText(t, tt, "点一条你想要的资源")
+		uiClick(t, tt, "选择模板 [新字幕组] 提交测试 - 02 [国语版]")
+		uiClick(t, tt, "保存追番条件")
+		finishSubmission(t, s, updates)
+		if got := engine.submittedIDs(); len(got) != 0 {
+			t.Fatalf("replacing obsolete version with title rule submitted downloads: %v", got)
+		}
+		after := submissionSnapshot(t, s)
+		if len(after.Subscriptions) != 1 || after.Subscriptions[0].Rule.Version != nil || len(after.Subscriptions[0].Rule.All) == 0 {
+			t.Fatalf("saved rule did not replace obsolete version with title rule: %+v", after.Subscriptions)
+		}
+	})
 }

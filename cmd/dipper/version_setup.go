@@ -1490,8 +1490,12 @@ func (s *State) versionTechnicalToggle(c *ui.Context) {
 }
 
 func (s *State) titleRulesButton(c *ui.Context) {
+	s.titleRulesButtonWithLabel(c, "都不是想要的？按原标题自选")
+}
+
+func (s *State) titleRulesButtonWithLabel(c *ui.Context, label string) {
 	var titleRulesBtn ui.Element
-	titleRulesBtn = compactQuiet(c, "switch-title-rules", "都不是想要的？按原标题自选", func() {
+	titleRulesBtn = compactQuiet(c, "switch-title-rules", label, func() {
 		s.ChoosingGroup = false
 		s.versionOptionsOpen = true
 		s.switchVersionModeWithMotion(true, titleRulesBtn.FocusVisible())
@@ -1549,6 +1553,13 @@ func (s *State) focusedVersionCard(c *ui.Context) {
 		if s.Editing && s.Rule.Version != nil && !s.versionOptionsOpen {
 			s.savedVersionSummary(c, *s.Rule.Version)
 			s.versionCollisionWarning(c)
+			ui.Row(c.Key("version-card-footer-row")).FillWidth().Wrap().Gap(8).AlignItems(ui.Center).Children(func() {
+				if len(s.Versions) == 0 {
+					caption(c, "这个字幕组的版本暂未自动识别，可以直接按原标题自选。")
+				}
+				ui.Spacer(c)
+				s.titleRulesButtonWithLabel(c, "按原标题自选")
+			})
 			return
 		}
 		singleUnified := len(s.Versions) == 1 && len(matchingIndices) == 1 && s.VersionLanguage == core.SubtitleUnknown
