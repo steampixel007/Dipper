@@ -510,12 +510,15 @@ avoiding `DialogBase` teardown before exit transitions finish), and
 Every page obeys the rules above. What is specific to each:
 
 1. **Browse.** The season title, then the year, season, and search controls on
-   one wrapping row, then weekday tabs, then the poster grid. No hint strip. The
-   detail panel opens beside the grid, or as a dialog at narrow widths, with the
-   cover, title, update day, premiere date, follow state (with followed subtitle
-   group names), synopsis, available subtitle groups and external links; its
-   body scrolls on its own, its primary action reuses the loaded detail, and
-   followed anime also offer 进入剧集库. Back restores its reading position.
+   one wrapping row, then weekday tabs, then the poster grid. A title query
+   searches the full season. The weekday control shows `全部` and is disabled
+   until the query is cleared, when the previous weekday selection returns. No
+   hint strip. The detail panel opens beside the grid, or as a dialog at narrow
+   widths, with the cover, title, update day, premiere date, follow state (with
+   followed subtitle group names), synopsis, available subtitle groups and
+   external links. Its body scrolls on its own, its primary action reuses the
+   loaded detail, and followed anime also offer 进入剧集库. Back restores its
+   reading position.
 2. **Choose and follow.** The anime title, release group and watch version lead
    with unnumbered section headings (`观看版本`, `已播出的 N 集`). Version
    choices show resolution, subtitle language, episode coverage and typical size

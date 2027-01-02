@@ -559,9 +559,10 @@ missing pending RSS releases), returning to the originating page on
 Back. Escape steps back from narrow drill-in or dismisses the overlay, and
 `Ctrl+K` / `⌘K` toggles it closed.
 The browse page uses MyGo's SearchField (`筛选本季番剧`): typing or clearing resets the
-catalog scroll to the top, the field has a built-in clear button, and an empty
-local search offers `去蜜柑全站搜索` beside `清除筛选` to jump straight into
-global search with the typed query.
+catalog scroll to the top. Nonblank queries match titles across the season and
+temporarily disable the weekday control. Both the field's built-in clear
+button and the no-results `清除筛选` action restore the selected weekday.
+The no-results state also offers `去蜜柑全站搜索` with the typed query.
 Year, season, and search share one band above a text-only weekday row.
 Season and weekday choices use MyGo segmented controls, so the
 poster grid keeps the visual weight; `browse_layout_test.go` pins that
