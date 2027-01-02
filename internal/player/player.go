@@ -212,8 +212,8 @@ func EffectiveProgress(positionSec, durationSec float64, eof bool) (Progress, bo
 
 // BuildArgs returns the CLI arguments for launching mpv or iina-cli with JSON
 // IPC enabled and optional second-level resume.
-func BuildArgs(kind Kind, ipcPath, filePath string, resumeSec float64) []string {
-	start := ResumeStart(resumeSec)
+func BuildArgs(kind Kind, ipcPath string, opts LaunchOptions) []string {
+	start := ResumeStart(opts.ResumeSec)
 	if kind == KindIINA {
 		args := []string{
 			"--keep-running",
@@ -223,15 +223,18 @@ func BuildArgs(kind Kind, ipcPath, filePath string, resumeSec float64) []string 
 		if start > 0 {
 			args = append(args, fmt.Sprintf("--mpv-start=%.1f", start))
 		}
-		return append(args, "--", filePath)
+		return append(args, "--", opts.FilePath)
 	}
 	args := []string{
 		"--input-ipc-server=" + ipcPath,
 		"--save-position-on-quit=no",
 		"--force-window=yes",
 	}
+	if len(opts.Playlist) > 1 {
+		args = append(args, "--script-opt=autoload-disabled=yes")
+	}
 	if start > 0 {
 		args = append(args, fmt.Sprintf("--start=%.1f", start))
 	}
-	return append(args, "--", filePath)
+	return append(args, "--", opts.FilePath)
 }

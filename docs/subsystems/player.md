@@ -27,6 +27,8 @@ second precision and mark finished episodes watched automatically.
   `"none"` so later playlist items never inherit the initial episode's resume
   offset, and populates the ordered episode playlist over IPC (`loadfile ...
   append` plus `playlist-move` for episodes before the active one).
+  For multi-entry playlists, the mpv launch disables `autoload.lua` for that
+  session so it cannot also add neighboring files.
 - Switching files inside the player (`end-file`, `start-file`, `path`,
   `working-directory`, `file-loaded`) flushes and resets the previous file's
   progress (marking `reason == "eof"` watched), attributes subsequent updates to
