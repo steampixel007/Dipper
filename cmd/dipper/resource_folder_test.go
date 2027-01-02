@@ -6,6 +6,7 @@ import (
 
 func TestUIResourceRowOpensDownloadFolder(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	var opened []string
 	s.OpenFolder = func(folder string) { opened = append(opened, folder) }
 	tt := newTestUI(t, s.view, 1320, 860)

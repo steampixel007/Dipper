@@ -195,7 +195,7 @@ verify registered Geist and Geist Mono weights, `tnum` digit alignment, `>= 3:1`
 `controlBorder` contrast, zero hardcoded `ui.Hex` outside `appearance.go`,
 cross-page floating toasts without layout shift, Downloads row hierarchy and
 always-visible primary transfer actions, footer non-occlusion, settings row
-width and 200% reflow, default subtitle-group preview, split-corner poster
+width and 200% reflow, subtitle-group recommendation badges, split-corner poster
 badges and concentric radii, `24 DIP` page title scale, Reicon icon box
 geometry, warm neutral chrome, flat unboxed layout, accent area budget, dark
 monochrome ivory primary accent, selected navigation, count alignment, visual
@@ -246,8 +246,8 @@ reduced-motion fades for browse year and settings route selectors),
 directional `ChildExit` season switches and top-level sidebar page transitions
 with title `Morph`, download-group-to-detail shared title flights with back
 focus return, one scroll-driven Settings title between measured page and
-topbar anchors, a scroll-driven title for View Resources, version setup, page-scrolling
-edit/backfill detail, and the episode library at enlarged text sizes,
+topbar anchors, a scroll-driven title for View Resources, version setup (new
+follows and rule editing), and the episode library at enlarged text sizes,
 220 ms (180 ms keyboard) download search and overlapping status-filter transitions that move retained headings and task rows,
 fade departing items early, and reveal new items from halfway with an
 overlapping fade when there is no opaque retained content,
@@ -415,10 +415,18 @@ recovery action, and an empty search or filter keeps the toolbar, counts, and
 reset controls visible. `exact_sizes_test.go` and `downloads_filters_test.go`
 cover these distinctions.
 
-The detail page runs in one of two modes, distinguished by `Backfill`:
-- **Subscribe** — choose a group and a watch version in a focused single-column
-  layout, confirm whether to download aired episodes or follow future updates
-  only, and optionally expand the per-episode detail list (`自选集数 / 查看明细`).
+The detail page runs in one of two modes, distinguished by `Backfill` / `ViewResources`:
+- **Subscribe / Edit** — choose or update a group and a watch version in a focused
+  single-column layout. New follows confirm whether to download aired episodes
+  or follow future updates only, and optionally expand the per-episode detail
+  list (`自选集数 / 查看明细`). Editing an existing follow (`修改条件`) uses
+  the same single-column layout with a `修改条件` topbar breadcrumb, preserves
+  the saved version even when it differs from the default language preference,
+  lets `更换` compare and switch versions for the same group or jump to another
+  group without mutating the saved rule on cancel, shows a read-only match
+  preview (`查看匹配明细`) without download checkboxes, and saves only the
+  future rule (`保存追番条件`). Existing releases are picked from `查看资源`
+  instead of a separate edit-mode backfill switch.
   The synopsis request caches the full `Detail` response (including each group's
   first-page `Preview`) per origin and anime ID so opening watch-version setup
   reuses it without a second `Detail` fetch. A new setup defaults to the best
@@ -474,13 +482,11 @@ The detail page runs in one of two modes, distinguished by `Backfill`:
   keyword/alias entry), supports downloading matched existing episodes together
   with following future updates, and still permits saving a zero-match future
   rule.
-- **Backfill** — pick releases from an existing subscription's history to
-  download now, without changing the rule. Classic split-pane and page-scrolling
-  edit/backfill detail views animate group-picker, version-mode, and
-  `按此资源筛选` switches locally inside the options pane with focus handoff,
-  and run `resourceListMotion` (220 ms pointer, 180 ms keyboard, 150 ms reduced
-  fade, clipped to the right resource pane in split mode) on episode-filter,
-  checkbox, and rule changes while resetting cleanly across subtitle-group
+- **View Resources / Backfill** — pick releases from an existing subscription's
+  history to download now in a single-column list, without changing the saved
+  rule. Filtering (`只看匹配`, `只看已有任务`, `只看新资源`, episode filters,
+  word popovers, and `按此资源筛选`) runs `resourceListMotion` (220 ms pointer,
+  180 ms keyboard, 150 ms reduced fade) and resets cleanly across subtitle-group
   switches.
 Browse cards mark followed anime with a 已追番 badge. Clicking a card opens
 its detail panel. The catalog reflows
@@ -792,10 +798,8 @@ one-click reset. Search is case/width insensitive, retains source order and
 never changes the active group, filter draft or release selection. Results keep
 their original source indices so a filtered click selects the correct group.
 When no group is explicitly active yet and candidate groups exist, the picker
-highlights the recommended group on the left (with `tnum`-aligned resource
-counts and hover/selected row anchors), displays its resource summary, version
-preview, recent releases, and a `选择此字幕组` action immediately on the right
-without mutating `State.Group`. The picker hides the subscription action and
+highlights the recommended group with its summary and `tnum`-aligned resource
+count without mutating `State.Group`. The picker hides the subscription action and
 blocks submission of the previous group. Escape and the platform back
 shortcut cancel a group change and return focus to 更换.
 Known complete counts are shown as resource counts; a truncated or absent

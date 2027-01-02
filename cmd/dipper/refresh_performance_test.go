@@ -43,8 +43,8 @@ func BenchmarkGroupPickerFrame(b *testing.B) {
 	s := groupPickerFixture(720)
 	tt := ui.NewTester(s.view, 1320, 860)
 	tt.Advance(500 * time.Millisecond)
-	if !tt.HasText("近期发布") {
-		b.Fatal("missing preview")
+	if !tt.HasText("720 条资源") {
+		b.Fatal("missing group preview summary")
 	}
 	b.ReportAllocs()
 	for b.Loop() {
@@ -58,12 +58,12 @@ func TestGroupPickerFrameWorkStaysBounded(t *testing.T) {
 		s := groupPickerFixture(count)
 		tt := newTestUI(t, s.view, 1320, 860)
 		tt.Advance(500 * time.Millisecond)
-		uiRequireText(t, tt, "近期发布", s.GroupPreviews[0][2].Title)
+		uiRequireText(t, tt, "选择字幕组", fmt.Sprintf("%d 条资源", count))
 		return testing.AllocsPerRun(3, tt.Frame)
 	}
 	small, large := allocations(12), allocations(240)
 	if large > 2*small {
-		t.Fatalf("showing three releases grew from %.0f to %.0f allocations", small, large)
+		t.Fatalf("group picker allocations grew from %.0f to %.0f", small, large)
 	}
 }
 

@@ -330,7 +330,7 @@ interpolation. Do not animate decoration.
    using smoothstep progress. It scales around the moving baseline and follows
    the same path in either scroll direction. Reduced motion fades between the
    two static positions in about `150 ms`. A resize settles the title directly.
-   View Resources, version setup, and page-scrolling edit/backfill detail carry
+   View Resources and version setup (both new follows and rule editing) carry
    the anime title into the compact topbar beside the breadcrumb across
    `48–108 DIP` of scroll. A wrapped title brings its visible prefix into the
    single-line slot, and reduced motion fades the two positions in place in
@@ -509,7 +509,10 @@ Every page obeys the rules above. What is specific to each:
    loaded detail, and followed anime also offer 进入剧集库. Back restores its
    reading position.
 2. **Choose and follow.** The anime title, release group and watch version lead
-   with unnumbered section headings (`观看版本`, `已播出的 N 集`). The summary
+   with unnumbered section headings (`观看版本`, `已播出的 N 集`). Editing an
+   existing follow (`修改条件`) reuses the same single-column page, showing a
+   read-only match preview (`查看匹配明细`) and saving future rules without
+   offering aired-episode download choices. The summary
    offers one `更换` action. Each recognized choice shows its subtitle group,
    resolution, subtitle language, episode coverage and typical size with
    tabular numerals. Picking a row returns to the summary with both the group
@@ -520,8 +523,8 @@ Every page obeys the rules above. What is specific to each:
    `canvas` under a subtle `line` divider, shows the selection size and
    destination, and leaves safe scroll padding so the last item is never
    occluded. When selecting a subtitle group before an explicit pick, the
-   recommended group highlights on the left (with tabular resource counts) and
-   shows its version and recent-release preview immediately on the right.
+   searchable group list highlights the recommended group with its summary and
+   tabular resource count.
    Original-title filtering and exact release selection remain available when
    needed.
 3. **My Follows.** The title, search and add, then the poster grid. Failed checks

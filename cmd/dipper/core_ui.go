@@ -893,22 +893,6 @@ func (s *State) commit() {
 	}()
 }
 
-func (s *State) beginBackfill() {
-	if s.EditID == "" {
-		return
-	}
-	s.Backfill = true
-	s.Editing = false
-	s.VersionSetup = false
-	s.TitleSetup = false
-	s.Rule.Version = nil
-	s.OnlyMatches = false
-	s.Checked = map[string]bool{}
-	for _, r := range s.resources() {
-		s.Checked[r.ID] = false
-	}
-}
-
 func (s *State) undoSave() {
 	if s.Core == nil || s.UndoSaved == nil {
 		return

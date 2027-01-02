@@ -150,7 +150,7 @@ func TestUIFullReducedTransitionOnClose(t *testing.T) {
 	}
 	t.Run("word_popover", func(t *testing.T) {
 		s := uiFixture(t, "detail")
-		s.VersionSetup, s.ViewResources, s.Backfill, s.ChoosingGroup = false, false, false, false
+		s.VersionSetup, s.ViewResources, s.Backfill, s.ChoosingGroup = false, true, true, false
 		tt := newTestUIWith(t, s.view, width, height, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		uiClick(t, tt, "筛选 1080p")
 		assertFade(t, tt, "只要包含", "筛选 1080p")

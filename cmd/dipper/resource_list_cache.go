@@ -208,7 +208,7 @@ func (s *State) previewResourceRows(manual bool, byEpisode map[string]Resource) 
 	ids := make([]string, 0, len(cache.sorted))
 	duplicateCounts := make(map[string]int)
 	var newTitles map[string]bool
-	filterNew := s.OnlyNew && s.ViewResources && s.EditID != ""
+	filterNew := s.OnlyNew && s.viewingResources() && s.EditID != ""
 	if filterNew {
 		if sub, ok := s.subscription(s.EditID); ok {
 			newTitles = sub.NewTitles
@@ -292,13 +292,13 @@ func resourceFilterSignature(s *State, sorted []Resource, base uint64, manual bo
 	if s.OnlyNew {
 		flags |= 1 << 3
 	}
-	if s.ViewResources {
+	if s.viewingResources() {
 		flags |= 1 << 4
 	}
 	hash = hashUint64(hash, flags)
 	hash = hashString(hash, s.EpisodeFilter)
 	hash = hashString(hash, s.EditID)
-	filterNew := s.OnlyNew && s.ViewResources && s.EditID != ""
+	filterNew := s.OnlyNew && s.viewingResources() && s.EditID != ""
 	var newTitles map[string]bool
 	if filterNew {
 		if sub, ok := s.subscription(s.EditID); ok {

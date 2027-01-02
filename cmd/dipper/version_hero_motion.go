@@ -29,7 +29,7 @@ func isBrowseDetailHeroTarget(returnTarget string) bool {
 }
 
 func isVersionHeroDetailPage(page string) bool {
-	return page == "detail" || page == "resources" || page == "detail-edit"
+	return page == "detail" || page == "resources"
 }
 
 func (s *State) prepareVersionHero(c *ui.Context) {
@@ -43,7 +43,7 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 		s.browseDetailNav.returnTarget == "browse-detail-library":
 		page, id = "library", s.browseDetailNav.animeID
 		fromBrowseDetail = true
-	case s.Page == "detail" && s.ViewResources:
+	case s.Page == "detail" && s.viewingResources():
 		page, id = "resources", s.AnimeID
 		fromBrowseDetail = s.DetailReturn == browseDetailReturn &&
 			s.browseDetailNav.animeID == s.AnimeID &&
@@ -51,10 +51,6 @@ func (s *State) prepareVersionHero(c *ui.Context) {
 	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && s.focusedVersionSetup() &&
 		isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget):
 		page, id = "detail", s.AnimeID
-		fromBrowseDetail = s.browseDetailNav.animeID == s.AnimeID
-	case s.Page == "detail" && s.DetailReturn == browseDetailReturn && !s.focusedVersionSetup() && !s.ViewResources &&
-		isBrowseDetailHeroTarget(s.browseDetailNav.returnTarget):
-		page, id = "detail-edit", s.AnimeID
 		fromBrowseDetail = s.browseDetailNav.animeID == s.AnimeID
 	}
 	if s.Page == "detail" && s.focusedVersionSetup() && m.reselect && m.animeID == s.AnimeID {

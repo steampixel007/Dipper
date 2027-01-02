@@ -6,6 +6,7 @@ import (
 
 func TestUIPreviewEmptyFilterOffersClear(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	tt := newTestUI(t, s.view, 1320, 860)
 
 	if _, ok := tt.Find("没有符合筛选的资源"); ok {

@@ -447,10 +447,16 @@ func TestVersionSetupEndToEnd(t *testing.T) {
 				t.Fatalf("history plus RSS delivery after reopening = %v, want %v", got, expected)
 			}
 			tt = newTestUI(t, s.view, width, 1000)
-			uiClick(t, tt, "下载已有资源")
+			uiRequireText(t, tt, "我的追番 / 修改条件", "保存追番条件")
+			if tt.HasText("下载已有资源") {
+				t.Fatal("unified edit mode must not offer the legacy backfill switch")
+			}
+			s.viewSubscriptionResources(sub.ID)
+			awaitVersionState(t, updates, func() bool { return !s.DetailLoading && !s.HistoryLoading })
+			tt = newTestUI(t, s.view, width, 1000)
 			uiRequireText(t, tt, "下载选中资源", "全选匹配资源")
-			if s.VersionSetup || s.TitleSetup || !s.Backfill {
-				t.Fatal("backfill kept the subscription setup controls")
+			if s.VersionSetup || s.TitleSetup || !s.Backfill || !s.ViewResources {
+				t.Fatal("resource view kept the subscription setup controls")
 			}
 		})
 	}
@@ -621,4 +627,97 @@ func TestPickByExampleTitleSetupExtractsDistinguishingKeywordAndDownloads(t *tes
 	if got := engine.submittedIDs(); !slices.Equal(got, []string{"cn-1", "cn-2"}) {
 		t.Fatalf("submitted downloads from pick-by-example = %v, want [cn-1 cn-2]", got)
 	}
+}
+
+func TestUIEditSubscriptionUsesUnifiedSingleColumnVersionFlow(t *testing.T) {
+	t.Run("version_edit_switches_version_without_legacy_two_pane_or_backfill_button", func(t *testing.T) {
+		s, engine, updates, saved := submissionFixture(t, true)
+		s.Subscriptions = []Subscription{{
+			ID:        saved.ID,
+			AnimeID:   s.AnimeID,
+			GroupID:   "submission-group",
+			GroupName: "新字幕组",
+			Folder:    filepath.Join(s.Root, "提交测试"),
+		}}
+		s.History = []source.Resource{
+			{ID: "e1", Title: "[新字幕组] 提交测试 - 01 [1080p][CHS][HEVC].mkv", Published: "2026/10/01 20:00", Size: 480e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 21)},
+			{ID: "e2", Title: "[新字幕组] 提交测试 - 02 [1080p][CHS][HEVC].mkv", Published: "2026/10/08 20:00", Size: 490e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 22)},
+			{ID: "e3", Title: "[新字幕组] 提交测试 - 01 [720p][CHS][AVC].mp4", Published: "2026/10/01 20:10", Size: 240e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 23)},
+			{ID: "e4", Title: "[新字幕组] 提交测试 - 01 [1080p][CHT][HEVC].mkv", Published: "2026/10/01 20:20", Size: 470e6, Magnet: fmt.Sprintf("magnet:?xt=urn:btih:%040x", 24)},
+		}
+		s.setResourceList(buildResources(s.History))
+		versions, _, _ := collectVersions(s.resources())
+		var trad core.ReleaseVersion
+		for _, v := range versions {
+			if v.Language == core.SubtitleTraditional {
+				trad = v.ReleaseVersion
+				break
+			}
+		}
+		s.EditID = saved.ID
+		s.Editing = true
+		s.DetailReturn = "following"
+		s.VersionLanguage = core.SubtitleSimplified // differs from saved traditional version
+		s.Rule = Rule{Version: &trad, VersionFormat: core.CurrentReleaseVersionFormat}
+		s.setupVersions()
+
+		tt := newTestUI(t, s.view, 1320, 860)
+		uiRequireText(t, tt, "我的追番 / 修改条件", "观看版本", "1080p · 繁体中文", "当前匹配 1 集", "查看匹配明细 (1)", "保存追番条件")
+		for _, legacy := range []string{"浏览番剧 / 开始追番", "选字幕语言", "下载已有资源", "下载全部", "仅追后续更新"} {
+			if tt.HasText(legacy) {
+				t.Fatalf("unified edit view still renders legacy or new-follow text %q; texts=%q", legacy, tt.Texts())
+			}
+		}
+
+		// Expand read-only match preview: no selection checkboxes should appear.
+		uiClick(t, tt, "查看匹配明细 (1) ▾")
+		uiRequireText(t, tt, "第 1 集")
+		if tt.HasText("全选符合条件的集数") || tt.HasText("选择 e4") {
+			t.Fatalf("edit match preview offered download selection checkboxes; texts=%q", tt.Texts())
+		}
+
+		// Open unified version picker, filter by language, then cancel without mutating the saved rule.
+		uiClick(t, tt, "更换")
+		uiRequireText(t, tt, "选择观看版本", "720p · 简体中文")
+		uiClick(t, tt, "简体")
+		uiClick(t, tt, "返回")
+		if s.Rule.Version == nil || s.Rule.Version.Language != core.SubtitleTraditional {
+			t.Fatalf("canceling edit picker mutated saved version: %+v", s.Rule.Version)
+		}
+
+		// Re-open unified picker and pick a different version of the same group.
+		uiClick(t, tt, "更换")
+		uiClick(t, tt, "720p · 简体中文")
+		if s.ChoosingGroup || !s.Editing || s.EditID != saved.ID || s.Rule.Version == nil || s.Rule.Version.Height != 720 {
+			t.Fatalf("same-group version switch in edit mode failed: choosing=%v editing=%v editID=%q version=%+v",
+				s.ChoosingGroup, s.Editing, s.EditID, s.Rule.Version)
+		}
+		uiRequireText(t, tt, "720p · 简体中文", "保存追番条件")
+
+		// Saving persists the updated version rule without downloading existing episodes.
+		uiClick(t, tt, "保存追番条件")
+		finishSubmission(t, s, updates)
+		if got := engine.submittedIDs(); len(got) != 0 {
+			t.Fatalf("editing rule unexpectedly submitted existing downloads: %v", got)
+		}
+		after := submissionSnapshot(t, s)
+		if len(after.Subscriptions) != 1 || after.Subscriptions[0].Rule.Version == nil || after.Subscriptions[0].Rule.Version.Height != 720 {
+			t.Fatalf("saved edited rule did not persist 720p version: %+v", after.Subscriptions)
+		}
+	})
+
+	t.Run("title_rule_edit_opens_focused_title_card_with_readonly_preview", func(t *testing.T) {
+		s := uiFixture(t, "detail")
+		s.EditID = s.Subscriptions[0].ID
+		s.Editing = true
+		s.DetailReturn = "following"
+		s.Rule = Rule{All: []string{"1080p"}}
+		s.setupVersions()
+
+		tt := newTestUI(t, s.view, 1320, 860)
+		uiRequireText(t, tt, "我的追番 / 修改条件", "按标题词追番", "只要 1080p ×", "当前匹配 2 集", "查看匹配明细 (2)", "保存追番条件")
+		if tt.HasText("下载已有资源") || tt.HasText("下载全部") || tt.HasText("仅追后续更新") {
+			t.Fatalf("title-rule edit rendered legacy or new-follow download controls; texts=%q", tt.Texts())
+		}
+	})
 }

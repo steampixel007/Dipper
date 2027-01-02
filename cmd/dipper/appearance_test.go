@@ -140,7 +140,7 @@ func TestAppearanceBusySettingsIgnoreRadioClicks(t *testing.T) {
 func TestAppearanceRenderedPagesUseDarkSurfacesAndReadableText(t *testing.T) {
 	for _, page := range []struct{ id, heading, caption string }{
 		{"browse", "2025 年春季番剧", "回到当季"},
-		{"detail", "可下载资源", "周一"},
+		{"detail", "观看版本", "周一"},
 		{"following", "我的追番", "添加追番"},
 		{"downloads", "下载", "总下载速度"},
 		{"settings", "设置", appearanceText.title},
@@ -194,6 +194,7 @@ func TestAppearanceFollowsHostOnlyInSystemModeWithoutLeaking(t *testing.T) {
 
 func TestAppearanceDarkDialogAndPopoverRemainReadable(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	s.Appearance = appearanceDark
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiClick(t, tt, "筛选 1080p")

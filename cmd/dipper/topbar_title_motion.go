@@ -244,14 +244,11 @@ func (s *State) prepareResourceTitle(c *ui.Context) {
 	var y float32
 	page := s.Page
 	switch {
-	case s.Page == "detail" && s.ViewResources && !s.focusedVersionSetup():
+	case s.Page == "detail" && s.viewingResources():
 		id, y = s.AnimeID, s.ResourceScroll.Y
-	case s.Page == "detail" && s.focusedVersionSetup():
+	case s.Page == "detail":
 		id, y = s.AnimeID, s.ResourceScroll.Y
 		page = "version"
-	case s.Page == "detail" && !s.ViewResources && !s.focusedVersionSetup() && detailUsesPageScroll(c, s.anime(s.AnimeID)):
-		id, y = s.AnimeID, s.ResourceScroll.Y
-		page = "detail-edit"
 	case s.Page == "episodes" && textScale(c) > 1:
 		if sub, ok := s.subscription(s.LibraryID); ok {
 			id, y = sub.AnimeID, s.EpisodesScroll.Y

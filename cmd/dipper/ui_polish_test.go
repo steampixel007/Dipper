@@ -11,19 +11,6 @@ import (
 	"github.com/steampixel007/Dipper/internal/source"
 )
 
-func TestUIBackfillStatusPillDoesNotStretchFullWidth(t *testing.T) {
-	s := uiFixture(t, "detail")
-	s.Editing, s.EditID = true, s.Subscriptions[0].ID
-	s.Rule = cloneRule(s.Subscriptions[0].Rule)
-	s.beginBackfill()
-
-	tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
-	pill := requireLayoutBound(t, tt, "下载已有资源", 1320, 860)
-	if pill.W > 260 {
-		t.Fatalf("backfill status pill stretched across the header: %+v", pill)
-	}
-}
-
 func TestUISidebarSelectsReturnDestinationOnDetailPage(t *testing.T) {
 	cases := []struct {
 		name          string
@@ -383,6 +370,7 @@ func TestUIPlatformShortcutsAndKeyShortcutsMetadata(t *testing.T) {
 
 		// Detail filter undo/redo uses ⌘Z and ⇧⌘Z (never Ctrl+Y), with KeyShortcuts metadata.
 		s.Page = "detail"
+		s.ViewResources, s.Backfill = true, true
 		s.VersionSetup = false
 		s.setWord("1080p", wordWant)
 		tt.Frame()
@@ -464,6 +452,7 @@ func TestUIPlatformShortcutsAndKeyShortcutsMetadata(t *testing.T) {
 	t.Run("windows", func(t *testing.T) {
 		s := uiFixture(t, "detail")
 		s.Platform = "windows"
+		s.ViewResources, s.Backfill = true, true
 		s.VersionSetup = false
 		s.setWord("1080p", wordWant)
 		tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
@@ -524,10 +513,11 @@ func TestUIPrimaryControlsAndIconButtonsMeet44DIPMinimumHitTarget(t *testing.T) 
 		}
 	}
 
-	// Detail (both focused version setup and classic resource header).
-	for _, versionSetup := range []bool{true, false} {
+	// Detail (both focused version setup and resource backfill view).
+	for _, viewResources := range []bool{false, true} {
 		s := uiFixture(t, "detail")
-		s.VersionSetup = versionSetup
+		s.ViewResources = viewResources
+		s.Backfill = viewResources
 		tt := newTestUIWith(t, s.view, 1320, 860, ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 		requireMinSize(t, tt, ui.RoleButton, "返回番剧列表", 44, 44)
 	}

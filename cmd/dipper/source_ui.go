@@ -937,7 +937,7 @@ func (s *State) chooseGroup(index int) {
 }
 
 func (s *State) chooseGroupWithVersion(index int, version *core.ReleaseVersion) {
-	if s.ViewResources {
+	if s.viewingResources() {
 		return
 	}
 	if index < 0 || index >= len(s.GroupIDs) {
@@ -955,7 +955,7 @@ func (s *State) chooseGroupWithVersion(index int, version *core.ReleaseVersion) 
 			}
 		}
 		s.loadGroupHistory(index)
-	} else if version != nil && !s.Editing {
+	} else if version != nil {
 		if s.Rule.Version == nil || *s.Rule.Version != *version {
 			s.pickVersion(*version, true)
 		} else if s.HistoryPreviewOnly {

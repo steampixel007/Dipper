@@ -6,6 +6,7 @@ import (
 
 func TestUIPreviewFiltersToDownloaded(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	s.ResourceList = append(s.ResourceList, Resource{
 		ID:      "render-resource-4",
 		Title:   "[回归测试组甲] 星海旅记 - 03 [1080p][简日内嵌][HEVC].mkv",

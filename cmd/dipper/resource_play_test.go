@@ -8,6 +8,7 @@ import (
 
 func TestUIResourceRowShowsDownloadState(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	s.Downloads[1].Failed = true
 	s.Downloads[1].Error = "连接超时，请重试"
 	tt := newTestUI(t, s.view, 1320, 860)
@@ -40,6 +41,7 @@ func TestUIResourceRowShowsDownloadState(t *testing.T) {
 
 func TestUIResourceRowPlayOpensDownloadedRelease(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	played := make(chan string, 1)
 	engine := &playTestEngine{files: []string{filepath.Join(s.Root, "星海旅记", "episode.mkv")}}
 	s.Engine = engine

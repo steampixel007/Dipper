@@ -8,6 +8,7 @@ import (
 
 func TestUIResourceRowsFilterByEpisode(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "星海旅记 - 01", "星海旅记 - 02")
 
@@ -23,6 +24,7 @@ func TestUIResourceRowsFilterByEpisode(t *testing.T) {
 
 func TestUIEpisodeFilterPreservesScroll(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	for i := 3; i <= 13; i++ {
 		ep := fmt.Sprintf("%02d", i)
 		releases := 1

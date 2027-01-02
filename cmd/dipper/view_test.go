@@ -94,7 +94,7 @@ func uiRequireText(t *testing.T, tt *ui.Tester, texts ...string) {
 func TestUIViewPagesAndWindowSizes(t *testing.T) {
 	for _, size := range [][2]int{{1120, 760}, {1320, 860}, {1560, 980}} {
 		for _, page := range []struct{ id, text string }{
-			{"browse", "2025 年春季番剧"}, {"detail", "可下载资源"}, {"following", "我的追番"}, {"downloads", "总下载速度"}, {"settings", "上传与分享"},
+			{"browse", "2025 年春季番剧"}, {"detail", "观看版本"}, {"following", "我的追番"}, {"downloads", "总下载速度"}, {"settings", "上传与分享"},
 		} {
 			t.Run(fmt.Sprintf("%s/%dx%d", page.id, size[0], size[1]), func(t *testing.T) {
 				s := uiFixture(t, page.id)
@@ -294,6 +294,7 @@ func TestUIDetailUnavailableDisablesFollowAndSubmit(t *testing.T) {
 func TestUIRawResourcesUnknownSizeAndFilterUndo(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads = nil
+	s.ViewResources, s.Backfill = true, true
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, s.ResourceList[0].Title, s.ResourceList[0].Published, "已知大小 722 MB，另有 1 条大小未知")
 	uiClick(t, tt, "筛选 1080p")
@@ -302,7 +303,7 @@ func TestUIRawResourcesUnknownSizeAndFilterUndo(t *testing.T) {
 	uiClick(t, tt, "撤销上一步")
 	uiRequireText(t, tt, "匹配 3 条")
 	uiClick(t, tt, "重做筛选")
-	uiClick(t, tt, "下载并追番")
+	uiClick(t, tt, "下载选中资源")
 	if s.Busy || tt.HasText("确认开始追番") {
 		t.Fatal("direct submit opened a confirmation")
 	}
@@ -310,6 +311,7 @@ func TestUIRawResourcesUnknownSizeAndFilterUndo(t *testing.T) {
 
 func TestUISortedQuickWordsByFrequency(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	tt := newTestUI(t, s.view, 1320, 860)
 	words := s.quickWords()
 	want := []string{"1080p", "HEVC", "简日内嵌", "720p", "AVC", "CHS"}
@@ -325,6 +327,7 @@ func TestUISortedQuickWordsByFrequency(t *testing.T) {
 func TestUIUnknownResourceSizeNeverInventsTotals(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads = nil
+	s.ViewResources, s.Backfill = true, true
 	s.ResourceList = s.ResourceList[1:2]
 	s.ResourceList[0].MB = -1
 	s.ResourceList[0].Published = ""
@@ -335,7 +338,7 @@ func TestUIUnknownResourceSizeNeverInventsTotals(t *testing.T) {
 			t.Errorf("unknown size rendered as measured bytes: %q", text)
 		}
 	}
-	uiClick(t, tt, "下载并追番")
+	uiClick(t, tt, "下载选中资源")
 	if s.Busy || tt.HasText("确认开始追番") {
 		t.Fatal("direct submit opened a confirmation")
 	}
@@ -346,14 +349,9 @@ func TestUIBusyBlocksSaveAndFollow(t *testing.T) {
 		t.Run(fmt.Sprint(editing), func(t *testing.T) {
 			s := uiFixture(t, "detail")
 			s.Downloads = nil
+			s.setupVersions()
 			s.Busy, s.Editing = true, editing
 			tt := newTestUI(t, s.view, 1320, 860)
-			if editing {
-				uiClick(t, tt, "下载已有资源")
-				if s.Backfill {
-					t.Fatal("busy edit entered backfill")
-				}
-			}
 			label := "下载并追番"
 			if editing {
 				label = "保存追番条件"
@@ -369,22 +367,22 @@ func TestUIBusyBlocksSaveAndFollow(t *testing.T) {
 func TestUIBackfillEntryRequiresExplicitSelectionAndKeepsSavedRule(t *testing.T) {
 	s := uiFixture(t, "detail")
 	s.Downloads = nil
-	s.Editing = true
-	s.EditID = s.Subscriptions[0].ID
-	s.Rule = cloneRule(s.Subscriptions[0].Rule)
 	savedRule := cloneRule(s.Subscriptions[0].Rule)
-	editID := s.EditID
+	editID := s.Subscriptions[0].ID
+	s.EditID = editID
+	s.Backfill = true
+	s.ViewResources = true
+	s.VersionSetup = false
+	s.DetailReturn = "following"
+	s.Rule = cloneRule(savedRule)
+	s.Checked = map[string]bool{}
 	tt := newTestUI(t, s.view, 1320, 860)
-	uiClick(t, tt, "下载已有资源")
-	if !s.Backfill || s.Editing || s.EditID != editID {
-		t.Fatalf("wrong backfill state: backfill=%v editing=%v id=%q", s.Backfill, s.Editing, s.EditID)
-	}
 	for id, checked := range s.Checked {
 		if checked {
 			t.Fatalf("backfill automatically selected %s", id)
 		}
 	}
-	uiRequireText(t, tt, "浏览番剧 / 下载已有资源", "请选择要下载的已有资源", "下载选中资源", "下载已有资源")
+	uiRequireText(t, tt, "我的追番 / 查看资源", "请选择要下载的已有资源", "下载选中资源", "已追番资源")
 	if tt.HasText("开始追番") || tt.HasText("默认全选") {
 		t.Fatal("backfill must not present itself as a new subscription")
 	}
@@ -397,7 +395,7 @@ func TestUIBackfillEntryRequiresExplicitSelectionAndKeepsSavedRule(t *testing.T)
 	if s.Busy {
 		t.Fatal("selected backfill opened a confirmation")
 	}
-	uiRequireText(t, tt, "本次下载 1 个资源", "下载已有资源")
+	uiRequireText(t, tt, "本次下载 1 个资源", "已追番资源")
 	if !reflect.DeepEqual(savedRule, s.Subscriptions[0].Rule) || !reflect.DeepEqual(savedRule, s.Rule) {
 		t.Fatal("entering backfill changed the saved rule")
 	}
@@ -1502,7 +1500,7 @@ func TestUIRenderScreensOffline(t *testing.T) {
 		t.Fatal(err)
 	}
 	var previous []byte
-	for _, name := range []string{"01-browse", "02-filter", "03-following", "04-downloads", "05-settings", "06-source-error", "07-backfill", "08-close-window", "11-view-resources", "13-episode-library", "12-seed-settings"} {
+	for _, name := range []string{"01-browse", "02-filter", "03-following", "04-downloads", "05-settings", "06-source-error", "07-edit-follow", "08-close-window", "11-view-resources", "13-episode-library", "12-seed-settings"} {
 		data, err := os.ReadFile(filepath.Join(dir, name+".png"))
 		if err != nil {
 			t.Fatal(err)
@@ -1621,6 +1619,7 @@ func TestUICoverInFlightShowsLoadingIndicator(t *testing.T) {
 
 func TestUIResourcePreviewSortsByEpisode(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	s.ResourceList = []Resource{
 		{ID: "ep-10", Title: "[回归测试组甲] 星海旅记 - 10 [1080p][简日内嵌].mkv", Episode: "10", Published: "2025-06-09 21:30"},
 		{ID: "ep-02", Title: "[回归测试组甲] 星海旅记 - 02 [1080p][简日内嵌].mkv", Episode: "02", Published: "2025-04-14 21:30"},
@@ -1665,6 +1664,7 @@ func TestUIDownloadNavCallsOutFailures(t *testing.T) {
 
 func TestUIResourceRowShowsStoppedTransfer(t *testing.T) {
 	s := uiFixture(t, "detail")
+	s.ViewResources, s.Backfill = true, true
 	s.Downloads[0].Stopped = true
 	tt := newTestUI(t, s.view, 1320, 860)
 	uiRequireText(t, tt, "已停止")
@@ -1903,7 +1903,8 @@ func TestUIFilesDialogEmptyResultIsTerminal(t *testing.T) {
 
 func TestUIResourceTagOpensFilterPopover(t *testing.T) {
 	s := uiFixture(t, "detail")
-	tt := newTestUI(t, func(c *ui.Context) { s.tagChip(c, "tag-render-resource-3-1", "CHS") }, 420, 320)
+	s.ViewResources, s.Backfill = true, true
+	tt := newTestUI(t, func(c *ui.Context) { s.wordChip(c, "quick-word-0", "CHS") }, 420, 320)
 	uiClick(t, tt, "筛选 CHS")
 	uiRequireText(t, tt, "筛选「CHS」", "只要含「CHS」的", "不要含「CHS」的")
 	uiClick(t, tt, "只要含「CHS」的")
