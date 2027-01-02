@@ -72,14 +72,16 @@ will notice. Include any breaking changes and required upgrade steps.
 Commit `docs/releases/<tag>.md` in the release preparation pull request. Use
 the complete tag, including the `v` prefix and any prerelease suffix or build
 metadata. Write the full English changelog first, followed by the Simplified
-Chinese changelog with the same entries in the same order.
+Chinese changelog with the same entries in the same order. Use level-three
+headings for both languages. The packaging script wraps the notes under
+`## <version>`, and MyGo ends that section at the next level-two heading.
 
 ```markdown
-## Changelog
+### Changelog
 
 - Show full posters without cropping.
 
-## 更新日志
+### 更新日志
 
 - 完整显示海报，避免裁剪。
 ```
